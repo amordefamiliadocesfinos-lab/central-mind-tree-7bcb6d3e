@@ -17,7 +17,7 @@ has('const [developmentMode, setDevelopmentMode] = useState(true)', "Management 
 has('const [developmentVisited, setDevelopmentVisited] = useState(true)', "Initial management visit stays mounted");
 has('if (!developmentMode) setDevelopmentVisited(true)', "Load on first visit");
 has('(developmentMode || developmentVisited) &&', "Persist after visit");
-has('<NucleoDevelopmentCenter />', "Existing functionality preserved");
+has('<NucleoDevelopmentCenter managerMode={managerMode} />', "Existing functionality preserved");
 has('hidden={!developmentMode}', "Hide Central without unmount");
 has('hidden={developmentMode}', "Keep local document area mounted");
 has('if (id === activeArea) return;', "Return same area without losing context");

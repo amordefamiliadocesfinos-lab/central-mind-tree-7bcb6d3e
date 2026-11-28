@@ -6,7 +6,7 @@ const governance=fs.readFileSync("src/components/nucleo/NucleoAC01DocumentGovern
 for(const [src,fragment,why] of [
 [page,'const [developmentMode, setDevelopmentMode] = useState(true)',"Management is the default"],
 [page,'aria-label="Ambientes do Núcleo"',"Explicit environment navigation"],
-[page,'aria-pressed={developmentMode}',"Work selection state"],
+[page,'aria-pressed={developmentMode && !managerMode}',"Work selection state"],
 [page,'aria-pressed={!developmentMode}',"Library selection state"],
 [page,'Acompanhar trabalho',"Human-facing work entry"],
 [page,'Biblioteca local',"Local library entry"],
@@ -16,7 +16,7 @@ for(const [src,fragment,why] of [
 [page,'{!developmentMode && <aside',"Local sidebar only in library"],
 [page,'!developmentMode && "lg:grid-cols-[252px_minmax(0,1fr)]"',"Full width management surface"],
 [page,'Áreas da Biblioteca local',"Legacy 8 areas preserved"],
-[page,'<NucleoDevelopmentCenter />',"Original Core renderer"],
+[page,'<NucleoDevelopmentCenter managerMode={managerMode} />',"Original Core renderer"],
 [page,'<NucleoDriveReferences />',"Drive references preserved"],
 [page,'handleExportLegacy',"Local backup preserved"],
 [governance,'{key:"vigente",title:"Vigência e comprovação"}',"Truthful UI only"],
