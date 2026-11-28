@@ -18,7 +18,7 @@ export function useRealizedCash(filters:FinancialFilters, refreshToken:unknown) 
    const rows:CashMovementRow[]=[];
    let expected:number|null=null;
    for(let offset=0;;offset+=500){
-    let q=(supabase.from as any)('financial_movements').select('id,entry_id,movement_date,value:value::text,account_id,account:financial_accounts(id,name),entry:financial_entries!inner(id,type,description,category_id,category:financial_categories(name),contact:contacts(name),sales_channel,marketplace_account,value,value_paid,due_date)',{count:'exact'}).order('id').range(offset,offset+499).abortSignal(controller.signal);
+    let q=(supabase.from as any)('financial_movements').select('id,entry_id,movement_date,value:value::text,account_id,account:financial_accounts(id,name),entry:financial_entries!inner(id,type,description,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id),category_id,category:financial_categories(name),contact:contacts(name),sales_channel,marketplace_account,value,value_paid,due_date)',{count:'exact'}).order('id').range(offset,offset+499).abortSignal(controller.signal);
     if(start)q=q.gte('movement_date',start);
     if(end)q=q.lte('movement_date',end);
     if(type)q=q.eq('entry.type',type);
