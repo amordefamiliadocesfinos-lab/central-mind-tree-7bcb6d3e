@@ -4093,6 +4093,7 @@ export default function Nucleo() {
   };
 
   const [developmentMode, setDevelopmentMode] = useState(true);
+  const [managerMode, setManagerMode] = useState(false);
   // Acompanhamento abre primeiro. As duas áreas permanecem montadas para preservar
   // filtros, seleção e minutas ao alternar, sem mudar os contratos de acesso.
   const [developmentVisited, setDevelopmentVisited] = useState(true);
@@ -4171,18 +4172,23 @@ export default function Nucleo() {
             )}
           </div>
           <nav className="flex flex-wrap items-center gap-2" aria-label="Ambientes do Núcleo">
-            <Button type="button" size="sm" variant={developmentMode ? "default" : "outline"}
-              aria-pressed={developmentMode}
-              className={cn("min-h-11 rounded-full px-4",developmentMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{if(!developmentMode) toggleDevelopmentMode();}}>
+            <Button type="button" size="sm" variant={developmentMode && !managerMode ? "default" : "outline"}
+              aria-pressed={developmentMode && !managerMode}
+              className={cn("min-h-11 rounded-full px-4",developmentMode&&!managerMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setManagerMode(false);if(!developmentMode) toggleDevelopmentMode();}}>
               <LayoutDashboard className="mr-2 h-4 w-4" />
               Acompanhar trabalho
             </Button>
             <Button type="button" size="sm" variant={!developmentMode ? "default" : "outline"}
               aria-pressed={!developmentMode}
               className={cn("min-h-11 rounded-full px-4",!developmentMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{if(developmentMode) toggleDevelopmentMode();}}>
+              onClick={()=>{setManagerMode(false);if(developmentMode) toggleDevelopmentMode();}}>
               Biblioteca local
+            </Button>
+            <Button type="button" size="sm" variant={managerMode?"default":"outline"} aria-pressed={managerMode}
+              className={cn("min-h-11 rounded-full px-4",managerMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setManagerMode(true);setDevelopmentVisited(true);setDevelopmentMode(true);}}>
+              Visão do gestor
             </Button>
             {!developmentMode && <Button type="button" size="sm" variant="outline"
               className="min-h-11 rounded-full border-[#d5dce7] bg-white px-4 text-[#174ea6] hover:bg-[#e8f0fe]"
@@ -4238,7 +4244,7 @@ export default function Nucleo() {
               ? "nucleo-v22 min-w-0 rounded-[24px] border border-[#d2e3fc] border-t-4 border-t-[#1a73e8] bg-gradient-to-br from-white via-white to-[#f7faff] p-3 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)] sm:p-5"
               : "hidden"}
             aria-label="Central Visual de Desenvolvimento">
-            <NucleoDevelopmentCenter />
+            <NucleoDevelopmentCenter managerMode={managerMode} />
           </section>
         )}
         <section hidden={developmentMode} aria-hidden={developmentMode}
