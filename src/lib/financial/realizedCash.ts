@@ -2,7 +2,7 @@
 export interface CashMovementRow {
   id: string; entry_id: string; movement_date: string; value: number | string;
   account_id: string | null; account: {id:string;name:string} | null;
-  entry: {id:string;type:'pagar'|'receber';description:string;category_id?:string;category?:{name:string};contact?:{name:string};sales_channel?:string;marketplace_account?:string;value:number;value_paid:number;due_date:string} | null;
+  entry: {id:string;type:'pagar'|'receber';description:string;order_id?:string|null;purchase_order_id?:string|null;contact_id?:string|null;production_origin?:{closing_id:string}|null;category_id?:string;category?:{name:string};contact?:{name:string};sales_channel?:string;marketplace_account?:string;value:number;value_paid:number;due_date:string} | null;
 }
 export function projectRealizedCash(rows: CashMovementRow[], start?:string,end?:string) {
   const ids = new Set<string>();
