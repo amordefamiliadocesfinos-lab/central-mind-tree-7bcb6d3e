@@ -384,16 +384,17 @@ export function useOrders() {
 
     // Ensure financial entry exists for this order (safety check)
     if (currentOrder && (currentOrder.total_value || 0) > 0) {
-      const { data: existingEntry } = await supabase
+      const { data: existingEntry, error: existingEntryError } = await supabase
         .from('financial_entries')
         .select('id, value, value_paid')
         .eq('order_id', orderId)
         .eq('type', 'receber')
         .maybeSingle();
 
+      if (existingEntryError) { toast.error('Status alterado, mas não foi possível verificar o recebível. Confira no Financeiro.'); await fetchOrders(); return; }
       if (!existingEntry) {
         // Create entry if it doesn't exist (e.g., legacy orders)
-        await supabase
+        const {error: createFinancialError} = await supabase
           .from('financial_entries')
           .insert({
             type: 'receber',
@@ -404,6 +405,7 @@ export function useOrders() {
             contact_id: currentOrder.contact_id || null,
             notes: `Gerado automaticamente do pedido`,
           });
+        if(createFinancialError){toast.error('Status alterado, mas recebível não confirmado. Confira no Financeiro.');await fetchOrders();return;}
       }
 
       // Entry exists or was just created — no auto-payment.
@@ -524,17 +526,18 @@ export function useOrders() {
     }
 
     // Sync financial entry when order value or details change
-    const { data: existingFinEntry } = await supabase
+    const { data: existingFinEntry, error: existingFinError } = await supabase
       .from('financial_entries')
-      .select('id, value_paid')
+      .select('id, value, value_paid, lifecycle_status, is_conciliated')
       .eq('order_id', orderId)
       .eq('type', 'receber')
       .maybeSingle();
 
+    if(existingFinError){toast.error('Pedido salvo, mas vínculo financeiro não verificado. Confira no Financeiro.');fetchOrders();return;}
     if (existingFinEntry && total !== undefined) {
       // Only update if the entry hasn't been fully paid yet
-      if (existingFinEntry.value_paid < (total || 0)) {
-        await supabase
+      if (existingFinEntry.lifecycle_status === 'active' && !existingFinEntry.is_conciliated && Number(existingFinEntry.value_paid) === 0) {
+        const {error: syncError} = await supabase
           .from('financial_entries')
           .update({
             description: `Pedido ${updates.order_number || currentOrder?.order_number || orderId.slice(0, 8)} - ${updates.customer_name || currentOrder?.customer_name || 'Cliente'}`,
@@ -542,7 +545,10 @@ export function useOrders() {
             due_date: updates.due_date || currentOrder?.due_date || new Date().toISOString().split('T')[0],
             updated_at: new Date().toISOString(),
           })
-          .eq('id', existingFinEntry.id);
+          .eq('id', existingFinEntry.id).eq('value_paid',0).eq('lifecycle_status','active').eq('is_conciliated',false).select('id').single();
+        if(syncError){toast.error('Pedido salvo, mas recebível não atualizado. Confira no Financeiro.');fetchOrders();return;}
+      } else if(Number(existingFinEntry.value)!==total){
+        toast.error('Pedido salvo; obrigação financeira protegida não foi alterada. Revise a diferença no Financeiro.');fetchOrders();return;
       }
     }
 
@@ -588,6 +594,7 @@ export function useOrders() {
       .from('financial_entries')
       .select('id, value_paid')
       .eq('order_id', orderId)
+      .eq('type','receber')
       .maybeSingle();
 
     if (entry && (entry.value_paid || 0) === 0) {
