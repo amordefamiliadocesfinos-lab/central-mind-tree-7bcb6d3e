@@ -8,11 +8,21 @@ root AS (
  WHERE w.kind='modulo' AND w.code IN ('SAU','NUC','CRM')
 ),
 tree AS (
- SELECT w.id,w.code,w.parent_id,w.kind,w.title,w.status,w.next_action,w.blocker,w.evidence_state,w.updated_at,ARRAY[r.id,w.id] AS visited
+ SELECT w.id,w.code,w.parent_id,w.kind,w.title,w.status,w.next_action,w.blocker,w.evidence_state,w.updated_at,
+  w.acceptance_criteria,
+  to_jsonb(w)->>'user_need' AS user_need,to_jsonb(w)->>'expected_result' AS expected_result,
+  to_jsonb(w)->>'result_source' AS result_source,to_jsonb(w)->>'achieved_result' AS achieved_result,
+  to_jsonb(w)->>'result_assessment' AS result_assessment,to_jsonb(w)->>'result_evidence' AS result_evidence,
+ ARRAY[r.id,w.id] AS visited
  FROM nucleo_development_workstreams w JOIN root r ON w.parent_id=r.id
  WHERE w.kind<>'modulo' AND w.id<>r.id
  UNION ALL
- SELECT w.id,w.code,w.parent_id,w.kind,w.title,w.status,w.next_action,w.blocker,w.evidence_state,w.updated_at,t.visited||w.id
+ SELECT w.id,w.code,w.parent_id,w.kind,w.title,w.status,w.next_action,w.blocker,w.evidence_state,w.updated_at,
+  w.acceptance_criteria,
+  to_jsonb(w)->>'user_need' AS user_need,to_jsonb(w)->>'expected_result' AS expected_result,
+  to_jsonb(w)->>'result_source' AS result_source,to_jsonb(w)->>'achieved_result' AS achieved_result,
+  to_jsonb(w)->>'result_assessment' AS result_assessment,to_jsonb(w)->>'result_evidence' AS result_evidence,
+ t.visited||w.id
  FROM nucleo_development_workstreams w JOIN tree t ON w.parent_id=t.id
  WHERE w.kind<>'modulo' AND NOT w.id=ANY(t.visited)
 ),
