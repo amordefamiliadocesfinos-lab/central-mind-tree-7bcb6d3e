@@ -59,3 +59,38 @@ O Assistente CRM deve ler o histórico de conversa acessível e permitido do con
 - Sem alterar RLS, criar writer concorrente, promover deploy ou modificar clientes nesta etapa documental.
 
 **Ordem após inclusão:** U1 fechamento → U2 → U3 → U4 (navegação e ficha) → U4-B (preenchimento assistido), mantendo um único mapa e checkpoints por diferença.
+
+## Adendo operacional — Pendências de uso real e homologação por evidência (28/11/2026)
+
+**Autoridade:** decisão expressa do proprietário em 28/11/2026. **Natureza:** controle operacional de continuidade anexado ao mapa; **não modifica o escopo funcional congelado**, nem equivale a homologação ou autorização automática de gravação, deploy ou mudança de contratos.
+
+### Separação obrigatória dos portões
+- **Engenharia:** implementado, CI aprovada, integração/versionamento identificados — comprovam código, **não** funcionamento real.
+- **Uso real / UAT:** comportamento observado em aplicação identificável, com roteiro, resultado esperado e evidência verificável (vídeo, imagem ou registro de operação). Permite aprovação apenas do cenário efetivamente observado.
+- **Homologação da frente:** aceite formal depois de comparar as evidências suficientes com os critérios originais, incluindo exceções críticas cobertas por testes controlados; uma gravação real bem-sucedida não comprova falhas raras, idempotência sob concorrência ou segurança por si só.
+
+**Nova regra de fluxo:** UAT e homologação **não bloqueiam desenvolvimento de outras frentes independentes** enquanto contratos, testes e autorizações de escrita/publicação continuarem respeitados. Falha material de segurança/integridade, efeito transversal incompatível ou dependência técnica comprovada continua sendo bloqueio **da mudança afetada**, não dispensa de proteção. Nenhuma pendência pode ser marcada concluída pela simples passagem do tempo ou por CI.
+
+### Fila de pendências vivas — estado inicial do parecer Work de 28/11/2026
+
+| ID | Frente | Pendência verificável em uso real | Evidência mínima de baixa | Estado |
+|---|---|---|---|---|
+| CRM-UAT-01 | U1 — Vendas | CRM e Operações: duplicar itens/sabores, trocar variante/apresentação, quantidades, preço oficial/negociado e totais; layout em três larguras | Vídeo ou sequência de capturas dos rascunhos preenchidos, telas e totais; não confirmar pedido para testar | PENDENTE — parcial observado em Operações |
+| CRM-UAT-02 | U2 — Resultado | Contexto, consequências, decisão livre, Próxima Ação e opt-out na interface atual | Vídeo ou capturas do fluxo **antes de confirmar**, com resultado esperado e observado | PENDENTE |
+| CRM-UAT-03 | U3 — Gravação e documentos | Progresso, resposta após gravação, documentos, frete e vencimento no uso legítimo | Registro de operação real autorizada **sem induzir falha**; duplo envio e falha secundária exigem teste automatizado/simulação isolada | PENDENTE |
+| CRM-UAT-04 | U4 — Inbox | Filtros em ida/volta, rascunhos, bloqueio de perda de edição, feedback por atendimento e responsividade | Vídeo/capturas mostrando estado antes/depois; fluxo de filtro Responder observado parcialmente | PENDENTE — parcial observado |
+| CRM-UAT-05 | U4-B — Assistente CRM | Extrair, confrontar, confirmar, salvar, reabrir ficha e comprovar preenchidos/ignorados/pendentes | Evidência de sugestão com proveniência e revisão humana; gravação/releitura somente em cadastro legítimo com autorização e conferência, ou em ambiente isolado | PENDENTE |
+| CRM-UAT-06 | Transversal — identidade de revisão | Relacionar versão executável observada aos cinco merges | SHA/identificador de build verificável, ou outra prova técnica consistente com o runtime observado; mera igualdade de nome de bundle não basta | PENDENTE |
+
+### Procedimento de baixa por nova imagem/vídeo
+1. Receber evidência **sem exigir repetir contraprovas anteriores**. Identificar data, tela, conta/ambiente, revisão conhecida (se disponível), ação executada e expectativa. Quando a revisão não puder ser comprovada, registrar a ressalva; não presumir identidade de build.
+2. Associar a **um ou mais IDs** acima e transcrever apenas o resultado observável. Ocultar ou evitar dados pessoais desnecessários em capturas e checkpoints.
+3. Classificar cada cenário: `PENDENTE`, `PARCIAL COMPROVADO`, `COMPROVADO`, `FALHA REPRODUZIDA` ou `BLOQUEADO`. Somente `COMPROVADO` elimina a pendência correspondente; prova parcial reduz o restante do item, sem homologar a frente inteira.
+4. Registrar por diferença: `ID | cenário | evidência/origem/data | revisão/limite | esperado × observado | estado | delta restante | próxima ação`. Guardar referência da evidência, não duplicar arquivos nem reconstruir todo o mapa.
+5. Se surgir falha, executar correção mínima na frente responsável e preservar as demais; comprovar novamente **somente o cenário afetado**. Pendências independentes continuam em execução.
+6. Homologar frente somente após cobrir seus critérios de aceite e riscos críticos com provas proporcionais. Fechar o mapa somente após consolidação formal da Camada Mestre; UAT pendente não deve ser declarada aprovada.
+
+### Estado técnico de referência, não prova de runtime
+PRs integradas: U1 #1176, U2 #1218, U3 #1221, U4 #1224 e U4-B #1229; merge final da sequência `72e5d4c42c590ada3650a96dadf058c29dde8b62`. Parecer Work de 28/11/2026 relatou main `4ad539a06d8022222ecdeeef92010510a85fd16d`, commit informado pelo Lovable `ab9295c68586067736928d05d8368768e1137863` e bundle `index-DZYltuq8.js`, **sem vínculo direto comprovado entre bundle e SHA**. Esse estado é fotografia, não garantia de versão atualmente servida.
+
+**Continuidade autorizada:** construir novas frentes **já aprovadas** por diferença e com CI/contratos preservados; capturas de uso real alimentam a fila quando surgirem. Não criar funcionalidades novas apenas para fechar checklist e não suspender toda a engenharia aguardando vídeos.
