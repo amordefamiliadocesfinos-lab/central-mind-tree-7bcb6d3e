@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {projectCash} from './cashProjection.ts';
+const today='2026-11-28';
+const account={id:'a',type:'caixa',current_balance:100,is_active:true};
+const entry=(id:string,type:string,value:number|string,paid:number|string,due_date:string)=>({id,type,value,value_paid:paid,due_date});
+test('opening excludes cards and inactive accounts; overdue debt today, overdue receivable separate',()=>{
+ const p=projectCash([account,{...account,id:'b',type:'cartao',current_balance:999},{...account,id:'c',is_active:false,current_balance:800}],[entry('d','pagar',150,20,'2026-11-27'),entry('r','receber',90,10,'2026-11-26'),entry('f','receber',60,0,'2026-11-30')],today,30);
+ assert.equal(p.opening,100);assert.equal(p.days[0].balance,-30);assert.equal(p.overduePayables,130);assert.equal(p.overdueReceivables,80);assert.equal(p.overdueReceiptEvents[0].amount,80);assert.equal(p.firstShortfall,today);assert.equal(p.peakFundingGap,30);assert.equal(p.closing,30);
+});
+test('partial and paid obligations, inclusive boundary and exact source precision',()=>{
+ const p=projectCash([{...account,current_balance:'0.1'}],[entry('a','receber','0.201','0.001','2026-12-28'),entry('b','pagar','0.003',0,'2026-12-28'),entry('c','pagar',5,5,today),entry('d','pagar',40,0,'2026-12-29')],today,30);
+ assert.equal(p.end,'2026-12-28');assert.equal(p.days.length,31);assert.equal(p.closing,0.297);assert.equal(p.beyondOutgoing,40);assert.equal(p.days[0].events.length,0);
+});
+test('opening deficit, future recovery, daily net and no invented cash',()=>{
+ const p=projectCash([{...account,current_balance:-10}],[entry('r','receber',20,0,'2026-11-29')],today,60);
+ assert.equal(p.peakFundingGap,10);assert.equal(p.firstShortfall,today);assert.equal(p.closing,10);
+ assert.equal(projectCash([],[],today,90).cashAccountCount,0);
+});
+test('duplicate entries, invalid money and impossible dates fail closed',()=>{
+ const e=entry('x','pagar',3,0,today);
+ assert.throws(()=>projectCash([account],[e,e],today,30));
+ assert.throws(()=>projectCash([account],[{...e,due_date:'2026-02-30'}],today,30));
+ assert.throws(()=>projectCash([account],[{...e,value:-1}],today,30));
+});
