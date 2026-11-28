@@ -20,6 +20,7 @@ import NucleoExecutiveDevelopment from "@/components/nucleo/NucleoExecutiveDevel
 import NucleoPanoramaDinV30, { moduleIdForWorkstream } from "@/components/nucleo/NucleoPanoramaDinV30";
 import NucleoFocusPreviewV30 from "@/components/nucleo/NucleoFocusPreviewV30";
 import NucleoManagerView from "@/components/nucleo/NucleoManagerView";
+import NucleoExpectedResult, { resultKeys, resultSchemaAvailable, resultAssessments } from "@/components/nucleo/NucleoExpectedResult";
 import type { KnowledgeModule } from "@/lib/nucleo/operationalKnowledgeV12";
 import { selectAttention } from "@/lib/nucleo/workstreamPriority";
 import { summarizeDevelopmentCheckpoint } from "@/lib/nucleo/developmentCheckpointV12";
@@ -62,7 +63,7 @@ function OverviewAction({ value }: { value: string }) {
 
 const EDITABLE_KEYS = [
   "title", "description", "specialist", "status", "priority", "next_action",
-  "blocker", "acceptance_criteria", "evidence_state", "evidence_note",
+  "blocker", "acceptance_criteria", "evidence_state", "evidence_note", ...resultKeys,
 ] as const;
 
 function changedEditableFields(
@@ -122,6 +123,7 @@ const preparedCheckpointP2 = [
 const emptyDraft = {
   code: "", title: "", parent_id: "", kind: "modulo" as DevelopmentKind,
   description: "", specialist: "", acceptance_criteria: "", next_action: "",
+  user_need:"",expected_result:"",result_source:"",
 };
 function cleanCode(value: string) {
   return value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 60);
@@ -387,6 +389,8 @@ export default function NucleoDevelopmentCenter({managerMode=false}:{managerMode
       status:item.status, priority:item.priority,next_action:item.next_action,
       blocker:item.blocker,acceptance_criteria:item.acceptance_criteria,
       evidence_state:item.evidence_state,evidence_note:item.evidence_note,
+      user_need:item.user_need,expected_result:item.expected_result,result_source:item.result_source,
+      achieved_result:item.achieved_result,result_assessment:item.result_assessment,result_evidence:item.result_evidence,
     } : {});
     return true;
   };
@@ -406,7 +410,12 @@ export default function NucleoDevelopmentCenter({managerMode=false}:{managerMode
     if (!draft.code || draft.title.trim().length < 3 || (draft.kind !== "modulo" && !draft.parent_id)) {
       toast.error("Informe código, título e frente pai quando necessário."); return;
     }
+    const hasResultSchema=items.some(resultSchemaAvailable);
+    if(hasResultSchema&&draft.kind!=="modulo"&&![draft.user_need,draft.expected_result,draft.result_source].every(value=>value.trim())){
+      toast.error("Registre a necessidade, o resultado esperado e a fonte da decisão antes de criar a nova frente.");return;
+    }
     const payload = {
+      ...(hasResultSchema&&draft.kind!=="modulo"?{user_need:draft.user_need.trim(),expected_result:draft.expected_result.trim(),result_source:draft.result_source.trim()}:{}),
       code: draft.code, title: draft.title.trim(), kind: draft.kind,
       parent_id: draft.parent_id || null, description: draft.description,
       specialist: draft.specialist, acceptance_criteria: draft.acceptance_criteria,
@@ -495,6 +504,14 @@ export default function NucleoDevelopmentCenter({managerMode=false}:{managerMode
     if (Object.keys(changes).length === 0) {
       toast.info("Nenhuma alteração para salvar.");
       return;
+    }
+    if(resultSchemaAvailable(selected)&&selected.kind!=="modulo"){
+      const proposed={...selected,...changes};
+      const defined=!!proposed.expected_result?.trim();
+      if(defined&&(!proposed.user_need?.trim()||!proposed.result_source?.trim())){toast.error("Informe a necessidade original e a fonte da decisão.");return;}
+      const revised=!!selected.expected_result?.trim()&&["user_need","expected_result","result_source"].some(key=>Object.prototype.hasOwnProperty.call(changes,key));
+      if(revised&&(!defined||proposed.result_source===selected.result_source||proposed.result_assessment!=="nao_avaliado"||proposed.achieved_result?.trim()||proposed.result_evidence?.trim())){toast.error("A revisão exige nova fonte de decisão, avaliação não avaliada e limpeza do confronto anterior.");return;}
+      if(proposed.result_assessment!=="nao_avaliado"&&(!defined||!proposed.achieved_result?.trim()||!proposed.result_evidence?.trim())){toast.error("Registre o resultado alcançado e a evidência antes de avaliar a expectativa.");return;}
     }
     if (edit.status === "concluido" &&
       (edit.evidence_state !== "comprovada" || !edit.evidence_note?.trim())) {
@@ -944,6 +961,12 @@ export default function NucleoDevelopmentCenter({managerMode=false}:{managerMode
           <label className="text-xs space-y-1 block">Escopo original
             <Textarea value={draft.description} onChange={e => setDraft(v => ({...v,description:e.target.value}))}/>
           </label>
+          {draft.kind!=="modulo"&&items.some(resultSchemaAvailable)&&<div className="space-y-2 rounded-xl border p-3">
+            <h4 className="font-semibold text-sm">Resultado esperado</h4>
+            <label className="block text-xs space-y-1">Necessidade original<Textarea value={draft.user_need} onChange={e=>setDraft(v=>({...v,user_need:e.target.value}))}/></label>
+            <label className="block text-xs space-y-1">O que deverá funcionar<Textarea value={draft.expected_result} onChange={e=>setDraft(v=>({...v,expected_result:e.target.value}))}/></label>
+            <label className="block text-xs space-y-1">Fonte da decisão<Input value={draft.result_source} onChange={e=>setDraft(v=>({...v,result_source:e.target.value}))}/></label>
+          </div>}
           <label className="text-xs space-y-1 block">Próxima ação (se conhecida)
             <Textarea value={draft.next_action} onChange={e => setDraft(v => ({...v,next_action:e.target.value}))}
               placeholder="Ação concreta para continuar a frente; deixe em branco se ainda não definida."/>
@@ -1295,6 +1318,24 @@ export default function NucleoDevelopmentCenter({managerMode=false}:{managerMode
                   </Button>
                 </div>
               </div>
+              <NucleoExpectedResult item={selected}/>
+              {selected.kind!=="modulo"&&resultSchemaAvailable(selected)&&<details className="rounded-xl border p-3">
+                <summary className="cursor-pointer text-sm font-semibold">Editar resultado esperado e confronto</summary>
+                <div className="mt-3 space-y-3">
+                  <p className="text-xs text-muted-foreground">Não invente a intenção. Alteração de expectativa definida exige nova decisão; o confronto anterior permanece no histórico. Avaliação não altera a situação técnica.</p>
+                  <label className="block text-xs space-y-1">Necessidade original<Textarea value={edit.user_need??""} onChange={e=>setEdit(v=>({...v,user_need:e.target.value}))}/></label>
+                  <label className="block text-xs space-y-1">Resultado esperado<Textarea value={edit.expected_result??""} onChange={e=>setEdit(v=>({...v,expected_result:e.target.value}))}/></label>
+                  <label className="block text-xs space-y-1">Fonte da expectativa / decisão<Input value={edit.result_source??""} onChange={e=>setEdit(v=>({...v,result_source:e.target.value}))}/></label>
+                  <label className="block text-xs space-y-1">Resultado alcançado<Textarea value={edit.achieved_result??""} onChange={e=>setEdit(v=>({...v,achieved_result:e.target.value}))}/></label>
+                  <label className="block text-xs space-y-1">Atendimento da expectativa
+                    <select className="block w-full rounded-md border bg-background p-2" value={edit.result_assessment??"nao_avaliado"} onChange={e=>setEdit(v=>({...v,result_assessment:e.target.value}))}>
+                      {resultAssessments.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-xs space-y-1">Evidência e decisão de atendimento<Textarea value={edit.result_evidence??""} onChange={e=>setEdit(v=>({...v,result_evidence:e.target.value}))}/></label>
+                  <p className="text-xs text-muted-foreground">Use o botão de salvar da ficha para registrar a alteração e seu histórico.</p>
+                </div>
+              </details>}
               <section aria-label="O que fazer agora" className="space-y-3 rounded-xl border border-[#c6dcfb] bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
                 <h4 className="text-base font-semibold">O que fazer agora</h4>
                 <dl className="grid gap-2 text-sm sm:grid-cols-2">

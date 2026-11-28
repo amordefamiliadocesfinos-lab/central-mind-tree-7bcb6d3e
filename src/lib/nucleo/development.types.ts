@@ -20,6 +20,13 @@ export type DevelopmentWorkstream = {
   blocker: string;
   evidence_state: EvidenceState;
   evidence_note: string;
+  // Optional until the additive RE migration is applied; missing schema is not an empty result.
+  user_need?: string;
+  expected_result?: string;
+  result_source?: string;
+  achieved_result?: string;
+  result_assessment?: string;
+  result_evidence?: string;
   created_at: string;
   updated_at: string;
   created_by_auth_uid: string | null;

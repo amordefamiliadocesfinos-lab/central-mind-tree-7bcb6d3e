@@ -122,6 +122,10 @@ on:
       - "supabase/migrations/20261127194500_nucleo_u06f_a073_m3_checkpoint.sql"
       - "supabase/migrations/20261127194501_nucleo_u06f_a074_m4_writer.sql"
       - "scripts/nucleo-u06f-a074-m4-disposable.test.sql"
+      - "src/components/nucleo/NucleoExpectedResult.tsx"
+      - "supabase/migrations/20261128170000_nucleo_resultado_esperado.sql"
+      - "scripts/nucleo-re-disposable.test.sql"
+      - "scripts/nucleo-re-ui.test.cjs"
       - ".github/workflows/nucleo-ac01-validation.yml"
   workflow_dispatch:
 permissions:
@@ -234,6 +238,10 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261127194501_nucleo_u06f_a074_m4_writer.sql
       - name: Verify M4 observations, provenance, replay and M3 isolation
         run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-u06f-a074-m4-disposable.test.sql
+      - name: Install RE01 in disposable PostgreSQL only
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261128170000_nucleo_resultado_esperado.sql
+      - name: Verify RE01 pilot, history, assessment and permissions
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-re-disposable.test.sql
   ui-build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -274,6 +282,8 @@ jobs:
         run: node scripts/nucleo-si05-executive-supervision.test.cjs
       - name: Manager view read-only projection
         run: node scripts/nucleo-manager-board.test.cjs
+      - name: Verify RE02–RE04 presentation and continuity
+        run: node scripts/nucleo-re-ui.test.cjs
       - name: Verify Ficha Viva to AC01 contextual workflow
         run: node scripts/nucleo-fm-ac01-navigation.test.cjs
       - name: Verify AC01 to FM source-reconciliation contract

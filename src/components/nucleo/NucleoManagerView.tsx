@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import NucleoExpectedResult from "@/components/nucleo/NucleoExpectedResult";
 import { ArrowLeft, ChevronRight, Maximize2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { humanWorkName, humanNucleusState } from "@/lib/nucleo/humanLanguageV1";
@@ -35,6 +36,7 @@ function FrontCard({item,onOpenContext}:{item:DevelopmentWorkstream;onOpenContex
       </div>
     </summary>
     <div className="space-y-3 border-t border-slate-100 p-3">
+      <NucleoExpectedResult item={item} compact/>
       <h5 className="text-xs font-semibold text-slate-700">Resumo da frente</h5>
       {description&&<p className="break-words text-sm text-slate-700">{description.length>300?description.slice(0,300)+"…":description}{description.length>300&&<span className="block text-xs text-slate-500">Trecho da descrição registrada.</span>}</p>}
       <p className="text-xs text-slate-500">Última atualização: {dateLabel(item.updated_at)}</p>
@@ -49,6 +51,7 @@ function FrontCard({item,onOpenContext}:{item:DevelopmentWorkstream;onOpenContex
 function FrontContext({item,parent}:{item:DevelopmentWorkstream;parent?:DevelopmentWorkstream}){
   const action=explicitNextActionExcerpt(item.next_action.trim());
   return <article aria-label="Contexto completo da frente" className="min-w-0 space-y-5">
+    <NucleoExpectedResult item={item}/>
     <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 sm:p-5">
       <ContextField label="Próxima ação registrada" value={action||(item.next_action.trim()?"Consulte o registro integral da evolução e próxima ação abaixo.":"")}/>
     </div>
