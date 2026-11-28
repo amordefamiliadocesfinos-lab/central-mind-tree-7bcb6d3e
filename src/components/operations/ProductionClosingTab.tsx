@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useProductionClosing, ProductionClosing, CLOSING_STATUS } from '@/hooks/useProductionClosing';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -42,6 +43,9 @@ export function ProductionClosingTab() {
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [selectedClosing, setSelectedClosing] = useState<ProductionClosing | null>(null);
+  const [searchParams,setSearchParams]=useSearchParams();
+  const closingId=searchParams.get('closingId');
+  useEffect(()=>{if(!closingId||loading)return;const found=closings.find(c=>c.id===closingId);if(found){setSelectedClosing(found);const next=new URLSearchParams(searchParams);next.delete('closingId');setSearchParams(next,{replace:true});}},[closingId,loading,closings,searchParams,setSearchParams]);
   const [confirming, setConfirming] = useState(false);
   const [confirmDueDate, setConfirmDueDate] = useState(todaySaoPaulo());
   const [formData, setFormData] = useState({
@@ -84,6 +88,7 @@ export function ProductionClosingTab() {
 
   return (
     <div className="space-y-4">
+      {closingId && !closings.some(c=>c.id===closingId) && <p role="alert" className="text-sm text-destructive">Fechamento vinculado não encontrado ou indisponível.</p>}
       <div className="flex justify-between items-center gap-3">
         <div>
           <h2 className="text-lg font-semibold flex items-center gap-2"><DollarSign className="h-5 w-5" />Fechamentos ({closings.length})</h2>
