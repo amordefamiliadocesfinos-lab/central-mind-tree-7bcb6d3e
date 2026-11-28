@@ -9646,6 +9646,9 @@ export type Database = {
           event_type: string
           id: string
           recorded_at: string
+          registration_origin: string
+          registration_reference: string | null
+          registration_request_id: string | null
           workstream_id: string
         }
         Insert: {
@@ -9655,6 +9658,9 @@ export type Database = {
           event_type: string
           id?: string
           recorded_at?: string
+          registration_origin?: string
+          registration_reference?: string | null
+          registration_request_id?: string | null
           workstream_id: string
         }
         Update: {
@@ -9664,6 +9670,9 @@ export type Database = {
           event_type?: string
           id?: string
           recorded_at?: string
+          registration_origin?: string
+          registration_reference?: string | null
+          registration_request_id?: string | null
           workstream_id?: string
         }
         Relationships: [
@@ -9687,6 +9696,9 @@ export type Database = {
           recorded_at: string
           recorded_by_auth_uid: string | null
           reference_url: string | null
+          registration_origin: string
+          registration_reference: string | null
+          registration_request_id: string | null
           repository: string | null
           snapshot: Json
           source: string
@@ -9704,6 +9716,9 @@ export type Database = {
           recorded_at?: string
           recorded_by_auth_uid?: string | null
           reference_url?: string | null
+          registration_origin?: string
+          registration_reference?: string | null
+          registration_request_id?: string | null
           repository?: string | null
           snapshot?: Json
           source: string
@@ -9721,6 +9736,9 @@ export type Database = {
           recorded_at?: string
           recorded_by_auth_uid?: string | null
           reference_url?: string | null
+          registration_origin?: string
+          registration_reference?: string | null
+          registration_request_id?: string | null
           repository?: string | null
           snapshot?: Json
           source?: string
@@ -9969,6 +9987,9 @@ export type Database = {
           module_id: string
           recorded_at: string
           recorded_by_auth_uid: string | null
+          registration_origin: string
+          registration_reference: string | null
+          registration_request_id: string | null
           reviewed_by: string
           section_code: string
           source_reference: string
@@ -9983,6 +10004,9 @@ export type Database = {
           module_id: string
           recorded_at?: string
           recorded_by_auth_uid?: string | null
+          registration_origin?: string
+          registration_reference?: string | null
+          registration_request_id?: string | null
           reviewed_by?: string
           section_code: string
           source_reference?: string
@@ -9997,6 +10021,9 @@ export type Database = {
           module_id?: string
           recorded_at?: string
           recorded_by_auth_uid?: string | null
+          registration_origin?: string
+          registration_reference?: string | null
+          registration_request_id?: string | null
           reviewed_by?: string
           section_code?: string
           source_reference?: string
@@ -10077,7 +10104,9 @@ export type Database = {
           note: string
           parent_revision_id: string | null
           recorded_at: string
-          recorded_by_auth_uid: string
+          recorded_by_auth_uid: string | null
+          registration_origin: string
+          registration_reference: string | null
           request_id: string
           source_checksum_sha256: string | null
           source_kind: string
@@ -10097,7 +10126,9 @@ export type Database = {
           note?: string
           parent_revision_id?: string | null
           recorded_at?: string
-          recorded_by_auth_uid: string
+          recorded_by_auth_uid?: string | null
+          registration_origin?: string
+          registration_reference?: string | null
           request_id: string
           source_checksum_sha256?: string | null
           source_kind: string
@@ -10117,7 +10148,9 @@ export type Database = {
           note?: string
           parent_revision_id?: string | null
           recorded_at?: string
-          recorded_by_auth_uid?: string
+          recorded_by_auth_uid?: string | null
+          registration_origin?: string
+          registration_reference?: string | null
           request_id?: string
           source_checksum_sha256?: string | null
           source_kind?: string
@@ -13811,6 +13844,69 @@ export type Database = {
         }
         Relationships: []
       }
+      shopee_cycle_observations: {
+        Row: {
+          channel_account_id: string
+          content_digest: string
+          id: string
+          lease_id: string
+          official_request_id: string
+          order_sn: string
+          payload_hash: string
+          policy_revision: number
+          raw_id: string
+          recorded_at: string
+          request_started_at: string
+          response_received_at: string
+          shop_id: number
+        }
+        Insert: {
+          channel_account_id: string
+          content_digest: string
+          id?: string
+          lease_id: string
+          official_request_id: string
+          order_sn: string
+          payload_hash: string
+          policy_revision: number
+          raw_id: string
+          recorded_at?: string
+          request_started_at: string
+          response_received_at: string
+          shop_id: number
+        }
+        Update: {
+          channel_account_id?: string
+          content_digest?: string
+          id?: string
+          lease_id?: string
+          official_request_id?: string
+          order_sn?: string
+          payload_hash?: string
+          policy_revision?: number
+          raw_id?: string
+          recorded_at?: string
+          request_started_at?: string
+          response_received_at?: string
+          shop_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shopee_cycle_observations_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shopee_cycle_observations_raw_id_fkey"
+            columns: ["raw_id"]
+            isOneToOne: false
+            referencedRelation: "marketplace_raw_snapshots"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shopee_cycle_orders: {
         Row: {
           channel_account_id: string
@@ -13843,14 +13939,96 @@ export type Database = {
           },
         ]
       }
+      shopee_cycle_policy_revisions: {
+        Row: {
+          authorized_at: string | null
+          authorized_by: string | null
+          capabilities: Json
+          channel_account_id: string
+          document_type: string | null
+          enabled: boolean
+          environment: string
+          evidence_ref: string | null
+          expires_at: string | null
+          fiscal_mode: string | null
+          history_cutoff: number
+          max_actions_per_cycle: number
+          page_size: number
+          partner_id: number
+          paused: boolean
+          request_id: string | null
+          revision: number
+          shipping_evidence_ref: string | null
+          shipping_mode: string | null
+          shop_id: number
+          work_budget_ms: number
+        }
+        Insert: {
+          authorized_at?: string | null
+          authorized_by?: string | null
+          capabilities?: Json
+          channel_account_id: string
+          document_type?: string | null
+          enabled?: boolean
+          environment: string
+          evidence_ref?: string | null
+          expires_at?: string | null
+          fiscal_mode?: string | null
+          history_cutoff: number
+          max_actions_per_cycle?: number
+          page_size?: number
+          partner_id: number
+          paused?: boolean
+          request_id?: string | null
+          revision: number
+          shipping_evidence_ref?: string | null
+          shipping_mode?: string | null
+          shop_id: number
+          work_budget_ms?: number
+        }
+        Update: {
+          authorized_at?: string | null
+          authorized_by?: string | null
+          capabilities?: Json
+          channel_account_id?: string
+          document_type?: string | null
+          enabled?: boolean
+          environment?: string
+          evidence_ref?: string | null
+          expires_at?: string | null
+          fiscal_mode?: string | null
+          history_cutoff?: number
+          max_actions_per_cycle?: number
+          page_size?: number
+          partner_id?: number
+          paused?: boolean
+          request_id?: string | null
+          revision?: number
+          shipping_evidence_ref?: string | null
+          shipping_mode?: string | null
+          shop_id?: number
+          work_budget_ms?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shopee_cycle_policy_revisions_channel_account_id_fkey"
+            columns: ["channel_account_id"]
+            isOneToOne: false
+            referencedRelation: "channel_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       shopee_cycle_state: {
         Row: {
           candidate_order_sn: string | null
           channel_account_id: string
           cursor: string | null
+          d11_next_discovery: boolean
           halted_code: string | null
           lease_expires_at: string | null
           lease_id: string | null
+          lease_policy_revision: number | null
           time_from: number
           time_to: number
           updated_at: string
@@ -13859,9 +14037,11 @@ export type Database = {
           candidate_order_sn?: string | null
           channel_account_id: string
           cursor?: string | null
+          d11_next_discovery?: boolean
           halted_code?: string | null
           lease_expires_at?: string | null
           lease_id?: string | null
+          lease_policy_revision?: number | null
           time_from: number
           time_to: number
           updated_at?: string
@@ -13870,9 +14050,11 @@ export type Database = {
           candidate_order_sn?: string | null
           channel_account_id?: string
           cursor?: string | null
+          d11_next_discovery?: boolean
           halted_code?: string | null
           lease_expires_at?: string | null
           lease_id?: string | null
+          lease_policy_revision?: number | null
           time_from?: number
           time_to?: number
           updated_at?: string
@@ -14255,6 +14437,9 @@ export type Database = {
           attempt_sequence: number
           channel_account_id: string
           claimed_at: string
+          d11_lease_id: string | null
+          d11_observation_id: string | null
+          d11_policy_revision: number | null
           id: string
           operation: string
           order_id: string
@@ -14270,6 +14455,9 @@ export type Database = {
           attempt_sequence?: number
           channel_account_id: string
           claimed_at?: string
+          d11_lease_id?: string | null
+          d11_observation_id?: string | null
+          d11_policy_revision?: number | null
           id?: string
           operation?: string
           order_id: string
@@ -14285,6 +14473,9 @@ export type Database = {
           attempt_sequence?: number
           channel_account_id?: string
           claimed_at?: string
+          d11_lease_id?: string | null
+          d11_observation_id?: string | null
+          d11_policy_revision?: number | null
           id?: string
           operation?: string
           order_id?: string
@@ -14297,6 +14488,27 @@ export type Database = {
           state?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "d11_arrangement_observation_fk"
+            columns: [
+              "d11_observation_id",
+              "channel_account_id",
+              "d11_lease_id",
+              "d11_policy_revision",
+              "shop_id",
+              "order_sn",
+            ]
+            isOneToOne: false
+            referencedRelation: "shopee_cycle_observations"
+            referencedColumns: [
+              "id",
+              "channel_account_id",
+              "lease_id",
+              "policy_revision",
+              "shop_id",
+              "order_sn",
+            ]
+          },
           {
             foreignKeyName: "shopee_shipping_arrangement_attempts_channel_account_id_fkey"
             columns: ["channel_account_id"]
@@ -14352,6 +14564,9 @@ export type Database = {
         Row: {
           channel_account_id: string
           claimed_at: string
+          d11_lease_id: string | null
+          d11_observation_id: string | null
+          d11_policy_revision: number | null
           document_type: string
           id: string
           operation: string
@@ -14367,6 +14582,9 @@ export type Database = {
         Insert: {
           channel_account_id: string
           claimed_at?: string
+          d11_lease_id?: string | null
+          d11_observation_id?: string | null
+          d11_policy_revision?: number | null
           document_type: string
           id?: string
           operation?: string
@@ -14382,6 +14600,9 @@ export type Database = {
         Update: {
           channel_account_id?: string
           claimed_at?: string
+          d11_lease_id?: string | null
+          d11_observation_id?: string | null
+          d11_policy_revision?: number | null
           document_type?: string
           id?: string
           operation?: string
@@ -14395,6 +14616,27 @@ export type Database = {
           state?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "d11_document_observation_fk"
+            columns: [
+              "d11_observation_id",
+              "channel_account_id",
+              "d11_lease_id",
+              "d11_policy_revision",
+              "shop_id",
+              "order_sn",
+            ]
+            isOneToOne: false
+            referencedRelation: "shopee_cycle_observations"
+            referencedColumns: [
+              "id",
+              "channel_account_id",
+              "lease_id",
+              "policy_revision",
+              "shop_id",
+              "order_sn",
+            ]
+          },
           {
             foreignKeyName: "shopee_shipping_document_attempts_channel_account_id_fkey"
             columns: ["channel_account_id"]
@@ -15271,6 +15513,10 @@ export type Database = {
         Args: { p_channel_account_id: string }
         Returns: Json
       }
+      acquire_shopee_d11_preflight: {
+        Args: { p_account: string }
+        Returns: Json
+      }
       admin_replace_user_module_grants: {
         Args: {
           p_actor_auth_user_id: string
@@ -15278,6 +15524,10 @@ export type Database = {
           p_target_auth_user_id: string
         }
         Returns: string[]
+      }
+      admit_shopee_cycle_policy: {
+        Args: { p_action: string; p_channel_account_id: string }
+        Returns: Json
       }
       amendoim_convert_physical_stock: {
         Args: {
@@ -15299,6 +15549,17 @@ export type Database = {
           p_ref_type: string
         }
         Returns: undefined
+      }
+      append_shopee_cycle_policy_revision: {
+        Args: {
+          p_account: string
+          p_config: Json
+          p_evidence: string
+          p_expected_revision: number
+          p_operation: string
+          p_request: string
+        }
+        Returns: Json
       }
       apply_order_stock_event: {
         Args: { p_event: string; p_order_id: string }
@@ -15358,6 +15619,15 @@ export type Database = {
         Args: { p_purchase_order_id: string; p_reason?: string }
         Returns: Json
       }
+      check_shopee_cycle_policy_lease: {
+        Args: {
+          p_action: string
+          p_channel_account_id: string
+          p_lease_id: string
+          p_revision: number
+        }
+        Returns: boolean
+      }
       chocolate_move_sealed_internal: {
         Args: {
           p_delta: number
@@ -15369,6 +15639,20 @@ export type Database = {
           p_variant_id: string
         }
         Returns: undefined
+      }
+      claim_shopee_cycle_effect: {
+        Args: {
+          p_action: string
+          p_channel_account_id: string
+          p_lease_id: string
+          p_observation_id: string
+          p_order_sn: string
+          p_package_number: string
+          p_request_hash: string
+          p_revision: number
+          p_shop_id: number
+        }
+        Returns: Json
       }
       claim_shopee_shipping_arrangement: {
         Args: {
@@ -15388,6 +15672,16 @@ export type Database = {
           p_package_number: string
           p_request_hash: string
           p_shop_id: number
+        }
+        Returns: Json
+      }
+      commit_shopee_d11_intake: {
+        Args: {
+          p_account: string
+          p_lease: string
+          p_observation: string
+          p_projection: Json
+          p_revision: number
         }
         Returns: Json
       }
@@ -15604,6 +15898,26 @@ export type Database = {
           p_lease_id: string
           p_outcome: string
           p_page: Json
+        }
+        Returns: Json
+      }
+      finish_shopee_d11_discovery: {
+        Args: {
+          p_account: string
+          p_detail_hashes: Json
+          p_lease: string
+          p_list_hash: string
+          p_revision: number
+        }
+        Returns: Json
+      }
+      finish_shopee_d11_preflight: {
+        Args: {
+          p_account: string
+          p_candidate: string
+          p_code: string
+          p_lease: string
+          p_revision: number
         }
         Returns: Json
       }
@@ -16555,6 +16869,23 @@ export type Database = {
         }
         Returns: Json
       }
+      read_shopee_cycle_observation: {
+        Args: {
+          p_account: string
+          p_action: string
+          p_lease: string
+          p_revision: number
+        }
+        Returns: Json
+      }
+      read_shopee_cycle_policy: {
+        Args: { p_channel_account_id: string }
+        Returns: Json
+      }
+      read_shopee_d11_discovery_scope: {
+        Args: { p_account: string; p_lease: string; p_revision: number }
+        Returns: Json
+      }
       recalculate_contact_payment_metrics: {
         Args: { p_contact_id: string }
         Returns: undefined
@@ -16602,6 +16933,21 @@ export type Database = {
           p_expected_revision: number
           p_mapping_id: string
           p_payload: Json
+        }
+        Returns: Json
+      }
+      record_shopee_cycle_observation: {
+        Args: {
+          p_account: string
+          p_hash: string
+          p_lease: string
+          p_order: string
+          p_payload: Json
+          p_received: string
+          p_request: string
+          p_revision: number
+          p_shop: number
+          p_started: string
         }
         Returns: Json
       }
@@ -16689,6 +17035,19 @@ export type Database = {
         }
         Returns: Json
       }
+      resolve_shopee_d11_effect: {
+        Args: {
+          p_account: string
+          p_attempt: string
+          p_effect: string
+          p_hash: string
+          p_lease: string
+          p_observation: string
+          p_outcome: string
+          p_revision: number
+        }
+        Returns: Json
+      }
       resolve_shopee_shipping_arrangement: {
         Args: {
           p_attempt_id: string
@@ -16722,6 +17081,7 @@ export type Database = {
         Args: { p_production_fact_id: string; p_reason: string }
         Returns: Json
       }
+      select_shopee_d11_account: { Args: never; Returns: Json }
       set_order_operational_status: {
         Args: { p_order_id: string; p_status: string }
         Returns: Json
