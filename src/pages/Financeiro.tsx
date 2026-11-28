@@ -1,3 +1,4 @@
+import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 export default function Financeiro() {
   const isMobile = useIsMobile();
   const [receiptAssistOpen,setReceiptAssistOpen]=useState(false);
+  const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [quickAction, setQuickAction] = useState<'receber' | 'pagar' | 'contas' | null>(null);
@@ -113,6 +115,8 @@ export default function Financeiro() {
         <Button variant="outline" className="w-full justify-start" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
         {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
+        <Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
+        {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
         <section aria-label="Operações rápidas" className="grid grid-cols-2 lg:grid-cols-4 gap-2">
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('receber')}><TrendingUp className="h-5 w-5 text-emerald-600" /> Nova conta a receber</Button>
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('pagar')}><TrendingDown className="h-5 w-5 text-red-500" /> Nova conta a pagar</Button>
