@@ -94,3 +94,11 @@ O Assistente CRM deve ler o histórico de conversa acessível e permitido do con
 PRs integradas: U1 #1176, U2 #1218, U3 #1221, U4 #1224 e U4-B #1229; merge final da sequência `72e5d4c42c590ada3650a96dadf058c29dde8b62`. Parecer Work de 28/11/2026 relatou main `4ad539a06d8022222ecdeeef92010510a85fd16d`, commit informado pelo Lovable `ab9295c68586067736928d05d8368768e1137863` e bundle `index-DZYltuq8.js`, **sem vínculo direto comprovado entre bundle e SHA**. Esse estado é fotografia, não garantia de versão atualmente servida.
 
 **Continuidade autorizada:** construir novas frentes **já aprovadas** por diferença e com CI/contratos preservados; capturas de uso real alimentam a fila quando surgirem. Não criar funcionalidades novas apenas para fechar checklist e não suspender toda a engenharia aguardando vídeos.
+
+## Índice complementar — auditoria geral do CRM e UAT histórica (28/11/2026)
+
+O CRM UX Real V1 permanece com as pendências **CRM-UAT-01…06** descritas acima. A auditoria do CRM completo localizou pendências históricas de homologação **além** deste ciclo, incluindo CRM–UX 02 (8/8 merges, UAT da ficha e cabeçalho pendente), Start C2, navegação E-04, ciclo de atendimento, pós-venda/recompra, campanhas/segmentação, Gestão, canais e integração CRM↔Operações.
+
+**Fonte e fila complementar única:** [Panorama de Auditoria Geral e Fila UAT — 28/11/2026](./CRM_PANORAMA_AUDITORIA_GERAL_E_FILA_UAT_2026-11-28.md), IDs **CRM-UAT-07…16**. Esses itens documentam **provas ainda não localizadas ou não homologadas**, **não** funcionalidades inexistentes nem falhas observadas. Não duplicar o texto extenso nesse mapa; manter a classificação e o resultado por ID no arquivo complementar.
+
+**Regra de continuidade ratificada:** imagens/vídeos de uso real são confrontados com um ou mais IDs e podem dar baixa simultânea nos cenários comprovados; evidência parcial reduz o saldo pendente; laboratório apenas para falhas induzidas de risco. **UAT/homologação não bloqueiam desenvolvimento independente já autorizado**, mas correção de falha material e controles de integridade continuam obrigatórios. O mapa funcional original permanece congelado e a decisão de homologação pertence à Camada Mestre.
