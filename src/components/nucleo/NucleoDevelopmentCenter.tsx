@@ -19,6 +19,7 @@ import NucleoOperationalAtlas from "@/components/nucleo/NucleoOperationalAtlas";
 import NucleoExecutiveDevelopment from "@/components/nucleo/NucleoExecutiveDevelopment";
 import NucleoPanoramaDinV30, { moduleIdForWorkstream } from "@/components/nucleo/NucleoPanoramaDinV30";
 import NucleoFocusPreviewV30 from "@/components/nucleo/NucleoFocusPreviewV30";
+import NucleoManagerView from "@/components/nucleo/NucleoManagerView";
 import type { KnowledgeModule } from "@/lib/nucleo/operationalKnowledgeV12";
 import { selectAttention } from "@/lib/nucleo/workstreamPriority";
 import { summarizeDevelopmentCheckpoint } from "@/lib/nucleo/developmentCheckpointV12";
@@ -126,8 +127,11 @@ function cleanCode(value: string) {
   return value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 60);
 }
 
-export default function NucleoDevelopmentCenter() {
+export default function NucleoDevelopmentCenter({managerMode=false}:{managerMode?:boolean} = {}) {
   const { session } = useAuth();
+  const currentReadUser=useRef<string|null>(null);
+  currentReadUser.current=session?.user?.id??null;
+  const snapshotUser=useRef<string|null>(null);
   const [authorized, setAuthorized] = useState(false);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState(false);
@@ -187,6 +191,7 @@ export default function NucleoDevelopmentCenter() {
       toast.warning("Conclua ou reconcilie a Ficha Viva do Núcleo antes de atualizar o M3.");
       return;
     }
+    const readUser=currentReadUser.current;
     setLoading(true);
     const [fronts, links, events] = await Promise.all([
       client.from("nucleo_development_workstreams").select("*").order("code"),
@@ -194,6 +199,7 @@ export default function NucleoDevelopmentCenter() {
       client.from("nucleo_development_events").select("*").order("recorded_at", { ascending: false }).limit(200),
     ]);
     if (fronts.error || links.error || events.error) {
+      snapshotUser.current=null;
       setReadError(true);
       setLastReadAt(null);
       // Não apresentar um snapshot anterior como se fosse leitura M3 atual.
@@ -204,6 +210,7 @@ export default function NucleoDevelopmentCenter() {
       setEdit({});
       toast.error("Não foi possível consultar os trabalhos atualizados. Tente novamente; informações antigas não foram reutilizadas.");
     } else {
+      snapshotUser.current=readUser;
       setReadError(false);
       setLastReadAt(new Date().toISOString());
       setItems(fronts.data ?? []);
@@ -215,6 +222,7 @@ export default function NucleoDevelopmentCenter() {
 
   useEffect(() => {
     let stopped = false;
+    snapshotUser.current=null;
     setAuthorized(false);
     setItems([]);
     setSelectedId("");
@@ -621,7 +629,11 @@ export default function NucleoDevelopmentCenter() {
   };
 
   return (
-    <div className="space-y-4" aria-label="Central Visual de Desenvolvimento">
+    <>
+    {managerMode&&(snapshotUser.current===session?.user?.id&&!!session?.user?.id
+      ? <NucleoManagerView items={items} lastReadAt={lastReadAt} onRefresh={()=>void refresh()}/>
+      : <Card className="p-4 space-y-2"><p>Consulta atual não confirmada. Atualize para conferir os trabalhos.</p><Button type="button" variant="outline" onClick={()=>void refresh()}>Atualizar consulta</Button></Card>)}
+    <div hidden={managerMode} aria-hidden={managerMode} className={managerMode?"hidden":"space-y-4"} aria-label="Central Visual de Desenvolvimento">
       <div className="flex flex-wrap items-center gap-3 justify-between">
         <div>
           <h2 className="font-semibold text-lg">Central Visual de Desenvolvimento</h2>
@@ -1629,5 +1641,6 @@ export default function NucleoDevelopmentCenter() {
             workstreams={items} events={history} onDraftStateChange={reportNucKnowledgeDraft}/>}
         </details>)}
     </div>
+    </>
   );
 }
