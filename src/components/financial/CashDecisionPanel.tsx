@@ -1,6 +1,6 @@
 import {useMemo,useState} from 'react';
 import {formatCurrency} from '@/lib/utils';
-import {cashDecision} from '@/lib/financial/cashDecision';
+import {cashDecision,cashRecommendations} from '@/lib/financial/cashDecision';
 import type {projectCash} from '@/lib/financial/cashProjection';
 
 const money=(v:number)=>formatCurrency(v);
@@ -13,6 +13,7 @@ export function CashDecisionPanel({report,scenario=false}:{report:Report;scenari
  const calculation=useMemo(()=>{try{return {capacity:cashDecision(report,reserve).capacity,error:null};}catch(e){return {capacity:null,error:e instanceof Error?e.message:'Estimativa indisponível.'};}},[report,reserve]);
  const {alerts}=baseline;
  const cap=calculation.capacity;
+ const recommendations=useMemo(()=>cashRecommendations({alerts,capacity:cap}),[alerts,cap]);
  const risks=alerts.firstShortfall!==null||alerts.overduePayables>0||alerts.overdueReceivables>0||alerts.todayPayables>0||alerts.upcomingPayables>0||Boolean(cap?.firstBreach);
  return <section className="rounded-lg border p-3 space-y-3">
   <h3 className="font-semibold">Capacidade de investimento e alertas preventivos {scenario?'— cenário hipotético':'— base registrada'}</h3>
@@ -37,6 +38,12 @@ export function CashDecisionPanel({report,scenario=false}:{report:Report;scenari
    {alerts.todayPayables>0&&<p className="rounded border p-2">Vencem hoje: {money(alerts.todayPayables)}, além dos vencidos.</p>}
    {alerts.upcomingPayables>0&&<p className="rounded border p-2">Próximos 7 dias (a partir de amanhã): {alerts.upcomingCount} compromissos, {money(alerts.upcomingPayables)}. Consulte a agenda.</p>}
    {!risks&&<p className="text-muted-foreground">Nenhum desses alertas foi acionado no recorte registrado. Isso não comprova ausência de risco financeiro.</p>}
+  </div>
+  <h4 className="font-medium">Recomendações gerenciais — E6.10</h4>
+  <p className="text-xs text-muted-foreground">Orientações consultivas priorizadas por regras reproduzíveis, derivadas da mesma leitura até {date(report.end)}. A decisão e a execução permanecem com o gestor.</p>
+  <div className="space-y-2" aria-live="polite">
+   {recommendations.map(r=><article key={r.id} className="rounded border p-2 space-y-1 text-sm"><div className="flex items-start gap-2"><span className={'font-semibold capitalize '+(r.priority==='urgente'?'text-destructive':'')}>{r.priority}</span><span>{r.action}</span></div><p className="text-xs"><strong>Evidência:</strong> {r.evidence.label}{r.evidence.amount!==undefined?' · '+money(r.evidence.amount):''}{r.evidence.date?' · '+date(r.evidence.date):''}{r.evidence.count!==undefined?' · '+r.evidence.count+' registros':''}</p><p className="text-xs text-muted-foreground">Fonte: {r.source}. {r.uncertainty}</p></article>)}
+   {!recommendations.length&&<p className="text-sm text-muted-foreground">Nenhuma orientação adicional foi acionada pelas regras neste recorte. Continue conferindo os registros e as premissas antes de decidir.</p>}
   </div>
  </section>;
 }
