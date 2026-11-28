@@ -37,10 +37,25 @@ assert(center.indexOf("if (readError) return (")<center.indexOf("<NucleoManagerV
 assert(center.includes("snapshotUser.current===session?.user?.id&&!!session?.user?.id"));
 assert(center.includes('hidden={managerMode} aria-hidden={managerMode}'));
 assert(ui.includes("Resumo da frente")&&ui.includes("Contexto completo da frente"));
-assert(!/<details[^>]*\sopen(?:\s|=|>)/.test(ui),"Both disclosure levels start closed");
+assert(!/<details[^>]*\sopen(?:\s|=|>)/.test(ui),"Card summaries start closed");
 assert(ui.includes("Registro integral da evolução e próxima ação"));
 assert(ui.includes('item.status==="em_validacao"')&&ui.includes('item.status==="bloqueado"'));
 assert(ui.includes("explicitNextActionExcerpt(action)")&&ui.includes("Consulte o contexto completo"));
 assert(ui.includes("onClick={()=>open(module.id)}")&&ui.includes('onClick={()=>open("")}'));
+// The full context must be a sibling of the hidden board, not a nested disclosure.
+const card=ui.slice(ui.indexOf("function FrontCard("),ui.indexOf("function FrontContext("));
+const detail=ui.slice(ui.indexOf("function FrontContext("),ui.indexOf("export default function NucleoManagerView"));
+assert(card.includes("onClick={()=>onOpenContext(item.id)}"));
+assert.equal((card.match(/<details\b/g)||[]).length,1);
+assert(!card.includes("Registro integral da evolução e próxima ação"));
+for(const label of ["Título original","Frente principal","Situação registrada","Responsável declarado","Descrição integral","Registro integral da evolução e próxima ação","Critério de aceite","Impedimento registrado","Evidência declarada","Nota de evidência"])assert(detail.includes(label),label);
+assert(detail.includes("value={item.next_action}")&&detail.includes("value={item.description}"));
+assert(ui.includes("const selectedFront=(selected?selected.fronts:board.unassigned).find(item=>item.id===selectedFrontId)"));
+assert(ui.indexOf("<FrontContext item={selectedFront}")<ui.indexOf("hidden={!!selectedFrontId}"));
+assert(ui.includes("Voltar ao quadro")&&ui.includes("Voltar aos módulos"));
+assert(ui.includes('setSelectedFrontId("");requestAnimationFrame'));
+assert(ui.includes("document.getElementById")&&ui.includes("detailHeading.current?.focus()"));
+assert(ui.includes("Frente indisponível nesta consulta"));
+assert.equal((ui.match(/onOpenContext={openContext}/g)||[]).length,2);
 assert(!/supabase|localStorage|\.insert\(|\.update\(|\.delete\(|\.rpc\(/.test(ui));
 console.log("PASS manager view: canonical codes, hierarchy, status grouping, orphan/cycle handling, read-only, authorized snapshot, collapsed disclosures and original navigation");
