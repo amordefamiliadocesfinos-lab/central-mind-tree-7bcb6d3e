@@ -1,3 +1,4 @@
+import {IndustrialEvidencePanel} from './IndustrialEvidencePanel';
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
 import { useEffect, useMemo, useState } from 'react';
@@ -459,6 +460,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       </div>
 
       <StrategicAnalysisPanel cash={cash}/>
+      <IndustrialEvidencePanel/>
       {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
 
       <Card>

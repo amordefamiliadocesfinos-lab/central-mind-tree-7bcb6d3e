@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import {acquisitionReference} from '@/lib/financial/industrialEvidence';
 import { supabase } from '@/integrations/supabase/client';
 import { buildB1Components, type B1BomLine, type B1LossMode, type B1Process } from '@/lib/economic-engine/b1';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
@@ -34,9 +35,10 @@ type PurchaseRow = {
   id: string;
   product_id: string;
   variant_id: string | null;
-  unit_price: number | null;
-  conversion_factor: number | null;
-  order?: { status: string; ordered_at: string | null; created_at: string } | null;
+  unit_price: number;
+  conversion_factor: number;
+  stock_unit_label: string;
+  order: { status: string; billing_status:string; billed_at:string|null; ordered_at: string | null; created_at: string } | null;
 };
 
 function identityKey(productId: string, variantId: string | null) {
@@ -110,8 +112,8 @@ export function useEconomicB1(
       if (componentIds.length > 0) {
         const purchaseResult = await db.from('purchase_order_items')
           .select(`
-            id,product_id,variant_id,unit_price,conversion_factor,
-            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,ordered_at,created_at)
+            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,
+            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at,ordered_at,created_at)
           `)
           .in('product_id', componentIds);
 
@@ -184,7 +186,9 @@ export function useEconomicB1(
     );
 
     const bomLines: B1BomLine[] = relevantBom.map((line) => {
-      const purchase = latestPurchases.get(identityKey(line.component_id, line.variant_id)) ?? null;
+      const unit=line.component_variant?.unit ?? line.component?.unit;
+      const reference=unit?acquisitionReference(purchases,line.component_id,line.variant_id,unit,effectiveAt?effectiveAt.slice(0,10)+'T23:59:59.999Z':new Date().toISOString()):null;
+      const purchase=reference?{unitCost:reference.cost,sourceId:reference.sourceId,occurredAt:purchases.find(p=>p.id===reference.sourceId)?.order?.billed_at??null}:null;
       const override = positive(line.component_variant?.cost_override);
       const stored = positive(line.component?.cost);
 
@@ -244,7 +248,7 @@ export function useEconomicB1(
         ? null
         : 'CFU operacional usa somente componentes conhecidos; há pendências explícitas no B1.',
     };
-  }, [productId, variantId, product, bom, processes, latestPurchases, lossMode]);
+  }, [productId, variantId, product, bom, processes, latestPurchases, purchases,effectiveAt,lossMode]);
 
   return { loading, error, product, result };
 }
