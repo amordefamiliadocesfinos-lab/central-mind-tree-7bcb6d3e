@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import {validateEntryFields,financialOperationError} from '@/lib/financial/formValidation';
 
 interface FinancialEntryFormProps {
   open: boolean;
@@ -49,6 +50,9 @@ export function FinancialEntryForm({
 }: FinancialEntryFormProps) {
   const purchaseProtected = Boolean(entry?.purchase_order_id);
   const [loading, setLoading] = useState(false);
+  const submitting=useRef(false);
+  const [formError,setFormError]=useState('');
+  const [needsReview,setNeedsReview]=useState(false);
   const [activeTab, setActiveTab] = useState('pagamento');
   const [contact, setContact] = useState<{ id: string; name: string } | undefined>(undefined);
   const [form, setForm] = useState({
@@ -69,6 +73,7 @@ export function FinancialEntryForm({
   });
 
   useEffect(() => {
+    setFormError('');setNeedsReview(false);
     if (entry) {
       setForm({
         description: entry.description,
@@ -131,19 +136,24 @@ export function FinancialEntryForm({
 
   const handleSubmit = async (e: React.FormEvent, saveAndPay = false) => {
     e.preventDefault();
-    if (!form.description || !form.value) return;
+    if(submitting.current||needsReview)return;
+    setFormError('');
+    const validation=validateEntryFields(form.description,form.value,form.due_date,purchaseProtected?entry?.value:undefined);
+    if(validation.error){setFormError(validation.error);return;}
+    if(saveAndPay && !accounts.some(a=>a.id===form.account_id&&a.is_active)){setFormError('Selecione uma conta financeira ativa antes de dar baixa.');setActiveTab('pagamento');return;}
     if (form.recurrence_type && !form.recurrence_end_date) {
       setActiveTab('ocorrencia');
       toast.error('Informe a data final para gerar a recorrência.');
       return;
     }
 
+    submitting.current=true;
     setLoading(true);
     try {
       await onSave({
         type,
         description: form.description,
-        value: parseFloat(form.value),
+        value: validation.amount,
         due_date: form.due_date,
         issue_date: form.issue_date || null,
         competence_date: form.competence_date || null,
@@ -160,10 +170,9 @@ export function FinancialEntryForm({
       });
       onOpenChange(false);
     } catch (error) {
-      const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Não foi possível salvar o lançamento.';
-      toast.error(message);
+      setFormError(financialOperationError(error));setNeedsReview(true);
     } finally {
-      setLoading(false);
+      submitting.current=false;setLoading(false);
     }
   };
 
@@ -177,7 +186,7 @@ export function FinancialEntryForm({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next=>{if(!submitting.current)onOpenChange(next);}}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
@@ -187,6 +196,7 @@ export function FinancialEntryForm({
 
         <form onSubmit={(e) => handleSubmit(e, false)} className="space-y-4">
           {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: valor e vencimento são protegidos. Para corrigir a compra, use a regularização em Compras quando permitida. Se já houve pagamento, não altere a obrigação para ajustar o movimento; confira o comprovante e solicite a retificação financeira.</p>}
+          {formError&&<p role="alert" className="rounded border border-destructive p-2 text-sm text-destructive">{formError}</p>}
           {/* Main fields */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2 col-span-2 sm:col-span-1">
@@ -220,7 +230,7 @@ export function FinancialEntryForm({
           </div>
 
           {/* Date fields */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-2">
               <Label>Emissão *</Label>
               <Popover>
@@ -559,18 +569,18 @@ export function FinancialEntryForm({
 
           {/* Action buttons */}
           <div className="flex justify-end gap-2 pt-4 border-t">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" disabled={loading} onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
             <Button 
               type="button" 
               variant="secondary"
               onClick={(e) => handleSubmit(e as any, true)}
-              disabled={loading || Boolean(entry && Number(entry.value_paid) >= Number(entry.value))}
+              disabled={loading || needsReview || Boolean(entry && Number(entry.value_paid) >= Number(entry.value))}
             >
               Salvar e dar baixa
             </Button>
-            <Button type="submit" disabled={loading}>
+            <Button type="submit" disabled={loading || needsReview}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Salvar
             </Button>
