@@ -95,7 +95,7 @@ function normalizeNumber(raw: string): number {
 }
 
 function tryParseDate(raw: string): string {
-  if (!raw) return format(new Date(), 'yyyy-MM-dd');
+  if (!raw) return '';
   const s = raw.trim();
   const patterns = ['dd/MM/yyyy', 'dd-MM-yyyy', 'yyyy-MM-dd', 'dd/MM/yy', 'yyyyMMdd', 'MM/dd/yyyy'];
   for (const p of patterns) {
@@ -104,7 +104,7 @@ function tryParseDate(raw: string): string {
   }
   const d = new Date(s);
   if (isValid(d)) return format(d, 'yyyy-MM-dd');
-  return format(new Date(), 'yyyy-MM-dd');
+  return '';
 }
 
 function makeRow(date: string, description: string, value: number): Omit<ParsedRow, 'hash' | 'status'> {
@@ -433,6 +433,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [reading, setReading] = useState(false);
   const [importing, setImporting] = useState(false);
+  const submitting=useRef(false);
+  const [reviewRequired,setReviewRequired]=useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const isCreditCard = originType === 'cartao';
@@ -462,19 +464,21 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     setOriginType('banco');
     setAccountId('');
     setFile(null);
-    setRows([]);
+    setRows([]);setReviewRequired(false);
   };
 
   const handleClose = () => {
+    if(submitting.current)return;
     reset();
     onOpenChange(false);
   };
 
   const classifyRows = async (raw: Omit<ParsedRow, 'hash' | 'status'>[]): Promise<ParsedRow[]> => {
-    const dates = raw.map(r => r.date).filter(Boolean);
+    const dates = raw.map(r => r.date).filter(d=>d && isValid(parseISO(d)));
     const minDate = dates.length ? dates.reduce((a, b) => (a < b ? a : b)) : null;
     const maxDate = dates.length ? dates.reduce((a, b) => (a > b ? a : b)) : null;
 
+    if(raw.length>300) throw new Error('Leia o extrato em lotes de até 300 linhas para conferir todas as correspondências.');
     const hashes: string[] = [];
     const rowsWithHash = await Promise.all(raw.map(async r => {
       const h = await sha256(computeHashKey(accountId, r));
@@ -488,7 +492,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       minDate && maxDate
         ? supabase
             .from('financial_entries')
-            .select('id, type, value, value_paid, due_date, description, import_hash, account_id')
+            .select('id, type, value, value_paid, due_date, description, import_hash, account_id', {count:'exact'})
+            .eq('lifecycle_status','active')
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('due_date', rangeStart!)
             .lte('due_date', rangeEnd!)
@@ -500,7 +505,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       minDate && maxDate && !isCreditCard
         ? (supabase as any)
             .from('financial_movements')
-            .select('id, account_id, value, movement_date, notes, import_hash, entry:financial_entries!inner(type, description)')
+            .select('id, account_id, value, movement_date, notes, import_hash, entry:financial_entries!inner(type, description,lifecycle_status)', {count:'exact'})
+            .eq('entry.lifecycle_status','active')
             .eq('account_id', accountId)
             .is('import_hash', null)
             .gte('movement_date', rangeStart!)
@@ -518,6 +524,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         .limit(2000),
     ]) as Promise<any[]>);
 
+    if([existingByRange,existingByHash,movementByRange,movementByHash].some(r=>r.error || (r.count!=null && r.count!==(r.data||[]).length))) throw new Error('Não foi possível verificar todas as duplicidades. Nenhuma importação liberada.');
+    const frequency=new Map<string,number>();
+    for(const h of hashes)frequency.set(h,(frequency.get(h)||0)+1);
     // Build suggestion maps from history
     const catFreq = new Map<string, Map<string, number>>();
     const contactFreq = new Map<string, Map<string, { count: number; name: string }>>();
@@ -567,7 +576,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     const suggestFor = (description: string, type: 'entrada' | 'saida') => {
       const desc = normalizeDescription(description);
       if (!desc) return {} as { categoryId?: string; contactId?: string; contactName?: string };
-      const typeKey = `${desc}|${type}`;
+      const typeKey = `${desc}|${type === 'entrada' ? 'receber' : 'pagar'}`;
       const out: { categoryId?: string; contactId?: string; contactName?: string } = {};
       const exactCat = pickTopNum(catFreq.get(typeKey));
       if (exactCat) out.categoryId = exactCat;
@@ -579,7 +588,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         const contactAgg = new Map<string, { count: number; name: string }>();
         const tokens = desc.split(' ').filter(t => t.length >= 4);
         for (const t of tokens) {
-          const entry = tokenFreq.get(`${t}|${type}`);
+          const entry = tokenFreq.get(`${t}|${type === 'entrada' ? 'receber' : 'pagar'}`);
           if (!entry) continue;
           for (const [k, v] of entry.cat) catAgg.set(k, (catAgg.get(k) || 0) + v);
           for (const [k, v] of entry.contact) {
@@ -613,9 +622,11 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       let possible: any;
       let possibleMovement: any;
 
-      if (!r.date || !r.value || r.value <= 0) {
+      if (!r.date || !isValid(parseISO(r.date)) || !Number.isFinite(r.value) || r.value <= 0 || Math.abs(r.value*100-Math.round(r.value*100))>0.000001) {
         status = 'erro';
         statusMessage = !r.value ? 'Valor inválido' : 'Data inválida';
+      } else if ((frequency.get(r.hash)||0)>1) {
+        status='erro';statusMessage='Linhas idênticas no arquivo: confira a origem e separe transações legítimas antes de importar.';
       } else if (importedHashSet.has(r.hash)) {
         status = 'ja_importada';
         statusMessage = 'Já importada anteriormente';
@@ -661,7 +672,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       }
 
       const historical = suggestFor(r.description, r.type);
-      const categoryId = historical.categoryId || findCategoryByKeyword(r.description, r.type);
+      const categoryId = activeCategories.some(c=>c.id===historical.categoryId && (c.type==='ambos'||c.type===(r.type==='entrada'?'receber':'pagar'))) ? historical.categoryId : findCategoryByKeyword(r.description, r.type);
 
       return {
         ...r,
@@ -720,10 +731,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
   const removeRow = (id: string) => setRows(prev => prev.filter(r => r.id !== id));
 
-  const selectableRows = rows.filter(r => r.status !== 'erro');
+  const selectableRows = rows.filter(r => r.status === 'nova');
   const allSelected = selectableRows.length > 0 && selectableRows.every(r => r.selected);
   const toggleAll = (checked: boolean) =>
-    setRows(prev => prev.map(r => (r.status === 'erro' ? r : { ...r, selected: checked })));
+    setRows(prev => prev.map(r => (r.status === 'nova' ? { ...r, selected: checked } : {...r,selected:false})));
 
   const counters = useMemo(() => {
     return rows.reduce(
@@ -736,7 +747,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   }, [rows]);
 
   const handleImport = async () => {
-    const errors = rows.filter(r => r.selected && r.status === 'erro');
+    if(submitting.current||reviewRequired)return;
+    const errors = rows.filter(r => r.selected && (r.status==='erro'||r.status==='ja_importada'||r.status==='ignorada'||(r.status==='duplicada' && (!r.reconciliationMode||r.reconciliationMode==='new'))));
     if (errors.length) {
       toast({ title: 'Corrija as linhas com erro antes de importar', variant: 'destructive' });
       return;
@@ -746,7 +758,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       toast({ title: 'Selecione ao menos um lançamento', variant: 'destructive' });
       return;
     }
-    setImporting(true);
+    submitting.current=true;setImporting(true);
     const now = new Date().toISOString();
     const fileName = file?.name || '';
     const fileType = fileExtension(fileName);
@@ -757,7 +769,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         return { r, hash };
       }));
 
+      if(new Set(enriched.map(x=>x.hash)).size!==enriched.length)throw new Error('Linhas repetidas na seleção.');
       const linkedRows = enriched.filter(({ r }) => r.reconciliationMode === 'entry' || r.reconciliationMode === 'movement');
+      const targetIds=linkedRows.map(({r})=>r.reconciliationMode==='entry'?r.candidateEntry?.id:r.candidateMovement?.id);
+      if(new Set(targetIds).size!==targetIds.length)throw new Error('Mais de uma linha selecionou a mesma obrigação ou movimento. Revise separadamente.');
       for (const { r, hash } of linkedRows) {
         if (r.reconciliationMode === 'entry' && !r.candidateEntry) {
           throw new Error('O lançamento escolhido para conciliação não está mais disponível. Leia o extrato novamente.');
@@ -789,7 +804,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         due_date: r.date,
         original_due_date: r.date,
         // Cartão de crédito: compra fica pendente até o pagamento da fatura
-        payment_date: isCreditCard ? null : r.date,
+        payment_date: null,
         account_id: accountId,
         category_id: r.categoryId || null,
         contact_id: r.contactId || null,
@@ -805,12 +820,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         import_external_id: r.externalId ? hash : null,
       }));
 
-      let inserted: Array<{ id: string; value: number; account_id: string | null; payment_date: string | null; due_date: string }> = [];
+      let inserted: Array<{ id: string; value: number; account_id: string | null; payment_date: string | null; due_date: string; import_hash: string|null }> = [];
       if (payload.length) {
         const { data, error } = await supabase
           .from('financial_entries')
           .insert(payload)
-          .select('id, value, account_id, payment_date, due_date');
+          .select('id, value, account_id, payment_date, due_date,import_hash');
         if (error) throw error;
         inserted = data || [];
       }
@@ -818,27 +833,30 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       // Para conta bancária, gera movimentação imediata (mesma data). Para cartão,
       // não gera movimento — as compras ficarão em aberto até o pagamento da fatura.
       if (!isCreditCard && inserted?.length) {
-        const movements = inserted.map((e, index) => ({
+        const movements = inserted.map(e => ({
           entry_id: e.id,
           account_id: e.account_id,
           value: e.value,
           movement_date: e.payment_date || e.due_date,
           notes: 'Importado via extrato',
-          import_hash: newRows[index]?.hash,
+          import_hash: e.import_hash,
           import_source: 'extrato_arquivo',
-          import_external_id: newRows[index]?.r.externalId || null,
+          import_external_id: newRows.find(r=>r.hash===e.import_hash)?.r.externalId || null,
           imported_at: now,
         }));
-        await supabase.from('financial_movements').insert(movements);
+        const {error: movementError}=await supabase.from('financial_movements').insert(movements);
+        if(movementError)throw movementError;
+        for(const entry of inserted){const {error:dateError}=await supabase.from('financial_entries').update({payment_date:entry.due_date}).eq('id',entry.id);if(dateError)throw dateError;}
       }
       toast({ title: `${selected.length} lançamento(s) importado(s)` });
       onImported?.();
-      handleClose();
+      submitting.current=false;handleClose();
     } catch (e: any) {
       console.error(e);
-      toast({ title: 'Erro ao importar', description: e?.message || String(e), variant: 'destructive' });
+      setReviewRequired(true);onImported?.();
+      toast({ title: 'Importação interrompida', description: 'Confira o Financeiro antes de repetir: algumas linhas podem ter sido gravadas. '+(e?.message || String(e)), variant: 'destructive' });
     } finally {
-      setImporting(false);
+      submitting.current=false;setImporting(false);
     }
   };
 
@@ -978,23 +996,23 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                       <TableCell>
                         <Checkbox
                           checked={r.selected}
-                          disabled={r.status === 'erro'}
+                          disabled={importing || reviewRequired || ['erro','ja_importada','ignorada'].includes(r.status) || (r.status==='duplicada' && r.reconciliationMode==='new')}
                           onCheckedChange={(v) => updateRow(r.id, { selected: !!v })}
                         />
                       </TableCell>
                       <TableCell>
                         <Input
                           value={r.description}
-                          onChange={(e) => updateRow(r.id, { description: e.target.value })}
+                          readOnly
                           className="w-full min-w-[360px] font-medium"
                           title={r.description}
                         />
                       </TableCell>
                       <TableCell>
-                        <Input type="date" value={r.date} onChange={(e) => updateRow(r.id, { date: e.target.value })} className="w-36" />
+                        <Input type="date" value={r.date} readOnly className="w-36" />
                       </TableCell>
                       <TableCell>
-                        <Select value={r.type} onValueChange={(v: any) => updateRow(r.id, { type: v })}>
+                        <Select value={r.type} disabled>
                           <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="entrada">Entrada</SelectItem>
@@ -1007,7 +1025,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                           type="number"
                           step="0.01"
                           value={r.value}
-                          onChange={(e) => updateRow(r.id, { value: parseFloat(e.target.value) || 0 })}
+                          readOnly
                           className="w-28"
                         />
                       </TableCell>
@@ -1042,17 +1060,17 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                         {r.candidateCount && r.candidateCount > 1 ? (
                           <div className="space-y-1">
                             <p className="text-xs font-medium text-amber-700 dark:text-amber-400">Existem múltiplas correspondências possíveis</p>
-                            <span className="text-xs text-muted-foreground">Crie um novo lançamento ou revise o extrato.</span>
+                            <span className="text-xs text-muted-foreground">Revise a correspondência antes de importar; não crie outra receita ou despesa.</span>
                           </div>
                         ) : r.candidateEntry || r.candidateMovement ? (
                           <div className="space-y-1">
                             <Select
                               value={r.reconciliationMode || 'new'}
-                              onValueChange={(v: 'new' | 'entry' | 'movement') => updateRow(r.id, { reconciliationMode: v })}
+                              onValueChange={(v: 'new' | 'entry' | 'movement') => updateRow(r.id, { reconciliationMode: v, selected: false })}
                             >
                               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                               <SelectContent>
-                                <SelectItem value="new">Criar novo lançamento</SelectItem>
+                                <SelectItem value="new">Não conciliar ainda</SelectItem>
                                 {r.candidateEntry && <SelectItem value="entry">Vincular ao existente</SelectItem>}
                                 {r.candidateMovement && <SelectItem value="movement">Confirmar movimento existente</SelectItem>}
                               </SelectContent>
@@ -1079,9 +1097,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               </Table>
             </div>
 
+            {reviewRequired && <p role="alert" className="text-sm text-destructive">Importação interrompida. Confira os lançamentos gravados antes de fechar e reler o arquivo.</p>}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={handleClose}>Cancelar</Button>
-              <Button onClick={handleImport} disabled={importing}>
+              <Button variant="outline" disabled={importing} onClick={handleClose}>Cancelar</Button>
+              <Button onClick={handleImport} disabled={importing || reviewRequired}>
                 {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                 Importar Selecionadas
               </Button>
