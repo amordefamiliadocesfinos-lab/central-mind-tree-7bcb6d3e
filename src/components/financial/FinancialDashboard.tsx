@@ -1,3 +1,4 @@
+import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
 import { useEffect, useMemo, useState } from 'react';
 import { useRealizedCash } from '@/hooks/useRealizedCash';
@@ -457,6 +458,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
         <TypeSummary title="A pagar — recorte selecionado" summary={summary.pagar} type="pagar" />
       </div>
 
+      <StrategicAnalysisPanel cash={cash}/>
       {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
 
       <Card>
