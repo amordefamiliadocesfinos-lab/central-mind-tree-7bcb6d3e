@@ -1,3 +1,4 @@
+import {StructuralEvidencePanel} from './StructuralEvidencePanel';
 import {IndustrialEvidencePanel} from './IndustrialEvidencePanel';
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
@@ -461,6 +462,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
 
       <StrategicAnalysisPanel cash={cash}/>
       <IndustrialEvidencePanel/>
+      <StructuralEvidencePanel filters={props.filters ?? hook.filters}/>
       {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
 
       <Card>
