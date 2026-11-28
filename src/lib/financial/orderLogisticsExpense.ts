@@ -64,6 +64,11 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
     throw new Error('Selecione a conta que pagou o frete.');
   }
 
+  if (Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) throw new Error('Informe o custo logístico em centavos.');
+  if (input.status === 'pago') {
+    const {data: account,error} = await supabase.from('financial_accounts').select('id').eq('id',input.accountId!).eq('is_active',true).maybeSingle();
+    if(error || !account) throw new Error('Selecione uma conta financeira ativa.');
+  }
   const categoryId = await ensureLogisticsCategory();
   const today = new Date().toISOString().slice(0, 10);
   const dueDate = input.status === 'pago'
@@ -75,12 +80,11 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
 
   const { data: existing, error: existingError } = await supabase
     .from('financial_entries')
-    .select('id,value,value_paid,account_id,payment_date')
+    .select('id,value,value_paid,account_id,payment_date,lifecycle_status,is_conciliated')
     .eq('order_id', input.orderId)
     .eq('type', 'pagar')
     .ilike('notes', `%${LOGISTICS_MARKER}%`)
     .order('created_at', { ascending: true })
-    .limit(1)
     .maybeSingle();
 
   if (existingError) throw existingError;
@@ -88,6 +92,9 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
   let entryId = existing?.id as string | undefined;
 
   if (existing) {
+    if(existing.lifecycle_status !== 'active') throw new Error('Despesa logística cancelada: confira o histórico antes de registrar novamente.');
+    if(existing.is_conciliated) throw new Error('Despesa logística conciliada: preserve o histórico.');
+    if(Number(existing.value_paid)>0 && Number(existing.value_paid)<Number(existing.value)) throw new Error('Despesa com baixa parcial: conclua pelo Financeiro.');
     if (Number(existing.value_paid || 0) > 0 && Math.abs(Number(existing.value) - amount) > 0.005) {
       throw new Error('O custo logístico deste Pedido já possui pagamento e não pode ter o valor alterado automaticamente.');
     }
@@ -106,7 +113,7 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
           notes,
           updated_at: new Date().toISOString(),
         } as any)
-        .eq('id', existing.id);
+        .eq('id', existing.id).eq('value_paid',0).eq('lifecycle_status','active').eq('is_conciliated',false).select('id').single();
       if (updateError) throw updateError;
     }
   } else {
@@ -137,13 +144,17 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
 
   const { data: movement, error: movementLookupError } = await supabase
     .from('financial_movements')
-    .select('id')
+    .select('id,value,account_id,movement_date')
     .eq('entry_id', entryId)
     .limit(1)
     .maybeSingle();
 
   if (movementLookupError) throw movementLookupError;
-  if (movement) return { entryId, movementCreated: false };
+  if (movement) {
+    if(Number(movement.value)!==amount || movement.account_id!==input.accountId || movement.movement_date!==(input.paymentDate||today)) throw new Error('Pagamento logístico existente diverge dos dados informados. Confira no Financeiro.');
+    return { entryId, movementCreated: false };
+  }
+  if(existing && Number(existing.value_paid)>0) throw new Error('Saldo pago sem movimento correspondente. Confira no Financeiro.');
 
   const { error: movementError } = await supabase
     .from('financial_movements')
