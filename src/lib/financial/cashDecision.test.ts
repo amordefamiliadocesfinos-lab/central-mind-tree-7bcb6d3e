@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {projectCash} from './cashProjection.ts';
-import {cashDecision} from './cashDecision.ts';
+import {cashDecision,cashRecommendations} from './cashDecision.ts';
 const today='2026-11-28';
 const accounts=[{id:'cash',type:'caixa',current_balance:100,is_active:true}];
 const entries=[
@@ -39,4 +39,32 @@ test('no visible cash account and invalid reserve do not produce capacity; subce
  assert.equal(cashDecision(exact,'0').capacity?.available,1.13);
  for(const v of ['-1','1.001','NaN','1e3'])assert.throws(()=>cashDecision(p,v));
  assert.throws(()=>cashDecision(projectCash([],[],today,30),'0'));
+});
+
+test('recommendations are deterministic, prioritized and based on existing alert evidence',()=>{
+ const d=cashDecision(projectCash(accounts,entries,today,30),'50');
+ const rec=cashRecommendations(d);
+ assert.deepEqual(rec,cashRecommendations(d));
+ assert.deepEqual(rec.map(r=>r.id),['reserve','overdue-payables','today-payables','overdue-receivables','upcoming-payables']);
+ assert.equal(rec[0].evidence.amount,10);
+ assert.equal(rec[0].evidence.date,'2026-12-06');
+ assert.equal(rec.find(r=>r.id==='overdue-receivables')?.evidence.amount,70);
+ assert.equal(rec.find(r=>r.id==='upcoming-payables')?.evidence.count,1);
+ assert.ok(rec.every(r=>r.source&&r.uncertainty));
+});
+test('deficit is prioritized; no investment recommendation without coverage',()=>{
+ const d=cashDecision(projectCash([{...accounts[0],current_balance:-10}],[],today,30),'0');
+ const rec=cashRecommendations(d);
+ assert.equal(rec[0].id,'shortfall');
+ assert.equal(rec[0].evidence.amount,10);
+ assert.ok(!rec.some(r=>r.id==='simulate-investment'));
+});
+test('no reserve does not imply investment capacity; a positive limit only prompts simulation',()=>{
+ const p=projectCash(accounts,[],today,30);
+ assert.deepEqual(cashRecommendations(cashDecision(p,'')).map(r=>r.id),['define-reserve']);
+ const rec=cashRecommendations(cashDecision(p,'20'));
+ assert.deepEqual(rec.map(r=>r.id),['simulate-investment']);
+ assert.equal(rec[0].evidence.amount,80);
+ assert.match(rec[0].uncertainty,/Não comprova/);
+ assert.deepEqual(cashRecommendations(cashDecision(p,'100')),[]);
 });
