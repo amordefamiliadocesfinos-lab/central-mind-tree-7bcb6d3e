@@ -1,3 +1,4 @@
+import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { Link } from 'react-router-dom';
@@ -312,6 +313,7 @@ export function MobileFinancialView({
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>setReceiptAssistOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
           </section>
           <StrategicPositionPanel refreshToken={entries}/>
+          <StrategicAnalysisPanel cash={cash}/>
           <ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />
         </>
       )}

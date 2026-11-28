@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {analyzeStrategicMovements} from './strategicAnalysis.ts';
+const row=(id:string,date:string,type:'pagar'|'receber',value:number,shop?:string)=>({id,entry_id:id,movement_date:date,value,account_id:'bank',account:null,entry:{id,type,description:id,value,value_paid:value,due_date:date,sales_channel:'shopee',marketplace_account:shop}});
+test('period and channel groups keep distinct directions and origins',()=>{const r=analyzeStrategicMovements([row('1','2026-10-31','receber',100,'Adão'),row('2','2026-11-01','pagar',20,'Adão'),row('3','2026-11-01','receber',50,'Viviane')],'month');assert.equal(r.periods[1].net,30);assert.equal(r.channels[0].net,80);assert.equal(r.channels[0].rows[1].id,'2');assert.equal(r.channels.length,2);});
+test('duplicate movement rejected',()=>{const r=row('1','2026-11-01','receber',100);assert.throws(()=>analyzeStrategicMovements([r,r],'day'));});
