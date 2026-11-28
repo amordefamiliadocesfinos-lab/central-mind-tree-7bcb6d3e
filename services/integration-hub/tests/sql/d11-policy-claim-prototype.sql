@@ -201,6 +201,9 @@ CREATE TABLE IF NOT EXISTS public.order_documents(
  source text,storage_bucket text,storage_path text,mime_type text,file_size integer);
 ALTER TABLE public.order_documents ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON public.order_documents TO service_role;
+-- PostgreSQL row locks require UPDATE privilege on at least one column.
+-- Match the official Core service-role ACL in this rollback-only fixture.
+GRANT UPDATE (id) ON public.orders TO service_role;
 SET LOCAL ROLE service_role;
 DO $complete$
 DECLARE b uuid:='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'; l uuid;
