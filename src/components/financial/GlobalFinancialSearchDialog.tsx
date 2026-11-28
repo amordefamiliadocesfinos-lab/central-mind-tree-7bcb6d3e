@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { financialOriginLinks } from '@/lib/financial/originLinks';
 import {useState,useRef,useEffect} from 'react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
@@ -32,7 +34,7 @@ export function GlobalFinancialSearchDialog({open,onOpenChange}:{open:boolean;on
    // Explicit search only. No dashboard filters, no write, no privileged client.
    for(let offset=0;;offset+=size){
     const {data,error,count}=await supabase.from('financial_entries')
-     .select('id,type,description,value,value_paid,due_date,document_number,marketplace_account,contact:contacts!financial_entries_contact_id_fkey(name),order:orders!financial_entries_order_id_fkey(order_number,customer_name),purchase:purchase_orders!financial_entries_purchase_order_id_fkey(internal_purchase_number,supplier:contacts!purchase_orders_supplier_contact_id_fkey(name))',{count:'exact'})
+     .select('id,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id),type,description,value,value_paid,due_date,document_number,marketplace_account,contact:contacts!financial_entries_contact_id_fkey(name),order:orders!financial_entries_order_id_fkey(order_number,customer_name),purchase:purchase_orders!financial_entries_purchase_order_id_fkey(internal_purchase_number,supplier:contacts!purchase_orders_supplier_contact_id_fkey(name))',{count:'exact'})
      .eq('lifecycle_status','active').order('id').range(offset,offset+size-1).abortSignal(controller.signal);
     if(controller.signal.aborted)return;
     if(error||!data||count===null)throw new Error('Não foi possível consultar todos os lançamentos.');
@@ -66,6 +68,7 @@ export function GlobalFinancialSearchDialog({open,onOpenChange}:{open:boolean;on
    <div className="flex flex-wrap justify-between gap-2"><strong>{row.description}</strong><strong>{formatCurrency(Number(row.value))}</strong></div>
    <p className="text-xs text-muted-foreground">{row.type==='pagar'?'A pagar':'A receber'} · Vencimento: {row.due_date.split('-').reverse().join('/')} · Pago/recebido: {formatCurrency(Number(row.value_paid))}</p>
    <p className="text-xs">{[row.contact?.name,row.order?.order_number,row.order?.customer_name,row.purchase?.internal_purchase_number,row.purchase?.supplier?.name,row.document_number,row.marketplace_account].filter(Boolean).join(' · ')}</p>
+   <div className="flex flex-wrap gap-2">{financialOriginLinks(row).map(link=><Button key={link.to} asChild size="sm" variant="outline"><Link to={link.to}>{link.label}</Link></Button>)}</div>
   </div>)}</div>
   {results.length>size&&<div className="flex justify-between items-center"><Button variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs">{page+1} / {Math.ceil(results.length/size)}</span><Button variant="outline" disabled={(page+1)*size>=results.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}
  </DialogContent></Dialog>;

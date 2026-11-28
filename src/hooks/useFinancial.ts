@@ -37,6 +37,7 @@ export interface FinancialEntry {
   contact_id?: string;
   order_id?: string;
   purchase_order_id?: string | null;
+  production_origin?: { closing_id: string } | null;
   document_number?: string;
   notes?: string;
   is_conciliated: boolean;
@@ -161,7 +162,8 @@ export function useFinancial() {
         *,
         category:financial_categories(*),
         account:financial_accounts(*),
-        contact:contacts(id, name)
+        contact:contacts(id, name),
+        production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)
       `)
       .order('due_date', { ascending: true });
 

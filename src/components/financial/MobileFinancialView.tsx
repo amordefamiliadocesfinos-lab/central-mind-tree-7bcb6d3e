@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useMemo, useState } from 'react';
 import { useRealizedCash } from '@/hooks/useRealizedCash';
 import { toast } from 'sonner';
@@ -706,6 +708,7 @@ function EntryCard({
                 <CheckCircle2 className="h-4 w-4 mr-2" /> Registrar pagamento
               </DropdownMenuItem>
             )}
+            {financialOriginLinks(entry).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
             <DropdownMenuItem onClick={onEdit}>
               <Edit className="h-4 w-4 mr-2" /> Editar
             </DropdownMenuItem>

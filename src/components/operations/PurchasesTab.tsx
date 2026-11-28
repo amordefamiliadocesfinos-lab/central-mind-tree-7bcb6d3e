@@ -140,10 +140,12 @@ export function PurchasesTab({ products }: { products: Product[] }) {
     () => contacts.filter(contact => contact.is_active && (contact.type === 'fornecedor' || contact.type === 'ambos')),
     [contacts],
   );
+  const originPurchaseId = searchParams.get('purchaseId');
   const visibleOrders = useMemo(() => {
     const term = normalizePurchaseSearch(purchaseSearch);
 
     return purchases.orders.filter(order => {
+      if (originPurchaseId) return order.id === originPurchaseId;
       if (statusFilter !== 'all' && order.status !== statusFilter) return false;
       if (!term) return true;
 
@@ -166,7 +168,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
 
       return searchable.includes(term);
     });
-  }, [purchases.orders, purchaseSearch, statusFilter]);
+  }, [purchases.orders, purchaseSearch, statusFilter, originPurchaseId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -686,6 +688,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
         </div>
       </div>
 
+      {originPurchaseId && <div className="flex items-center justify-between gap-2 rounded border p-2"><span className="text-sm">Compra vinculada ao lançamento financeiro</span><Button variant="outline" size="sm" onClick={()=>{const next=new URLSearchParams(searchParams);next.delete('purchaseId');setSearchParams(next,{replace:true});}}>Ver todas as compras</Button></div>}
       {purchases.loading ? (
         <div className="space-y-3">
           {[0, 1, 2].map(item => <Skeleton key={item} className="h-36 w-full" />)}
@@ -694,7 +697,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
         <Card>
           <CardContent className="py-10 text-center">
             <p className="text-sm text-muted-foreground">
-              {purchases.orders.length ? 'Nenhuma compra encontrada para a pesquisa/filtro atual.' : 'Nenhum pedido de compra registrado.'}
+              {originPurchaseId ? 'Compra vinculada não encontrada ou indisponível.' : purchases.orders.length ? 'Nenhuma compra encontrada para a pesquisa/filtro atual.' : 'Nenhum pedido de compra registrado.'}
             </p>
             {!purchases.orders.length && <Button className="mt-3" onClick={openEditor}>Nova compra</Button>}
           </CardContent>
