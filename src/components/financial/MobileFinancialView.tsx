@@ -1,3 +1,4 @@
+import {StrategicPositionPanel} from './StrategicPositionPanel';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
@@ -310,6 +311,7 @@ export function MobileFinancialView({
             <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600" /> Conciliar repasse</Button>
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>setReceiptAssistOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
           </section>
+          <StrategicPositionPanel refreshToken={entries}/>
           <ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />
         </>
       )}
@@ -603,7 +605,7 @@ function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof use
         'p-4 border-l-4',
         totals.resultado >= 0 ? 'border-l-emerald-500' : 'border-l-rose-500',
       )}>
-        <div className="text-xs text-muted-foreground uppercase tracking-wide">Resultado das obrigações do período</div>
+        <div className="text-xs text-muted-foreground uppercase tracking-wide">Diferença nominal das obrigações do período</div>
         <div className={cn(
           'text-3xl font-bold tabular-nums mt-1',
           totals.resultado >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',
@@ -611,7 +613,7 @@ function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof use
           {formatCurrency(totals.resultado)}
         </div>
         <div className="text-[11px] text-muted-foreground mt-1">
-          Caixa realizado (data do movimento): <span className="font-medium text-foreground">{cash.report ? formatCurrency(cash.report.net) : cash.loading ? 'Consultando…' : 'Indisponível'}</span>
+          Variação de caixa (inclui transferências): <span className="font-medium text-foreground">{cash.report ? formatCurrency(cash.report.net) : cash.loading ? 'Consultando…' : 'Indisponível'}</span>
           {cash.error && <p role="alert">{cash.error}</p>}
         </div>
       </Card>
@@ -621,7 +623,7 @@ function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof use
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
             <TrendingUp className="h-3.5 w-3.5" />
-            <span className="text-[11px] font-medium uppercase">Entradas</span>
+            <span className="text-[11px] font-medium uppercase">Obrigações a receber</span>
           </div>
           <div className="text-lg font-bold tabular-nums mt-1">{formatCurrency(totals.entradas)}</div>
           <div className="text-[10px] text-muted-foreground">Recebido no caixa: {cash.report ? formatCurrency(cash.report.incoming) : '—'}</div>
@@ -629,7 +631,7 @@ function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof use
         <Card className="p-3">
           <div className="flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
             <TrendingDown className="h-3.5 w-3.5" />
-            <span className="text-[11px] font-medium uppercase">Saídas</span>
+            <span className="text-[11px] font-medium uppercase">Obrigações a pagar</span>
           </div>
           <div className="text-lg font-bold tabular-nums mt-1">{formatCurrency(totals.saidas)}</div>
           <div className="text-[10px] text-muted-foreground">Pago no caixa: {cash.report ? formatCurrency(cash.report.outgoing) : '—'}</div>

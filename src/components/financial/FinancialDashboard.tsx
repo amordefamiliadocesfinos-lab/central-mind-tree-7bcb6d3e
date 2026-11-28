@@ -1,3 +1,4 @@
+import {StrategicPositionPanel} from './StrategicPositionPanel';
 import { useEffect, useMemo, useState } from 'react';
 import { useRealizedCash } from '@/hooks/useRealizedCash';
 import type { CashMovementRow } from '@/lib/financial/realizedCash';
@@ -428,7 +429,8 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-muted-foreground">Caixa realizado pela data do movimento, independentemente da base temporal das obrigações.</p>
+      <StrategicPositionPanel refreshToken={entries}/>
+      <p className="text-xs text-muted-foreground">Caixa realizado pela data do movimento. Inclui transferências internas; não é lucro. O filtro de estado e a base temporal das obrigações não se aplicam ao caixa.</p>
       {cash.loading && <p role="status">Consultando movimentos financeiros…</p>}
       {cash.error && <p role="alert" className="text-destructive text-sm">Caixa indisponível: {cash.error}</p>}
       {cash.report && <div className="grid gap-2 grid-cols-3">
@@ -438,7 +440,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
         <SummaryCard title="Saídas realizadas" value={cash.report.outgoing}
           subtitle="Somente valores efetivamente pagos"
           icon={<TrendingDown />} variant="danger" />
-        <SummaryCard title="Resultado realizado" value={cash.report.net}
+        <SummaryCard title="Variação líquida de caixa" value={cash.report.net}
           subtitle="Entradas realizadas menos saídas realizadas"
           icon={<Wallet />} variant={cash.report.net >= 0 ? 'success' : 'danger'} />
       </div>}
@@ -451,8 +453,8 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       <div className={`rounded-md border px-3 py-2 text-xs ${withoutChannel ? 'border-amber-400 bg-amber-500/10' : 'text-muted-foreground'}`}>{withoutChannel ? `${withoutChannel} venda(s) sem canal precisam de classificação.` : 'Todas as vendas do período possuem canal informado.'}</div>
 
       <div className="grid gap-2 md:grid-cols-2">
-        <TypeSummary title="Contas a Receber" summary={summary.receber} type="receber" />
-        <TypeSummary title="Contas a Pagar" summary={summary.pagar} type="pagar" />
+        <TypeSummary title="A receber — recorte selecionado" summary={summary.receber} type="receber" />
+        <TypeSummary title="A pagar — recorte selecionado" summary={summary.pagar} type="pagar" />
       </div>
 
       {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
@@ -460,7 +462,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       <Card>
         <CardHeader className="p-3 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm">
-            <Wallet className="h-4 w-4" />Saldo por Conta
+            <Wallet className="h-4 w-4" />Saldo registrado por conta (atual)
           </CardTitle>
         </CardHeader>
         <CardContent className="p-3 pt-0">
@@ -482,7 +484,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
                 ))}
               </div>
               <div className="flex items-center justify-between border-t pt-2">
-                <p className="text-xs font-medium">Total</p>
+                <p className="text-xs font-medium">Total incluindo cartões (não disponibilidade)</p>
                 <p className={`text-base font-bold ${summary.totalAccountsBalance >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
                   {formatCurrency(summary.totalAccountsBalance)}
                 </p>
