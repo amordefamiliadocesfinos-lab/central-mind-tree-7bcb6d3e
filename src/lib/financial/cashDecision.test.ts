@@ -34,6 +34,9 @@ test('opening deficit prevents capacity even if future receipts recover',()=>{
 test('no visible cash account and invalid reserve do not produce capacity; subcent not rounded upward',()=>{
  const p=projectCash([{...accounts[0],current_balance:'1.009'}],[],today,30);
  assert.equal(cashDecision(p,'0').capacity?.available,1);
+ const exact=projectCash([{...accounts[0],current_balance:'1.13'}],[],today,30);
+ assert.equal(cashDecision(exact,'1.13').capacity?.reserveGap,0);
+ assert.equal(cashDecision(exact,'0').capacity?.available,1.13);
  for(const v of ['-1','1.001','NaN','1e3'])assert.throws(()=>cashDecision(p,v));
  assert.throws(()=>cashDecision(projectCash([],[],today,30),'0'));
 });
