@@ -5,6 +5,7 @@ export type ObservedEconomicBlock = {
   block: EconomicBlock;
   amount: number | null;
   source: string;
+  complete?: boolean;
   sourceIds?: string[];
   notes?: string[];
 };
@@ -55,6 +56,9 @@ function compareBlock(
     };
   }
 
+  if (observed.complete !== true) {
+    return {block:predicted.block,predictedAmount:predicted.amount,predictedKnownAmount:predicted.knownNetAmount,observedAmount:observed.amount,delta:null,status:'partial',notes:[...notes,...(observed.notes??[]),'Subtotal observado; cobertura integral não comprovada.']};
+  }
   if (predicted.amount === null) {
     notes.push('Há fato observado, mas a previsão do bloco era incompleta.');
     return {
