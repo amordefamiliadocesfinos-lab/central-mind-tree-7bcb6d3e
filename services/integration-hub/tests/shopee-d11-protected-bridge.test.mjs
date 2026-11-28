@@ -19,6 +19,7 @@ function fixture(){
  updated_at:iso(N-10000),lease_expires_at:iso(N+60000)};
  const core={from(table){f.reads++;const q={select(){return q},eq(){return q},limit(){return Promise.resolve({data:f.orders})},maybeSingle(){return Promise.resolve({data:table==='shopee_cycle_state'?state:{channel_account_id:A,order_sn:S,state:'pending'}})}};return q;},
  async rpc(name,args){f.calls.push({name,args});
+ if(name==='select_shopee_d11_account')return {data:{status:'selected',account_id:A,discovery_turn:true}};
  if(name==='read_shopee_cycle_observation')return {data:{observation_id:I,channel_account_id:A,shop_id:123,order_sn:S,payload}};
  if(name==='resolve_shopee_d11_effect')return {data:{status:'resolved',state:args.p_outcome}};
  if(name==='acquire_shopee_d11_preflight')return {data:{status:'acquired',channel_account_id:A,lease_id:L,policy_revision:1,candidate_order_sn:S,expires_at:iso(N+60000),work_budget_ms:48000,private:'never-return'}};
@@ -164,4 +165,13 @@ test('D11 signed effect scope pins receipt and resolve survives policy pause wit
  assert.equal(f.calls.at(-1).name,'resolve_shopee_d11_effect');
  assert.equal(f.calls.at(-1).args.p_observation,I);
  assert.equal(await f.adapters.resolveEffect({...p,attemptId:I,requestHash:'b'.repeat(64),outcome:'retry'}),null);
+});
+
+test('D11 signed scheduler selection has no caller identity and refresh requires current policy lease',async()=>{
+ const f=fixture();const selected=await f.adapters.selectAccount();
+ assert.deepEqual(selected,{status:'selected',accountId:A,discoveryTurn:true,request_id:selected.request_id});
+ const invalid=await f.call({action:'shopee.d11.account.select',data:{channel_account_id:A}});
+ assert.equal(invalid.status,400);
+ const refresh=await f.adapters.readRefreshScope(scope);assert.equal(refresh.status,'refresh_scope');assert.equal(refresh.shopId,123);
+ f.lease=false;assert.equal(await f.adapters.readRefreshScope(scope),null);
 });
