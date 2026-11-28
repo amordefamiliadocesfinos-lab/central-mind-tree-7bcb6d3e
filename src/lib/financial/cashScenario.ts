@@ -29,7 +29,7 @@ export function scenarioEntries(entries:ProjectionEntry[],today:string,scenario:
    ids.add(id);
    date(event.date);
    if(event.date<today)throw Error('Evento hipotético não pode anteceder a data-base.');
-   if(!['receber','pagar'].includes(event.type)||!/^\d{1,12}(\.\d{1,2})?$/.test(event.amount)||Number(event.amount)<=0)throw Error('Informe valor positivo com até dois centavos decimais.');
+   if(!['receber','pagar'].includes(event.type)||!/^\d{1,12}(\.\d{1,2})?$/.test(event.amount)||Number(event.amount)<=0)throw Error('Informe valor positivo com até duas casas decimais.');
    if(!event.description.trim())throw Error('Identifique o evento hipotético.');
    result.push({id,type:event.type,description:'Hipótese: '+event.description.trim(),value:event.amount,value_paid:0,due_date:event.date});
  }
