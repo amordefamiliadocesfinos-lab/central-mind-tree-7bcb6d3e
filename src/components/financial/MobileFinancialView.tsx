@@ -1,3 +1,4 @@
+import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useMemo, useState, useRef } from 'react';
@@ -74,6 +75,7 @@ export function MobileFinancialView({
   onSaveAccount, onSaveCategory, onRefreshEntries,
 }: Props) {
   const [receiptAssistOpen,setReceiptAssistOpen]=useState(false);
+  const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [section, setSection] = useState<Section>('resumo');
   const [subSection, setSubSection] = useState<SubSection | null>(null);
@@ -297,6 +299,8 @@ export function MobileFinancialView({
       {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
       {/* Section content */}
+      {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
+      {section==='resumo'&&<div className="px-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>}
       {section === 'resumo' && (
         <>
           <section aria-label="Operações rápidas" className="grid grid-cols-2 gap-2 px-3 pt-3">
