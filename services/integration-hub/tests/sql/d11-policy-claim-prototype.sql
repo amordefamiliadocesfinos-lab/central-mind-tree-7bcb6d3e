@@ -58,6 +58,7 @@ BEGIN
  x:=public.acquire_shopee_cycle(a); l:=(x->>'lease_id')::uuid;
  ASSERT x->>'candidate_order_sn'='D11SYNTHETIC1';
  ASSERT public.acquire_shopee_cycle(b)->>'status'='acquired';
+ ASSERT public.select_shopee_d11_account()->>'status'='no_admitted_account';
  ASSERT public.claim_shopee_cycle_effect(b,l,1,'ship',456,'D11SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status'='policy_lease_refused';
  ASSERT public.claim_shopee_cycle_effect(a,l,2,'ship',123,'D11SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status'='policy_lease_refused';
  ASSERT public.claim_shopee_cycle_effect(a,l,1,'ship',456,'D11SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status'='policy_admission_refused';
@@ -231,6 +232,8 @@ BEGIN
  ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=b AND order_sn='D11SYNTHETIC1')='complete';
  ASSERT (SELECT operational_status FROM public.orders WHERE channel_account_id=b AND order_number='D11SYNTHETIC1')='todo';
  ASSERT (SELECT lease_id FROM public.shopee_cycle_state WHERE channel_account_id=b) IS NULL;
+ ASSERT public.select_shopee_d11_account()->>'account_id'=b::text;
+ ASSERT public.select_shopee_d11_account()->>'discovery_turn'='true';
 END $complete$;
 RESET ROLE;
 -- Synthetic owner fixture simulates the future authenticated append-only pause.
