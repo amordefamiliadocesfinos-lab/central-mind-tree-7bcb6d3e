@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useRef } from 'react';
 import { useRealizedCash } from '@/hooks/useRealizedCash';
 import { toast } from 'sonner';
+import {validateEntryFields,financialOperationError} from '@/lib/financial/formValidation';
 import { format, parseISO, startOfMonth, endOfMonth } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
@@ -83,6 +84,10 @@ export function MobileFinancialView({
   const [channelFilter, setChannelFilter] = useState('all');
   const [channelAccountFilter, setChannelAccountFilter] = useState('all');
   const [formOpen, setFormOpen] = useState(false);
+  const submitting=useRef(false);
+  const [saving,setSaving]=useState(false);
+  const [formError,setFormError]=useState('');
+  const [needsReview,setNeedsReview]=useState(false);
   const [editing, setEditing] = useState<FinancialEntry | null>(null);
   const purchaseProtected = Boolean(editing?.purchase_order_id);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | null>(null);
@@ -101,6 +106,7 @@ export function MobileFinancialView({
   });
 
   const resetForm = () => {
+    setFormError('');setNeedsReview(false);
     setForm({
       contact_name: '',
       value: '',
@@ -121,6 +127,7 @@ export function MobileFinancialView({
   };
 
   const openEdit = (entry: FinancialEntry) => {
+    setFormError('');setNeedsReview(false);
     setEditing(entry);
     setFormType(entry.type);
     setForm({
@@ -137,8 +144,11 @@ export function MobileFinancialView({
   };
 
   const submitForm = async () => {
-    const value = parseFloat(form.value.replace(',', '.'));
-    if (!value || !form.description) return;
+    if(submitting.current||needsReview)return;
+    setFormError('');
+    const validation=validateEntryFields(form.description,form.value,form.due_date,purchaseProtected?editing?.value:undefined);
+    if(validation.error){setFormError(validation.error);return;}
+    const value=validation.amount;
     const payload: any = {
       type: formType,
       description: form.description,
@@ -156,15 +166,15 @@ export function MobileFinancialView({
       delete payload.issue_date;
       delete payload.competence_date;
     }
+    submitting.current=true;setSaving(true);
     try {
       if (editing) await onUpdateEntry(editing.id, payload);
       else await onCreateEntry(payload);
       setFormOpen(false);
       resetForm();
     } catch (error) {
-      const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Não foi possível salvar o lançamento.';
-      toast.error(message);
-    }
+      setFormError(financialOperationError(error));setNeedsReview(true);
+    } finally {submitting.current=false;setSaving(false);}
   };
 
   // Filtered entries
@@ -417,7 +427,7 @@ export function MobileFinancialView({
       {settlementOpen && <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={onRefreshEntries} />}
 
       {/* Quick entry form (sheet) */}
-      <Sheet open={formOpen} onOpenChange={(o) => { setFormOpen(o); if (!o) resetForm(); }}>
+      <Sheet open={formOpen} onOpenChange={(o) => { if(submitting.current)return;setFormOpen(o); if (!o) resetForm(); }}>
         <SheetContent side="bottom" className="h-[92vh] rounded-t-2xl p-0 flex flex-col">
           <SheetHeader className="px-4 pt-4 pb-2 border-b">
             <SheetTitle className="text-left flex items-center gap-2">
@@ -426,11 +436,12 @@ export function MobileFinancialView({
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: tipo, valor e vencimento são protegidos. Corrija a compra pelo fluxo de regularização, quando permitido. Pagamentos já registrados exigem retificação financeira, não alteração da obrigação.</p>}
+            {formError&&<p role="alert" className="rounded border border-destructive p-2 text-sm text-destructive">{formError}</p>}
             {/* Type toggle */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 disabled={purchaseProtected}
-                onClick={() => setFormType('receber')}
+                onClick={() => {setFormType('receber');setForm(f=>({...f,category_id:''}));}}
                 className={cn(
                   'h-12 rounded-lg border-2 font-semibold text-sm flex items-center justify-center gap-2 transition-colors',
                   formType === 'receber' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'border-border text-muted-foreground',
@@ -440,7 +451,7 @@ export function MobileFinancialView({
               </button>
               <button
                 disabled={purchaseProtected}
-                onClick={() => setFormType('pagar')}
+                onClick={() => {setFormType('pagar');setForm(f=>({...f,category_id:''}));}}
                 className={cn(
                   'h-12 rounded-lg border-2 font-semibold text-sm flex items-center justify-center gap-2 transition-colors',
                   formType === 'pagar' ? 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300' : 'border-border text-muted-foreground',
@@ -489,7 +500,7 @@ export function MobileFinancialView({
                 <Select value={form.category_id} onValueChange={(v) => setForm(f => ({ ...f, category_id: v }))}>
                   <SelectTrigger className="h-11"><SelectValue placeholder="Selecione" /></SelectTrigger>
                   <SelectContent>
-                    {categories.filter(c => c.type === formType).map(c => (
+                    {categories.filter(c => c.is_active && (c.type === formType || c.type === 'ambos')).map(c => (
                       <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
                     ))}
                   </SelectContent>
@@ -521,11 +532,11 @@ export function MobileFinancialView({
             </div>
           </div>
           <div className="p-3 border-t bg-background flex gap-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-            <Button variant="outline" className="flex-1 h-12" onClick={() => setFormOpen(false)}>
+            <Button variant="outline" className="flex-1 h-12" disabled={saving} onClick={() => setFormOpen(false)}>
               Cancelar
             </Button>
-            <Button className="flex-1 h-12 font-semibold" onClick={submitForm}>
-              {editing ? 'Salvar' : 'Adicionar'}
+            <Button className="flex-1 h-12 font-semibold" disabled={saving||needsReview} onClick={submitForm}>
+              {saving?'Salvando...':editing ? 'Salvar' : 'Adicionar'}
             </Button>
           </div>
         </SheetContent>
