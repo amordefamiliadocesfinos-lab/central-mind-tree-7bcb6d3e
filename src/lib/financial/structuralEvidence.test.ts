@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {structuralCandidates,incidentEvidence} from './structuralEvidence.ts';
+test('structural candidates exclude direct and already attributed costs',()=>{const r={id:'a',value:100,value_paid:40,category:{name:'Software'},order_id:null,purchase_order_id:null,notes:null};assert.equal(structuralCandidates([r,{...r,id:'b',order_id:'o'},{...r,id:'c'}],new Set(['c']))[0].due,100);});
+test('resolved incident without attribution remains economically unmeasured',()=>assert.equal(incidentEvidence([{id:'a',status:'resolved',incident_type:'stock_shortage'}],[]).withoutAttribution,1));
