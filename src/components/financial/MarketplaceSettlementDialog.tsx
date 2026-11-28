@@ -1,74 +1,68 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { supabase } from '@/integrations/supabase/client';
-import { formatCurrency } from '@/lib/utils';
-import { Loader2 } from 'lucide-react';
-import { toast } from 'sonner';
+import {useEffect,useState} from 'react';
+import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {Label} from '@/components/ui/label';
+import {Checkbox} from '@/components/ui/checkbox';
+import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/components/ui/select';
+import {supabase} from '@/integrations/supabase/client';
+import {formatCurrency} from '@/lib/utils';
+import {format} from 'date-fns';
+import {settlementPreview,matchesSettlementAccount} from '@/lib/financial/settlementPreview';
 
-interface Props { open: boolean; onOpenChange: (open: boolean) => void; onChanged?: () => void }
-
-export function MarketplaceSettlementDialog({ open, onOpenChange, onChanged }: Props) {
-  const [entries, setEntries] = useState<any[]>([]);
-  const [accounts, setAccounts] = useState<any[]>([]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [marketplace, setMarketplace] = useState('Shopee');
-  const [marketplaceAccount, setMarketplaceAccount] = useState('');
-  const [accountId, setAccountId] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [fee, setFee] = useState(0);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => { if (!open) return; Promise.all([
-    supabase.from('financial_entries').select('id,value,value_paid,marketplace_account,order:orders!inner(id,order_number,customer_name,channel)')
-      .eq('type', 'receber').not('order_id', 'is', null),
-    supabase.from('financial_accounts').select('id,name').eq('is_active', true).order('name'),
-  ]).then(([e, a]) => {
-    setEntries(((e.data as any[]) || []).filter(x => Number(x.value_paid) < Number(x.value) && ['marketplace', 'ecommerce'].includes(x.order?.channel)));
-    setAccounts(a.data || []);
-  }); }, [open]);
-
-  const chosen = entries.filter(e => selected.has(e.id));
-  const gross = useMemo(() => chosen.reduce((sum, e) => sum + Number(e.value) - Number(e.value_paid), 0), [chosen]);
-  const net = Math.max(0, gross - fee);
-  const toggle = (id: string) => setSelected(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; });
-
-  const save = async () => {
-    if (!accountId || !selected.size) return toast.error('Selecione os pedidos e a conta do recebimento.');
-    setSaving(true);
-    const { error } = await (supabase.rpc as any)('reconcile_marketplace_settlement', {
-      p_payload: { marketplace, marketplace_account: marketplaceAccount || null, financial_account_id: accountId, settlement_date: date, fee_value: fee },
-      p_entry_ids: Array.from(selected),
-    });
-    setSaving(false);
-    if (error) return toast.error(error.message);
-    toast.success(`Repasse conciliado: líquido ${formatCurrency(net)}`);
-    setSelected(new Set()); setFee(0); onChanged?.(); onOpenChange(false);
-  };
-
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-3xl max-h-[90vh]">
-    <DialogHeader><DialogTitle>Conciliar repasse de marketplace</DialogTitle></DialogHeader>
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div><Label>Marketplace</Label><Input value={marketplace} onChange={e => setMarketplace(e.target.value)} /></div>
-      <div><Label>Conta/Responsável</Label><Input value={marketplaceAccount} onChange={e => setMarketplaceAccount(e.target.value)} placeholder="Ex.: Viviane" /></div>
-      <div><Label>Data do repasse</Label><Input type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
-      <div><Label>Taxas descontadas</Label><Input type="number" min="0" step=".01" value={fee} onChange={e => setFee(Number(e.target.value))} /></div>
-    </div>
-    <div><Label>Conta bancária que recebeu</Label><Select value={accountId} onValueChange={setAccountId}><SelectTrigger><SelectValue placeholder="Selecione" /></SelectTrigger><SelectContent>{accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select></div>
-    <ScrollArea className="h-[330px] rounded-md border">
-      {entries.map(e => <label key={e.id} className="flex items-center gap-3 border-b p-3 cursor-pointer hover:bg-muted/40">
-        <Checkbox checked={selected.has(e.id)} onCheckedChange={() => toggle(e.id)} />
-        <div className="flex-1"><div className="font-medium">{e.order?.order_number} · {e.order?.customer_name}</div><div className="text-xs text-muted-foreground">{e.marketplace_account || 'Conta não informada'}</div></div>
-        <strong>{formatCurrency(Number(e.value) - Number(e.value_paid))}</strong>
-      </label>)}
-      {!entries.length && <div className="p-8 text-center text-sm text-muted-foreground">Nenhum recebível de marketplace em aberto.</div>}
-    </ScrollArea>
-    <div className="flex items-center justify-between rounded-md bg-muted p-3"><span>Bruto {formatCurrency(gross)} · taxas {formatCurrency(fee)}</span><strong>Líquido {formatCurrency(net)}</strong></div>
-    <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button><Button onClick={save} disabled={saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Conciliar repasse</Button></div>
-  </DialogContent></Dialog>;
+interface Props {open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void}
+type Shop={id:string;name:string};
+type Entry={id:string;value:number;value_paid:number;channel_account_id:string|null;order:{id:string;order_number:string;customer_name:string;channel:string;channel_account_id:string|null;deleted_at:string|null}};
+export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
+ const [shops,setShops]=useState<Shop[]>([]);
+ const [accounts,setAccounts]=useState<Shop[]>([]);
+ const [entries,setEntries]=useState<Entry[]>([]);
+ const [shop,setShop]=useState('');
+ const [account,setAccount]=useState('');
+ const [selected,setSelected]=useState<string[]>([]);
+ const [date,setDate]=useState(format(new Date(),'yyyy-MM-dd'));
+ const [gross,setGross]=useState('');
+ const [fee,setFee]=useState('');
+ const [credit,setCredit]=useState('');
+ const [loading,setLoading]=useState(false);
+ const [error,setError]=useState('');
+ useEffect(()=>{
+  if(!open)return;
+  let cancelled=false;setLoading(true);setError('');
+  Promise.all([
+   supabase.from('channel_accounts').select('id,name,platform:digital_platforms!inner(name)').eq('is_active',true).ilike('platform.name','%shopee%').order('name'),
+   supabase.from('financial_accounts').select('id,name').eq('is_active',true).eq('type','banco').order('name'),
+   supabase.from('financial_entries').select('id,value,value_paid,channel_account_id,order:orders!financial_entries_order_id_fkey!inner(id,order_number,customer_name,channel,channel_account_id,deleted_at)',{count:'exact'}).eq('type','receber').eq('lifecycle_status','active').eq('order.channel','shopee').is('order.deleted_at',null).order('id').limit(1000)
+  ]).then(([s,a,e])=>{
+   if(cancelled)return;
+   if(s.error||a.error||e.error||e.count===null||e.count!==(e.data||[]).length){setError('Consulta incompleta. Não é possível preparar o repasse.');setEntries([]);}
+   else {setShops(s.data||[]);setAccounts(a.data||[]);setEntries(((e.data||[]) as unknown as Entry[]).filter(x=>Number(x.value_paid)<Number(x.value)));}
+   setLoading(false);
+  }).catch(()=>{if(!cancelled){setError('Falha na consulta.');setLoading(false);}});
+  return()=>{cancelled=true;};
+ },[open]);
+ const visible=entries.filter(e=>matchesSettlementAccount(e,shop));
+ const chosen=visible.filter(e=>selected.includes(e.id));
+ const balance=chosen.reduce((sum,e)=>sum+Number(e.value)-Number(e.value_paid),0);
+ const preview=gross.trim()&&fee.trim()&&credit.trim()?settlementPreview(Number(gross),Number(fee),Number(credit)):null;
+ return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+ <DialogHeader><DialogTitle>Preparar repasse Shopee</DialogTitle><DialogDescription>Conferência consultiva de valores observados e conta comercial. Não registra baixa, receita ou conciliação. A gravação depende da validação do contrato financeiro.</DialogDescription></DialogHeader>
+ {loading&&<p role="status">Consultando contas e recebíveis...</p>}
+ {error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
+ <div className="grid gap-3 sm:grid-cols-2">
+ <div><Label>Conta comercial Shopee</Label><Select value={shop} disabled={loading||!!error} onValueChange={v=>{setShop(v);setSelected([]);setGross('');setFee('');setCredit('');setAccount('');}}><SelectTrigger><SelectValue placeholder="Selecione a loja"/></SelectTrigger><SelectContent>{shops.map(s=><SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent></Select></div>
+ <div><Label>Conta bancária do crédito</Label><Select value={account} onValueChange={setAccount}><SelectTrigger><SelectValue placeholder="Selecione o banco"/></SelectTrigger><SelectContent>{accounts.map(a=><SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select></div>
+ <div><Label>Data do crédito observado</Label><Input type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
+ <div><Label>Bruto informado no repasse</Label><Input type="number" min="0.01" step=".01" value={gross} onChange={e=>setGross(e.target.value)}/></div>
+ <div><Label>Deduções líquidas observadas (taxas)</Label><Input type="number" min="0" step=".01" value={fee} onChange={e=>setFee(e.target.value)}/></div>
+ <div><Label>Crédito observado no extrato bancário</Label><Input type="number" min="0" step=".01" value={credit} onChange={e=>setCredit(e.target.value)}/></div>
+ </div>
+ <div className="rounded border p-3 space-y-2"><strong>Recebíveis da loja selecionada</strong>
+ {shop&&!loading&&!error&&!visible.length&&<p className="text-sm text-muted-foreground">Nenhum recebível ativo com vínculo direto e identidade compatível. Não crie outra receita para preencher a lacuna.</p>}
+ {visible.map(e=><label key={e.id} className="flex items-center gap-2 border-t py-2"><Checkbox checked={selected.includes(e.id)} onCheckedChange={v=>setSelected(old=>v?[...old,e.id]:old.filter(id=>id!==e.id))}/><span className="flex-1">{e.order.order_number} · {e.order.customer_name}</span><strong>{formatCurrency(Number(e.value)-Number(e.value_paid))}</strong></label>)}
+ <p className="text-sm">Saldo selecionado: {formatCurrency(balance)}</p></div>
+ {preview&&shop&&account&&date&&<div className="rounded border p-3 space-y-1"><p>Líquido calculado: <strong>{formatCurrency(preview.net)}</strong></p><p>Crédito informado: {formatCurrency(preview.bankCredit)}</p><p>Diferença: {formatCurrency(preview.difference)}</p><p className="text-sm">{preview.matches?'Valores informados coincidem aritmeticamente; isso não comprova conciliação.':'Valores divergentes: confira taxas, subsídios e outros ajustes.'}</p><p className="text-sm">Saldo selecionado versus bruto informado: {formatCurrency(balance-preview.gross)}</p></div>}
+ <p className="text-sm text-muted-foreground">Valores previstos pelo Motor Econômico não são evidência bancária. Pedidos sem identidade ou sem obrigação vinculada ficam fora da seleção. Não há gravação neste diálogo.</p>
+ <Button variant="outline" onClick={()=>onOpenChange(false)}>Fechar</Button>
+ </DialogContent></Dialog>;
 }
