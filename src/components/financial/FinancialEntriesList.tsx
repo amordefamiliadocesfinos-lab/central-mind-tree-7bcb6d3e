@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useState, useMemo, useEffect } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -734,6 +736,7 @@ export function FinancialEntriesList({
                                   Conciliar
                                 </DropdownMenuItem>
                               )}
+                              {financialOriginLinks(entry).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
                               <DropdownMenuItem onClick={() => handleEdit(entry)}>
                                 <Edit className="mr-2 h-4 w-4" />
                                 Editar
