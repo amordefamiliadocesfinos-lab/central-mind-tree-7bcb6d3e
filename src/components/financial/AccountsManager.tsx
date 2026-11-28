@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -78,6 +78,11 @@ const accountTypeLabels: Record<string, string> = {
 export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriodChange, quickTransfer, onQuickTransferConsumed }: AccountsManagerProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
+  const transferBusy=useRef(false);
+  const invoiceBusy=useRef(false);
+  const [transferSubmitting,setTransferSubmitting]=useState(false);
+  const [transferReview,setTransferReview]=useState(false);
+  const [invoiceReview,setInvoiceReview]=useState(false);
   useEffect(() => {
     if (quickTransfer) {
       setTransferDialogOpen(true);
@@ -412,70 +417,42 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
-    const value = parseFloat(transferForm.value);
-    if (!transferForm.from_account || !transferForm.to_account || !value) {
-      toast({ variant: 'destructive', title: 'Preencha todos os campos' });
-      return;
+    if(transferBusy.current||transferReview)return;
+    const value=Number(transferForm.value);
+    const from=accounts.find(a=>a.id===transferForm.from_account&&a.is_active&&a.type!=='cartao');
+    const to=accounts.find(a=>a.id===transferForm.to_account&&a.is_active&&a.type!=='cartao');
+    if(!from||!to||from.id===to.id||!Number.isFinite(value)||value<=0||Math.abs(value*100-Math.round(value*100))>0.000001){
+      toast({variant:'destructive',title:'Selecione contas distintas e ativas e um valor positivo em centavos. Para cartões, utilize o pagamento de fatura.'});return;
     }
-
-    // Create entries for transfer
-    const { data: saidaEntry, error: saidaError } = await supabase
-      .from('financial_entries')
-      .insert({
-        type: 'pagar',
-        description: `Transferência para ${accounts.find(a => a.id === transferForm.to_account)?.name}`,
-        value,
-        due_date: format(new Date(), 'yyyy-MM-dd'),
-        notes: transferForm.notes,
-      })
-      .select()
-      .single();
-
-    if (saidaError) {
-      toast({ variant: 'destructive', title: 'Erro ao criar transferência' });
-      return;
-    }
-
-    const { data: entradaEntry, error: entradaError } = await supabase
-      .from('financial_entries')
-      .insert({
-        type: 'receber',
-        description: `Transferência de ${accounts.find(a => a.id === transferForm.from_account)?.name}`,
-        value,
-        due_date: format(new Date(), 'yyyy-MM-dd'),
-        notes: transferForm.notes,
-      })
-      .select()
-      .single();
-
-    if (entradaError) {
-      toast({ variant: 'destructive', title: 'Erro ao criar transferência' });
-      return;
-    }
-
-    // Create movements
-    await supabase.from('financial_movements').insert([
-      {
-        entry_id: saidaEntry.id,
-        account_id: transferForm.from_account,
-        value,
-        movement_date: format(new Date(), 'yyyy-MM-dd'),
-      },
-      {
-        entry_id: entradaEntry.id,
-        account_id: transferForm.to_account,
-        value,
-        movement_date: format(new Date(), 'yyyy-MM-dd'),
-      },
-    ]);
-
-    toast({ title: 'Transferência realizada!' });
-    setTransferDialogOpen(false);
-    setTransferForm({ from_account: '', to_account: '', value: '', notes: '' });
-    fetchMovements();
+    transferBusy.current=true;setTransferSubmitting(true);
+    try {
+      const date=format(new Date(),'yyyy-MM-dd');
+      const token=crypto.randomUUID();
+      const notes='FIN-E3:transfer:'+token+' · '+transferForm.notes;
+      const {data,error}=await supabase.from('financial_entries').insert([
+        {type:'pagar',description:'Transferência para '+to.name,value,due_date:date,account_id:from.id,notes},
+        {type:'receber',description:'Transferência de '+from.name,value,due_date:date,account_id:to.id,notes},
+      ]).select('id,type,account_id');
+      if(error)throw error;
+      const debit=data?.find(x=>x.type==='pagar'&&x.account_id===from.id);
+      const credit=data?.find(x=>x.type==='receber'&&x.account_id===to.id);
+      if(!debit||!credit||data?.length!==2)throw new Error('Par de lançamentos não confirmado.');
+      const {error:movementError}=await supabase.from('financial_movements').insert([
+        {entry_id:debit.id,account_id:from.id,value,movement_date:date,notes},
+        {entry_id:credit.id,account_id:to.id,value,movement_date:date,notes},
+      ]);
+      if(movementError)throw movementError;
+      toast({title:'Transferência realizada!'});
+      setTransferDialogOpen(false);
+      setTransferForm({from_account:'',to_account:'',value:'',notes:''});
+    }catch(err){
+      setTransferReview(true);
+      toast({variant:'destructive',title:'Transferência não confirmada',description:'Confira as duas contas e os lançamentos antes de repetir. Parte da operação pode ter sido gravada.'});
+    }finally{transferBusy.current=false;setTransferSubmitting(false);fetchMovements();}
   };
 
   const openPayInvoiceDialog = () => {
+    setInvoiceReview(false);
     setPayInvoiceCardId('');
     setPayInvoiceBankId('');
     setPayInvoiceDate(format(new Date(), 'yyyy-MM-dd'));
@@ -494,7 +471,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       .from('financial_entries')
       .select('id, description, due_date, value, value_paid')
       .eq('account_id', cardId)
-      .eq('type', 'pagar')
+      .eq('type', 'pagar').eq('lifecycle_status','active').eq('is_conciliated',false)
       .gte('due_date', payInvoiceStart)
       .lte('due_date', payInvoiceEnd)
       .order('due_date', { ascending: true });
@@ -518,7 +495,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   const handlePayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payInvoiceCardId || !payInvoiceBankId) {
+    if(invoiceBusy.current||invoiceReview||payInvoiceLoading)return;
+    if (!payInvoiceDate || !accounts.some(a=>a.id===payInvoiceCardId&&a.is_active&&a.type==='cartao') || !accounts.some(a=>a.id===payInvoiceBankId&&a.is_active&&a.type!=='cartao')) {
       toast({ variant: 'destructive', title: 'Selecione o cartão e a conta bancária' });
       return;
     }
@@ -527,13 +505,15 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       toast({ variant: 'destructive', title: 'Selecione ao menos uma compra' });
       return;
     }
-    setPayInvoiceSubmitting(true);
+    invoiceBusy.current=true;setPayInvoiceSubmitting(true);
     try {
+      const {data:current,error:readError}=await supabase.from('financial_entries').select('id,value,value_paid,due_date').in('id',selected.map(s=>s.id)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).gte('due_date',payInvoiceStart).lte('due_date',payInvoiceEnd);
+      if(readError||current?.length!==selected.length||selected.some(s=>{const row=current?.find(r=>r.id===s.id);return !row||Number(row.value)!==s.value||Number(row.value_paid)!==s.value_paid||row.due_date!==s.due_date||Math.abs((s.value-s.value_paid)*100-Math.round((s.value-s.value_paid)*100))>0.000001;}))throw new Error('A fatura mudou ou contém saldo fracionário. Confira as compras antes de pagar.');
       const cardName = accounts.find(a => a.id === payInvoiceCardId)?.name || 'cartão';
       const movements = selected.map(s => ({
         entry_id: s.id,
         account_id: payInvoiceBankId,
-        value: Number((s.value - s.value_paid).toFixed(10)),
+        value: Math.round((s.value - s.value_paid)*100)/100,
         movement_date: payInvoiceDate,
         notes: `Pagamento fatura ${cardName} · compras ${payInvoiceStart} a ${payInvoiceEnd}`,
       }));
@@ -546,7 +526,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         .update({ payment_date: payInvoiceDate })
         .in('id', selected.map(s => s.id));
       if (entryUpdateError) {
-        if (createdMovements?.length) await supabase.from('financial_movements').delete().in('id', createdMovements.map(item => item.id));
+        // Do not erase recorded cash movements as compensation for a metadata failure.
         throw entryUpdateError;
       }
 
@@ -555,9 +535,10 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       fetchMovements();
     } catch (err: any) {
       console.error(err);
-      toast({ variant: 'destructive', title: 'Erro ao pagar fatura', description: err?.message || String(err) });
+      setInvoiceReview(true);fetchMovements();
+      toast({ variant: 'destructive', title: 'Pagamento da fatura não confirmado', description: (err?.message || String(err))+' Confira os movimentos antes de repetir.' });
     } finally {
-      setPayInvoiceSubmitting(false);
+      invoiceBusy.current=false;setPayInvoiceSubmitting(false);
     }
   };
 
@@ -1527,7 +1508,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       </Dialog>
 
       {/* Pay Invoice Dialog */}
-      <Dialog open={payInvoiceDialogOpen} onOpenChange={setPayInvoiceDialogOpen}>
+      <Dialog open={payInvoiceDialogOpen} onOpenChange={v=>{if(!invoiceBusy.current)setPayInvoiceDialogOpen(v);}}>
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -1539,6 +1520,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
           </DialogHeader>
 
           <form onSubmit={handlePayInvoice} className="space-y-4">
+            {invoiceReview&&<p role="alert" className="text-sm text-destructive">Confira os movimentos e reabra a fatura antes de repetir.</p>}
             <div className="grid grid-cols-2 gap-4 rounded-lg border p-3">
               <div className="space-y-2"><Label>Compras de</Label><Input type="date" value={payInvoiceStart} onChange={event => setPayInvoiceStart(event.target.value)} /></div>
               <div className="space-y-2"><Label>Compras até</Label><Input type="date" value={payInvoiceEnd} onChange={event => setPayInvoiceEnd(event.target.value)} /></div>
@@ -1621,10 +1603,10 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             </div>
 
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setPayInvoiceDialogOpen(false)}>
+              <Button type="button" variant="outline" disabled={payInvoiceSubmitting} onClick={() => setPayInvoiceDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={payInvoiceSubmitting || !payInvoiceEntries.some(x => x.selected)}>
+              <Button type="submit" disabled={payInvoiceSubmitting || invoiceReview || payInvoiceLoading || !payInvoiceEntries.some(x => x.selected)}>
                 {payInvoiceSubmitting ? 'Processando...' : 'Pagar Fatura'}
               </Button>
             </div>
@@ -1633,13 +1615,14 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       </Dialog>
 
       {/* Transfer Dialog */}
-      <Dialog open={transferDialogOpen} onOpenChange={setTransferDialogOpen}>
+      <Dialog open={transferDialogOpen} onOpenChange={v=>{if(!transferBusy.current)setTransferDialogOpen(v);}}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Transferência entre contas</DialogTitle>
           </DialogHeader>
 
           <form onSubmit={handleTransfer} className="space-y-4">
+            {transferReview&&<p role="alert" className="text-sm text-destructive">Confira a operação nas contas antes de reabrir o Financeiro. Não repita sem conferir.</p>}
             <div className="space-y-2">
               <Label>Conta de origem *</Label>
               <Select 
@@ -1697,10 +1680,10 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             </div>
 
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setTransferDialogOpen(false)}>
+              <Button type="button" variant="outline" disabled={transferSubmitting} onClick={() => setTransferDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit">Transferir</Button>
+              <Button type="submit" disabled={transferSubmitting||transferReview}>{transferSubmitting?"Processando...":"Transferir"}</Button>
             </div>
           </form>
         </DialogContent>
