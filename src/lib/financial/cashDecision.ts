@@ -17,7 +17,8 @@ export function cashDecision(report:Report,reserveInput:string){
  const [whole,frac='']=raw.split('.');
  const reserveCents=Number(whole)*100+Number(frac.padEnd(2,'0'));
  // Never round an available fractional cent upward for an immediate disbursement.
- const minimumCents=Math.floor(report.minimum*100);
+ const nearest=Math.round(report.minimum*100);
+ const minimumCents=nearest/100===report.minimum?nearest:Math.floor(report.minimum*100);
  if(!Number.isSafeInteger(minimumCents)||!Number.isSafeInteger(minimumCents-reserveCents))throw Error('Saldo fora da precisão suportada.');
  const reserve=reserveCents/100;
  const firstBreach=report.opening<reserve?report.today:days.find(d=>d.balance<reserve)?.date??null;
