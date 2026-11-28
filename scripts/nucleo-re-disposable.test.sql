@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
 INSERT INTO public.nucleo_development_workstreams(id,code,kind,title)
-VALUES ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb','NUC','modulo','Núcleo CI');
+VALUES ('bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb','NUC','modulo','Núcleo CI') ON CONFLICT (code) DO NOTHING;
 DO $re$
 DECLARE a record;b record;w public.nucleo_development_workstreams%ROWTYPE;e public.nucleo_development_events%ROWTYPE;
 BEGIN
@@ -10,7 +10,7 @@ BEGIN
  SELECT * INTO w FROM public.nucleo_development_workstreams WHERE code='NUC-RE';
  SELECT * INTO e FROM public.nucleo_development_events WHERE id=a.event_id;
  IF a.result<>'confirmado_por_readback' OR b.result<>'confirmado_existente' OR a.event_id IS DISTINCT FROM b.event_id
- OR w.id IS DISTINCT FROM a.workstream_id OR w.parent_id<>'bbbbbbbb-1111-4111-8111-bbbbbbbbbbbb'::uuid
+ OR w.id IS DISTINCT FROM a.workstream_id OR w.parent_id IS DISTINCT FROM (SELECT id FROM public.nucleo_development_workstreams WHERE code='NUC' AND kind='modulo' AND parent_id IS NULL)
  OR w.expected_result='' OR w.user_need='' OR w.result_assessment<>'nao_avaliado' OR w.status<>'em_andamento'
  OR e.registration_origin<>'administrativo_lovable' OR e.actor_auth_uid IS NOT NULL
  OR e.before_state IS NOT NULL OR e.after_state IS DISTINCT FROM to_jsonb(w)
@@ -18,7 +18,7 @@ BEGIN
  THEN RAISE EXCEPTION 'RE piloto/proveniência/replay inválido'; END IF;
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role') AND has_function_privilege(rolname,'nucleo_u06f_private.register_nuc_re_pilot()','EXECUTE')) THEN RAISE EXCEPTION 'RE escritor exposto'; END IF;
 END $re$;
-INSERT INTO public.app_admin_capabilities(auth_user_id,capability) VALUES ('33333333-3333-4333-8333-333333333333','nucleo_manage');
+INSERT INTO public.app_admin_capabilities(auth_user_id,capability) VALUES ('33333333-3333-4333-8333-333333333333','nucleo_manage') ON CONFLICT DO NOTHING;
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
 DO $human$
