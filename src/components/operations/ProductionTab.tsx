@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, CalendarDays, ClipboardList, Cog, DollarSign, Factory, FileText } from 'lucide-react';
 import type { Product } from '@/hooks/useOrders';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -18,7 +19,10 @@ interface ProductionTabProps {
 }
 
 export function ProductionTab({ products }: ProductionTabProps) {
-  const [activeSubTab, setActiveSubTab] = useState('produce');
+  const [searchParams] = useSearchParams();
+  const closingId=searchParams.get('closingId');
+  const [activeSubTab, setActiveSubTab] = useState(closingId ? 'closing' : 'produce');
+  useEffect(()=>{if(closingId)setActiveSubTab('closing');},[closingId]);
   const [intermediateProductId, setIntermediateProductId] = useState<string | null>(null);
 
   return (
