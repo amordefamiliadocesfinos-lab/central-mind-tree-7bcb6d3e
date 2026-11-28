@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {projectCash} from './cashProjection.ts';
+import {cashDecision} from './cashDecision.ts';
+const today='2026-11-28';
+const accounts=[{id:'cash',type:'caixa',current_balance:100,is_active:true}];
+const entries=[
+ {id:'p1',type:'pagar',value:20,value_paid:5,due_date:'2026-11-27'},
+ {id:'p2',type:'pagar',value:5,value_paid:0,due_date:today},
+ {id:'p3',type:'pagar',value:30,value_paid:0,due_date:'2026-12-05'},
+ {id:'p4',type:'pagar',value:10,value_paid:0,due_date:'2026-12-06'},
+ {id:'r1',type:'receber',value:70,value_paid:0,due_date:'2026-11-27'},
+ {id:'r2',type:'receber',value:100,value_paid:0,due_date:'2026-12-07'},
+];
+test('capacity uses lowest daily balance rather than final balance; reserve is explicit',()=>{
+ const p=projectCash(accounts,entries,today,30);
+ assert.equal(p.closing,140);assert.equal(p.minimum,40);
+ assert.equal(cashDecision(p,'').capacity,null);
+ assert.deepEqual(cashDecision(p,'10,00').capacity,{reserve:10,available:30,reserveGap:0,firstBreach:null});
+ assert.deepEqual(cashDecision(p,'50').capacity,{reserve:50,available:0,reserveGap:10,firstBreach:'2026-12-06'});
+});
+test('alerts distinguish overdue, today and next seven days without duplication',()=>{
+ const a=cashDecision(projectCash(accounts,entries,today,30),'').alerts;
+ assert.equal(a.overduePayables,15);assert.equal(a.todayPayables,5);
+ assert.equal(a.upcomingPayables,30);assert.equal(a.upcomingCount,1);
+ assert.equal(a.overdueReceivables,70);assert.equal(a.overdueReceiptCount,1);
+});
+test('opening deficit prevents capacity even if future receipts recover',()=>{
+ const p=projectCash([{...accounts[0],current_balance:-10}],[{id:'r',type:'receber',value:100,value_paid:0,due_date:'2026-11-29'}],today,30);
+ const d=cashDecision(p,'0');
+ assert.equal(d.capacity?.available,0);assert.equal(d.capacity?.firstBreach,today);
+ assert.equal(d.alerts.peakFundingGap,10);assert.equal(d.alerts.firstShortfall,today);
+});
+test('no visible cash account and invalid reserve do not produce capacity; subcent not rounded upward',()=>{
+ const p=projectCash([{...accounts[0],current_balance:'1.009'}],[],today,30);
+ assert.equal(cashDecision(p,'0').capacity?.available,1);
+ for(const v of ['-1','1.001','NaN','1e3'])assert.throws(()=>cashDecision(p,v));
+ assert.throws(()=>cashDecision(projectCash([],[],today,30),'0'));
+});
