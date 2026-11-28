@@ -77,7 +77,7 @@ export default function NucleoManagerView({items,lastReadAt,onRefresh}:{items:re
     {!selected?<>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5" aria-label="Módulos do Painel Central">
         {board.modules.map(({module,fronts})=><button key={module.id} type="button" onClick={()=>open(module.id)} className="min-h-24 min-w-0 rounded-xl border border-slate-200 bg-white p-3 text-left shadow-sm transition-colors hover:border-blue-400 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">
-          <p className="text-xs font-semibold tracking-wide text-blue-700">{module.code}</p>
+          {moduleName(module)!==module.code&&<p className="text-xs font-semibold tracking-wide text-blue-700">{module.code}</p>}
           <p className="mt-1 break-words font-semibold text-slate-900">{moduleName(module)}</p>
           <p className="mt-2 text-xs text-slate-500">{fronts.length} {fronts.length===1?"frente":"frentes"}</p>
         </button>)}
