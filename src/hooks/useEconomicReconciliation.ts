@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import {logisticsEvidence,attributedFee,attributedFinancialCost} from '@/lib/financial/commercialEvidence';
 import { supabase } from '@/integrations/supabase/client';
 import { reconcileEconomicPrediction } from '@/lib/economic-engine/reconciliation';
 import { reconcileGeneralEconomicSnapshot, type ObservedEconomicBlock } from '@/lib/economic-engine/generalReconciliation';
@@ -188,7 +189,7 @@ export function useEconomicReconciliation() {
 
       const { data: economicAttributions, error: economicAttributionsError } = await db
         .from('economic_financial_attributions')
-        .select('id,block,effect,allocated_value,financial_entry_id,incident_id,notes')
+        .select('id,block,subcategory,effect,allocated_value,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value,type,lifecycle_status)')
         .eq('order_id', order.id);
       if (economicAttributionsError) throw economicAttributionsError;
 
@@ -206,6 +207,7 @@ export function useEconomicReconciliation() {
       }>();
 
       for (const entry of directEntries ?? []) {
+        if(entry.lifecycle_status!=='active')continue;
         financialFactsById.set(entry.id, {
           entry,
           source: 'direct',
@@ -216,7 +218,7 @@ export function useEconomicReconciliation() {
 
       for (const row of linkedRows ?? []) {
         const entry = row.financial_entry;
-        if (!entry?.id || financialFactsById.has(entry.id)) continue;
+        if (!entry?.id || entry.lifecycle_status!=='active' || financialFactsById.has(entry.id)) continue;
         const value = Number(entry.value || 0);
         const valuePaid = Number(entry.value_paid || 0);
         const fullyRealized = value > 0 && valuePaid >= value - 0.005;
@@ -307,41 +309,13 @@ export function useEconomicReconciliation() {
       const predictedEconomic = snapshot.result_snapshot?.economic as GeneralEconomicSnapshot | undefined;
       const observedEconomicBlocks: ObservedEconomicBlock[] = [];
 
-      const logisticsRealized = (logisticsEntries ?? []).reduce(
-        (sum: number, entry: any) => sum + Number(entry.value_paid || entry.value || 0),
-        0,
-      );
-      if ((logisticsEntries ?? []).length > 0) {
-        observedEconomicBlocks.push({
-          block: 'B4',
-          amount: logisticsRealized,
-          source: 'financial_entries',
-          sourceIds: (logisticsEntries ?? []).map((entry: any) => entry.id),
-          notes: ['Custo logístico real vinculado ao Pedido.'],
-        });
-      }
-
-      const orderLevelFeeIsAllocated = numeric(settlementLink?.fee_value) !== null && (
-        Math.abs(Number(settlementLink?.fee_value || 0)) > 0.0001 ||
-        (numeric(settlementLink?.gross_value) !== null && numeric(settlementLink?.net_value) !== null &&
-          Math.abs(Number(settlementLink.gross_value) - Number(settlementLink.net_value)) > 0.0001)
-      );
-      const observedChannelFee = orderLevelFeeIsAllocated && numeric(settlementLink?.fee_value) !== null
-        ? Math.abs(Number(settlementLink.fee_value))
-        : settlementOrderCount === 1 && numeric(settlement?.fee_value) !== null
-          ? Math.abs(Number(settlement.fee_value))
-          : null;
-      if (observedChannelFee !== null) {
-        observedEconomicBlocks.push({
-          block: 'B5',
-          amount: observedChannelFee,
-          source: 'marketplace_settlement',
-          sourceIds: settlementLink?.id ? [settlementLink.id] : [],
-          notes: ['Taxa observada atribuível ao Pedido sem rateio presumido.'],
-        });
-      }
-
-      for (const block of ['B6','B7'] as const) {
+      const logistics=logisticsEvidence(logisticsEntries??[]);
+      if(logistics) observedEconomicBlocks.push({block:'B4',amount:logistics.cost,source:'financial_entries',sourceIds:logistics.ids,notes:['Obrigação logística registrada; pago: '+logistics.paid+'. Não comprova custo integral do pedido.']});
+      const fee=attributedFee(settlementLink,settlement,settlementOrderCount,order.channel_account_id,normalizedLinks.length>1);
+      if(fee!==null) observedEconomicBlocks.push({block:'B5',amount:fee,source:'marketplace_settlement',sourceIds:[settlementLink.id],notes:['Taxa registrada atribuível ao pedido e conta comercial; não comprova extrato bancário.']});
+      const financial=attributedFinancialCost(economicAttributions??[],(logisticsEntries??[]).map((e:any)=>e.id));
+      if(financial) observedEconomicBlocks.push({block:'B6',amount:financial.amount,source:'economic_financial_attributions',sourceIds:financial.ids,notes:['Subtotal financeiro atribuído; tributos fora deste ciclo.']});
+      for (const block of ['B7'] as const) {
         const rows = (economicAttributions ?? []).filter((row: any) => row.block === block);
         if (rows.length === 0) continue;
         const amount = rows.reduce((sum: number, row: any) => {
