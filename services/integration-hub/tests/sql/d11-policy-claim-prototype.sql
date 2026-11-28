@@ -196,9 +196,11 @@ END $quota$;
 RESET ROLE;
 
 -- Same canonical label identity contract as the existing Core label locator.
-CREATE TABLE IF NOT EXISTS public.order_documents(
- id uuid PRIMARY KEY DEFAULT gen_random_uuid(),order_id uuid,document_type text,
- source text,storage_bucket text,storage_path text,mime_type text,file_size integer);
+-- Extend the existing minimal cycle fixture, rather than CREATE IF NOT
+-- EXISTS (which would silently leave its three-column shape unchanged).
+ALTER TABLE public.order_documents ALTER COLUMN id SET DEFAULT gen_random_uuid(),
+ ADD COLUMN source text, ADD COLUMN storage_bucket text, ADD COLUMN storage_path text,
+ ADD COLUMN mime_type text, ADD COLUMN file_size bigint;
 ALTER TABLE public.order_documents ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON public.order_documents TO service_role;
 -- PostgreSQL row locks require UPDATE privilege on at least one column.
