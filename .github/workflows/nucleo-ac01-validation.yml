@@ -52,6 +52,9 @@ on:
       - "scripts/nucleo-si01-documented-journeys.test.cjs"
       - "src/lib/nucleo/executiveSupervisionV1.ts"
       - "scripts/nucleo-si05-executive-supervision.test.cjs"
+      - "src/lib/nucleo/managerBoardV1.ts"
+      - "src/components/nucleo/NucleoManagerView.tsx"
+      - "scripts/nucleo-manager-board.test.cjs"
       - "src/lib/nucleo/ac01DocumentGovernance.ts"
       - "src/lib/nucleo/ac02RegistryContract.ts"
       - "supabase/functions/_shared/nucleo/ac02-registry-contract.ts"
@@ -269,6 +272,8 @@ jobs:
         run: node scripts/nucleo-si01-documented-journeys.test.cjs
       - name: SI05 executive supervision presentation
         run: node scripts/nucleo-si05-executive-supervision.test.cjs
+      - name: Manager view read-only projection
+        run: node scripts/nucleo-manager-board.test.cjs
       - name: Verify Ficha Viva to AC01 contextual workflow
         run: node scripts/nucleo-fm-ac01-navigation.test.cjs
       - name: Verify AC01 to FM source-reconciliation contract
