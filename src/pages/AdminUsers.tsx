@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { NewUserDialog } from "@/components/admin/NewUserDialog";
+import { ShopeeCyclePolicyControl } from "@/components/admin/ShopeeCyclePolicyControl";
 import { UserModuleAccessDialog, type ModuleGrant } from "@/components/admin/UserModuleAccessDialog";
 import { getAdminUsersContext, provisionPanelUser, updateAdminUserModules } from "@/lib/admin/users.functions";
 import { sameModuleGrants } from "@/lib/admin/grant-reconciliation";
@@ -126,6 +127,7 @@ export default function AdminUsers() {
         </div>
       </div>
 
+      <ShopeeCyclePolicyControl />
       <Card>
         <CardContent className="py-4">
           <Input
