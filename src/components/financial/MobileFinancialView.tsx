@@ -406,7 +406,7 @@ export function MobileFinancialView({
                   key={entry.id}
                   entry={entry}
                   onEdit={() => openEdit(entry)}
-                  onDelete={() => onDeleteEntry(entry.id)}
+                  onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
                   onPay={() => setPaymentEntry(entry)}
                 />
               ))

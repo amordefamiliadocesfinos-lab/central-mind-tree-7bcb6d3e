@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeFinancialIntegrity } from './integrityDiagnostics.ts';
+import { analyzeFinancialIntegrity ,previewMovementRectification,isManualDeletionCandidate} from './integrityDiagnostics.ts';
 const entry = (id: string, value: string, paid: string, order_id: string | null = null, type = 'receber', is_conciliated = false) => ({id,type,description:id,order_id,value,value_paid:paid,lifecycle_status:'active',is_conciliated});
 const movement = (id: string, entry_id: string, value: string, account_id = 'a') => ({id,entry_id,value,account_id});
 const account = (current_balance: string) => ({id:'a',name:'Caixa',initial_balance:'0',current_balance});
@@ -26,4 +26,19 @@ test('logistics payable does not compare with commercial revenue',()=>{
 test('actual overpayment and subcent negative noise remain distinguishable',()=>{
  const r=analyzeFinancialIntegrity([entry('a','320','320.000000000000040'),entry('b','50','51')],[movement('m','a','320.000000000000040'),movement('n','b','51')],[account('371.000000000000040')],[]);
  assert.equal(r.entryFindings.find(e=>e.id==='a')?.economic,false);assert.equal(r.entryFindings.find(e=>e.id==='b')?.economic,true);
+});
+
+test('D1 preview preserves original value and separates signed cash delta from principal',()=>{
+ const base={value:'1759.10',type:'pagar',lifecycle_status:'active',is_conciliated:false,account_id:'a',account_active:true};
+ assert.deepEqual(previewMovementRectification(base,'1804,10'),{previous:'1759.10',corrected:'1804.10',movementDelta:'45.00',accountDelta:'-45.00'});
+ assert.equal(previewMovementRectification({...base,type:'receber',value:'100.005'},'100.01').accountDelta,'0.005');
+ assert.equal(previewMovementRectification({...base,value:'100.005'},'100.00').accountDelta,'0.005');
+ for(const delta of [{is_conciliated:true},{lifecycle_status:'cancelled'},{account_id:null},{account_active:false}])assert.throws(()=>previewMovementRectification({...base,...delta},'1804.10'));
+ for(const value of ['0','1759.10','-1','1.001','abc'])assert.throws(()=>previewMovementRectification(base,value));
+});
+
+test('only active unpaid unlinked manual obligation is a deletion candidate, before checking all relations',()=>{
+ const e={lifecycle_status:'active',value_paid:'0.00',payment_date:null,is_conciliated:false,order_id:null,purchase_order_id:null,parent_entry_id:null,recurrence_series_id:null};
+ assert.equal(isManualDeletionCandidate(e),true);
+ for(const delta of [{value_paid:'0.001'},{value_paid:null},{value_paid:'bad'},{payment_date:'2026-11-30'},{is_conciliated:true},{is_conciliated:null},{lifecycle_status:'cancelled'},{order_id:'o'},{purchase_order_id:'p'},{parent_entry_id:'e'},{recurrence_series_id:'r'}])assert.equal(isManualDeletionCandidate({...e,...delta}),false);
 });

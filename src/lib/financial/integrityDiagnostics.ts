@@ -92,3 +92,26 @@ export function analyzeFinancialIntegrity(entries: IntegrityEntry[], movements: 
   });
   return { entryFindings, accountFindings, unknownMovementLinks, counts: { entries: entries.length, movements: movements.length, accounts: accounts.length, orders: orders.length } };
 }
+
+// E1.1 review only: no persistence, no effective D1 projection in the official Core.
+export function previewMovementRectification(source:{
+ value:string;type:string;lifecycle_status:string;is_conciliated:boolean;account_id:string|null;account_active:boolean;
+},corrected:string){
+ if(source.lifecycle_status!=='active'||source.is_conciliated||!source.account_id||!source.account_active||!['receber','pagar'].includes(source.type))throw Error('Movimento fora do primeiro recorte D1: obrigação ativa não conciliada e conta ativa identificada.');
+ const before=decimal(source.value);
+ if(before.units<=0n)throw Error('Valor original inválido.');
+ const input=corrected.trim().replace(',','.');
+ if(!/^\d{1,18}(\.\d{1,2})?$/.test(input))throw Error('Informe o valor correto positivo em centavos exatos.');
+ const after=decimal(input);
+ if(after.units<=0n)throw Error('Informe o valor correto positivo.');
+ const delta=sub(after,before);
+ if(delta.units===0n)throw Error('Não há diferença a retificar.');
+ return {previous:raw(before),corrected:raw(after),movementDelta:raw(delta),accountDelta:raw(source.type==='receber'?delta:sub(zero,delta))};
+}
+
+export function isManualDeletionCandidate(entry:{
+ lifecycle_status:string|null;value_paid:number|string|null;payment_date:string|null;is_conciliated:boolean|null;
+ order_id:string|null;purchase_order_id:string|null;parent_entry_id:string|null;recurrence_series_id:string|null;
+}){
+ return entry.lifecycle_status==='active'&&entry.value_paid!==null&&/^(0+)(\.0+)?$/.test(String(entry.value_paid))&&entry.payment_date===null&&entry.is_conciliated===false&&entry.order_id===null&&entry.purchase_order_id===null&&entry.parent_entry_id===null&&entry.recurrence_series_id===null;
+}

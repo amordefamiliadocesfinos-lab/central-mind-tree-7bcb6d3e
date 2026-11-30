@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
 import { buildRecurrenceDueDates } from '@/lib/financial/recurrence';
+import {isManualDeletionCandidate} from '@/lib/financial/integrityDiagnostics';
 import { readFinancialPages } from '@/lib/financial/readFinancialPages';
 import { requirePositiveMoney, validateManualPayment } from '@/lib/financial/manualMoney';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
@@ -385,16 +386,24 @@ export function useFinancial() {
 
 
   const deleteEntry = async (id: string) => {
-    const { error } = await supabase
-      .from('financial_entries')
-      .delete()
-      .eq('id', id);
-
-    if (error) {
-      console.error('Error deleting entry:', error);
-      throw error;
-    }
-
+    // A deletion of financial_entries cascades to movements and allocated order links.
+    // Only a manual unpaid obligation with no known origin/history may be removed here.
+    const {data:current,error:readError}=await supabase.from('financial_entries')
+      .select('id,value_paid,payment_date,is_conciliated,lifecycle_status,order_id,purchase_order_id,parent_entry_id,recurrence_series_id,updated_at')
+      .eq('id',id).maybeSingle();
+    if(readError||!current)throw Error('Não foi possível confirmar a obrigação; nenhuma exclusão executada.');
+    if(!isManualDeletionCandidate(current))throw Error('Obrigação com histórico, origem ou recorrência protegida. Use a revisão financeira ou a rotina de origem.');
+    const [moves,links,production,children]=await Promise.all([
+      supabase.from('financial_movements').select('id').eq('entry_id',id).limit(1),
+      (supabase.from as any)('financial_order_links').select('id').eq('financial_entry_id',id).limit(1),
+      supabase.from('production_closing_financial_entries').select('financial_entry_id').eq('financial_entry_id',id).limit(1),
+      supabase.from('financial_entries').select('id').eq('parent_entry_id',id).limit(1),
+    ]);
+    if([moves,links,production,children].some(r=>r.error||!Array.isArray(r.data)||r.data.length>0))throw Error('Há histórico ou vínculo financeiro, ou a consulta não foi confirmada. Nenhuma exclusão executada.');
+    const {data,error}=await supabase.from('financial_entries').delete().eq('id',id)
+      .eq('updated_at',current.updated_at).eq('value_paid',0).eq('lifecycle_status','active').eq('is_conciliated',false)
+      .is('payment_date',null).is('order_id',null).is('purchase_order_id',null).is('parent_entry_id',null).is('recurrence_series_id',null).select('id').maybeSingle();
+    if(error||!data)throw Error('Exclusão não confirmada. Atualize e confira a obrigação antes de repetir.');
     fetchEntries();
   };
 
