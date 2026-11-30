@@ -1,0 +1,95 @@
+\set ON_ERROR_STOP on
+-- Separate disposable database; roles created by the D1 fixture are reused.
+CREATE SCHEMA auth;
+CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql AS $$SELECT NULL::text$$;
+CREATE TABLE public.financial_accounts(id uuid PRIMARY KEY,name text NOT NULL,type text NOT NULL,is_active boolean NOT NULL,current_balance numeric NOT NULL);
+CREATE TABLE public.financial_entries(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),type text NOT NULL CHECK(type IN('pagar','receber')),description text NOT NULL,
+ value numeric NOT NULL,value_paid numeric NOT NULL DEFAULT 0,due_date date NOT NULL,payment_date date,original_due_date date,
+ account_id uuid REFERENCES public.financial_accounts,category_id uuid,contact_id uuid,order_id uuid,notes text,
+ lifecycle_status text NOT NULL DEFAULT 'active',is_conciliated boolean NOT NULL DEFAULT false,conciliated_at timestamptz,updated_at timestamptz DEFAULT now(),
+ import_source text,import_file_name text,import_file_type text,imported_at timestamptz,import_hash text,import_external_id text
+);
+CREATE UNIQUE INDEX uniq_financial_entries_import_hash ON public.financial_entries(import_hash) WHERE import_hash IS NOT NULL;
+CREATE TABLE public.financial_movements(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),entry_id uuid NOT NULL REFERENCES public.financial_entries,account_id uuid REFERENCES public.financial_accounts,value numeric NOT NULL,movement_date date NOT NULL,notes text);
+CREATE FUNCTION public.fixture_movement_effect() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.value=13.37 AND (NEW.account_id='00000000-0000-0000-0000-000000000012' OR NEW.notes='Importado via extrato') THEN RAISE EXCEPTION 'injected movement failure'; END IF;
+ UPDATE public.financial_entries SET value_paid=(SELECT sum(value) FROM public.financial_movements WHERE entry_id=NEW.entry_id) WHERE id=NEW.entry_id;
+ UPDATE public.financial_accounts SET current_balance=current_balance+CASE WHEN (SELECT type FROM public.financial_entries WHERE id=NEW.entry_id)='receber' THEN NEW.value ELSE -NEW.value END WHERE id=NEW.account_id;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER fixture_movement_effect AFTER INSERT ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION public.fixture_movement_effect();
+-- Reproduce the known missing version strictly in the lab, not the Cloud.
+\ir ../migrations/20260812210000_imported_movement_reconciliation.sql
+\ir ../../docs/architecture/proposals/FIN_E3_ATOMIC_WRITERS_CANDIDATE_NAO_APLICAR.sql
+INSERT INTO public.financial_accounts VALUES
+ ('00000000-0000-0000-0000-000000000011','Caixa','caixa',true,100.005),
+ ('00000000-0000-0000-0000-000000000012','Banco','banco',true,200),
+ ('00000000-0000-0000-0000-000000000013','Cartão','cartao',true,0),
+ ('00000000-0000-0000-0000-000000000014','Inativo','banco',false,0);
+DO $$
+DECLARE a uuid:='00000000-0000-0000-0000-000000000011'; b uuid:='00000000-0000-0000-0000-000000000012'; card uuid:='00000000-0000-0000-0000-000000000013';
+ k uuid:=gen_random_uuid(); d date:='2026-11-30'; first jsonb; retry jsonb; before_entries integer; before_movements integer;
+BEGIN
+ first:=public.fin_e3_transfer_candidate(k,a,b,10.29,d,'fixture');
+ retry:=public.fin_e3_transfer_candidate(k,a,b,10.29,d,'fixture');
+ IF (retry->>'replayed')::boolean IS DISTINCT FROM true OR first->>'debit'<>retry->>'debit' OR (SELECT count(*) FROM public.financial_movements)<>2
+ OR (SELECT current_balance FROM public.financial_accounts WHERE id=a)<>89.715 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>210.29 THEN RAISE EXCEPTION 'transfer replay/readback mismatch'; END IF;
+ BEGIN PERFORM public.fin_e3_transfer_candidate(k,a,b,11,d,'fixture'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'transfer replay conflict' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_transfer_candidate(gen_random_uuid(),a,b,13.37,d,'fixture'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'injected movement failure' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_entries)<>2 OR (SELECT count(*) FROM public.financial_movements)<>2 OR (SELECT current_balance FROM public.financial_accounts WHERE id=a)<>89.715 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>210.29 THEN RAISE EXCEPTION 'transfer rollback mismatch'; END IF;
+ BEGIN PERFORM public.fin_e3_transfer_candidate(gen_random_uuid(),a,card,1,d,'fixture'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid transfer accounts' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_transfer_candidate(gen_random_uuid(),a,b,0.001,d,'fixture'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid transfer' THEN RAISE; END IF; END;
+ first:=public.fin_e3_import_new_candidate(b,'receber',25.10,d,repeat('a',64),'Crédito confirmado',NULL,NULL,'FITID-1','fixture.ofx','ofx');
+ retry:=public.fin_e3_import_new_candidate(b,'receber',25.10,d,repeat('a',64),'Crédito confirmado',NULL,NULL,'FITID-1','another.ofx','ofx');
+ IF (retry->>'replayed')::boolean IS DISTINCT FROM true OR first->>'entry_id'<>retry->>'entry_id' OR first->>'movement_id'<>retry->>'movement_id' OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>235.39 THEN RAISE EXCEPTION 'bank import replay mismatch'; END IF;
+ BEGIN PERFORM public.fin_e3_import_new_candidate(b,'receber',25.11,d,repeat('a',64),'Crédito confirmado',NULL,NULL,'FITID-1','fixture.ofx','ofx'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'import replay conflict' THEN RAISE; END IF; END;
+ first:=public.fin_e3_import_new_candidate(card,'pagar',30,d,repeat('b',64),'Compra cartão',NULL,NULL,NULL,'fixture.csv','csv');
+ retry:=public.fin_e3_import_new_candidate(card,'pagar',30,d,repeat('b',64),'Compra cartão',NULL,NULL,NULL,'fixture.csv','csv');
+ IF (retry->>'replayed')::boolean IS DISTINCT FROM true OR first->>'movement_id' IS NOT NULL OR (SELECT value_paid FROM public.financial_entries WHERE id=(first->>'entry_id')::uuid)<>0 OR (SELECT current_balance FROM public.financial_accounts WHERE id=card)<>0 THEN RAISE EXCEPTION 'card import is not open obligation'; END IF;
+ SELECT count(*) INTO before_entries FROM public.financial_entries;SELECT count(*) INTO before_movements FROM public.financial_movements;
+ BEGIN PERFORM public.fin_e3_import_new_candidate(b,'pagar',13.37,d,repeat('c',64),'Falha',NULL,NULL,NULL,'fixture.csv','csv'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'injected movement failure' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_entries)<>before_entries OR (SELECT count(*) FROM public.financial_movements)<>before_movements OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>235.39 THEN RAISE EXCEPTION 'bank import rollback mismatch'; END IF;
+ -- A legacy obligation without its corresponding movement must not be auto-repaired on replay.
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id,import_hash,import_source) VALUES('receber','Órfão',10,d,b,repeat('d',64),'extrato_arquivo');
+ BEGIN PERFORM public.fin_e3_import_new_candidate(b,'receber',10,d,repeat('d',64),'Órfão',NULL,NULL,NULL,'fixture.csv','csv'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'import replay conflict' THEN RAISE; END IF; END;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_transfer_candidate(uuid,uuid,uuid,numeric,date,text)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_import_new_candidate(uuid,text,numeric,date,text,text,uuid,uuid,text,text,text)','EXECUTE')) THEN RAISE EXCEPTION 'candidate execute leak'; END IF;
+ RAISE NOTICE 'PASS E3 candidates: exact transfer, replay, collisions, rollback, bank and card semantics, orphan rejection and no API execution';
+END $$;
+
+DO $$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; card uuid:='00000000-0000-0000-0000-000000000013'; d date:='2026-11-30';
+ e uuid; mid uuid; res jsonb; c1 uuid;c2 uuid;c3 uuid;c4 uuid; k uuid:=gen_random_uuid(); items jsonb; before_balance numeric; before_count int;
+BEGIN
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('receber','Revisão',100,d,b) RETURNING id INTO e;
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date,notes) VALUES(e,b,40,d,'legacy') RETURNING id INTO mid;
+ SELECT current_balance INTO before_balance FROM public.financial_accounts WHERE id=b;
+ BEGIN PERFORM public.fin_e3_reconcile_candidate('movement',NULL,mid,b,'receber',40,d+1,repeat('0',64),NULL); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'incompatible existing movement' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_reconcile_candidate('entry',e,NULL,b,'receber',61,d,repeat('0',64),NULL); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'reconciliation exceeds remaining' THEN RAISE; END IF; END;
+ res:=public.fin_e3_reconcile_candidate('entry',e,NULL,b,'receber',60,d,repeat('e',64),NULL);
+ IF (SELECT value_paid FROM public.financial_entries WHERE id=e)<>100 OR (SELECT is_conciliated FROM public.financial_entries WHERE id=e) OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance+60 THEN RAISE EXCEPTION 'partial evidence mismatch'; END IF;
+ SELECT count(*) INTO before_count FROM public.financial_movements;
+ res:=public.fin_e3_reconcile_candidate('movement',NULL,mid,b,'receber',40,d,repeat('f',64),NULL);
+ IF (res->>'movement_id')::uuid<>mid OR NOT (SELECT is_conciliated FROM public.financial_entries WHERE id=e) OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance+60 OR (SELECT count(*) FROM public.financial_movements)<>before_count THEN RAISE EXCEPTION 'existing evidence mismatch'; END IF;
+ res:=public.fin_e3_reconcile_candidate('movement',NULL,mid,b,'receber',40,d,repeat('f',64),NULL);
+ IF (res->>'replayed')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'reconciliation replay mismatch'; END IF;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra A',25,d,card) RETURNING id INTO c1;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra B',30,d,card) RETURNING id INTO c2;
+ items:=jsonb_build_array(jsonb_build_object('id',c1,'value',25,'paid',0,'due_date',d),jsonb_build_object('id',c2,'value',30,'paid',0,'due_date',d));
+ SELECT current_balance INTO before_balance FROM public.financial_accounts WHERE id=b;
+ SELECT count(*) INTO before_count FROM public.financial_movements;
+ res:=public.fin_e3_invoice_candidate(k,card,b,d,d,d,items);
+ IF (res->>'count')::integer<>2 OR (SELECT count(*) FROM public.financial_entries WHERE id IN(c1,c2) AND value_paid=value AND payment_date=d)<>2 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance-55 OR (SELECT current_balance FROM public.financial_accounts WHERE id=card)<>0 OR (SELECT count(*) FROM public.financial_movements)<>before_count+2 THEN RAISE EXCEPTION 'invoice mismatch'; END IF;
+ res:=public.fin_e3_invoice_candidate(k,card,b,d,d,d,items);
+ IF (res->>'replayed')::boolean IS DISTINCT FROM true OR (SELECT count(*) FROM public.financial_movements)<>before_count+2 THEN RAISE EXCEPTION 'invoice replay mismatch'; END IF;
+ BEGIN PERFORM public.fin_e3_invoice_candidate(k,card,b,d,d,d,jsonb_build_array(items->0)); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invoice replay conflict' THEN RAISE; END IF; END;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra C',20,d,card) RETURNING id INTO c3;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra D',13.37,d,card) RETURNING id INTO c4;
+ items:=jsonb_build_array(jsonb_build_object('id',c3,'value',20,'paid',0,'due_date',d),jsonb_build_object('id',c4,'value',13.37,'paid',0,'due_date',d));
+ BEGIN PERFORM public.fin_e3_invoice_candidate(k,card,b,d,d,d,items); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invoice replay conflict' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_invoice_candidate(gen_random_uuid(),card,b,d,d,d,items); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'injected movement failure' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_entries WHERE id IN(c3,c4) AND value_paid=0 AND payment_date IS NULL)<>2 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance-55 OR (SELECT count(*) FROM public.financial_movements)<>before_count+2 THEN RAISE EXCEPTION 'invoice rollback mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_reconcile_candidate(text,uuid,uuid,uuid,text,numeric,date,text,text)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_invoice_candidate(uuid,uuid,uuid,date,date,date,jsonb)','EXECUTE')) THEN RAISE EXCEPTION 'candidate execute leak'; END IF;
+ RAISE NOTICE 'PASS E3 reconciliation and invoice: full evidence, exact identity, idempotency, request collision and atomic rollback';
+END $$;
