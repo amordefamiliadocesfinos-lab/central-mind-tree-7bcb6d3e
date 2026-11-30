@@ -3,7 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import type { Contact } from '@/hooks/useContacts';
 import { clearCrmNextAction, setCrmNextAction } from './nextAction';
 import {
-  buildContactProfilePatch, ContactEditConflictError,
+  assertCrmDocumentFillPrecondition, buildContactProfilePatch, ContactEditConflictError,
   getContactPatchConflicts, isCrmNextActionChanged,
 } from './contactEditContract';
 
@@ -27,11 +27,14 @@ export async function saveContactProfile(input: {
   contactId: string;
   baseline: Contact;
   draft: Partial<Contact>;
+  /** Somente preenchimento assistido: tipo de pessoa e documento ainda vazio. */
+  documentPersonType?: 'fisica' | 'juridica';
 }): Promise<ContactProfileSaveResult> {
   if (input.baseline.id !== input.contactId) throw new Error('Contato alterado durante a edição.');
   const patch = buildContactProfilePatch(input.baseline, input.draft);
   const changedFields = Object.keys(patch);
   const latest = await readContactProfile(input.contactId);
+  if (input.documentPersonType) assertCrmDocumentFillPrecondition(input.baseline, latest, patch, input.documentPersonType);
   if (!changedFields.length) return { contact: latest, changedFields };
 
   const conflicts = getContactPatchConflicts(input.baseline, latest, patch);

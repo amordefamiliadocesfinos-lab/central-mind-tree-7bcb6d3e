@@ -1,5 +1,6 @@
 /** CRM–UX 02 B-01: contrato puro e auditável de edição cadastral. */
 import type { Contact } from '@/hooks/useContacts';
+import { normalizeCrmFiscalDocument } from './conversationProfileSuggestions';
 
 /** Chaves cadastrais aceitas. Eventos, funil, pagamentos e ações oficiais ficam fora deste escritor. */
 export const PROFILE_EDITABLE_KEYS: readonly (keyof Contact)[] = [
@@ -76,4 +77,21 @@ export function isCrmNextActionChanged(
   const previousTitle = previous.next_action_text?.trim() || null;
   const previousDueAt = previous.next_action_date || previous.next_contact_date || null;
   return !same(previousTitle, next.title?.trim() || null) || !same(previousDueAt, next.dueAt);
+}
+
+
+/** Preconditions specific to assisted document filling, checked on the
+ * canonical writer's fresh row before the existing updated_at CAS. */
+export function assertCrmDocumentFillPrecondition(
+  baseline: Partial<Contact>, latest: Partial<Contact>, patch: Partial<Contact>,
+  expectedType: 'fisica' | 'juridica',
+): void {
+  if (baseline.person_type !== expectedType || latest.person_type !== expectedType
+    || String(baseline.document ?? '').trim() || String(latest.document ?? '').trim()
+    || typeof patch.document !== 'string'
+    || normalizeCrmFiscalDocument(expectedType === 'fisica' ? 'CPF' : 'CNPJ', patch.document) !== patch.document
+    || /[A-Z]/.test(patch.document)
+    || Object.prototype.hasOwnProperty.call(patch, 'person_type')) {
+    throw new ContactEditConflictError(['document', 'person_type']);
+  }
 }

@@ -16,7 +16,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
 import {balanceAdjustment,requirePositiveMoney} from '@/lib/financial/manualMoney';
-import type {Database} from '@/integrations/supabase/types';
+import {postDirectCash} from '@/lib/financial/directCashPosting';
 import {MovementReviewDialog} from './MovementReviewDialog';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import { supabase } from '@/integrations/supabase/client';
@@ -545,14 +545,6 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     const {data,error}=await supabase.from('financial_accounts').select('id,name,type,is_active,current_balance').eq('id',id).maybeSingle();
     if(error||!data||!data.is_active||!['caixa','banco'].includes(data.type))throw Error('Selecione uma conta ativa de caixa ou banco.');
     return data;
-  };
-  const postDirectCash=async(payload:Database['public']['Tables']['financial_entries']['Insert'],date:string)=>{
-    const {data:entry,error:entryError}=await supabase.from('financial_entries').insert({...payload,payment_date:null}).select('id').single();
-    if(entryError||!entry)throw Error('Criação da obrigação não confirmada.');
-    const {data:movement,error:movError}=await supabase.from('financial_movements').insert({entry_id:entry.id,account_id:payload.account_id,value:payload.value,movement_date:date,notes:payload.notes}).select('id').single();
-    if(movError||!movement)throw Error('Obrigação registrada; movimento não confirmado.');
-    const {data:paid,error:paidError}=await supabase.from('financial_entries').update({payment_date:date}).eq('id',entry.id).select('id,value,value_paid,payment_date,account_id').single();
-    if(paidError||!paid||Number(paid.value)!==payload.value||Number(paid.value_paid)!==payload.value||paid.payment_date!==date||paid.account_id!==payload.account_id)throw Error('Movimento registrado, mas quitação não confirmada.');
   };
   const runDirectPosting=async(action:()=>Promise<void>)=>{
     if(directBusy.current||directReview)return;

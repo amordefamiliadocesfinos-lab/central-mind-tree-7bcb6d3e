@@ -93,7 +93,7 @@ export function EconomicReconciliationDialog({ open, onOpenChange, channelAccoun
             <div className="rounded-lg border p-3 text-sm">
               <div className="flex justify-between"><span className="text-muted-foreground">Previsto</span><strong>{money(Number(selectedSnapshot.result_snapshot?.repasse ?? NaN))}</strong></div>
               <div className="flex justify-between"><span className="text-muted-foreground">Pedido bruto</span><strong>{money(selectedOrder.total_value)}</strong></div>
-              <p className="mt-2 text-xs text-muted-foreground">O líquido real só será atribuído se Settlement/Financeiro permitirem vínculo sem rateio presumido.</p>
+              <p className="mt-2 text-xs text-muted-foreground">O líquido financeiro exige evidência independente dos movimentos e taxas atribuíveis. A quitação ou o líquido comercial não comprovam esse valor.</p>
             </div>
           )}
 
@@ -107,10 +107,12 @@ export function EconomicReconciliationDialog({ open, onOpenChange, channelAccoun
               </div>
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <span className="text-muted-foreground">Observado líquido</span><span>{money(result.comparison.observedNet)}</span>
-                <span className="text-muted-foreground">Financeiro líquido</span><span>{money(result.comparison.financialNet)}</span>
+                <span className="text-muted-foreground">Caixa direto registrado (subtotal)</span><span>{money(result.comparison.financialCashObserved)}</span>
+                <span className="text-muted-foreground">Financeiro líquido comprovado</span><span>{money(result.comparison.financialNet)}</span>
                 <span className="text-muted-foreground">Δ previsto × observado</span><span>{money(result.comparison.predictedVsObservedDelta)}</span>
                 <span className="text-muted-foreground">Δ previsto × financeiro</span><span>{money(result.comparison.predictedVsFinancialDelta)}</span>
               </div>
+              <p className="text-xs text-muted-foreground">Caixa direto não equivale a lucro. O líquido permanece indisponível sem atribuição comprovada.</p>
               {result.economicComparison && (
                 <div className="rounded-md bg-muted/30 p-2 text-xs space-y-1">
                   <p className="font-medium">Reconciliação econômica B1–B7: {result.economicComparison.overall.toUpperCase()}</p>

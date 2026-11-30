@@ -5,6 +5,8 @@ on:
     paths:
       - 'src/components/financial/**'
       - 'src/hooks/useFinancial.ts'
+      - 'src/hooks/useEconomicReconciliation.ts'
+      - 'src/lib/economic-engine/reconciliation*'
       - 'src/lib/unifiedSales.ts'
       - 'src/hooks/useRealizedCash.ts'
       - 'src/lib/financial/**'
@@ -26,7 +28,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --experimental-strip-types --test src/lib/financial/integrityDiagnostics.test.ts src/lib/financial/adjustedSettlementCandidate.test.ts src/lib/financial/realizedCash.test.ts src/lib/invoiceSync.test.ts src/lib/financial/d1ConsumerCompatibilityCandidate.test.ts src/lib/financial/categorySuggestion.test.ts src/lib/financial/globalSearch.test.ts src/lib/financial/originLinks.test.ts src/lib/financial/formValidation.test.ts src/lib/financial/settlementPreview.test.ts src/lib/financial/periodClosing.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/strategicAnalysis.test.ts src/lib/financial/industrialEvidence.test.ts src/lib/financial/commercialEvidence.test.ts src/lib/financial/structuralEvidence.test.ts src/lib/financial/economicCoverage.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/cashScenario.test.ts src/lib/financial/cashDecision.test.ts src/lib/financial/manualMoney.test.ts src/lib/financial/entryTemplates.test.ts src/lib/financial/cancellationReview.test.ts src/lib/financial/cashPlan.test.ts src/lib/financial/readFinancialPages.test.ts src/lib/financial/dueSummary.test.ts src/lib/financial/paymentReadback.test.ts
+      - run: node --experimental-strip-types --test src/lib/financial/integrityDiagnostics.test.ts src/lib/financial/adjustedSettlementCandidate.test.ts src/lib/financial/realizedCash.test.ts src/lib/invoiceSync.test.ts src/lib/financial/d1ConsumerCompatibilityCandidate.test.ts src/lib/financial/categorySuggestion.test.ts src/lib/financial/globalSearch.test.ts src/lib/financial/originLinks.test.ts src/lib/financial/formValidation.test.ts src/lib/financial/settlementPreview.test.ts src/lib/financial/periodClosing.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/strategicAnalysis.test.ts src/lib/financial/industrialEvidence.test.ts src/lib/financial/commercialEvidence.test.ts src/lib/financial/structuralEvidence.test.ts src/lib/financial/economicCoverage.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/cashScenario.test.ts src/lib/financial/cashDecision.test.ts src/lib/financial/manualMoney.test.ts src/lib/financial/manualShopeeReceipt.test.ts src/lib/financial/directCashPostingCore.test.ts src/lib/financial/entryTemplates.test.ts src/lib/financial/cancellationReview.test.ts src/lib/financial/cashPlan.test.ts src/lib/financial/readFinancialPages.test.ts src/lib/financial/dueSummary.test.ts src/lib/financial/paymentReadback.test.ts src/lib/financial/economicCashEvidence.test.ts src/lib/economic-engine/reconciliation.test.ts
       - run: npx tsc --noEmit -p tsconfig.app.json
       - run: npm run build
       - name: Verify generated MCP financial summary

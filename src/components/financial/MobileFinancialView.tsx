@@ -79,6 +79,7 @@ export function MobileFinancialView({
   onSaveAccount, onSaveCategory, onRefreshEntries,
 }: Props) {
   const [receiptAssistOpen,setReceiptAssistOpen]=useState(false);
+  const [receiptInitial,setReceiptInitial]=useState<{shop:string;date:string;amount:string}|null>(null);
   const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [section, setSection] = useState<Section>('resumo');
@@ -301,7 +302,7 @@ export function MobileFinancialView({
       </div>
 
       <div className="px-3 pt-3"><Button variant="outline" className="w-full justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button></div>
-      {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen}/>}
+      {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={onRefreshEntries}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
       {(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
       {/* Section content */}
@@ -313,8 +314,8 @@ export function MobileFinancialView({
             <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Nova conta a receber</Button>
             <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Nova conta a pagar</Button>
             <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => { setQuickTransfer(true); setSubSection('contas'); }}><ArrowRightLeft className="h-4 w-4 text-blue-600" /> Transferir</Button>
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600" /> Conciliar repasse</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>setReceiptAssistOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
+            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600" /> Preparar repasse</Button>
+          <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
           </section>
           <StrategicPositionPanel refreshToken={entries}/>
           <StrategicAnalysisPanel cash={cash}/>
@@ -436,7 +437,7 @@ export function MobileFinancialView({
         </div>
       </nav>
 
-      {settlementOpen && <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={onRefreshEntries} />}
+      {settlementOpen && <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={onRefreshEntries} onOpenAccounts={()=>{setSettlementOpen(false);setSection('mais');setSubSection('contas');}} onInspectReceipt={initial=>{setReceiptInitial(initial);setSettlementOpen(false);setReceiptAssistOpen(true);}} />}
 
       {/* Quick entry form (sheet) */}
       <Sheet open={formOpen} onOpenChange={(o) => { if(submitting.current)return;setFormOpen(o); if (!o) resetForm(); }}>

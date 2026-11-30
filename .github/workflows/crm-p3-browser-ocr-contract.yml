@@ -1,0 +1,20 @@
+name: CRM P3 Browser OCR Contract
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/candidates/crm_p3_browser_ocr_contract_LAB_ONLY.mjs'
+      - 'supabase/tests/crm_p3_browser_ocr_contract.test.mjs'
+      - '.github/workflows/crm-p3-browser-ocr-contract.yml'
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: node --test supabase/tests/crm_p3_browser_ocr_contract.test.mjs

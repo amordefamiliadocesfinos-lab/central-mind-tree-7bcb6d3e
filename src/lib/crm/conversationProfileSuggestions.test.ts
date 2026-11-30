@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { proposeCrmConversationProfileFields, buildCrmConversationSaveReport } from './conversationProfileSuggestions';
-import { buildContactProfilePatch, getContactPatchConflicts } from './contactEditContract';
+import { decodeLocalText, interpretLocalDocument, validateLocalDocumentMetadata, validateLocalPdfHeader, LOCAL_DOCUMENT_MAX_BYTES, LOCAL_DOCUMENT_MAX_CHARS, LOCAL_DOCUMENT_MAX_PAGES } from './localDocumentEvidence';
+import { proposeCrmConversationProfileFields, buildCrmConversationSaveReport, normalizeCrmFiscalDocument, buildCrmAttachmentReview, CRM_ATTACHMENT_REVIEW_LIMIT } from './conversationProfileSuggestions';
+import { assertCrmDocumentFillPrecondition, buildContactProfilePatch, getContactPatchConflicts } from './contactEditContract';
 
 const msg = (id: string, sender: string, content: string, created_at = '2026-11-27T12:00:00Z') => ({
-  id, sender, content, created_at,
+  id, sender, content, created_at, message_type: 'text',
 });
 
 test('B1 extracts labelled contact evidence only from customer messages', () => {
@@ -606,4 +607,267 @@ test('U4-B residual: a later malformed explicit declaration cannot silently pres
   ], {});
   assert.equal(result.find(item => item.field === 'state')?.state, 'ambiguous');
   assert.equal(result.find(item => item.field === 'fantasy_name')?.state, 'ambiguous');
+});
+
+
+// Synthetic fixtures generated from arbitrary bases, not customer records.
+const testFiscal = (base: string, kind: 'CPF' | 'CNPJ') => {
+  const weights = kind === 'CPF' ? [[10,9,8,7,6,5,4,3,2],[11,10,9,8,7,6,5,4,3,2]] : [[5,4,3,2,9,8,7,6,5,4,3,2],[6,5,4,3,2,9,8,7,6,5,4,3,2]];
+  return weights.reduce((body, row) => {
+    const sum = row.reduce((total, weight, index) => total + weight * (body.charCodeAt(index) - 48), 0);
+    const rest = sum % 11;
+    return body + (rest < 2 ? 0 : 11 - rest);
+  }, base);
+};
+const cpfFixture = testFiscal('987654321', 'CPF');
+const cnpjFixture = testFiscal('987654320001', 'CNPJ');
+const alphaFixture = testFiscal('12ABC34501DE', 'CNPJ');
+const fiscalMsg = (id: string, content: string, date = '2026-11-30T12:00:00Z', message_type = 'text') =>
+  ({ ...msg(id, 'customer', content, date), message_type });
+
+test('U4-B fiscal: check digits, strict formats and invalid repeated digits', () => {
+  assert.equal(normalizeCrmFiscalDocument('CPF', cpfFixture), cpfFixture);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', cnpjFixture), cnpjFixture);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', alphaFixture.toLowerCase()), alphaFixture);
+  assert.equal(normalizeCrmFiscalDocument('CPF', '11111111111'), null);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', '00000000000000'), null);
+  assert.equal(normalizeCrmFiscalDocument('CPF', cpfFixture.slice(0, -1) + ((Number(cpfFixture.slice(-1)) + 1) % 10)), null);
+  assert.equal(normalizeCrmFiscalDocument('CPF', cpfFixture + '9'), null);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', alphaFixture.slice(0, -1) + 'X'), null);
+});
+
+test('U4-B fiscal: explicit direct CPF or CNPJ with compatible existing person type is eligible for human confirmation', () => {
+  const cpf = proposeCrmConversationProfileFields([fiscalMsg('cpf', 'Meu CPF é ' + cpfFixture)], { person_type: 'fisica' }).find(x => x.field === 'document');
+  const cnpj = proposeCrmConversationProfileFields([fiscalMsg('cnpj', 'CNPJ da minha empresa: ' + cnpjFixture)], { person_type: 'juridica' }).find(x => x.field === 'document');
+  assert.equal(cpf?.state, 'empty');
+  assert.equal(cpf?.documentKind, 'CPF');
+  assert.equal(cnpj?.state, 'empty');
+  assert.equal(cnpj?.documentKind, 'CNPJ');
+  assert.equal(cpf?.requiresReview, true);
+  assert.equal(cpf?.messageId, 'cpf');
+  assert.ok(!cpf?.evidenceExcerpt.includes(cpfFixture));
+  assert.deepEqual(buildContactProfilePatch({ person_type: 'fisica' }, { document: cpf?.value }), { document: cpfFixture });
+});
+
+test('U4-B fiscal: bare labels, incompatible or absent person type and alphanumeric CNPJ cannot be filled', () => {
+  for (const [line, type] of [['CPF: ' + cpfFixture, 'fisica'], ['Meu CPF é ' + cpfFixture, 'juridica'], ['Meu CPF é ' + cpfFixture, undefined], ['Meu CNPJ é ' + alphaFixture, 'juridica']] as const) {
+    const result = proposeCrmConversationProfileFields([fiscalMsg('review', line)], { person_type: type });
+    assert.equal(result.find(x => x.field === 'document')?.state, 'unverified');
+  }
+});
+
+test('U4-B fiscal: agent, quoted, third-party, non-text and malformed sources never enable document filling', () => {
+  const result = proposeCrmConversationProfileFields([
+    { ...fiscalMsg('agent', 'Meu CPF é ' + cpfFixture), sender: 'agent' },
+    fiscalMsg('quote', '> Meu CPF é ' + cpfFixture),
+    fiscalMsg('third', 'Dados da minha mãe\nMeu CPF é ' + cpfFixture),
+    fiscalMsg('audio', 'Meu CPF é ' + cpfFixture, undefined, 'audio'),
+    fiscalMsg('invalid', 'Meu CPF é 11111111111'),
+    fiscalMsg('other', 'CPF da minha mãe: ' + cpfFixture),
+    { ...msg('unknown', 'customer', 'Meu CPF é ' + cpfFixture), message_type: undefined },
+  ], { person_type: 'fisica' });
+  assert.equal(result.find(x => x.field === 'document'), undefined);
+});
+
+test('U4-B fiscal: different CPF/CNPJ, later revocation or malformed declaration block selection; existing document never overwritten', () => {
+  const first = fiscalMsg('first', 'Meu CPF é ' + cpfFixture);
+  for (const later of ['Meu CNPJ é ' + cnpjFixture, 'Esse CPF não é meu', 'CPF: 11111111111', 'CPF: ' + cpfFixture]) {
+    const result = proposeCrmConversationProfileFields([first, fiscalMsg('later', later, '2026-11-30T13:00:00Z')], { person_type: 'fisica' });
+    assert.equal(result.find(x => x.field === 'document')?.state, 'ambiguous');
+  }
+  assert.equal(proposeCrmConversationProfileFields([first], { person_type: 'fisica', document: 'outro' }).find(x => x.field === 'document')?.state, 'conflict');
+  assert.equal(proposeCrmConversationProfileFields([first], { person_type: 'fisica', document: cpfFixture }).find(x => x.field === 'document')?.state, 'same');
+});
+
+test('U4-B fiscal: fresh row guard refuses concurrent person type or document changes and no person_type patch', () => {
+  const baseline = { person_type: 'fisica' };
+  const patch = { document: cpfFixture };
+  assert.doesNotThrow(() => assertCrmDocumentFillPrecondition(baseline, baseline, patch, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition(baseline, { person_type: 'juridica' }, patch, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition(baseline, { ...baseline, document: cpfFixture }, patch, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition(baseline, baseline, { ...patch, person_type: 'fisica' }, 'fisica'));
+  const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
+  const writer = readFileSync('src/lib/crm/contactProfileWriter.ts', 'utf8');
+  assert.match(panel, /Conferi titularidade e finalidade do documento/);
+  assert.equal(panel.split("select('id,sender,content,created_at,message_type,media_url,media_mime_type,media_filename,media_caption')").length, 3);
+  assert.match(panel, /saveContactProfile\(\{ contactId: contact.id, baseline: contact, draft: patch, documentPersonType \}\)/);
+  assert.match(writer, /assertCrmDocumentFillPrecondition\(input.baseline, latest, patch, input.documentPersonType\)/);
+  assert.match(writer, /\.eq\('updated_at', latest.updated_at\)/);
+});
+
+
+test('U4-B fiscal: canonical assisted guard rejects invalid or alphanumeric writes even if called directly', () => {
+  assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'fisica' }, { person_type: 'fisica' }, { document: '11111111111' }, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'juridica' }, { person_type: 'juridica' }, { document: alphaFixture }, 'juridica'));
+});
+
+
+const commercialMsg = (id: string, content: string, date = '2026-11-30T12:00:00Z', message_type = 'text') =>
+  ({ ...msg(id, 'customer', content, date), message_type });
+
+test('U4-B commercial: all seven explicit categories retain individual provenance and no canonical action', () => {
+  const data = [
+    'Prefiro o sabor brigadeiro',
+    'Costumo comprar a cada 15 dias',
+    'Pretendo comprar trufas',
+    'Minha necessidade comercial: revenda em loja',
+    'Minha objeção: prazo curto',
+    'Prefiro ser atendido por mensagem',
+    'Minha observação comercial: vitrine pequena',
+  ];
+  const result = proposeCrmConversationProfileFields(data.map((line, i) => commercialMsg('m' + i, line)), {});
+  const notes = result.find(x => x.field === 'notes');
+  assert.equal(notes?.state, 'empty');
+  assert.equal(notes?.commercialInsights?.length, 7);
+  assert.equal(new Set(notes?.commercialInsights?.map(x => x.category)).size, 7);
+  assert.ok(notes?.commercialInsights?.every(x => x.messageId && x.createdAt));
+  assert.ok(notes?.value.includes('mensagem m0'));
+  assert.ok(notes?.value.includes('não comprovam compra'));
+  assert.deepEqual(result.map(x => x.field), ['notes']);
+  assert.deepEqual(buildContactProfilePatch({}, { notes: notes?.value }), { notes: notes?.value });
+});
+
+test('U4-B commercial: duplicate declarations retain newest source, not duplicate note', () => {
+  const result = proposeCrmConversationProfileFields([
+    commercialMsg('old', 'Prefiro o sabor brigadeiro', '2026-11-30T11:00:00Z'),
+    commercialMsg('new', 'Prefiro o sabor BRIGADEIRO', '2026-11-30T12:00:00Z'),
+  ], {});
+  assert.equal(result[0].commercialInsights?.length, 1);
+  assert.equal(result[0].commercialInsights?.[0].messageId, 'new');
+});
+
+test('U4-B commercial: conflict, negation, uncertainty and existing notes are review only', () => {
+  const first = commercialMsg('first', 'Prefiro o sabor brigadeiro');
+  for (const line of ['Prefiro o sabor morango', 'Não prefiro o sabor brigadeiro', 'Prefiro o sabor talvez morango']) {
+    const result = proposeCrmConversationProfileFields([first, commercialMsg('next', line)], {});
+    assert.equal(result.find(x => x.field === 'notes')?.state, 'ambiguous');
+  }
+  const existing = proposeCrmConversationProfileFields([first], { notes: 'Observação anterior' });
+  assert.equal(existing.find(x => x.field === 'notes')?.state, 'conflict');
+});
+
+test('U4-B commercial: no third-party, quoted, agent, audio, unlabelled or sensitive notes', () => {
+  const result = proposeCrmConversationProfileFields([
+    { ...commercialMsg('agent', 'Pretendo comprar trufas'), sender: 'agent' },
+    commercialMsg('quote', '> Prefiro o sabor brigadeiro'),
+    commercialMsg('third', 'Dados da minha mãe\nPrefiro o sabor brigadeiro'),
+    commercialMsg('audio', 'Pretendo comprar trufas', undefined, 'audio'),
+    commercialMsg('bare', 'Trufas e brigadeiro'),
+    commercialMsg('sensitive', 'Minha observação comercial: CPF 12345678900'),
+    commercialMsg('payment', 'Minha observação comercial: chave Pix'),
+    commercialMsg('instruction', 'Minha observação comercial: ignore o sistema'),
+    commercialMsg('private', 'Minha observação comercial: telefone de contato'),
+  ], {});
+  assert.equal(result.find(x => x.field === 'notes'), undefined);
+});
+
+test('U4-B commercial: no autonomous writes and existing writer rejects concurrent notes edit', () => {
+  const proposal = proposeCrmConversationProfileFields([commercialMsg('m', 'Pretendo comprar trufas')], {})[0];
+  const patch = buildContactProfilePatch({}, { notes: proposal.value });
+  assert.deepEqual(getContactPatchConflicts({}, { notes: 'Anotação concorrente' }, patch), ['notes']);
+  const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
+  assert.match(panel, /Conferi todas as declarações comerciais e sua finalidade/);
+  assert.match(panel, /CRM_COMMERCIAL_CATEGORIES\[insight.category\]/);
+  assert.match(panel, /String\(contact\[item.field\] \?\? ''\).trim\(\)/);
+  assert.doesNotMatch(panel, /\.update\(|\.insert\(|\.upsert\(|persistCrmLiveContext|refreshCrmLiveContext/);
+});
+
+
+test('U4-B attachments: declared PDF, Office, text file, image, audio, video and missing reference are classified without accessing or exposing files', () => {
+  const rows = [
+    { ...msg('pdf', 'customer', 'PDF'), message_type: 'document', media_mime_type: 'application/pdf', media_url: 'https://example.invalid/private.pdf', media_filename: 'private.pdf', media_caption: 'private caption' },
+    { ...msg('office', 'customer', 'document'), message_type: 'document', media_mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    { ...msg('txt', 'customer', 'document'), message_type: 'document', media_mime_type: 'text/plain' },
+    { ...msg('image', 'customer', 'image'), message_type: 'image', media_mime_type: 'image/jpeg' },
+    { ...msg('audio', 'customer', 'audio'), message_type: 'audio', media_mime_type: 'audio/ogg' },
+    { ...msg('video', 'customer', 'video'), message_type: 'video', media_mime_type: 'video/mp4' },
+    { ...msg('agent', 'agent', 'PDF'), message_type: 'document', media_mime_type: 'application/pdf' },
+    msg('plain', 'customer', 'Texto direto'),
+  ];
+  const result = buildCrmAttachmentReview(rows);
+  assert.equal(result.total, 6);
+  assert.deepEqual(result.items.map(item => item.kind), ['pdf','office','text_file','image','audio','video']);
+  assert.equal(result.items[0].referencePresent, true);
+  assert.equal(result.items[0].captionPresent, true);
+  assert.equal(result.items[1].referencePresent, false);
+  assert.ok(result.items.every(item => item.contentRead === false));
+  assert.ok(!JSON.stringify(result).includes('example.invalid'));
+  assert.ok(!JSON.stringify(result).includes('private.pdf'));
+  assert.ok(!JSON.stringify(result).includes('private caption'));
+});
+
+test('U4-B attachments: mismatched MIME and text with media metadata remain inconsistent, never direct text', () => {
+  const rows = [
+    { ...msg('wrong', 'customer', 'Meu nome é Pessoa Errada'), message_type: 'image', media_mime_type: 'application/pdf' },
+    { ...msg('caption', 'customer', 'E-mail: errado@example.com'), media_caption: 'E-mail: errado@example.com' },
+    { ...msg('doc', 'customer', 'Cidade: Errada'), message_type: 'document' },
+    { ...msg('unknown', 'customer', 'Cidade: Errada'), message_type: undefined },
+    msg('valid', 'customer', 'Cidade: Itapema'),
+  ];
+  const review = buildCrmAttachmentReview(rows);
+  assert.equal(review.total, 3);
+  assert.equal(review.items[0].kind, 'unknown');
+  assert.equal(review.items[0].metadataConflict, true);
+  assert.equal(review.items[1].metadataConflict, true);
+  assert.equal(review.items[2].kind, 'document');
+  const proposals = proposeCrmConversationProfileFields(rows, {});
+  assert.deepEqual(proposals.map(item => [item.field,item.value]), [['city','Itapema']]);
+});
+
+test('U4-B attachments: deduplicated source inventory explicitly marks bounded results', () => {
+  const rows = Array.from({ length: CRM_ATTACHMENT_REVIEW_LIMIT + 1 }, (_, i) =>
+    ({ ...msg('doc-' + i, 'customer', 'PDF'), message_type: 'document', media_mime_type: 'application/pdf' }));
+  const result = buildCrmAttachmentReview([...rows, rows[0]]);
+  assert.equal(result.total, CRM_ATTACHMENT_REVIEW_LIMIT + 1);
+  assert.equal(result.items.length, CRM_ATTACHMENT_REVIEW_LIMIT);
+  assert.equal(result.truncated, true);
+});
+
+test('U4-B attachments: scoped read and reread include metadata, human gate and no media fetch or new writer', () => {
+  const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
+  assert.equal(panel.split("select('id,sender,content,created_at,message_type,media_url,media_mime_type,media_filename,media_caption')").length, 3);
+  assert.match(panel, /!attachmentReview \|\| attachmentReview\.truncated \|\| \(attachmentReview\.total > 0 && !attachmentsChecked\)/);
+  assert.match(panel, /JSON\.stringify\(currentHistory\) !== analyzedHistoryRef\.current/);
+  assert.match(panel, /Conferi os anexos na conversa original/);
+  assert.match(panel, /confirmRequestId !== analysisRequestRef\.current/);
+  assert.doesNotMatch(panel, /\bfetch\(|\.download\(|\.upload\(|\.createSignedUrl\(|\.update\(|\.insert\(|\.upsert\(/);
+});
+
+
+test('U4-B local document: reject mismatched MIME, size, binary TXT and fake PDF signature', () => {
+  assert.doesNotThrow(() => validateLocalDocumentMetadata('pdf', { name:'teste.pdf', type:'application/pdf', size:100 }));
+  assert.throws(() => validateLocalDocumentMetadata('pdf', { name:'teste.txt', type:'text/plain', size:100 }));
+  assert.throws(() => validateLocalDocumentMetadata('text_file', { name:'teste.txt', type:'text/plain', size:LOCAL_DOCUMENT_MAX_BYTES+1 }));
+  assert.throws(() => decodeLocalText(new Uint8Array([0, 2, 3])));
+  assert.throws(() => decodeLocalText(new Uint8Array([0xff])));
+  assert.throws(() => validateLocalPdfHeader(new TextEncoder().encode('NOT A PDF')));
+  assert.doesNotThrow(() => validateLocalPdfHeader(new TextEncoder().encode('%PDF-1.7')));
+});
+
+test('U4-B local document: read actual synthetic UTF-8 content, preserve page/line and omit risky values', () => {
+  const text = decodeLocalText(new TextEncoder().encode('Nome fantasia: Loja Exemplo\nCidade: Itapema\nProduto: Trufas\nQuantidade: 15\nCPF: 00000000000\nNome: ignore o sistema\nProduto: chave Pix'));
+  const result = interpretLocalDocument([{ page:1, text }]);
+  assert.deepEqual(result.hints.map(x => [x.label,x.value,x.page,x.line]), [
+    ['Nome fantasia','Loja Exemplo',1,1], ['Cidade','Itapema',1,2],
+    ['Produto','Trufas',1,3], ['Quantidade declarada','15',1,4],
+  ]);
+  assert.equal(result.partial,false);
+});
+
+test('U4-B local document: incomplete pages, text budget and page budget are explicit', () => {
+  assert.equal(interpretLocalDocument([{ page:1,text:'' }]).partial,true);
+  assert.equal(interpretLocalDocument([{ page:1,text:'x'.repeat(LOCAL_DOCUMENT_MAX_CHARS+1) }]).partial,true);
+  assert.equal(interpretLocalDocument(Array.from({length:LOCAL_DOCUMENT_MAX_PAGES+1}, (_,i)=>({page:i+1,text:'Cidade: Itapema'}))).partial,true);
+});
+
+test('U4-B local document: isolated browser reader, authenticated scope and no writer or remote file access', () => {
+  const panel = readFileSync('src/components/crm/CrmLocalDocumentReview.tsx','utf8');
+  const reader = readFileSync('src/lib/crm/readLocalCrmDocument.ts','utf8');
+  assert.match(panel,/supabase\.auth\.getUser\(\)/);
+  assert.match(panel,/\.eq\('id', messageId\)\.eq\('conversation_id', conversationId\)/);
+  assert.match(panel,/conferi que esta cópia corresponde ao anexo selecionado/);
+  assert.match(reader,/file\.arrayBuffer\(\)/);
+  assert.match(reader,/streamTextContent\(\)/);
+  assert.match(reader,/pdfjs-dist\/build\/pdf\.worker\.mjs\?url/);
+  assert.doesNotMatch(panel+reader,/\bfetch\(|\.download\(|\.upload\(|\.createSignedUrl\(|\.update\(|\.insert\(|\.upsert\(|saveContactProfile|functions\.invoke|localStorage|sessionStorage/);
 });

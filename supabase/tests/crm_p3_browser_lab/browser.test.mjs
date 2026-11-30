@@ -1,0 +1,40 @@
+import {chromium} from 'playwright';
+import {createServer} from 'node:http';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {resolve,extname} from 'node:path';
+import assert from 'node:assert/strict';
+const manifest=JSON.parse(readFileSync('dist/manifest.json'));
+const allowed=new Set(manifest.assets.map(a=>'/'+a.path));allowed.add('/manifest.json');allowed.add('/');
+const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.gz':'application/octet-stream','.json':'application/json'};
+const requests=[],external=[],pageErrors=[];
+const server=createServer((req,res)=>{
+ const path=req.url;if(req.method!=='GET'||!allowed.has(path)){res.writeHead(404);return res.end()}
+ requests.push(path);
+ const file=path==='/'?'index.html':path.slice(1);
+ res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; style-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});
+ res.end(readFileSync(resolve('dist',file)));
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const origin='http://127.0.0.1:'+server.address().port;
+let browser;
+try{
+ browser=await chromium.launch({headless:true,args:['--disable-background-networking','--disable-sync','--no-first-run']});
+ const context=await browser.newContext({serviceWorkers:'block'});
+ await context.route('**/*',route=>{if(route.request().url().startsWith(origin+'/'))return route.continue();external.push(route.request().url());return route.abort()});
+ context.on('request',request=>{if(!request.url().startsWith(origin+'/')&&!request.url().startsWith('blob:'))external.push(request.url())});
+ const page=await context.newPage();page.on('pageerror',e=>pageErrors.push(e.message));
+ await page.goto(origin);await page.waitForFunction(()=>window.labReady===true);
+ const results=[];
+ for(const mime of ['image/png','image/jpeg','application/pdf']){
+  const result=await page.evaluate(m=>window.runSyntheticOcr(m),mime);
+  const hints=Object.fromEntries(result.hints.map(h=>[h.label,h.value]));
+  assert.equal(hints['Cidade'],'Itapema',mime);assert.equal(hints['Produto'],'Trufas',mime);assert.equal(result.pages,1);assert.equal(result.source,'ocr');assert.equal(result.bytesCleared,true);
+  assert.ok(result.hints.every(h=>h.source==='ocr'&&h.confidence>=0&&h.confidence<=100));
+  results.push({mime,hints:result.hints,pages:result.pages,partial:result.partial});console.log('CRM_BROWSER_OCR_PASS',mime);
+ }
+ assert.equal(await page.evaluate(()=>window.rejectOversize()),true);
+ assert.equal(external.length,0,'external request detected');assert.equal(pageErrors.length,0,'browser error '+pageErrors.join('; '));
+ assert.ok(requests.some(x=>x.includes('/ocr/core/')));for(const lang of ['por','eng'])assert.ok(requests.includes('/ocr/lang/'+lang+'.traineddata.gz'));
+ writeFileSync('evidence.json',JSON.stringify({scope:'synthetic browser laboratory only',network:'OS namespace loopback + browser route + CSP',packages:manifest.packages,assets:manifest.assets,results,externalRequests:external.length,localRequests:[...new Set(requests)],oversizeRejected:true},null,2));
+ console.log('CRM_P3_WASM_REAL_BROWSER_PASS');
+}finally{await browser?.close();await new Promise(r=>server.close(r))}

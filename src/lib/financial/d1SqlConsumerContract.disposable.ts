@@ -1,3 +1,6 @@
+import {attributedNetCash} from './economicCashEvidence.ts';
+import {reconcileEconomicPrediction} from '../economic-engine/reconciliation.ts';
+import {compareReceiptGroup} from './settlementPreview.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {projectRealizedCash,type CashMovementRow} from './realizedCash.ts';
@@ -133,3 +136,27 @@ assert.throws(()=>calculateAdjustedSettlement({direction:partialRow.type,remaini
 assert.equal(full.principalPaid,10000n);assert.equal(full.effectiveCash,9500n);
 assert.equal(legacy.wouldBeFullySettled,null);assert.equal(legacy.principalRemaining,null);
 console.log('PASS SQL -> actual manual payment validation and adjusted settlement candidate: false legacy remainder, exact principal cap, distinct net cash, no new payment fact');
+
+// Marketplace comparison must use effective cash once, not settled principal.
+// Store identifiers below are fixture metadata, never a production inference.
+const observed=exported.movements.filter(m=>m.movement_date==='2026-11-02');
+assert.equal(observed.length,1);
+const receiptBasis=(basis:'legacy_cash'|'effective_cash')=>observed.map(m=>({id:m.movement_id,value:m[basis],movement_date:m.movement_date,account_id:m.account_id,entry:{channel_account_id:'fixture-shop'}}));
+const receiptAccount=observed[0].account_id;
+assert.equal(compareReceiptGroup(receiptBasis('legacy_cash'),'2026-11-02',receiptAccount,'fixture-shop','95.00')?.matches,false);
+assert.equal(compareReceiptGroup(receiptBasis('effective_cash'),'2026-11-02',receiptAccount,'fixture-shop','95.00')?.matches,true);
+assert.equal(compareReceiptGroup(receiptBasis('effective_cash'),'2026-11-02',receiptAccount,'fixture-shop','100.00')?.matches,false);
+console.log('PASS SQL -> receipt comparison: effective movement once, not principal; fixture identity only');
+
+// Fixture has a single explicitly attributed net receipt. Attribution and
+// conciliation flags are synthetic here, not inferred from amount or date.
+const netEvidence=attributedNetCash(observed.map(m=>({id:m.movement_id,direction:m.type,value:m.effective_cash})));
+assert.equal(netEvidence?.amount,95);
+const economicInput={predictedRepasse:95,orderGross:100,settlementOrderGross:100,settlementOrderFee:5,settlementOrderNet:95,settlementGross:100,settlementFee:5,settlementNet:95,settlementOrderCount:1,financialGrossRealized:null,financialCashObserved:95,financialConciliated:true,financialAttributionComplete:true};
+assert.equal(reconcileEconomicPrediction(economicInput).financialNet,null);
+const economicResult=reconcileEconomicPrediction({...economicInput,financialNetEvidence:netEvidence});
+assert.equal(economicResult.financialNet,95);assert.equal(economicResult.status,'reconciled');
+assert.equal(economicResult.predictedVsFinancialDelta,0);
+assert.equal(full.principalPaid,10000n);
+assert.equal(reconcileEconomicPrediction({...economicInput,financialNetEvidence:attributedNetCash(observed.map(m=>({id:m.movement_id,direction:m.type,value:m.legacy_cash})))}).status,'partial');
+console.log('PASS SQL -> economic reconciliation: effective cash once, not principal, independent attribution required');

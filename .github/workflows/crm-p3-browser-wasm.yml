@@ -1,0 +1,34 @@
+name: CRM P3 Browser OCR WASM
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/tests/crm_p3_browser_lab/**'
+      - '.github/workflows/crm-p3-browser-wasm.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: supabase/tests/crm_p3_browser_lab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Install locked packages and review integrity
+        run: |
+          npm ci --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          node prepare.mjs
+          npm exec -- playwright install --with-deps chromium
+      - name: Real browser OCR using local assets only
+        run: |
+          sudo unshare --net -- bash -c 'ip link set lo up; exec runuser -u "$1" -- env PATH="$2" HOME="$3" PLAYWRIGHT_BROWSERS_PATH="$4" node browser.test.mjs' _ "$(id -un)" "$PATH" "$HOME" "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crm-p3-browser-ocr-evidence
+          path: supabase/tests/crm_p3_browser_lab/evidence.json
+          if-no-files-found: error
