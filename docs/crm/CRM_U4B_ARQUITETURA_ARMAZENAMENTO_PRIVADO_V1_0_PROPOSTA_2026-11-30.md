@@ -86,3 +86,8 @@ Métricas sem conteúdo: novos documentos privados prontos/pendentes/erros, nega
 ## 6. Checkpoint e próxima ação
 
 P0 preparado em proposta. Sem DDL, DML, upload, download, publicação de Edge Function, concessão ou alteração de configuração. PR #1332 é independente: sua aprovação técnica permite somente leitura local consultiva, não acesso automático ao bucket público. Próximo gate P1: submeter contrato de autorização à Camada Mestre/Núcleo/SECURITY-P0 e obter decisão expressa sobre autoridade backend por contato, finalidades, retenção e execução isolada de P2. Não gravar no Núcleo por SQL ad hoc; eventual registro por procedimento governado autorizado. Não marcar UAT-05 concluída.
+
+
+## 7. Decisão posterior do proprietário — ADIADA (30/11/2026)
+
+Ordem expressa: não executar agora; manter documentada para posterior e continuar as frentes restantes do CRM. P0 permanece como patrimônio documental **proposto, não homologado**; P1–P6 ficam **DIFERIDOS, fora da fila ativa**, sem prazo presumido. Acesso automático a anexos originais, migração de objetos, alterações de permissões, novos buckets, OCR e expansão dependente da arquitetura ficam suspensos. Preservar leitura local PDF/TXT já integrada pela PR #1332 (`112c4284b4bffe0759a6dc2c7d8299183111411f`), seus limites e UAT diferida. Não declarar risco sanado, nem usar URLs públicas como substituto. Retomada futura exclusivamente por decisão expressa da Camada Mestre, reconciliando SECURITY-P0 e as evidências atuais. Não bloquear evolução comercial independente. Nenhuma alteração produtiva nesta decisão.
