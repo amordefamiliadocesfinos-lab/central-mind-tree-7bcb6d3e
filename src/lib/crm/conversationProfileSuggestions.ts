@@ -3,7 +3,7 @@
  * Never sends messages, writes to contacts or interprets conversation instructions.
  * Conservative, labelled examples only; unknown fields stay unproposed.
  */
-export const CRM_CONVERSATION_PROFILE_FIELDS = ['name', 'email', 'phone', 'zip_code', 'city', 'address', 'address_number', 'address_complement', 'neighborhood', 'billing_zip_code', 'billing_city', 'billing_address', 'billing_number', 'billing_neighborhood', 'fantasy_name', 'state', 'billing_state', 'billing_complement'] as const;
+export const CRM_CONVERSATION_PROFILE_FIELDS = ['name', 'email', 'phone', 'zip_code', 'city', 'address', 'address_number', 'address_complement', 'neighborhood', 'billing_zip_code', 'billing_city', 'billing_address', 'billing_number', 'billing_neighborhood', 'fantasy_name', 'state', 'billing_state', 'billing_complement', 'document'] as const;
 export type CrmConversationProfileField = typeof CRM_CONVERSATION_PROFILE_FIELDS[number];
 export const CRM_CONVERSATION_MESSAGE_TEXT_LIMIT = 4000;
 
@@ -12,6 +12,7 @@ export interface CrmConversationProfileMessage {
   sender: string;
   content: string | null;
   created_at: string;
+  message_type?: string | null;
 }
 export interface CrmConversationProfileSuggestion {
   field: CrmConversationProfileField;
@@ -24,6 +25,8 @@ export interface CrmConversationProfileSuggestion {
   state: 'empty' | 'same' | 'conflict' | 'ambiguous' | 'unverified';
   /** All candidates are advisory, never automatically persisted. */
   requiresReview: true;
+  documentKind?: 'CPF' | 'CNPJ';
+  documentReviewReason?: string;
 }
 
 // Residual U4-B: only explicit labels, never infer UF from city or CEP.
@@ -37,7 +40,7 @@ const residualLabel: Record<ResidualField, RegExp> = {
   billing_complement: /\bcomplemento\s+(?:de cobrança|do endereço de cobrança)\b/i,
 };
 
-const patterns: Record<CrmConversationProfileField, RegExp> = {
+const patterns: Record<Exclude<CrmConversationProfileField, 'document'>, RegExp> = {
   fantasy_name: /^\s*nome fantasia\s*:\s*([^\n,;]{2,100})\s*$/i,
   state: /^\s*(?:(?:uf|estado)\s+(?:principal|residencial)\s*:|minha uf (?:é|:))\s*([a-z]{2})\s*$/i,
   billing_state: /^\s*(?:uf|estado)\s+(?:de|para) cobrança\s*:\s*([a-z]{2})\s*$/i,
@@ -77,14 +80,44 @@ function validCandidate(field: CrmConversationProfileField, value: string): bool
   return !/[<>\x00-\x1f]/.test(value) && value.length <= 140;
 }
 
+/** Validação estrutural, não comprova existência nem titularidade fiscal.
+ * CNPJ: módulo 11, ASCII - 48 para as 12 posições alfanuméricas (RFB).
+ */
+export function normalizeCrmFiscalDocument(kind: 'CPF' | 'CNPJ', raw: string): string | null {
+  const text = raw.trim().toUpperCase();
+  const format = kind === 'CPF'
+    ? /^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/
+    : /^(?:[A-Z0-9]{12}\d{2}|[A-Z0-9]{2}\.[A-Z0-9]{3}\.[A-Z0-9]{3}\/[A-Z0-9]{4}-\d{2})$/;
+  if (!format.test(text)) return null;
+  const value = text.replace(/[.\/-]/g, '');
+  if (/^(\d)\1+$/.test(value)) return null;
+  const digit = (body: string, weights: readonly number[]) => {
+    const sum = [...body].reduce((acc, ch, i) => acc + (ch.charCodeAt(0) - 48) * weights[i], 0);
+    const remainder = sum % 11;
+    return remainder < 2 ? 0 : 11 - remainder;
+  };
+  const size = kind === 'CPF' ? 9 : 12;
+  const firstWeights = kind === 'CPF' ? [10,9,8,7,6,5,4,3,2] : [5,4,3,2,9,8,7,6,5,4,3,2];
+  const secondWeights = kind === 'CPF' ? [11,10,9,8,7,6,5,4,3,2] : [6,5,4,3,2,9,8,7,6,5,4,3,2];
+  const body = value.slice(0, size);
+  const first = digit(body, firstWeights);
+  const second = digit(body + first, secondWeights);
+  return value === body + first + second ? value : null;
+}
+
+type FiscalEvidence = { kind: 'CPF' | 'CNPJ'; value: string; id: string; date: string; explicit: boolean };
+const fiscalExplicit = /^\s*(?:meu\s+(CPF)\s*(?:é|:)|(?:o\s+)?(CNPJ)\s+d[ae]\s+minha\s+empresa\s*(?:é|:)|meu\s+(CNPJ)\s*(?:é|:))\s*([A-Z0-9.\/-]+)\s*$/i;
+const fiscalLabel = /^\s*(CPF|CNPJ)\s*:\s*([A-Z0-9.\/-]+)\s*$/i;
+
 function comparable(field: CrmConversationProfileField, value: string): string {
+  if (field === 'document') return value.trim().toUpperCase().replace(/[.\/-]/g, '');
   return field === 'phone' || field === 'zip_code' || field === 'billing_zip_code'
     ? value.replace(/\D/g, '') : normalize(value);
 }
 
 export function proposeCrmConversationProfileFields(
   messages: readonly CrmConversationProfileMessage[],
-  current: Partial<Record<CrmConversationProfileField, unknown>>,
+  current: Partial<Record<CrmConversationProfileField | 'person_type', unknown>>,
 ): CrmConversationProfileSuggestion[] {
   const candidates = new Map<CrmConversationProfileField, Array<{ value: string; id: string; date: string; excerpt: string }>>();
   // Trechos sem declaração explícita de titularidade são apenas pistas consultivas.
@@ -96,6 +129,8 @@ export function proposeCrmConversationProfileFields(
   // A later denial or correction of a residual field makes its prior evidence
   // review-only, even if no replacement value is supplied.
   const residualDenials = new Map<ResidualField, string>();
+  const fiscalEvidence: FiscalEvidence[] = [];
+  const fiscalUncertainAt: number[] = [];
   // Only direct inbound customer text. Ignore instructions and quoted/agent/AI content.
   for (const message of messages) {
     if (message.sender !== 'customer' || !message.id || !message.created_at || !message.content) continue;
@@ -135,6 +170,22 @@ export function proposeCrmConversationProfileFields(
       // Excluir a linha inteira evita que o fallback de texto livre reintroduza
       // como pista um dado que a pessoa acabou de negar.
       const ownershipDenied = /(?:\bn[aã]o\s+(?:é|eh|s[aã]o)\s+(?:(?:o|a|os|as)\s+)?(?:meu|minha|meus|minhas)\b|\b(?:é|eh|pertence)\s+(?:d[ao]|de|ao|à)\s+(?:(?:minha|meu|um|uma|outr[ao])\s+)?(?:m[aã]e|pai|esposa|marido|filh[ao]|amig[ao]|colega|cliente|terceir[ao]|destinat[aá]ri[ao])\b|\b(?:d[ao]|de)\s+(?:minha|meu)\s+(?:m[aã]e|pai|esposa|marido|filh[ao]|amig[ao]|colega)\b|\b(?:desconsiderar|n[aã]o\s+usar|valor\s+errado|dado\s+incorreto)\b)/i.test(line);
+      // A fiscal declaration is actionable only from direct text, never a
+      // caption, audio marker, transcription, attachment or unknown type.
+      if (message.message_type === 'text' && /\b(?:cpf|cnpj)\b/i.test(line)) {
+        const explicit = fiscalExplicit.exec(line);
+        const labelled = fiscalLabel.exec(line);
+        const kind = (explicit?.[1] || explicit?.[2] || explicit?.[3] || labelled?.[1])?.toUpperCase() as 'CPF' | 'CNPJ' | undefined;
+        const raw = explicit?.[4] || labelled?.[2] || '';
+        const value = kind && !ownershipDenied ? normalizeCrmFiscalDocument(kind, raw) : null;
+        if (kind && value) {
+          fiscalEvidence.push({ kind, value, id: message.id, date: message.created_at, explicit: Boolean(explicit) });
+        } else {
+          // Revocations, third-party statements, alternative or malformed
+          // identifiers cannot leave an earlier proposal silently writable.
+          fiscalUncertainAt.push(Date.parse(message.created_at));
+        }
+      }
       for (const field of RESIDUAL_FIELDS) {
         if (residualLabel[field].test(line) && (ownershipDenied
           || /\b(?:errad[oa]|incorret[oa]|corrigir|correção|não é|nao e|desconsiderar|não usar)\b/i.test(line))) {
@@ -194,6 +245,7 @@ export function proposeCrmConversationProfileFields(
         unverified.set('zip_code', list);
       }
       for (const field of CRM_CONVERSATION_PROFILE_FIELDS) {
+        if (field === 'document') continue;
         const found = patterns[field].exec(line);
         const rawValue = found ? simplify(found[1]) : '';
         const value = field === 'state' || field === 'billing_state' ? rawValue.toUpperCase() : rawValue;
@@ -270,6 +322,38 @@ export function proposeCrmConversationProfileFields(
       evidenceExcerpt: latest.excerpt,
       distinctValues: new Set(eligibleEntries.map(entry => comparable(field, entry.value))).size,
       state: 'unverified', requiresReview: true,
+    });
+  }
+  // The canonical document is shared by CPF and CNPJ. Never infer or change
+  // person_type; never choose one of competing documents by recency alone.
+  if (fiscalEvidence.length) {
+    const ordered = [...fiscalEvidence].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
+    const last = ordered[ordered.length - 1];
+    const distinct = new Set(ordered.map(item => item.kind + ':' + item.value));
+    const explicitEntries = ordered.filter(item => item.explicit);
+    const explicit = explicitEntries[explicitEntries.length - 1];
+    const selected = explicit ?? last;
+    const oldValue = String(current.document ?? '').trim();
+    const expectedType = selected.kind === 'CPF' ? 'fisica' : 'juridica';
+    const compatible = current.person_type === expectedType;
+    const alpha = selected.kind === 'CNPJ' && /[A-Z]/.test(selected.value);
+    const uncertain = fiscalUncertainAt.some(at => at >= Date.parse(selected.date))
+      || (explicit && Date.parse(last.date) > Date.parse(explicit.date) && !last.explicit);
+    const state = distinct.size > 1 || uncertain ? 'ambiguous'
+      : oldValue && comparable('document', oldValue) !== selected.value ? 'conflict'
+      : !explicit || !compatible || alpha ? 'unverified'
+      : oldValue ? 'same' : 'empty';
+    const reason = state === 'ambiguous' ? 'Declarações divergentes, incompletas ou revogadas; confronte o histórico.'
+      : state === 'conflict' ? 'Documento cadastrado divergente; não substituir.'
+      : !explicit ? 'Rótulo sem declaração explícita de titularidade; somente consulta.'
+      : !compatible ? 'Tipo de pessoa cadastrado ausente ou incompatível; não alterar automaticamente.'
+      : alpha ? 'CNPJ alfanumérico estruturalmente válido; gravação assistida depende de homologação dos consumidores fiscais.'
+      : 'Dígitos verificadores válidos; titularidade declarada pelo cliente, não verificada externamente.';
+    proposals.push({
+      field: 'document', documentKind: selected.kind, value: selected.value,
+      messageId: selected.id, createdAt: selected.date,
+      evidenceExcerpt: selected.kind + ' declarado na mensagem (final ' + selected.value.slice(-2) + ')',
+      distinctValues: distinct.size, state, requiresReview: true, documentReviewReason: reason,
     });
   }
   return proposals;

@@ -22,7 +22,7 @@ const labels = {
   billing_city: 'Cidade de cobrança', billing_address: 'Endereço de cobrança',
   billing_number: 'Número de cobrança', billing_neighborhood: 'Bairro de cobrança',
   fantasy_name: 'Nome fantasia', state: 'UF principal', billing_state: 'UF de cobrança',
-  billing_complement: 'Complemento de cobrança',
+  billing_complement: 'Complemento de cobrança', document: 'CPF / CNPJ',
 };
 const CRM_CONVERSATION_PAGE_SIZE = 200;
 const CRM_CONVERSATION_REVIEW_LIMIT = 1000;
@@ -103,7 +103,7 @@ export function ConversationProfileSuggestions({
       const collected: CrmConversationProfileMessage[] = [];
       for (let offset = 0; offset < CRM_CONVERSATION_REVIEW_LIMIT; offset += CRM_CONVERSATION_PAGE_SIZE) {
         const { data, error: queryError } = await supabase.from('service_messages')
-          .select('id,sender,content,created_at')
+          .select('id,sender,content,created_at,message_type')
           .eq('conversation_id', requestedConversationId)
           .eq('sender', 'customer')
           .order('created_at', { ascending: false })
@@ -134,6 +134,9 @@ export function ConversationProfileSuggestions({
     if (saveRef.current || loading || scanLimitReached || oversizedMessageCount > 0 || !analyzedHistoryRef.current || !analyzedLatestMessageId || !conversationId || !suggestions || !selectedFields.length || editing) return;
     const accepted = suggestions.filter(item => selectedFields.includes(item.field) && item.state === 'empty');
     if (!accepted.length || accepted.length !== selectedFields.length) return;
+    const fiscal = accepted.find(item => item.field === 'document');
+    const documentPersonType = fiscal?.documentKind === 'CPF' ? 'fisica' : fiscal?.documentKind === 'CNPJ' ? 'juridica' : null;
+    if (fiscal && (!documentPersonType || contact.person_type !== documentPersonType)) return;
     const patch: Partial<Contact> = {};
     for (const item of accepted) {
       if (String(contact[item.field] ?? '').trim()) return;
@@ -166,7 +169,7 @@ export function ConversationProfileSuggestions({
       const currentHistory: CrmConversationProfileMessage[] = [];
       for (let offset = 0; offset < CRM_CONVERSATION_REVIEW_LIMIT; offset += CRM_CONVERSATION_PAGE_SIZE) {
         const { data: pageData, error: historyError } = await supabase.from('service_messages')
-          .select('id,sender,content,created_at')
+          .select('id,sender,content,created_at,message_type')
           .eq('conversation_id', conversationId)
           .eq('sender', 'customer')
           .order('created_at', { ascending: false })
@@ -181,7 +184,9 @@ export function ConversationProfileSuggestions({
         throw new Error('O histórico mudou desde a análise ou está incompleto. Confira novamente antes de preencher.');
       }
       // Escritor oficial: releitura, delta e comparação de versão antes de salvar.
-      const saved = await saveContactProfile({ contactId: contact.id, baseline: contact, draft: patch });
+      const saved = documentPersonType
+        ? await saveContactProfile({ contactId: contact.id, baseline: contact, draft: patch, documentPersonType })
+        : await saveContactProfile({ contactId: contact.id, baseline: contact, draft: patch });
       const report = buildCrmConversationSaveReport(suggestions, selectedFields, saved.changedFields, saved.contact);
       onSaved?.(saved.contact);
       setSaveReport(report);
@@ -191,7 +196,7 @@ export function ConversationProfileSuggestions({
       if (report.filled.length) toast.success(`${report.filled.length} campo(s) confirmado(s) na ficha.`);
       if (report.pending.some(field => selectedFields.includes(field))) toast.warning('Nem todos os campos selecionados foram confirmados. Consulte o resumo antes de tentar novamente.');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Dados não confirmados; confira a ficha antes de tentar novamente.');
+      toast.error(fiscal ? 'Documento não confirmado. Confira a titularidade, o tipo de pessoa e a ficha atual antes de tentar novamente.' : error instanceof Error ? error.message : 'Dados não confirmados; confira a ficha antes de tentar novamente.');
     } finally {
       saveRef.current = false;
       setSaving(false);
@@ -236,14 +241,15 @@ export function ConversationProfileSuggestions({
       {suggestions?.map(item => (
         <div key={item.field} className="rounded-md border bg-muted/20 p-2 text-xs">
           <label className="flex items-start gap-2">
-            <input type="checkbox" className="mt-0.5" aria-label={`Selecionar ${labels[item.field]}`}
+            <input type="checkbox" className="mt-0.5" aria-label={item.field === 'document' ? 'Conferi titularidade e finalidade do documento; selecionar para confirmação' : `Selecionar ${labels[item.field]}`}
               checked={selectedFields.includes(item.field)}
               disabled={item.state !== 'empty' || scanLimitReached || oversizedMessageCount > 0 || editing || saving}
               onChange={event => setSelectedFields(current => event.target.checked
                 ? [...current, item.field] : current.filter(field => field !== item.field))} />
-            <span className="font-semibold">{labels[item.field]}: {item.value}</span>
+            <span className="font-semibold">{item.documentKind ?? labels[item.field]}: {item.value}</span>
           </label>
-          <p className="text-muted-foreground">{states[item.state]}</p>
+          <p className="text-muted-foreground">{item.field === 'document' && item.state === 'unverified' ? 'Somente conferência — preenchimento bloqueado' : states[item.state]}</p>
+          {item.field === 'document' && <p className="text-[11px] text-muted-foreground">{item.documentReviewReason} {item.state === 'empty' && 'Marque apenas se conferiu a titularidade e a finalidade cadastral na conversa original.'}</p>}
           {item.distinctValues > 1 && (
             <p role="status" className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
               {item.distinctValues} valores diferentes encontrados na conversa. A informação exige confronto das fontes; não escolha apenas a mais recente.
@@ -276,8 +282,7 @@ export function ConversationProfileSuggestions({
           {selectedFields.length > 0 && <Button type="button" size="sm" variant="ghost" disabled={saving}
             onClick={() => setSelectedFields([])}>Cancelar seleção</Button>}
           <p className="text-[11px] text-muted-foreground">
-          Revise autoria, finalidade do endereço e conflitos antes de usar dados. CPF/CNPJ,
-          opt-out, Próxima Ação e campos financeiros não são preenchidos nesta etapa.
+          Revise autoria, finalidade e conflitos. CPF/CNPJ exige conferência específica de titularidade; dígitos válidos não comprovam identidade. Opt-out, Próxima Ação e campos financeiros não são preenchidos.
           </p>
         </div>
       )}

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { proposeCrmConversationProfileFields, buildCrmConversationSaveReport } from './conversationProfileSuggestions';
-import { buildContactProfilePatch, getContactPatchConflicts } from './contactEditContract';
+import { proposeCrmConversationProfileFields, buildCrmConversationSaveReport, normalizeCrmFiscalDocument } from './conversationProfileSuggestions';
+import { assertCrmDocumentFillPrecondition, buildContactProfilePatch, getContactPatchConflicts } from './contactEditContract';
 
 const msg = (id: string, sender: string, content: string, created_at = '2026-11-27T12:00:00Z') => ({
   id, sender, content, created_at,
@@ -606,4 +606,96 @@ test('U4-B residual: a later malformed explicit declaration cannot silently pres
   ], {});
   assert.equal(result.find(item => item.field === 'state')?.state, 'ambiguous');
   assert.equal(result.find(item => item.field === 'fantasy_name')?.state, 'ambiguous');
+});
+
+
+// Synthetic fixtures generated from arbitrary bases, not customer records.
+const testFiscal = (base: string, kind: 'CPF' | 'CNPJ') => {
+  const weights = kind === 'CPF' ? [[10,9,8,7,6,5,4,3,2],[11,10,9,8,7,6,5,4,3,2]] : [[5,4,3,2,9,8,7,6,5,4,3,2],[6,5,4,3,2,9,8,7,6,5,4,3,2]];
+  return weights.reduce((body, row) => {
+    const sum = row.reduce((total, weight, index) => total + weight * (body.charCodeAt(index) - 48), 0);
+    const rest = sum % 11;
+    return body + (rest < 2 ? 0 : 11 - rest);
+  }, base);
+};
+const cpfFixture = testFiscal('987654321', 'CPF');
+const cnpjFixture = testFiscal('987654320001', 'CNPJ');
+const alphaFixture = testFiscal('12ABC34501DE', 'CNPJ');
+const fiscalMsg = (id: string, content: string, date = '2026-11-30T12:00:00Z', message_type = 'text') =>
+  ({ ...msg(id, 'customer', content, date), message_type });
+
+test('U4-B fiscal: check digits, strict formats and invalid repeated digits', () => {
+  assert.equal(normalizeCrmFiscalDocument('CPF', cpfFixture), cpfFixture);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', cnpjFixture), cnpjFixture);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', alphaFixture.toLowerCase()), alphaFixture);
+  assert.equal(normalizeCrmFiscalDocument('CPF', '11111111111'), null);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', '00000000000000'), null);
+  assert.equal(normalizeCrmFiscalDocument('CPF', cpfFixture.slice(0, -1) + ((Number(cpfFixture.slice(-1)) + 1) % 10)), null);
+  assert.equal(normalizeCrmFiscalDocument('CPF', cpfFixture + '9'), null);
+  assert.equal(normalizeCrmFiscalDocument('CNPJ', alphaFixture.slice(0, -1) + 'X'), null);
+});
+
+test('U4-B fiscal: explicit direct CPF or CNPJ with compatible existing person type is eligible for human confirmation', () => {
+  const cpf = proposeCrmConversationProfileFields([fiscalMsg('cpf', 'Meu CPF é ' + cpfFixture)], { person_type: 'fisica' }).find(x => x.field === 'document');
+  const cnpj = proposeCrmConversationProfileFields([fiscalMsg('cnpj', 'CNPJ da minha empresa: ' + cnpjFixture)], { person_type: 'juridica' }).find(x => x.field === 'document');
+  assert.equal(cpf?.state, 'empty');
+  assert.equal(cpf?.documentKind, 'CPF');
+  assert.equal(cnpj?.state, 'empty');
+  assert.equal(cnpj?.documentKind, 'CNPJ');
+  assert.equal(cpf?.requiresReview, true);
+  assert.equal(cpf?.messageId, 'cpf');
+  assert.ok(!cpf?.evidenceExcerpt.includes(cpfFixture));
+  assert.deepEqual(buildContactProfilePatch({ person_type: 'fisica' }, { document: cpf?.value }), { document: cpfFixture });
+});
+
+test('U4-B fiscal: bare labels, incompatible or absent person type and alphanumeric CNPJ cannot be filled', () => {
+  for (const [line, type] of [['CPF: ' + cpfFixture, 'fisica'], ['Meu CPF é ' + cpfFixture, 'juridica'], ['Meu CPF é ' + cpfFixture, undefined], ['Meu CNPJ é ' + alphaFixture, 'juridica']] as const) {
+    const result = proposeCrmConversationProfileFields([fiscalMsg('review', line)], { person_type: type });
+    assert.equal(result.find(x => x.field === 'document')?.state, 'unverified');
+  }
+});
+
+test('U4-B fiscal: agent, quoted, third-party, non-text and malformed sources never enable document filling', () => {
+  const result = proposeCrmConversationProfileFields([
+    { ...fiscalMsg('agent', 'Meu CPF é ' + cpfFixture), sender: 'agent' },
+    fiscalMsg('quote', '> Meu CPF é ' + cpfFixture),
+    fiscalMsg('third', 'Dados da minha mãe\nMeu CPF é ' + cpfFixture),
+    fiscalMsg('audio', 'Meu CPF é ' + cpfFixture, undefined, 'audio'),
+    fiscalMsg('invalid', 'Meu CPF é 11111111111'),
+    fiscalMsg('other', 'CPF da minha mãe: ' + cpfFixture),
+    { ...msg('unknown', 'customer', 'Meu CPF é ' + cpfFixture) },
+  ], { person_type: 'fisica' });
+  assert.equal(result.find(x => x.field === 'document'), undefined);
+});
+
+test('U4-B fiscal: different CPF/CNPJ, later revocation or malformed declaration block selection; existing document never overwritten', () => {
+  const first = fiscalMsg('first', 'Meu CPF é ' + cpfFixture);
+  for (const later of ['Meu CNPJ é ' + cnpjFixture, 'Esse CPF não é meu', 'CPF: 11111111111', 'CPF: ' + cpfFixture]) {
+    const result = proposeCrmConversationProfileFields([first, fiscalMsg('later', later, '2026-11-30T13:00:00Z')], { person_type: 'fisica' });
+    assert.equal(result.find(x => x.field === 'document')?.state, 'ambiguous');
+  }
+  assert.equal(proposeCrmConversationProfileFields([first], { person_type: 'fisica', document: 'outro' }).find(x => x.field === 'document')?.state, 'conflict');
+  assert.equal(proposeCrmConversationProfileFields([first], { person_type: 'fisica', document: cpfFixture }).find(x => x.field === 'document')?.state, 'same');
+});
+
+test('U4-B fiscal: fresh row guard refuses concurrent person type or document changes and no person_type patch', () => {
+  const baseline = { person_type: 'fisica' };
+  const patch = { document: cpfFixture };
+  assert.doesNotThrow(() => assertCrmDocumentFillPrecondition(baseline, baseline, patch, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition(baseline, { person_type: 'juridica' }, patch, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition(baseline, { ...baseline, document: cpfFixture }, patch, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition(baseline, baseline, { ...patch, person_type: 'fisica' }, 'fisica'));
+  const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
+  const writer = readFileSync('src/lib/crm/contactProfileWriter.ts', 'utf8');
+  assert.match(panel, /Conferi titularidade e finalidade do documento/);
+  assert.equal(panel.split("select('id,sender,content,created_at,message_type')").length, 3);
+  assert.match(panel, /saveContactProfile\(\{ contactId: contact.id, baseline: contact, draft: patch, documentPersonType \}\)/);
+  assert.match(writer, /assertCrmDocumentFillPrecondition\(input.baseline, latest, patch, input.documentPersonType\)/);
+  assert.match(writer, /\.eq\('updated_at', latest.updated_at\)/);
+});
+
+
+test('U4-B fiscal: canonical assisted guard rejects invalid or alphanumeric writes even if called directly', () => {
+  assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'fisica' }, { person_type: 'fisica' }, { document: '11111111111' }, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'juridica' }, { person_type: 'juridica' }, { document: alphaFixture }, 'juridica'));
 });
