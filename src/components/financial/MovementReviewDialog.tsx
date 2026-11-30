@@ -17,7 +17,7 @@ export function MovementReviewDialog({movementId,onClose}:{movementId:string;onC
  useEffect(()=>{
   const c=new AbortController();
   setFact(null);setLoading(true);setError('');
-  supabase.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes,created_at,entry:financial_entries(id,type,description,value:value::text,value_paid:value_paid::text,due_date,payment_date,lifecycle_status,is_conciliated),account:financial_accounts(id,name,is_active)').eq('id',movementId).abortSignal(c.signal).maybeSingle().then(({data,error})=>{
+  Promise.resolve(supabase.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes,created_at,entry:financial_entries(id,type,description,value:value::text,value_paid:value_paid::text,due_date,payment_date,lifecycle_status,is_conciliated),account:financial_accounts(id,name,is_active)').eq('id',movementId).abortSignal(c.signal).maybeSingle()).then(({data,error})=>{
    if(c.signal.aborted)return;
    if(error||!data){setError('Não foi possível confirmar o movimento original.');return;}
    setFact(data as unknown as Fact);
