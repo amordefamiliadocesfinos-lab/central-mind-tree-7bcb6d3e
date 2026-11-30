@@ -167,7 +167,7 @@ REVOKE ALL ON FUNCTION public.fin_e3_invoice_candidate(uuid,uuid,uuid,date,date,
 -- E2.9/E1: atomic manual net credit candidate, same UUID as existing browser flow.
 -- Owner-only lab. No grant, no D1 mapping activation, no settlement, no inferred order allocation.
 CREATE FUNCTION public.fin_e3_manual_shopee_receipt_candidate(p_shop uuid,p_account uuid,p_date date,p_value numeric,p_confirmed boolean)
-RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a public.financial_accounts%ROWTYPE; s public.channel_accounts%ROWTYPE; e public.financial_entries%ROWTYPE;
  cats uuid[]; eid uuid; mid uuid; digest bytea; marker text:='Recebimento líquido Shopee informado manualmente. Sem composição de repasse, rateio ou conciliação comprovada.';
 BEGIN
@@ -191,7 +191,7 @@ BEGIN
  SELECT * INTO e FROM public.financial_entries WHERE id=eid;
  IF e.id IS NULL OR e.type<>'receber' OR e.lifecycle_status<>'active' OR e.value IS DISTINCT FROM p_value OR e.value_paid IS DISTINCT FROM p_value OR e.payment_date IS DISTINCT FROM p_date OR e.account_id IS DISTINCT FROM p_account OR e.category_id IS DISTINCT FROM cats[1] OR e.channel_account_id IS DISTINCT FROM s.id OR e.platform_id IS DISTINCT FROM s.platform_id OR e.sales_channel IS DISTINCT FROM 'shopee' OR e.order_id IS NOT NULL OR e.purchase_order_id IS NOT NULL OR e.is_conciliated IS DISTINCT FROM false OR (SELECT count(*) FROM public.financial_movements WHERE entry_id=eid)<>1 OR NOT EXISTS(SELECT 1 FROM public.financial_movements WHERE id=mid AND entry_id=eid AND account_id=p_account AND value=p_value AND movement_date=p_date) OR (SELECT current_balance FROM public.financial_accounts WHERE id=p_account) IS DISTINCT FROM a.current_balance+p_value THEN RAISE EXCEPTION 'manual receipt readback mismatch'; END IF;
  RETURN jsonb_build_object('entry_id',eid,'movement_id',mid,'replayed',false);
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.fin_e3_manual_shopee_receipt_candidate(uuid,uuid,date,numeric,boolean) FROM PUBLIC,anon,authenticated,service_role;
 
 COMMIT;
