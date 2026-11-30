@@ -153,5 +153,6 @@ DO $$ BEGIN
 END $$;
 \ir u03-engine-author-assertions.sql
 \ir u03-engine-effects-assertions.sql
+\ir u03-engine-finalize-assertions.sql
 ROLLBACK;
 \echo U03.1 candidate: baseline, exclusive transition, generation, rollback, history and ACL assertions passed
