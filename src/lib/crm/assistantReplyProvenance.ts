@@ -1,0 +1,41 @@
+/**
+ * CRM B2 — justificativa e proveniência compacta da resposta sugerida.
+ * Somente apresentação. Não cria Resultado, mensagem, pedido ou tarefa.
+ * O sinal de áudio é limitado à janela de mensagens recebida pelo Assistente.
+ */
+import type { CrmAiContext } from './aiContext';
+import type { CrmReplySuggestion } from './aiReplySuggestion';
+
+export interface CrmAssistantReplyPresentation {
+  objective: string;
+  basis: string;
+  limitation: string | null;
+}
+
+export function summarizeCrmAssistantReply(
+  context: Pick<CrmAiContext, 'messages' | 'liveContext'>,
+  reply: Pick<CrmReplySuggestion, 'intent'> | null,
+): CrmAssistantReplyPresentation {
+  const objective: Record<string, string> = {
+    answer: 'Responder à solicitação do cliente',
+    follow_up: 'Dar continuidade ao atendimento',
+    clarify: 'Solicitar esclarecimento antes de avançar',
+    acknowledge: 'Confirmar recebimento ou entendimento',
+    none: 'Não há resposta indicada neste momento',
+  };
+  const intent = String(reply?.intent ?? 'none');
+  const messages = context.messages ?? [];
+  const withUntranscribedAudio = messages.some(message =>
+    (message as typeof message & { contentAvailability?: string }).contentAvailability === 'audio_untranscribed'
+    || /^\[Áudio não transcrito:/i.test(String(message.content ?? '').trim()));
+  const basis = messages.length > 0
+    ? `Janela recente: ${messages.length} mensagem(ns) consultada(s)${context.liveContext ? ', com memória interpretativa disponível' : ''}. Não equivale ao histórico completo.`
+    : 'Sem mensagens recentes no contexto consultado. A sugestão não substitui a verificação do histórico.';
+  return {
+    objective: objective[intent] ?? 'Ação sugerida para avaliação do operador',
+    basis,
+    limitation: withUntranscribedAudio
+      ? 'Há áudio não transcrito nesta janela. Confira a mensagem antes de concluir entrega, acordo ou resolução.'
+      : null,
+  };
+}

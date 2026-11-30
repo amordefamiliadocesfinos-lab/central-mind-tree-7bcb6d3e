@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { CrmResultSuggestion } from '@/lib/crm/aiResultSuggestion';
 import type { CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import type { CrmReplySuggestion } from '@/lib/crm/aiReplySuggestion';
+import type { CrmAssistantReplyPresentation } from '@/lib/crm/assistantReplyProvenance';
 import type { PostSaleEligibilitySignal } from '@/lib/crm/postSale';
 import type { RepurchaseSignal } from '@/lib/crm/repurchase';
 
@@ -17,6 +18,7 @@ export interface CrmAssistantAnalysis {
   result: CrmResultSuggestion | null;
   nextAction: CrmNextActionRecommendation | null;
   reply: CrmReplySuggestion | null;
+  replyPresentation?: CrmAssistantReplyPresentation | null;
   postSale: PostSaleEligibilitySignal | null;
   repurchase: RepurchaseSignal | null;
 }
@@ -48,6 +50,7 @@ export function CrmAssistantCard({
   const result = analysis?.result ?? null;
   const nextAction = analysis?.nextAction ?? null;
   const reply = analysis?.reply ?? null;
+  const replyPresentation = analysis?.replyPresentation ?? null;
   const postSale = analysis?.postSale ?? null;
   const repurchase = !repurchaseDismissed ? analysis?.repurchase ?? null : null;
   const tentativeResult = result?.tentativeCode ? result : null;
@@ -164,6 +167,15 @@ export function CrmAssistantCard({
             <div className="rounded border border-dashed bg-background/60 px-2 py-1.5">
               <div className="mb-0.5 text-xs uppercase tracking-wide text-muted-foreground">Resposta sugerida</div>
               <p className="whitespace-pre-wrap text-foreground/90">{reply.reply}</p>
+              {replyPresentation && (
+                <div className="mt-2 space-y-0.5 border-t border-dashed pt-1.5 text-xs text-muted-foreground">
+                  <p><span className="font-medium text-foreground/80">Objetivo sugerido:</span> {replyPresentation.objective}</p>
+                  {reply.reason && <p><span className="font-medium text-foreground/80">Motivo:</span> {reply.reason}</p>}
+                  <p><span className="font-medium text-foreground/80">Base consultada:</span> {replyPresentation.basis}</p>
+                  {replyPresentation.limitation && <p role="status" className="font-medium text-amber-700 dark:text-amber-300">{replyPresentation.limitation}</p>}
+                  <p>Texto sugerido pela IA · revise antes de usar. O envio permanece manual.</p>
+                </div>
+              )}
             </div>
           )}
 

@@ -13,6 +13,7 @@ import { suggestCrmResultFromContext } from '@/lib/crm/aiResultSuggestion';
 import { buildCrmAiContext, isCrmAiPerformanceLoggingEnabled } from '@/lib/crm/aiContext';
 import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
+import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
 import { getFollowUpCycleLabel, getFollowUpLimitNotice, type FollowUpCycleState } from '@/lib/crm/followUpCycle';
 import { loadFollowUpCycle, registerFollowUpAttemptIfReal } from '@/lib/crm/followUpTracking';
@@ -541,7 +542,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       }
 
       if (!isCurrent()) return;
-      setAnalysis({ result: suggestion, nextAction: recommendation, reply, postSale: visiblePostSale, repurchase: visibleRepurchase });
+      setAnalysis({ result: suggestion, nextAction: recommendation, reply, replyPresentation: summarizeCrmAssistantReply(context, reply), postSale: visiblePostSale, repurchase: visibleRepurchase });
       // Carimbo do contexto usado: qualquer mudança posterior invalida a análise.
       setAnalyzedAt(contextStamp);
       if (isCrmAiPerformanceLoggingEnabled()) {
