@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { saveContactProfile } from '@/lib/crm/contactProfileWriter';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { CrmLocalDocumentReview } from './CrmLocalDocumentReview';
 import {
   proposeCrmConversationProfileFields,
   CRM_COMMERCIAL_CATEGORIES,
@@ -51,6 +52,7 @@ export function ConversationProfileSuggestions({
   const [analyzedLatestMessageId, setAnalyzedLatestMessageId] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<CrmConversationProfileSuggestion[] | null>(null);
   const [attachmentReview, setAttachmentReview] = useState<CrmAttachmentReview | null>(null);
+  const [localAttachmentId, setLocalAttachmentId] = useState<string | null>(null);
   const [attachmentsChecked, setAttachmentsChecked] = useState(false);
   const [saveReport, setSaveReport] = useState<CrmConversationSaveReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +71,7 @@ export function ConversationProfileSuggestions({
     setLoading(false);
     setSuggestions(null);
     setAttachmentReview(null);
+    setLocalAttachmentId(null);
     setAttachmentsChecked(false);
     setSaveReport(null);
     setSelectedFields([]);
@@ -87,6 +90,7 @@ export function ConversationProfileSuggestions({
     setSelectedFields([]);
     setSuggestions(null);
     setAttachmentReview(null);
+    setLocalAttachmentId(null);
     setAttachmentsChecked(false);
     setSaveReport(null);
     setScannedCount(0);
@@ -207,6 +211,7 @@ export function ConversationProfileSuggestions({
       setSelectedFields([]);
       setSuggestions(null);
     setAttachmentReview(null);
+    setLocalAttachmentId(null);
     setAttachmentsChecked(false);
       analyzedHistoryRef.current = null;
       if (report.filled.length) toast.success(`${report.filled.length} campo(s) confirmado(s) na ficha.`);
@@ -263,6 +268,11 @@ export function ConversationProfileSuggestions({
               <p className="font-medium">{CRM_ATTACHMENT_LABELS[item.kind]} — conteúdo não analisado</p>
               <p className="text-muted-foreground">{item.referencePresent ? 'Referência registrada; acesso não verificado' : 'Sem referência de arquivo registrada'}.{item.captionPresent ? ' Legenda presente, não interpretada.' : ''}{item.metadataConflict ? ' Metadados inconsistentes; conferir na conversa.' : ''}</p>
               <p className="text-[10px] text-muted-foreground">Fonte: mensagem {item.messageId} · {item.createdAt}</p>
+              {(item.kind === 'pdf' || item.kind === 'text_file') && item.referencePresent && !item.metadataConflict && !attachmentReview.truncated && !scanLimitReached && !oversizedMessageCount && !editing && !saving && conversationId && (
+                localAttachmentId === item.messageId
+                  ? <CrmLocalDocumentReview key={`${contact.id}|${conversationId}|${item.messageId}`} contactId={contact.id} conversationId={conversationId} messageId={item.messageId} kind={item.kind} onClose={() => setLocalAttachmentId(null)} />
+                  : <Button type="button" size="sm" variant="outline" onClick={() => setLocalAttachmentId(item.messageId)}>Analisar cópia local</Button>
+              )}
             </div>
           ))}
           {attachmentReview.truncated ? <p role="alert" className="text-amber-700 dark:text-amber-300">Lista parcial de anexos; preenchimento bloqueado. Confira o histórico no atendimento.</p>
