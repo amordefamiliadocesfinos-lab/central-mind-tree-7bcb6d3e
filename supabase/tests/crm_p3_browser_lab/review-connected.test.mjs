@@ -15,8 +15,9 @@ const db='supabase_db_crm-p2-isolated-lab';
 assert.equal(execFileSync('docker',['ps','--filter','name=^/'+db+'$','--format','{{.Names}}'],{encoding:'utf8'}).trim(),db);
 const sql=source=>execFileSync('docker',['exec','-i',db,'psql','-X','-A','-t','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:source,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();
 sql(readFileSync('../../candidates/crm_p3_review_context_LAB_ONLY.sql','utf8'));sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
-const secret=randomBytes(32).toString('hex'),conf={enabled:true,labOnly:true};
-const ports=createLabPorts({labOnly:true,api:env.API_URL,anon:env.ANON_KEY,service:env.SERVICE_ROLE_KEY,fixtureSecret:secret});
+const imageExtension=process.env.CRM_PRE_P4_IMAGE_LAB_ONLY==='YES';
+const secret=randomBytes(32).toString('hex'),conf={enabled:true,labOnly:true,allowImages:imageExtension};
+const ports=createLabPorts({labOnly:true,api:env.API_URL,anon:env.ANON_KEY,service:env.SERVICE_ROLE_KEY,fixtureSecret:secret,allowImages:imageExtension});
 const manifest=JSON.parse(readFileSync('dist/manifest.json'));
 const allowed=new Set(manifest.assets.map(a=>'/'+a.path));allowed.add('/');
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.gz':'application/octet-stream','.json':'application/json'};
@@ -81,7 +82,25 @@ try{
  await open(conf,ctx,a);readStarted=false;await begin();for(let i=0;i<50&&!readStarted;i++)await new Promise(r=>setTimeout(r,100));assert.ok(readStarted);await page.evaluate(x=>window.switchReview(x),{...ctx,contactId:other});await waitText('Atendimento alterado');await page.waitForTimeout(1200);await empty();delayRead=false;
  await open(conf,ctx,a);revokeAfterRead=true;await begin();await waitText('indisponível');await empty();restore();
  await open(conf,ctx,a);await begin();await waitText('Análise concluída');await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
+ if(imageExtension){
+  sql(readFileSync('../../candidates/crm_pre_p4_image_contract_LAB_ONLY.sql','utf8'));
+  const bucket=await fetch(env.API_URL+'/storage/v1/bucket/crm-documents-private',{method:'PUT',headers:{apikey:env.SERVICE_ROLE_KEY,authorization:'Bearer '+env.SERVICE_ROLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({public:false,file_size_limit:5242880,allowed_mime_types:['application/pdf','text/plain','image/png','image/jpeg']})});assert.ok(bucket.ok,'local bucket extension');
+  for(const mime of ['image/png','image/jpeg']){
+   const bytes=new Uint8Array(await page.evaluate(m=>window.syntheticImage(m),mime));
+   const newMessage=randomUUID();sql("INSERT INTO public.service_messages VALUES ('"+newMessage+"','"+conv+"','customer');");
+   const imageEvent={...e,receiptId:randomUUID(),externalMessageId:randomUUID(),mediaId:randomUUID(),messageId:newMessage,mime};
+   const rawImage=JSON.stringify(imageEvent),sigImage='sha256='+createHmac('sha256',secret).update(rawImage).digest('hex');
+   assert.equal(await ports.acceptSignedFixture(rawImage,sigImage,bytes),true);
+   assert.equal((await privateInbound(imageEvent.receiptId,{enabled:true,labOnly:true},ports)).state,'ignored');
+   assert.equal((await privateInbound(imageEvent.receiptId,conf,ports)).state,'ready');
+   const imageAsset=sql("SELECT asset_id FROM crm_p2_private.reservations WHERE receipt_id='"+imageEvent.receiptId+"' AND state='ready';");assert.ok(imageAsset);
+   const imageCtx={...ctx,assetId:imageAsset,messageId:newMessage};
+   await open(conf,imageCtx,b);await begin();await waitText('indisponível');await empty();
+   await open(conf,imageCtx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
+   console.log('CRM_PRE_P4_PRIVATE_IMAGE_PASS',mime);
+  }
+ }
  assert.equal(external.length,0);assert.equal(pageErrors.length,0,'browser errors '+pageErrors.join('; '));assert.equal(sql("SELECT count(*) FROM public.service_messages WHERE id='"+message+"';"),'1');
- writeFileSync('review-evidence.json',JSON.stringify({scope:'synthetic lab',format:'application/pdf',tests:['default off','wrong contact JWT','context mismatch','real OCR','review without writer','revocation after display','cancel','switch contact','revocation during analysis','close'],externalRequests:external.length,reads},null,2));
+ writeFileSync('review-evidence.json',JSON.stringify({scope:'synthetic lab',formats:imageExtension?['application/pdf','image/png','image/jpeg']:['application/pdf'],tests:['default off','wrong contact JWT','context mismatch','real OCR','review without writer','revocation after display','cancel','switch contact','revocation during analysis','close'],externalRequests:external.length,reads},null,2));
  console.log('CRM_P3_5_CONNECTED_BROWSER_REVIEW_PASS');
 }finally{await browser?.close();await new Promise(r=>server.close(r))}
