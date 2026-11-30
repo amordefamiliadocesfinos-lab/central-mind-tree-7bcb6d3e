@@ -30,6 +30,10 @@ CREATE TABLE shopee_engine_private.refresh_attempts (
  state text NOT NULL DEFAULT 'claimed' CHECK(state IN ('claimed','persisted','uncertain')),
  claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  resolved_at timestamptz,
+ persisted_refreshed_at timestamptz,
+ persisted_fingerprint text CHECK(persisted_fingerprint ~ '^[a-f0-9]{64}$'),
+ CHECK((state='persisted' AND persisted_refreshed_at IS NOT NULL AND persisted_fingerprint IS NOT NULL)
+ OR (state<>'persisted' AND persisted_refreshed_at IS NULL AND persisted_fingerprint IS NULL)),
  CHECK ((state='claimed' AND resolved_at IS NULL) OR (state<>'claimed' AND resolved_at IS NOT NULL))
 );
 CREATE UNIQUE INDEX engine_refresh_open ON shopee_engine_private.refresh_attempts(channel_account_id)
@@ -93,7 +97,11 @@ BEGIN
  AND shop_id=a.shop_id AND partner_id=a.partner_id AND last_refreshed_at=a.before_refreshed_at;
  GET DIAGNOSTICS n=ROW_COUNT;
  IF n<>1 THEN RETURN jsonb_build_object('status','refresh_version_conflict'); END IF;
- UPDATE shopee_engine_private.refresh_attempts SET state='persisted',resolved_at=clock_timestamp() WHERE id=a.id;
+ UPDATE shopee_engine_private.refresh_attempts SET state='persisted',resolved_at=clock_timestamp(),
+ persisted_refreshed_at=p_refreshed,
+ persisted_fingerprint=encode(sha256(convert_to(jsonb_build_array(p_access_ciphertext,p_refresh_ciphertext,
+ extract(epoch FROM p_access_expires),extract(epoch FROM p_refresh_expires),extract(epoch FROM p_refreshed))::text,'UTF8')),'hex')
+ WHERE id=a.id;
  RETURN jsonb_build_object('status','persisted');
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.persist_engine_refresh(uuid,uuid,text,text,timestamptz,timestamptz,timestamptz)
