@@ -9,8 +9,10 @@ INSERT INTO auth.users(id) VALUES('dddddddd-dddd-4ddd-8ddd-dddddddddddd') ON CON
 \ir u03-engine-fence-candidate.sql
 \ir u03-engine-policy-fence-candidate.sql
 \ir u03-engine-intake-candidate.sql
-INSERT INTO public.channel_accounts(id,name,platform_id,is_active)
-VALUES('b4027369-5abf-4ac1-ab24-862334fae892','SHOPEE ADÃO','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',true);
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.channel_accounts WHERE id='b4027369-5abf-4ac1-ab24-862334fae892' AND name='SHOPEE ADÃO' AND is_active AND platform_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+ THEN RAISE EXCEPTION 'canonical fixture identity missing'; END IF;
+END $$;
 INSERT INTO public.shopee_oauth_connections VALUES('b4027369-5abf-4ac1-ab24-862334fae892',1156446003,2047685,'live','NORMAL',clock_timestamp()+interval '1 day');
 INSERT INTO public.shopee_cycle_state(channel_account_id,time_from,time_to)
  VALUES('b4027369-5abf-4ac1-ab24-862334fae892',floor(extract(epoch FROM clock_timestamp()))::bigint-3600,floor(extract(epoch FROM clock_timestamp()))::bigint-30);
