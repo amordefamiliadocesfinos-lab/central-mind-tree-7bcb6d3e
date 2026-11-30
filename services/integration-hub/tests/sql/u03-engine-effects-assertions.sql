@@ -14,6 +14,7 @@ ALTER TABLE public.shopee_oauth_connections ADD COLUMN id uuid DEFAULT gen_rando
  ADD COLUMN access_token_expires_at timestamptz, ADD COLUMN refresh_token_expires_at timestamptz,
  ADD COLUMN last_refreshed_at timestamptz, ADD COLUMN updated_at timestamptz;
 \ir u03-engine-effects-candidate.sql
+\ir u03-engine-direct-guards-candidate.sql
 UPDATE public.shopee_cycle_policy_revisions SET
  capabilities='{"discover":true,"intake":true,"ship":true,"label":true,"refresh":true}'::jsonb,
  fiscal_mode='cpf_no_invoice_step',shipping_mode='simple_dropoff',shipping_evidence_ref='fixture/logistics',
@@ -65,6 +66,23 @@ BEGIN
  OR (SELECT count(*) FROM public.shopee_shipping_arrangement_attempts WHERE channel_account_id=a)<>1
  OR (SELECT count(*) FROM public.shopee_shipping_document_attempts WHERE channel_account_id=a)<>1
  THEN RAISE EXCEPTION 'duplicate effect'; END IF;
+END $$;
+-- Force the deferred ledger proof before the fixture pauses its policy.
+SET CONSTRAINTS u03_ship_binding,u03_label_binding IMMEDIATE;
+SET CONSTRAINTS u03_ship_binding,u03_label_binding DEFERRED;
+INSERT INTO public.orders(id,channel_account_id,order_number,channel,sale_origin,deleted_at,status,operational_status)
+ VALUES ('88888888-8888-4888-8888-888888888888','d26c7a30-aa4a-4441-8012-600d70453689','U03DIRECT001','shopee','shopee_open_platform',null,'pendente','todo');
+DO $$ DECLARE x jsonb; BEGIN
+ BEGIN
+ x:=public.claim_shopee_shipping_document('d26c7a30-aa4a-4441-8012-600d70453689',1357031949,'U03DIRECT001','PKG1','NORMAL_AIR_WAYBILL',repeat('c',64));
+ IF x->>'status' IS DISTINCT FROM 'claimed' THEN RAISE EXCEPTION 'direct claim fixture refused unexpectedly: %',x; END IF;
+ SET CONSTRAINTS u03_label_binding IMMEDIATE;
+ RAISE EXCEPTION 'unbound direct label accepted';
+ EXCEPTION WHEN check_violation THEN
+ IF SQLERRM<>'direct unbound D11 claim' THEN RAISE; END IF;
+ END;
+ IF EXISTS(SELECT 1 FROM public.shopee_shipping_document_attempts WHERE order_sn='U03DIRECT001')
+ THEN RAISE EXCEPTION 'direct claim not rolled back'; END IF;
 END $$;
 UPDATE public.shopee_oauth_connections SET access_token_ciphertext='fixture-old-access',refresh_token_ciphertext='fixture-old-refresh',
  access_token_expires_at=clock_timestamp()-interval '1 minute',refresh_token_expires_at=clock_timestamp()+interval '1 day',
