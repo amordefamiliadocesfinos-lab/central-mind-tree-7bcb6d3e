@@ -136,7 +136,7 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
     console.error('Não foi possível materializar fato CRM da venda unificada', factError);
   }
 
-  if (order.contact_id) {
+  if (order.contact_id && !result.already_registered) {
     refreshCrmLiveContext({
       contactId: order.contact_id,
       type: receipt ? 'payment' : 'sale',
