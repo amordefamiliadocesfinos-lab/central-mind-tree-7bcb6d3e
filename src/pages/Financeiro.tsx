@@ -117,7 +117,7 @@ export default function Financeiro() {
 
       <div className="container mx-auto p-4 space-y-4">
         <Button variant="outline" className="w-full justify-start" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
-        {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial}/>}
+        {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={() => {fetchEntries();fetchAccounts();}}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
         <Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
         {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
