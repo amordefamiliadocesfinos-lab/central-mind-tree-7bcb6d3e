@@ -8,11 +8,13 @@ import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/compo
 import {supabase} from '@/integrations/supabase/client';
 import {formatCurrency} from '@/lib/utils';
 import {format} from 'date-fns';
+import {readFinancialPages} from '@/lib/financial/readFinancialPages';
+import {remainingCents} from '@/lib/financial/manualMoney';
 import {settlementPreview,matchesSettlementAccount,selectedLegacyBalance} from '@/lib/financial/settlementPreview';
 
 interface Props {open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void}
 type Shop={id:string;name:string};
-type Entry={id:string;value:number;value_paid:number;channel_account_id:string|null;order:{id:string;order_number:string;customer_name:string;channel:string;channel_account_id:string|null;deleted_at:string|null}};
+type Entry={id:string;value:string;value_paid:string;channel_account_id:string|null;order:{id:string;order_number:string;customer_name:string;channel:string;channel_account_id:string|null;deleted_at:string|null}};
 export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
  const [shops,setShops]=useState<Shop[]>([]);
  const [accounts,setAccounts]=useState<Shop[]>([]);
@@ -28,22 +30,25 @@ export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
  const [error,setError]=useState('');
  useEffect(()=>{
   if(!open)return;
-  let cancelled=false;setLoading(true);setError('');
+  const controller=new AbortController();setLoading(true);setError('');setEntries([]);setShops([]);setAccounts([]);setShop('');setAccount('');setSelected([]);setGross('');setFee('');setCredit('');
   Promise.all([
    supabase.from('channel_accounts').select('id,name,platform:digital_platforms!inner(name)').eq('is_active',true).ilike('platform.name','%shopee%').order('name'),
    supabase.from('financial_accounts').select('id,name').eq('is_active',true).eq('type','banco').order('name'),
-   supabase.from('financial_entries').select('id,value,value_paid,channel_account_id,order:orders!financial_entries_order_id_fkey!inner(id,order_number,customer_name,channel,channel_account_id,deleted_at)',{count:'exact'}).eq('type','receber').eq('lifecycle_status','active').eq('order.channel','shopee').is('order.deleted_at',null).order('id').limit(1000)
+   readFinancialPages<Entry>(async(from,to)=>{
+    const response=await supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,channel_account_id,order:orders!financial_entries_order_id_fkey!inner(id,order_number,customer_name,channel,channel_account_id,deleted_at)',{count:'exact'}).eq('type','receber').eq('lifecycle_status','active').eq('order.channel','shopee').is('order.deleted_at',null).order('id').range(from,to).abortSignal(controller.signal);
+    return {...response,data:response.data as unknown as Entry[]|null};
+   },controller.signal)
   ]).then(([s,a,e])=>{
-   if(cancelled)return;
-   if(s.error||a.error||e.error||e.count===null||e.count!==(e.data||[]).length){setError('Consulta incompleta. Não é possível preparar o repasse.');setEntries([]);}
-   else {setShops(s.data||[]);setAccounts(a.data||[]);setEntries(((e.data||[]) as unknown as Entry[]).filter(x=>Number(x.value_paid)<Number(x.value)));}
+   if(controller.signal.aborted)return;
+   if(s.error||a.error){setError('Consulta incompleta. Não é possível preparar o repasse.');setEntries([]);}
+   else {setShops(s.data||[]);setAccounts(a.data||[]);setEntries(e.filter(x=>remainingCents(x.value,x.value_paid)!==0));}
    setLoading(false);
-  }).catch(()=>{if(!cancelled){setError('Falha na consulta.');setLoading(false);}});
-  return()=>{cancelled=true;};
+  }).catch(()=>{if(!controller.signal.aborted){setError('Falha na consulta.');setLoading(false);}});
+  return()=>controller.abort();
  },[open]);
  const visible=entries.filter(e=>matchesSettlementAccount(e,shop));
  const chosen=visible.filter(e=>selected.includes(e.id));
- const balanceCents=selectedLegacyBalance(chosen);
+ const balanceCents=chosen.length?selectedLegacyBalance(chosen):null;
  const balance=balanceCents===null?null:balanceCents/100;
  const preview=gross.trim()&&fee.trim()&&credit.trim()?settlementPreview(gross,fee,credit):null;
  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
@@ -52,16 +57,18 @@ export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
  {error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
  <div className="grid gap-3 sm:grid-cols-2">
  <div><Label>Conta comercial Shopee</Label><Select value={shop} disabled={loading||!!error} onValueChange={v=>{setShop(v);setSelected([]);setGross('');setFee('');setCredit('');setAccount('');}}><SelectTrigger><SelectValue placeholder="Selecione a loja"/></SelectTrigger><SelectContent>{shops.map(s=><SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}</SelectContent></Select></div>
- <div><Label>Conta bancária do crédito</Label><Select value={account} onValueChange={setAccount}><SelectTrigger><SelectValue placeholder="Selecione o banco"/></SelectTrigger><SelectContent>{accounts.map(a=><SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select></div>
+ <div><Label>Conta bancária do crédito</Label><Select value={account} disabled={loading||!!error||!accounts.length} onValueChange={setAccount}><SelectTrigger><SelectValue placeholder="Selecione o banco"/></SelectTrigger><SelectContent>{accounts.map(a=><SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select></div>
  <div><Label>Data do crédito observado</Label><Input type="date" value={date} onChange={e=>setDate(e.target.value)}/></div>
  <div><Label>Bruto informado no repasse</Label><Input type="number" min="0.01" step=".01" value={gross} onChange={e=>setGross(e.target.value)}/></div>
  <div><Label>Deduções líquidas observadas (taxas)</Label><Input type="number" min="0" step=".01" value={fee} onChange={e=>setFee(e.target.value)}/></div>
  <div><Label>Crédito observado no extrato bancário</Label><Input type="number" min="0" step=".01" value={credit} onChange={e=>setCredit(e.target.value)}/></div>
  </div>
+ {!loading&&!error&&!accounts.length&&<p role="status" className="text-sm text-muted-foreground">Nenhuma conta bancária ativa cadastrada. Cadastre a conta real do crédito antes de preparar o repasse; não utilize uma conta de cartão como substituta.</p>}
  <div className="rounded border p-3 space-y-2"><strong>Recebíveis da loja selecionada</strong>
  {shop&&!loading&&!error&&!visible.length&&<p className="text-sm text-muted-foreground">Nenhum recebível ativo com vínculo direto e identidade compatível. Não crie outra receita para preencher a lacuna.</p>}
- {visible.map(e=><label key={e.id} className="flex items-center gap-2 border-t py-2"><Checkbox checked={selected.includes(e.id)} onCheckedChange={v=>setSelected(old=>v?[...old,e.id]:old.filter(id=>id!==e.id))}/><span className="flex-1">{e.order.order_number} · {e.order.customer_name}</span><strong>{formatCurrency(Number(e.value)-Number(e.value_paid))}</strong></label>)}
- <p className="text-sm">Saldo legado selecionado (não certifica principal D1): {balance===null?'Indisponível — confira a integridade dos recebíveis':formatCurrency(balance)}</p></div>
+ {visible.map(e=><label key={e.id} className="flex items-center gap-2 border-t py-2"><Checkbox disabled={remainingCents(e.value,e.value_paid)===null} checked={selected.includes(e.id)} onCheckedChange={v=>setSelected(old=>v===true?Array.from(new Set([...old,e.id])):old.filter(id=>id!==e.id))}/><span className="flex-1">{e.order.order_number} · {e.order.customer_name}</span><strong>{remainingCents(e.value,e.value_paid)===null?'Saldo inconsistente':formatCurrency(remainingCents(e.value,e.value_paid)!/100)}</strong></label>)}
+ <p className="text-sm">Saldo legado selecionado (não certifica principal D1): {!chosen.length?'Selecione recebíveis':balance===null?'Indisponível — confira a integridade dos recebíveis':formatCurrency(balance)}</p></div>
+ {!loading&&!error&&gross.trim()&&fee.trim()&&credit.trim()&&!preview&&<p role="alert" className="text-sm text-destructive">Confira valores em centavos exatos e deduções que não excedam o bruto.</p>}
  {preview&&shop&&account&&date&&<div className="rounded border p-3 space-y-1"><p>Líquido calculado: <strong>{formatCurrency(preview.net)}</strong></p><p>Crédito informado: {formatCurrency(preview.bankCredit)}</p><p>Diferença: {formatCurrency(preview.difference)}</p><p className="text-sm">{preview.matches?'Valores informados coincidem aritmeticamente; isso não comprova conciliação nem autoriza quitação.':'Valores divergentes: confira taxas, subsídios e outros ajustes.'}</p><p className="text-sm">Saldo legado selecionado versus bruto informado: {balance===null?'Indisponível':formatCurrency(balance-preview.gross)}</p></div>}
  <p className="text-sm text-muted-foreground">Valores previstos pelo Motor Econômico não são evidência bancária. Pedidos sem identidade ou sem obrigação vinculada ficam fora da seleção. As deduções do repasse não são novas despesas de caixa se já estiverem incorporadas ao líquido. Sem rateio comprovado por pedido, o bruto selecionado não é principal liquidado. Não há gravação neste diálogo.</p>
  <Button variant="outline" onClick={()=>onOpenChange(false)}>Fechar</Button>
