@@ -154,5 +154,19 @@ END $$;
 \ir u03-engine-author-assertions.sql
 \ir u03-engine-effects-assertions.sql
 \ir u03-engine-finalize-assertions.sql
+\ir u03-engine-mode-admission-candidate.sql
+SET LOCAL ROLE service_role;
+DO $$ DECLARE x jsonb; a uuid:='b4027369-5abf-4ac1-ab24-862334fae892'; BEGIN
+ IF public.select_shopee_engine_account()->>'account_id' IS DISTINCT FROM a::text
+ OR public.acquire_shopee_cycle(a)->>'status' IS DISTINCT FROM 'engine_scope_refused'
+ THEN RAISE EXCEPTION 'mode-based selection or old entrypoint fence failed'; END IF;
+ x:=public.acquire_shopee_engine_preflight(a);
+ IF x->>'status' IS DISTINCT FROM 'acquired' OR x->>'engine_generation' IS DISTINCT FROM '2'
+ OR x->>'policy_revision' IS DISTINCT FROM '1'
+ THEN RAISE EXCEPTION 'mode-based acquisition failed: %',x; END IF;
+ IF public.acquire_shopee_engine_preflight(a)->>'status' IS DISTINCT FROM 'busy'
+ THEN RAISE EXCEPTION 'duplicate acquisition admitted'; END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;
 \echo U03.1 candidate: baseline, exclusive transition, generation, rollback, history and ACL assertions passed
