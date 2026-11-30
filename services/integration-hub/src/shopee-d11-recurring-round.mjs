@@ -10,6 +10,8 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const id=v=>typeof v==='string'&&UUID.test(v);
 const SN=/^[A-Za-z0-9]{8,100}$/;
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
+// Candidate cutover gate; Core still must admit the exact account/lease.
+const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
 const result=(ok,code,extra={})=>({ok,code,ordersWritten:0,effects:0,physicalHandoffConfirmed:false,...extra});
 export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false,now=Date.now,call,getEnv=k=>process.env[k],
  adapters=createD11BridgeAdapters({enabled,call}),
@@ -19,7 +21,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
  makeShip=createD11ShipExecutor,makeLabel=createD11LabelExecutor}={}){
  return async function run({accountId,discoveryTurn=false}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_round_disabled');
-  if(!id(accountId)||legacy.has(accountId.toLowerCase())||typeof discoveryTurn!=='boolean')return result(false,'d11_round_account_refused');
+  if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||typeof discoveryTurn!=='boolean')return result(false,'d11_round_account_refused');
   const started=now();
   let lease;
   try{lease=await adapters.acquirePreflight(accountId)}catch{return result(false,'d11_round_acquire_unconfirmed');}
@@ -135,7 +137,7 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
   try{
    const p=await adapters.selectAccount();
    if(p?.status==='no_admitted_account')return result(true,'d11_no_admitted_account');
-   if(p?.status!=='selected'||!id(p.accountId)||legacy.has(p.accountId.toLowerCase())||typeof p.discoveryTurn!=='boolean')
+   if(p?.status!=='selected'||!id(p.accountId)||(!universalAdmission()&&legacy.has(p.accountId.toLowerCase()))||typeof p.discoveryTurn!=='boolean')
     return result(false,'d11_account_selection_unconfirmed');
    const r=await round({accountId:p.accountId,discoveryTurn:p.discoveryTurn});
    return {...r,accountId:p.accountId};
