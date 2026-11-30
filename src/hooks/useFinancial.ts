@@ -5,6 +5,7 @@ import { buildRecurrenceDueDates } from '@/lib/financial/recurrence';
 import {isManualDeletionCandidate} from '@/lib/financial/integrityDiagnostics';
 import { readFinancialPages } from '@/lib/financial/readFinancialPages';
 import { requirePositiveMoney, validateManualPayment } from '@/lib/financial/manualMoney';
+import { confirmedLegacyReceipt } from '@/lib/financial/paymentReadback';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
 
 export interface FinancialCategory {
@@ -450,21 +451,18 @@ export function useFinancial() {
     // F6-I: o Financeiro produz o fato; somente o motor canônico F5 decide/materializa CRM.
     if (fullyPaid && current.type === 'receber' && current.contact_id && current.order_id) {
       try {
+        const {data:row,error:readbackError}=await supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id').eq('id',entryId).maybeSingle();
+        const fact=readbackError?null:confirmedLegacyReceipt(row,{entryId,contactId:current.contact_id,orderId:current.order_id,date:movementDate,value:current.value});
+        if(!fact)console.warn('F6-I: quitação persistida não confirmada; fato CRM não emitido.');
+        else {
         const factResult = await executeExternalCrmFact({
-          source: 'frontend',
-          eventType: 'payment_confirmed',
-          timestamp: new Date(`${movementDate}T12:00:00`).toISOString(),
-          contactId: current.contact_id,
-          externalId: `financial-entry:${entryId}:paid`,
-          metadata: {
-            financialEntryId: entryId,
-            orderId: current.order_id,
-            paymentDate: movementDate,
-            amount: Number(current.value),
-          },
+          source:'frontend',eventType:'payment_confirmed',
+          timestamp:new Date(fact.metadata.paymentDate+'T12:00:00').toISOString(),
+          ...fact,
         });
         if (factResult.status !== 'applied') {
           console.warn('F6-I: payment_confirmed não materializado no CRM', factResult);
+        }
         }
       } catch (factError) {
         // A baixa financeira já aconteceu; não desfazer o fato financeiro por falha de projeção CRM.
