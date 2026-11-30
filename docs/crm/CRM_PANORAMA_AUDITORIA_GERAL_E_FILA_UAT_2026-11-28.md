@@ -79,3 +79,11 @@ Recebido e examinado vídeo real `Design sem nome(5).mp4` (14min30s). Registro s
 Foram classificados **18 achados em triagem** `CRM-VID-01…18`, associados por diferença aos IDs `CRM-UAT-01…16`. **Não** são 18 falhas confirmadas nem novos Resultados. Alertas centrais: prova material para `025 Problema resolvido` e `022 Retorno combinado`, distinção entre venda/Pix a receber e pagamento/entrega, qualidade/contexto de resposta do Assistente, presença de áudio não validado, unicidade do retorno pós-envio e conciliação de anexos/frete. A presença de todos os 33 Resultados no catálogo canônico foi conferida no código; o vídeo não exercita os 33 individualmente.
 
 **Estado:** pendências UAT anteriores preservadas; nenhuma baixa automática; nenhuma correção de aplicação autorizada pela triagem. Produção não foi modificada.
+
+## 9. Mapa de evolução orientado pelo vídeo — 30/11/2026
+
+**Mapa de execução/triagem:** [CRM — Mapa de Evolução por Evidências de Uso Real V1.0](./CRM_MAPA_EVOLUCAO_USO_REAL_V1_0_2026-11-30.md). Documento vinculado à [Auditoria detalhada do vídeo](./CRM_AUDITORIA_USO_REAL_VIDEO_2026-11-30_TRIAGEM.md). Mantém íntegros os 18 IDs `CRM-VID-01…18` e sua associação aos `CRM-UAT-01…16`.
+
+**Prioridade obrigatória de investigação:** **A (fidelidade dos fatos: Resultado 025, Resultado 022, venda/Pix A receber/pós-venda e unicidade da Próxima Ação) → B (Assistente: áudio/contexto, resposta fundamentada, repetição) → C (frete, documentos, seletor de 33, Inbox/Start/navegação)**. Comprovação UAT pode prosseguir em paralelo para frentes independentes.
+
+**Estado:** mapa de evolução documentado, **não** autorização geral de execução de código, nem homologação. Não criar código `CRM-RES-034`, writers paralelos ou novos sistemas sem decisão específica. A próxima execução deve iniciar em **A1 → A2 → A3 → A4**, confirmando os fatos e evitando escritas de teste em produção.
