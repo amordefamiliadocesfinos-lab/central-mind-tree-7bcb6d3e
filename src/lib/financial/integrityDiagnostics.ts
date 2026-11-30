@@ -108,3 +108,10 @@ export function previewMovementRectification(source:{
  if(delta.units===0n)throw Error('Não há diferença a retificar.');
  return {previous:raw(before),corrected:raw(after),movementDelta:raw(delta),accountDelta:raw(source.type==='receber'?delta:sub(zero,delta))};
 }
+
+export function isManualDeletionCandidate(entry:{
+ lifecycle_status:string|null;value_paid:number|string|null;payment_date:string|null;is_conciliated:boolean|null;
+ order_id:string|null;purchase_order_id:string|null;parent_entry_id:string|null;recurrence_series_id:string|null;
+}){
+ return entry.lifecycle_status==='active'&&entry.value_paid!==null&&/^(0+)(\.0+)?$/.test(String(entry.value_paid))&&entry.payment_date===null&&entry.is_conciliated===false&&entry.order_id===null&&entry.purchase_order_id===null&&entry.parent_entry_id===null&&entry.recurrence_series_id===null;
+}
