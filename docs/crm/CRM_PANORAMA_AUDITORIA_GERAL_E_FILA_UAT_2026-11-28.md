@@ -71,3 +71,11 @@ Esta auditoria compara **planos e provas documentais/código**. Não auditou tod
 ## 7. Resultado desta auditoria
 
 O CRM possui infraestrutura funcional extensa integrada, com evolução histórica desde o inventário de 15/10. A maior dívida verificável no material revisado é **cobertura de homologação de uso real dispersa** entre mapas, PRs e checkpoints. Não há evidência para chamar todas as áreas de “sem desenvolvimento”, nem para declarar o CRM integralmente homologado. O inventário histórico não substitui uma vistoria ao vivo e os estados desta fila mudam somente com nova prova.
+
+## 8. Triagem por vídeo de uso real — 30/11/2026
+
+Recebido e examinado vídeo real `Design sem nome(5).mp4` (14min30s). Registro sem dados pessoais: [Auditoria do vídeo e dos 33 Resultados](./CRM_AUDITORIA_USO_REAL_VIDEO_2026-11-30_TRIAGEM.md).
+
+Foram classificados **18 achados em triagem** `CRM-VID-01…18`, associados por diferença aos IDs `CRM-UAT-01…16`. **Não** são 18 falhas confirmadas nem novos Resultados. Alertas centrais: prova material para `025 Problema resolvido` e `022 Retorno combinado`, distinção entre venda/Pix a receber e pagamento/entrega, qualidade/contexto de resposta do Assistente, presença de áudio não validado, unicidade do retorno pós-envio e conciliação de anexos/frete. A presença de todos os 33 Resultados no catálogo canônico foi conferida no código; o vídeo não exercita os 33 individualmente.
+
+**Estado:** pendências UAT anteriores preservadas; nenhuma baixa automática; nenhuma correção de aplicação autorizada pela triagem. Produção não foi modificada.
