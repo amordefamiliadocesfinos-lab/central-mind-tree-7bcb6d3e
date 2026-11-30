@@ -3,10 +3,19 @@
 UPDATE public.app_admin_capabilities SET active=true,revoked_at=NULL WHERE auth_user_id='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 UPDATE public.shopee_oauth_connections SET shop_status='NORMAL',authorization_expires_at=clock_timestamp()+interval '1 day'
  WHERE channel_account_id='b4027369-5abf-4ac1-ab24-862334fae892';
-INSERT INTO public.shopee_cycle_policy_revisions(channel_account_id,revision,environment,shop_id,partner_id,history_cutoff,enabled,paused,capabilities,authorized_by,authorized_at,expires_at,evidence_ref)
- VALUES('b4027369-5abf-4ac1-ab24-862334fae892',1,'live',1156446003,2047685,
- floor(extract(epoch FROM clock_timestamp()))::bigint-60,true,false,'{"discover":true,"intake":true,"ship":false,"label":false,"refresh":false}',
- 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',clock_timestamp(),clock_timestamp()+interval '1 day','fixture/policy');
+-- Actual existing authenticated policy author, now permitted only under
+-- transitioning/D11 authority for the legacy account.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
+DO $$ DECLARE x jsonb; BEGIN
+ x:=public.append_shopee_cycle_policy_revision('b4027369-5abf-4ac1-ab24-862334fae892',0,'30000000-0000-4000-8000-000000000001','configure',
+ jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',false,'label',false,'refresh',false),
+ 'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-60,
+ 'expires_at',clock_timestamp()+interval '1 day','fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff',
+ 'shipping_evidence_ref','fixture/logistics','document_type','NORMAL_AIR_WAYBILL'),'fixture/policy');
+ IF x->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'authenticated transition policy refused: %',x; END IF;
+END $$;
+RESET ROLE;
 DO $$ BEGIN
  IF has_table_privilege('authenticated','shopee_engine_private.cutover_receipts','INSERT')
  OR has_table_privilege('service_role','shopee_engine_private.cutover_receipts','INSERT')
