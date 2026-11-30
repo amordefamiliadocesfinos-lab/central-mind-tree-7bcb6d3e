@@ -15,6 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
+import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency, cn } from '@/lib/utils';
 import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, endOfMonth, subWeeks, subMonths, parseISO } from 'date-fns';
@@ -34,6 +35,7 @@ interface AccountsManagerProps {
   accounts: FinancialAccount[];
   onSave: (account: Partial<FinancialAccount> & { name: string; type: string }) => Promise<void>;
   quickTransfer?: boolean;
+  onChanged?:()=>void;
   onQuickTransferConsumed?: () => void;
   startDate?: Date;
   endDate?: Date;
@@ -75,7 +77,7 @@ const accountTypeLabels: Record<string, string> = {
   cartao: 'Cartão',
 };
 
-export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriodChange, quickTransfer, onQuickTransferConsumed }: AccountsManagerProps) {
+export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriodChange, quickTransfer, onQuickTransferConsumed, onChanged }: AccountsManagerProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const transferBusy=useRef(false);
@@ -104,6 +106,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const [editing, setEditing] = useState<FinancialAccount | null>(null);
   const [movements, setMovements] = useState<MovementWithDetails[]>([]);
   const [loading, setLoading] = useState(false);
+  const [movementError,setMovementError]=useState('');
+  const movementRequest=useRef<AbortController|null>(null);
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('movimentacoes');
@@ -231,7 +235,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   // Fetch movements
   const fetchMovements = async () => {
-    setLoading(true);
+    movementRequest.current?.abort();
+    const controller=new AbortController();movementRequest.current=controller;
+    setLoading(true);setMovementError('');setMovements([]);setSelectedMovements([]);
+    try{
+    const rows=await readFinancialPages<MovementWithDetails>(async(from,to)=>{
     
     let query = supabase
       .from('financial_movements')
@@ -243,9 +251,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
           contact:contacts(id, name)
         ),
         account:financial_accounts(id, name, type)
-      `)
+      `,{count:'exact'})
       .order('movement_date', { ascending: false })
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false }).order('id');
     
     // Apply date filters if provided
     if (startDate) {
@@ -255,13 +263,14 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       query = query.lte('movement_date', format(endDate, 'yyyy-MM-dd'));
     }
     
-    const { data, error } = await query;
-
-    if (!error && data) {
-      setMovements(data as unknown as MovementWithDetails[]);
-    }
-    setLoading(false);
+    const response=await query.range(from,to).abortSignal(controller.signal);
+    return {...response,data:response.data as unknown as MovementWithDetails[]|null};
+    },controller.signal);
+    if(!controller.signal.aborted)setMovements(rows);
+    }catch(e){if(!controller.signal.aborted)setMovementError(e instanceof Error?e.message:'Extrato indisponível.');}
+    finally{if(!controller.signal.aborted)setLoading(false);}
   };
+  const refreshAfterChange=()=>{fetchMovements();onChanged?.();};
 
   // Fetch categories for filter
   const fetchCategories = async () => {
@@ -275,6 +284,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   useEffect(() => {
     fetchMovements();
     fetchCategories();
+    return()=>movementRequest.current?.abort();
   }, [startDate, endDate]);
 
   // Keep temp period in sync with the global period (when picker is closed)
@@ -448,7 +458,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     }catch(err){
       setTransferReview(true);
       toast({variant:'destructive',title:'Transferência não confirmada',description:'Confira as duas contas e os lançamentos antes de repetir. Parte da operação pode ter sido gravada.'});
-    }finally{transferBusy.current=false;setTransferSubmitting(false);fetchMovements();}
+    }finally{transferBusy.current=false;setTransferSubmitting(false);refreshAfterChange();}
   };
 
   const openPayInvoiceDialog = () => {
@@ -532,10 +542,10 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
       toast({ title: `Fatura paga: ${selected.length} compra(s) quitada(s)` });
       setPayInvoiceDialogOpen(false);
-      fetchMovements();
+      refreshAfterChange();
     } catch (err: any) {
       console.error(err);
-      setInvoiceReview(true);fetchMovements();
+      setInvoiceReview(true);refreshAfterChange();
       toast({ variant: 'destructive', title: 'Pagamento da fatura não confirmado', description: (err?.message || String(err))+' Confira os movimentos antes de repetir.' });
     } finally {
       invoiceBusy.current=false;setPayInvoiceSubmitting(false);
@@ -584,10 +594,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     toast({ title: 'Saldo ajustado!' });
     setAdjustDialogOpen(false);
     setAdjustForm({ account_id: '', new_balance: '', notes: '' });
-    fetchMovements();
+    refreshAfterChange();
   };
 
   const exportCSV = () => {
+    if(loading||movementError)return;
     const headers = ['Data', 'Categoria', 'Histórico', 'Cliente/Fornecedor', 'Conta', 'Valor', 'Conciliado'];
     const rows = filteredMovements.map(m => [
       format(parseISO(m.movement_date), 'dd/MM/yyyy'),
@@ -680,7 +691,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
     toast({ title: 'Lançamento criado!' });
     setEntryDialogOpen(false);
-    fetchMovements();
+    refreshAfterChange();
   };
 
   const totalBalance = accounts.reduce((sum, a) => sum + a.current_balance, 0);
@@ -759,7 +770,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     toast({ title: 'Movimentação atualizada!' });
     setEditMovementDialogOpen(false);
     setEditingMovement(null);
-    fetchMovements();
+    refreshAfterChange();
   };
 
 
@@ -794,7 +805,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     toast({ title: 'Movimentação excluída!' });
     setDeleteMovementDialogOpen(false);
     setMovementToDelete(null);
-    fetchMovements();
+    refreshAfterChange();
   };
 
   // Delete account
@@ -832,10 +843,12 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     toast({ title: 'Conta excluída!' });
     setDeleteAccountDialogOpen(false);
     setAccountToDelete(null);
+    onChanged?.();
   };
 
   return (
     <div className="space-y-4">
+      {movementError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{movementError} <Button variant="outline" size="sm" onClick={fetchMovements}>Consultar novamente</Button></div>}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -1079,7 +1092,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <Printer className="h-4 w-4 mr-1" />
               {!isMobile && "Imprimir saldos"}
             </Button>
-            <Button variant="outline" size="sm" onClick={exportCSV}>
+            <Button variant="outline" size="sm" onClick={exportCSV} disabled={loading||!!movementError}>
               <Download className="h-4 w-4 mr-1" />
               {!isMobile && "Exportar extrato"}
             </Button>
@@ -1159,7 +1172,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {loading ? (
+                    {loading || movementError ? (
                       <TableRow>
                         <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                           Carregando...
@@ -1288,7 +1301,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             <Card className="p-4 space-y-3">
               <div className="flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">Quantidade de registros</span>
-                <span className="font-medium text-blue-600">{summary.count}</span>
+                <span className="font-medium text-blue-600">{loading||movementError?'—':summary.count}</span>
               </div>
               {summary.selectedCount > 0 && (
                 <>
@@ -1332,11 +1345,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 <div className="space-y-2 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Entradas</span>
-                    <span className="font-medium text-emerald-600">{formatCurrency(summary.entradas)}</span>
+                    <span className="font-medium text-emerald-600">{loading||movementError?'—':formatCurrency(summary.entradas)}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-muted-foreground">Saídas</span>
-                    <span className="font-medium text-red-500">{formatCurrency(summary.saidas)}</span>
+                    <span className="font-medium text-red-500">{loading||movementError?'—':formatCurrency(summary.saidas)}</span>
                   </div>
                   <div className="border-t pt-2 flex items-center justify-between">
                     <span className="text-muted-foreground">Saldo do período</span>
@@ -1344,7 +1357,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                       "font-bold",
                       summary.saldo >= 0 ? 'text-emerald-600' : 'text-red-500'
                     )}>
-                      {formatCurrency(summary.saldo)}
+                      {loading||movementError?'—':formatCurrency(summary.saldo)}
                     </span>
                   </div>
                 </div>
