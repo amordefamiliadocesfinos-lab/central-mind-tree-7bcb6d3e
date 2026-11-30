@@ -1,0 +1,40 @@
+name: CRM B1 Isolated Preview Artifact
+
+on:
+  pull_request:
+    paths:
+      - "src/lib/crm/aiContext.ts"
+      - "src/lib/crm/aiContext.test.ts"
+      - ".github/workflows/crm-b1-isolated-preview-artifact.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-isolated-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: CRM B1 specific regression
+        run: npx tsx src/lib/crm/aiContext.test.ts
+      - name: Build application at PR head
+        run: npm run build
+      - name: Record exact built commit
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > dist/CRM_B1_BUILD_COMMIT.txt
+          printf '%s\n' "Static test build: no production deployment" > dist/CRM_B1_README.txt
+      - name: Upload preview artifact only
+        uses: actions/upload-artifact@v4
+        with:
+          name: crm-b1-isolated-preview-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
