@@ -48,3 +48,8 @@ Reconciliar com Especialista Digital o vocabulário e a autoridade de identidade
 
 ## 5. Continuidade e Núcleo
 Esta consolidação é fonte versionada para revisão FM-09/FM-10 e contribuição AC-01 proposta, preservando históricos. O Core permanece inalterado nesta rodada; eventual alimentação U06-F deve seguir seu escritor oficial e decisão verificável, sem SQL avulso de conteúdo. Não dar baixa funcional no CRM-UX02 nem preencher resultado humano por engenharia.
+
+
+## 6. Decisão posterior do proprietário — CRM↔Digital DIFERIDA (30/11/2026)
+
+Ordem expressa: pular a reconciliação da identidade das campanhas, pois o módulo Digital não está operável no momento (estado informado pelo proprietário, não contraprova técnica). Retirar da fila ativa a reconciliação CRM↔Digital e os deltas de indicadores/atribuição que dependem desse vínculo. Preservar integralmente o diagnóstico da seção 3, sem criar vínculos, reclassificar campanhas, alterar indicadores transversais ou enviar mensagens. Retomar somente quando o proprietário liberar o Digital e houver reconciliação das fontes atuais. Não confundir adiamento com conclusão. UAT continua diferida; armazenamento privado permanece adiado. Próxima atividade independente: consolidar o patrimônio técnico CRM no Núcleo pelo procedimento U06-F, com autoridade verificável, sem promover propostas ou dar baixa funcional; demais deltas CRM somente por lacuna técnica concreta e autorização do mapa.
