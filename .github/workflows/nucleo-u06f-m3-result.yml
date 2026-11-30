@@ -38,6 +38,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-m1-db-test-bootstrap.sql
           psql -X -v ON_ERROR_STOP=1 -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;"
           psql -X -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS nucleo_u06f_private; REVOKE ALL ON SCHEMA nucleo_u06f_private FROM PUBLIC,anon,authenticated,service_role;"
+          sed -n '/^CREATE FUNCTION nucleo_u06f_private.reject_history_truncate()/,/^REVOKE ALL ON FUNCTION nucleo_u06f_private.reject_history_truncate()/p' supabase/migrations/20261127192500_nucleo_u06f_a072_fm_writer.sql | psql -X -v ON_ERROR_STOP=1
           for f in 20261111193600_nucleo_m1_schema_capability 20261111193601_nucleo_m1_harden_service_role 20261111210000_nucleo_m2_source_references 20261111222000_nucleo_m3_development_center 20261111232500_nucleo_m3_ignore_noop_updates 20261127194500_nucleo_u06f_a073_m3_checkpoint 20261128170000_nucleo_resultado_esperado 20261130230000_nucleo_u06f_m3_result_writer; do
             psql -X -v ON_ERROR_STOP=1 -f "supabase/migrations/$f.sql"
           done
