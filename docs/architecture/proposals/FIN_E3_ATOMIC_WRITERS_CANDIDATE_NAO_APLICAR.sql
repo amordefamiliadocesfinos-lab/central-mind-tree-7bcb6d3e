@@ -164,4 +164,34 @@ END $$;
 REVOKE ALL ON FUNCTION public.fin_e3_invoice_candidate(uuid,uuid,uuid,date,date,date,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
 -- No linked-order import, mixed legacy concurrency, final role policy or migration activation.
+-- E2.9/E1: atomic manual net credit candidate, same UUID as existing browser flow.
+-- Owner-only lab. No grant, no D1 mapping activation, no settlement, no inferred order allocation.
+CREATE FUNCTION public.fin_e3_manual_shopee_receipt_candidate(p_shop uuid,p_account uuid,p_date date,p_value numeric,p_confirmed boolean)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+DECLARE a public.financial_accounts%ROWTYPE; s public.channel_accounts%ROWTYPE; e public.financial_entries%ROWTYPE;
+ cats uuid[]; eid uuid; mid uuid; digest bytea; marker text:='Recebimento líquido Shopee informado manualmente. Sem composição de repasse, rateio ou conciliação comprovada.';
+BEGIN
+ IF p_shop IS NULL OR p_account IS NULL OR p_date IS NULL OR p_date NOT BETWEEN date '0001-01-01' AND date '9999-12-31' OR p_confirmed IS DISTINCT FROM true OR p_value IS NULL OR p_value::text IN ('NaN','Infinity','-Infinity') OR p_value<=0 OR p_value<>round(p_value,2) OR p_value*100>9007199254740991 THEN RAISE EXCEPTION 'invalid manual receipt'; END IF;
+ digest:=sha256(convert_to('fin-shopee-manual-v1|'||p_shop::text||'|'||to_char(p_date,'YYYY-MM-DD')||'|'||(p_value*100)::bigint::text,'UTF8'));
+ digest:=set_byte(set_byte(digest,6,(get_byte(digest,6)&15)|128),8,(get_byte(digest,8)&63)|128);
+ eid:=encode(substring(digest FROM 1 FOR 16),'hex')::uuid;
+ PERFORM pg_advisory_xact_lock(hashtextextended('FIN-E3:manual-receipt:'||eid::text,0));
+ SELECT ca.* INTO s FROM public.channel_accounts ca JOIN public.digital_platforms dp ON dp.id=ca.platform_id WHERE ca.id=p_shop AND ca.is_active AND dp.name ILIKE '%shopee%' FOR SHARE OF ca,dp;
+ SELECT * INTO a FROM public.financial_accounts WHERE id=p_account FOR UPDATE;
+ SELECT array_agg(id ORDER BY id) INTO cats FROM public.financial_categories WHERE type='receber' AND is_active AND name ILIKE 'Vendas';
+ IF s.id IS NULL OR a.id IS NULL OR NOT a.is_active OR a.type NOT IN ('caixa','banco') OR coalesce(cardinality(cats),0)<>1 THEN RAISE EXCEPTION 'invalid receipt identities'; END IF;
+ -- Existing key (even an orphan from the current UI) always requires review.
+ IF EXISTS(SELECT 1 FROM public.financial_entries WHERE id=eid)
+ OR EXISTS(SELECT 1 FROM public.financial_movements m JOIN public.financial_entries fe ON fe.id=m.entry_id WHERE fe.type='receber' AND m.movement_date=p_date AND m.value=p_value AND (fe.channel_account_id IS NULL OR fe.channel_account_id=p_shop))
+ OR EXISTS(SELECT 1 FROM public.financial_entries fe WHERE fe.type='receber' AND fe.due_date=p_date AND fe.value=p_value AND fe.order_id IS NULL AND (fe.sales_channel='shopee' OR fe.channel_account_id=p_shop OR nullif(fe.marketplace_account,'') IS NOT NULL) AND (fe.channel_account_id IS NULL OR fe.channel_account_id=p_shop)) THEN RAISE EXCEPTION 'manual receipt requires review'; END IF;
+ INSERT INTO public.financial_entries(id,type,description,value,due_date,original_due_date,issue_date,competence_date,account_id,category_id,sales_channel,marketplace_account,channel_account_id,platform_id,notes)
+ VALUES(eid,'receber','RECEBIDO '||s.name,p_value,p_date,p_date,p_date,p_date,p_account,cats[1],'shopee',s.name,s.id,s.platform_id,marker);
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date,notes) VALUES(eid,p_account,p_value,p_date,marker) RETURNING id INTO mid;
+ UPDATE public.financial_entries SET payment_date=p_date WHERE id=eid;
+ SELECT * INTO e FROM public.financial_entries WHERE id=eid;
+ IF e.id IS NULL OR e.type<>'receber' OR e.lifecycle_status<>'active' OR e.value IS DISTINCT FROM p_value OR e.value_paid IS DISTINCT FROM p_value OR e.payment_date IS DISTINCT FROM p_date OR e.account_id IS DISTINCT FROM p_account OR e.category_id IS DISTINCT FROM cats[1] OR e.channel_account_id IS DISTINCT FROM s.id OR e.platform_id IS DISTINCT FROM s.platform_id OR e.sales_channel IS DISTINCT FROM 'shopee' OR e.order_id IS NOT NULL OR e.purchase_order_id IS NOT NULL OR e.is_conciliated IS DISTINCT FROM false OR (SELECT count(*) FROM public.financial_movements WHERE entry_id=eid)<>1 OR NOT EXISTS(SELECT 1 FROM public.financial_movements WHERE id=mid AND entry_id=eid AND account_id=p_account AND value=p_value AND movement_date=p_date) OR (SELECT current_balance FROM public.financial_accounts WHERE id=p_account) IS DISTINCT FROM a.current_balance+p_value THEN RAISE EXCEPTION 'manual receipt readback mismatch'; END IF;
+ RETURN jsonb_build_object('entry_id',eid,'movement_id',mid,'replayed',false);
+END $;
+REVOKE ALL ON FUNCTION public.fin_e3_manual_shopee_receipt_candidate(uuid,uuid,date,numeric,boolean) FROM PUBLIC,anon,authenticated,service_role;
+
 COMMIT;
