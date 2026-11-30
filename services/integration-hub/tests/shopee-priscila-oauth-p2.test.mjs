@@ -212,3 +212,29 @@ test('Priscila method guard and unmatched paths do not mutate state', async () =
   assert.equal(await f.handler({ method: 'GET', path: '/shopee/live/oauth/other/start' }), null);
   assert.equal(f.actions.create.length, 0);
 });
+
+test('U03 consent uses one protected persistence and no second rotation', async()=>{
+ const receipt='99999999-9999-4999-8999-999999999999';
+ const f=fixture({SHOPEE_U03_CONSENT_ENABLED:'true'},{
+  consumeState:async()=>({ok:true,payload:{channel_account_id:accounts.priscila.account,consent_mode:'protected',consent_attempt_id:receipt}})
+ });
+ const {cookie}=await f.start();
+ assert.equal((await f.callback(cookie)).status,200);
+ assert.equal(f.actions.exchange.length,1);
+ assert.equal(f.actions.refresh.length,0);
+ assert.equal(f.actions.connections.length,1);
+ assert.equal(f.actions.connections[0].consent_attempt_id,receipt);
+ assert.equal(f.actions.connections[0].last_refreshed_at,null);
+});
+test('U03 callback refuses unconfirmed consent before external exchange',async()=>{
+ const f=fixture({SHOPEE_U03_CONSENT_ENABLED:'true'});
+ const {cookie}=await f.start();
+ assert.equal((await f.callback(cookie)).status,409);
+ assertNoWrites(f);
+});
+test('Old Hub refuses new consent reservation instead of blind exchange',async()=>{
+ const f=fixture({}, {consumeState:async()=>({ok:true,payload:{channel_account_id:accounts.priscila.account,consent_mode:'protected',consent_attempt_id:'99999999-9999-4999-8999-999999999999'}})});
+ const {cookie}=await f.start();
+ assert.equal((await f.callback(cookie)).status,409);
+ assertNoWrites(f);
+});
