@@ -74,6 +74,8 @@ export interface CrmAiMessage {
   sender: string | null;
   content: string;
   createdAt: string;
+  /** B1: não interpretar marcador de áudio como transcrição. */
+  contentAvailability?: 'audio_untranscribed';
 }
 
 export interface CrmAiHistoryEvent {
@@ -347,6 +349,25 @@ export function isSemanticallyRelevantCrmAiMessage(row: any): boolean {
   return !NON_SEMANTIC_AI_MESSAGE_CONTENT.has(content);
 }
 
+/** B1 — somente áudio sem texto semântico: o modelo deve enxergar a lacuna,
+ * nunca uma transcrição inventada. Se uma transcrição REAL já veio em content,
+ * ela é preservada (a origem ainda precisa ser validada pelo serviço de mídia).
+ * Não altera a mensagem persistida nem acessa anexos. */
+export function normalizeCrmAiMessageContent(row: any): Pick<CrmAiMessage, 'content' | 'contentAvailability'> {
+  const content = String(row?.content ?? '');
+  const type = String(row?.message_type ?? '').trim().toLowerCase();
+  if (type !== 'audio' && type !== 'ptt' && type !== 'voice') return { content };
+  const marker = content.trim().toLocaleLowerCase('pt-BR');
+  const lacksTranscription = !marker
+    || /^(?:áudio|audio)(?:\s+(?:recebido|enviado|indisponível|indisponivel))?\.?$/.test(marker)
+    || /^\[(?:áudio|audio)(?:\s+(?:recebido|enviado))?\]$/.test(marker);
+  if (!lacksTranscription) return { content };
+  return {
+    content: '[Áudio não transcrito: conteúdo falado indisponível. Não inferir fala, acordo, entrega ou resolução a partir deste marcador.]',
+    contentAvailability: 'audio_untranscribed',
+  };
+}
+
 function normalizeDirection(row: any): CrmAiMessage['direction'] {
   const raw = String(row?.direction ?? row?.sender ?? '').toLowerCase();
   if (raw.includes('in') || raw === 'contact' || raw === 'customer') return 'inbound';
@@ -447,7 +468,7 @@ export async function buildCrmAiContext(
     .map(row => ({
       direction: normalizeDirection(row),
       sender: row.sender ?? null,
-      content: String(row.content ?? ''),
+      ...normalizeCrmAiMessageContent(row),
       createdAt: row.created_at,
     }))
     .reverse();

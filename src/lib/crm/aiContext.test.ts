@@ -1,4 +1,4 @@
-import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
+import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -117,6 +117,33 @@ async function run() {
   }));
   assert(sanitized.messages.length === 1 && sanitized.messages[0].content === 'Consigo sim', 'janela semântica deve remover reação/edição técnica.');
   assert(sanitized.tasks.length === 1 && sanitized.tasks[0].id === 'open', 'tarefa concluída não pode contaminar o contexto da IA.');
+
+  // B1 — áudio sem transcrição não pode aparecer à IA como fala conhecida.
+  const audioPlaceholder = normalizeCrmAiMessageContent({ message_type: 'audio', content: 'Áudio recebido' });
+  assert(audioPlaceholder.contentAvailability === 'audio_untranscribed'
+    && audioPlaceholder.content.includes('Não inferir fala'),
+    'áudio sem transcrição deve declarar indisponibilidade sem inventar fala.');
+  assert(normalizeCrmAiMessageContent({ message_type: 'text', content: 'Áudio recebido' }).content === 'Áudio recebido',
+    'texto literal não deve ser confundido com mídia.');
+  const realTranscript = normalizeCrmAiMessageContent({ message_type: 'audio', content: 'A mercadoria chegou, tudo certo.' });
+  assert(realTranscript.content === 'A mercadoria chegou, tudo certo.' && !realTranscript.contentAvailability,
+    'conteúdo semântico fornecido não pode ser descartado.');
+  const mixedMedia = await buildCrmAiContext('c1', 'conv1', sources({
+    loadMessages: async () => [
+      { content: 'Áudio recebido', message_type: 'audio', sender: 'contact', direction: 'inbound', created_at: '2026-11-30T14:30:00.000Z' },
+      { content: 'Pode conferir a entrega?', message_type: 'text', sender: 'contact', direction: 'inbound', created_at: '2026-11-30T14:29:00.000Z' },
+    ],
+  }));
+  assert(mixedMedia.messages.length === 2
+    && mixedMedia.messages[1].contentAvailability === 'audio_untranscribed'
+    && mixedMedia.messages[0].content === 'Pode conferir a entrega?',
+    'contexto misto deve preservar texto e sinalizar áudio desconhecido.');
+  const transported = buildCrmAiRequestContext(mixedMedia, 'reply');
+  assert(transported.messages[1].contentAvailability === 'audio_untranscribed'
+    && transported.messages[1].content.includes('não transcrito'),
+    'alerta sobre áudio deve persistir até o payload do modelo.');
+  assert(buildCrmAiRequestContext(mixedMedia, 'result').messages[1].contentAvailability === 'audio_untranscribed',
+    'alerta também deve alcançar sugestão de Resultado.');
 
   // F1-A: fonte de leitura específica não pode ser substituída pela janela curta da IA.
   const withOfficialSignals = await buildCrmAiContext('c1', 'conv1', sources({
