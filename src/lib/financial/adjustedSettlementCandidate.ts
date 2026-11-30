@@ -33,3 +33,11 @@ export function calculateAdjustedSettlement(input: SettlementInput) {
   if (cash <= 0n) throw new Error('Liquidação sem caixa positivo exige contrato específico.');
   return { principal, interest, penalty, discount, fee, marketplaceFee, adjustments, cash, remainingPrincipal: remaining - principal, fullySettled: remaining === principal };
 }
+
+// The current legacy writer only represents a plain cash payment. This
+// preview never authorizes a structured settlement or derives historical principal.
+export function previewLegacySettlement(input: SettlementInput) {
+ const result=calculateAdjustedSettlement(input);
+ const canPostLegacy=[result.interest,result.penalty,result.discount,result.fee,result.marketplaceFee].every(v=>v===0n);
+ return {...result,canPostLegacy};
+}
