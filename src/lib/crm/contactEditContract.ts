@@ -1,5 +1,6 @@
 /** CRM–UX 02 B-01: contrato puro e auditável de edição cadastral. */
 import type { Contact } from '@/hooks/useContacts';
+import { normalizeCrmFiscalDocument } from './conversationProfileSuggestions';
 
 /** Chaves cadastrais aceitas. Eventos, funil, pagamentos e ações oficiais ficam fora deste escritor. */
 export const PROFILE_EDITABLE_KEYS: readonly (keyof Contact)[] = [
@@ -87,7 +88,9 @@ export function assertCrmDocumentFillPrecondition(
 ): void {
   if (baseline.person_type !== expectedType || latest.person_type !== expectedType
     || String(baseline.document ?? '').trim() || String(latest.document ?? '').trim()
-    || typeof patch.document !== 'string' || !patch.document.trim()
+    || typeof patch.document !== 'string'
+    || normalizeCrmFiscalDocument(expectedType === 'fisica' ? 'CPF' : 'CNPJ', patch.document) !== patch.document
+    || /[A-Z]/.test(patch.document)
     || Object.prototype.hasOwnProperty.call(patch, 'person_type')) {
     throw new ContactEditConflictError(['document', 'person_type']);
   }
