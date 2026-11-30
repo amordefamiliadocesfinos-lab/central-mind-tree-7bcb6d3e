@@ -77,3 +77,18 @@ export function isCrmNextActionChanged(
   const previousDueAt = previous.next_action_date || previous.next_contact_date || null;
   return !same(previousTitle, next.title?.trim() || null) || !same(previousDueAt, next.dueAt);
 }
+
+
+/** Preconditions specific to assisted document filling, checked on the
+ * canonical writer's fresh row before the existing updated_at CAS. */
+export function assertCrmDocumentFillPrecondition(
+  baseline: Partial<Contact>, latest: Partial<Contact>, patch: Partial<Contact>,
+  expectedType: 'fisica' | 'juridica',
+): void {
+  if (baseline.person_type !== expectedType || latest.person_type !== expectedType
+    || String(baseline.document ?? '').trim() || String(latest.document ?? '').trim()
+    || typeof patch.document !== 'string' || !patch.document.trim()
+    || Object.prototype.hasOwnProperty.call(patch, 'person_type')) {
+    throw new ContactEditConflictError(['document', 'person_type']);
+  }
+}
