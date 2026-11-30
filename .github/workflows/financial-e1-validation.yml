@@ -30,4 +30,4 @@ jobs:
       - run: npm run build
       - name: Verify generated MCP financial summary
         run: |
-          node --input-type=module -e 'import {readFileSync} from "node:fs"; const paths=["supabase/functions/mcp/index.ts",".lovable/mcp/manifest.json"];const files=paths.map(p=>readFileSync(p,"utf8"));if(!files[0].includes("obrigacoes_pagamento_excedente"))throw Error("MCP generated bundle is not synchronized");for(let i=0;i<paths.length;i++) console.log("FIN_MCP_GENERATED_"+i+" "+Buffer.from(files[i]).toString("base64"));'
+          git diff --exit-code -- supabase/functions/mcp/index.ts .lovable/mcp/manifest.json
