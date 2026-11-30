@@ -1,5 +1,6 @@
 import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
+import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.4 — Resposta sugerida: ${message}`);
@@ -26,6 +27,19 @@ const outbound = (content: string) => ({ id: 'm2', direction: 'outbound', conten
 async function run() {
   let lastPayload: any = null;
   const stub = (response: any) => async (payload: unknown) => { lastPayload = payload; return response; };
+
+  // CRM B2 — transparência consultiva, sem mutação/ação.
+  const objective = summarizeCrmAssistantReply(context({}, [inbound('Como faço para comprar?')]), { intent: 'answer' });
+  assert(objective.objective.includes('Responder') && objective.basis.includes('1 mensagem')
+    && objective.limitation === null, 'B2: texto normal deve explicar objetivo e fonte sem falso alerta.');
+  const incomplete = summarizeCrmAssistantReply(context({}, [
+    { ...inbound('[Áudio não transcrito: conteúdo falado indisponível.]'), contentAvailability: 'audio_untranscribed' },
+  ]), { intent: 'clarify' });
+  assert(incomplete.objective.includes('esclarecimento') && incomplete.limitation?.includes('áudio não transcrito'),
+    'B2: áudio indisponível exige ressalva e preserva decisão humana.');
+  const noMessages = summarizeCrmAssistantReply(context(), null);
+  assert(noMessages.basis.includes('Sem mensagens recentes') && noMessages.limitation === null,
+    'B2: sem janela de mensagens não inventar origem nem áudio.');
 
   // A. Cliente demonstra interesse → resposta coerente que avança a conversa.
   const a = await suggestCrmReplyFromContext(
