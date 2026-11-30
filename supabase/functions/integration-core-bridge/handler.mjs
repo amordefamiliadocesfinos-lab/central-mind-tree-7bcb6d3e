@@ -89,7 +89,7 @@ function isBoundedText(value, max, { nullable = false } = {}) {
   return typeof value === 'string' && value.length > 0 && value.length <= max;
 }
 
-function validateActionPayload(payload, nowMs) {
+function validateActionPayload(payload, nowMs, universalAdmission = false) {
   if (!isObject(payload) || typeof payload.action !== 'string') return false;
 
   if (payload.action === 'health') {
@@ -99,7 +99,7 @@ function validateActionPayload(payload, nowMs) {
   if (!LIVE_ACTIONS.has(payload.action)) return false;
   if (U03_ACTIONS.includes(payload.action)) return validateU03Payload(payload);
   if (D11_ACTIONS.includes(payload.action)) {
-    if (!validateD11Payload(payload)) return false;
+    if (!validateD11Payload(payload,{universalAdmission})) return false;
     // Reuse the exact existing projection contract, not an arbitrary JSON writer.
     if (payload.action === 'shopee.d11.reconcile.verify' || payload.action === 'shopee.d11.intake.commit') {
       return payload.projection.channel_account_id === payload.channel_account_id
@@ -446,6 +446,7 @@ export function createBridgeHandler({
   checkCore,
   executeAction = async () => ({ status: 400, body: { error: 'unsupported_action' } }),
   now = Date.now,
+  getUniversalAdmission = () => false,
   logger = () => {},
 }) {
   return async (request) => {
@@ -520,7 +521,7 @@ export function createBridgeHandler({
       }
 
       const currentNow = now();
-      if (!validateActionPayload(payload, currentNow)) return invalid();
+      if (!validateActionPayload(payload, currentNow, getUniversalAdmission() === true)) return invalid();
       action = payload.action;
 
       if (action === 'health' && mediaType !== JSON_CONTENT_TYPE) return invalid();
