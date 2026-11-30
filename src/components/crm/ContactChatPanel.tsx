@@ -14,6 +14,7 @@ import { buildCrmAiContext, isCrmAiPerformanceLoggingEnabled } from '@/lib/crm/a
 import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
 import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
+import { isRecentIdenticalCrmOutbound } from '@/lib/crm/recentReplySimilarity';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
 import { getFollowUpCycleLabel, getFollowUpLimitNotice, type FollowUpCycleState } from '@/lib/crm/followUpCycle';
 import { loadFollowUpCycle, registerFollowUpAttemptIfReal } from '@/lib/crm/followUpTracking';
@@ -352,6 +353,9 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       .catch(() => { if (!cancelled) setFollowUpCycle(null); });
     return () => { cancelled = true; };
   }, [contactId, conversationMeta?.last_inbound_at, messages.length]);
+
+  // B3: orientação visual não impeditiva, sem envio nem tarefa.
+  const recentIdenticalReply = isRecentIdenticalCrmOutbound(text, messages);
 
   const handleSend = async () => {
     if (!conversationId || (!text.trim() && !attachment)) return;
@@ -823,6 +827,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             <span className="text-[10px] text-muted-foreground">{(attachment.size / 1024 / 1024).toFixed(1)} MB</span>
             <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setAttachment(null)} aria-label="Remover anexo"><X className="h-3 w-3" /></Button>
           </div>
+        )}
+        {recentIdenticalReply && !attachment && (
+          <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
+            Uma mensagem igual foi enviada por este atendimento nas últimas 24h. Confira antes de reenviar; o envio continua disponível.
+          </p>
         )}
         <div className="flex items-end gap-1">
           <input ref={fileInputRef} type="file" className="hidden" accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.txt" onChange={(event) => setAttachment(event.target.files?.[0] || null)} />
