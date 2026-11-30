@@ -1,0 +1,23 @@
+name: CRM P2 Private Documents Disposable
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/candidates/crm_p2_*'
+      - 'supabase/tests/crm_p2_*'
+      - '.github/workflows/crm-p2-private-documents.yml'
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      CRM_P2_DISPOSABLE_ONLY: "YES"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.122.0
+      - name: Actual local Auth, Storage and PostgREST with synthetic data only
+        run: bash supabase/tests/crm_p2_disposable.sh
