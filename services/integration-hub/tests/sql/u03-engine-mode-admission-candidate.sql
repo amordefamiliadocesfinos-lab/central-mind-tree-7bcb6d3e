@@ -81,7 +81,8 @@ END $function$
 ;
 
 REVOKE ALL ON FUNCTION shopee_engine_private.acquire_mode_cycle(uuid,text,integer) FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.acquire_mode_cycle(uuid,text,integer) TO service_role;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.acquire_mode_cycle(uuid,text,integer),
+ shopee_engine_private.lock_effect_scope(uuid,bigint,bigint,text,integer,uuid,integer) TO service_role;
 -- Old call contract remains generation zero only. It cannot acquire for a
 -- migrated account or for an account in transition. New D11 path is explicit.
 CREATE OR REPLACE FUNCTION public.acquire_shopee_cycle(p_channel_account_id uuid)
