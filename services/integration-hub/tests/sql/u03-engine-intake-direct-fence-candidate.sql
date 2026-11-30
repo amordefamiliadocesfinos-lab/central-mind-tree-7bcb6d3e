@@ -13,6 +13,9 @@ GRANT SELECT ON public.channel_accounts,public.digital_platforms,public.shopee_c
 GRANT SELECT(channel_account_id,environment,shop_id,partner_id,shop_status,authorization_expires_at)
  ON public.shopee_oauth_connections TO u03_intake_executor;
 GRANT UPDATE(updated_at) ON public.shopee_cycle_state TO u03_intake_executor;
+GRANT INSERT(channel_account_id,time_from,time_to) ON public.shopee_cycle_state TO u03_intake_executor;
+CREATE POLICY u03_intake_init ON public.shopee_cycle_state FOR INSERT TO u03_intake_executor
+ WITH CHECK(lease_id IS NULL AND lease_expires_at IS NULL AND candidate_order_sn IS NULL AND halted_code IS NULL AND public.read_shopee_engine_scope(channel_account_id)->>'mode'='legacy');
 GRANT UPDATE(id) ON public.marketplace_product_mappings,public.marketplace_product_mapping_items,
  public.products,public.product_variants TO u03_intake_executor;
 -- Existing tables may enforce RLS. SELECT is limited to this non-login
@@ -39,12 +42,17 @@ GRANT EXECUTE ON FUNCTION public.read_shopee_engine_scope(uuid),
 -- fallback to this wrapper from the universal D11 commit.
 CREATE FUNCTION shopee_engine_private.create_legacy_order(p_order jsonb,p_items jsonb)
  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE a uuid; s jsonb;
+DECLARE a uuid; s jsonb; epoch_now bigint;
 BEGIN
  a:=(p_order->>'channel_account_id')::uuid;
  s:=public.read_shopee_engine_scope(a);
  IF s IS NULL OR s->>'mode' IS DISTINCT FROM 'legacy' OR s->>'generation' IS DISTINCT FROM '0'
  THEN RAISE EXCEPTION 'legacy intake outside engine scope' USING ERRCODE='23514'; END IF;
+ -- Some old Adão callers never acquired a generic cycle lease. Introduce
+ -- only its lock row (no pending candidate or policy), atomically with intake.
+ epoch_now:=floor(extract(epoch FROM clock_timestamp()))::bigint;
+ INSERT INTO public.shopee_cycle_state(channel_account_id,time_from,time_to)
+ VALUES(a,epoch_now-604800,epoch_now-30) ON CONFLICT DO NOTHING;
  PERFORM 1 FROM public.shopee_cycle_state WHERE channel_account_id=a FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'legacy intake missing cycle state' USING ERRCODE='23514'; END IF;
  s:=public.read_shopee_engine_scope(a);
