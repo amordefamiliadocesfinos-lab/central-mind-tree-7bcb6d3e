@@ -693,3 +693,9 @@ test('U4-B fiscal: fresh row guard refuses concurrent person type or document ch
   assert.match(writer, /assertCrmDocumentFillPrecondition\(input.baseline, latest, patch, input.documentPersonType\)/);
   assert.match(writer, /\.eq\('updated_at', latest.updated_at\)/);
 });
+
+
+test('U4-B fiscal: canonical assisted guard rejects invalid or alphanumeric writes even if called directly', () => {
+  assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'fisica' }, { person_type: 'fisica' }, { document: '11111111111' }, 'fisica'));
+  assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'juridica' }, { person_type: 'juridica' }, { document: alphaFixture }, 'juridica'));
+});
