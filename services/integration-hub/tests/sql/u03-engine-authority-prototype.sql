@@ -153,6 +153,7 @@ DO $$ BEGIN
 END $$;
 \ir u03-engine-author-assertions.sql
 \ir u03-engine-effects-assertions.sql
+\ir u03-engine-mode-lifecycle-candidate.sql
 \ir u03-engine-finalize-assertions.sql
 \ir u03-engine-mode-admission-candidate.sql
 SET LOCAL ROLE service_role;
@@ -164,6 +165,8 @@ DO $$ DECLARE x jsonb; a uuid:='b4027369-5abf-4ac1-ab24-862334fae892'; BEGIN
  IF x->>'status' IS DISTINCT FROM 'acquired' OR x->>'engine_generation' IS DISTINCT FROM '2'
  OR x->>'policy_revision' IS DISTINCT FROM '1'
  THEN RAISE EXCEPTION 'mode-based acquisition failed: %',x; END IF;
+ IF public.read_shopee_d11_discovery_scope(a,(x->>'lease_id')::uuid,1)->>'channel_account_id' IS DISTINCT FROM a::text
+ THEN RAISE EXCEPTION 'migrated discovery scope refused'; END IF;
  IF public.acquire_shopee_engine_preflight(a)->>'status' IS DISTINCT FROM 'busy'
  THEN RAISE EXCEPTION 'duplicate acquisition admitted'; END IF;
 END $$;
