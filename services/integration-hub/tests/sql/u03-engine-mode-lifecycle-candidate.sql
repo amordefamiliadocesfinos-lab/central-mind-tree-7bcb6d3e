@@ -315,6 +315,15 @@ REVOKE ALL ON FUNCTION public.finish_shopee_d11_preflight(uuid,uuid,integer,text
 GRANT EXECUTE ON FUNCTION public.finish_shopee_d11_preflight(uuid,uuid,integer,text,text) TO service_role;
 
 
+-- Replace the existing function as its owner, using a temporary SET grant only.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'unexpected author membership'; END IF;
+  EXECUTE format('GRANT d11_policy_author TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
+GRANT CREATE ON SCHEMA d11_policy_private TO d11_policy_author;
+SET LOCAL ROLE d11_policy_author;
 CREATE OR REPLACE FUNCTION d11_policy_private.append_revision(
  p_account uuid,p_expected_revision integer,p_request uuid,p_operation text,p_config jsonb,p_evidence text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
@@ -435,3 +444,12 @@ EXCEPTION WHEN check_violation OR invalid_text_representation OR numeric_value_o
  WHEN unique_violation THEN RETURN jsonb_build_object('status','request_collision');
 END $$;
 
+
+RESET ROLE;
+REVOKE CREATE ON SCHEMA d11_policy_private FROM d11_policy_author;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR d11_policy_author FROM %I',current_user);
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'author membership retained'; END IF;
+ END IF;
+END $$;
