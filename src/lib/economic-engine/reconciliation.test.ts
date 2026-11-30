@@ -1,4 +1,4 @@
-import { reconcileEconomicPrediction } from './reconciliation';
+import { reconcileEconomicPrediction } from './reconciliation.ts';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('economic-engine/reconciliation.test: ' + message);
@@ -19,6 +19,7 @@ const singleOrder = reconcileEconomicPrediction({
   settlementNet: 64.73,
   settlementOrderCount: 1,
   financialGrossRealized: 97.85,
+  financialNetObserved: 64.73,
   financialConciliated: true,
   financialAttributionComplete: true,
 });
@@ -58,6 +59,7 @@ const allocatedOrder = reconcileEconomicPrediction({
   settlementNet: 250,
   settlementOrderCount: 3,
   financialGrossRealized: 97.85,
+  financialNetObserved: 64.75,
   financialConciliated: true,
   financialAttributionComplete: true,
 });
@@ -101,3 +103,16 @@ equal(incompleteFinancialAttribution.financialNet, null, 'líquido financeiro n�
 assert(incompleteFinancialAttribution.pending.includes('financial_attribution'), 'atribuição financeira deve ficar pendente');
 
 console.log('economic-engine/reconciliation.test: OK');
+
+const externalOnly={predictedRepasse:64.73,orderGross:97.85,settlementOrderGross:97.85,settlementOrderFee:33.12,settlementOrderNet:64.73,settlementGross:97.85,settlementFee:33.12,settlementNet:64.73,settlementOrderCount:1,financialGrossRealized:97.85,financialConciliated:true,financialAttributionComplete:true};
+const notIndependent=reconcileEconomicPrediction(externalOnly);
+equal(notIndependent.status,'partial','external net alone does not prove financial net');
+equal(notIndependent.financialNet,null,'never copy external net into financial evidence');
+assert(notIndependent.pending.includes('financial_net_evidence'),'missing independent net evidence explicit');
+const mismatch=reconcileEconomicPrediction({...externalOnly,financialNetObserved:63.73});
+equal(mismatch.status,'partial','independent financial discrepancy remains open');
+equal(mismatch.observedVsFinancialDelta,-1,'preserve independently observed difference');
+assert(mismatch.pending.includes('financial_net_mismatch'),'financial discrepancy explicit');
+const independentlyConfirmed=reconcileEconomicPrediction({...externalOnly,financialNetObserved:64.73});
+equal(independentlyConfirmed.status,'reconciled','independently verified net agrees');
+equal(reconcileEconomicPrediction({...externalOnly,financialNetObserved:64.73,financialAttributionComplete:false}).financialNet,null,'independent net not attributable without allocation');
