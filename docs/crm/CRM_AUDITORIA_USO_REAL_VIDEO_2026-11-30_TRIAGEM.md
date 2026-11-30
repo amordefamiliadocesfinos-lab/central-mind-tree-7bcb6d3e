@@ -26,7 +26,7 @@
 
 ## 2. Resposta realmente vista do Assistente CRM
 
-Em ~10:51 o painel mostra: **“Perfeito, Alexandre! Se notar qualquer avaria ou precisar de algum suporte com os produtos, só me avisar por aqui.”** [nome próprio omitido deste resumo por privacidade]. O operador acionou **Usar resposta**, revisou o texto no compositor e houve envio.
+Em ~10:51 o painel mostra: **“Perfeito, [nome]! Se notar qualquer avaria ou precisar de algum suporte com os produtos, só me avisar por aqui.”** (nome anonimizado neste registro). O operador acionou **Usar resposta**, revisou o texto no compositor e houve envio.
 
 **Avaliação:** tom cordial, curto, não afirma preço ou pagamento, não executa ação sozinho. **Risco contextual:** “avaria” e “com os produtos” podem pressupor contexto de entrega/uso que a última mensagem textual “Ata, entendi” não comprova; os áudios prévios não foram semanticamente verificados nesta auditoria. **Melhoria:** apresentar ao lado da sugestão a evidência efetivamente lida, objetivo comercial (resolver dúvida, confirmar entrega, manter contato etc.) e aviso quando áudio/imagem relevante não puder ser interpretado. Prefira pergunta útil e única quando falta fato decisivo, sem interrogatório ou abordagem comercial indevida.
 
