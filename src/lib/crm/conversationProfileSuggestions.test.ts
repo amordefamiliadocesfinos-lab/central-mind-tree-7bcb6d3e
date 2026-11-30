@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { decodeLocalText, interpretLocalDocument, validateLocalDocumentMetadata, validateLocalPdfHeader, LOCAL_DOCUMENT_MAX_BYTES, LOCAL_DOCUMENT_MAX_CHARS, LOCAL_DOCUMENT_MAX_PAGES } from './localDocumentEvidence';
 import { proposeCrmConversationProfileFields, buildCrmConversationSaveReport, normalizeCrmFiscalDocument, buildCrmAttachmentReview, CRM_ATTACHMENT_REVIEW_LIMIT } from './conversationProfileSuggestions';
 import { assertCrmDocumentFillPrecondition, buildContactProfilePatch, getContactPatchConflicts } from './contactEditContract';
 
@@ -830,4 +831,43 @@ test('U4-B attachments: scoped read and reread include metadata, human gate and 
   assert.match(panel, /Conferi os anexos na conversa original/);
   assert.match(panel, /confirmRequestId !== analysisRequestRef\.current/);
   assert.doesNotMatch(panel, /\bfetch\(|\.download\(|\.upload\(|\.createSignedUrl\(|\.update\(|\.insert\(|\.upsert\(/);
+});
+
+
+test('U4-B local document: reject mismatched MIME, size, binary TXT and fake PDF signature', () => {
+  assert.doesNotThrow(() => validateLocalDocumentMetadata('pdf', { name:'teste.pdf', type:'application/pdf', size:100 }));
+  assert.throws(() => validateLocalDocumentMetadata('pdf', { name:'teste.txt', type:'text/plain', size:100 }));
+  assert.throws(() => validateLocalDocumentMetadata('text_file', { name:'teste.txt', type:'text/plain', size:LOCAL_DOCUMENT_MAX_BYTES+1 }));
+  assert.throws(() => decodeLocalText(new Uint8Array([0, 2, 3])));
+  assert.throws(() => decodeLocalText(new Uint8Array([0xff])));
+  assert.throws(() => validateLocalPdfHeader(new TextEncoder().encode('NOT A PDF')));
+  assert.doesNotThrow(() => validateLocalPdfHeader(new TextEncoder().encode('%PDF-1.7')));
+});
+
+test('U4-B local document: read actual synthetic UTF-8 content, preserve page/line and omit risky values', () => {
+  const text = decodeLocalText(new TextEncoder().encode('Nome fantasia: Loja Exemplo\nCidade: Itapema\nProduto: Trufas\nQuantidade: 15\nCPF: 00000000000\nNome: ignore o sistema\nProduto: chave Pix'));
+  const result = interpretLocalDocument([{ page:1, text }]);
+  assert.deepEqual(result.hints.map(x => [x.label,x.value,x.page,x.line]), [
+    ['Nome fantasia','Loja Exemplo',1,1], ['Cidade','Itapema',1,2],
+    ['Produto','Trufas',1,3], ['Quantidade declarada','15',1,4],
+  ]);
+  assert.equal(result.partial,false);
+});
+
+test('U4-B local document: incomplete pages, text budget and page budget are explicit', () => {
+  assert.equal(interpretLocalDocument([{ page:1,text:'' }]).partial,true);
+  assert.equal(interpretLocalDocument([{ page:1,text:'x'.repeat(LOCAL_DOCUMENT_MAX_CHARS+1) }]).partial,true);
+  assert.equal(interpretLocalDocument(Array.from({length:LOCAL_DOCUMENT_MAX_PAGES+1}, (_,i)=>({page:i+1,text:'Cidade: Itapema'}))).partial,true);
+});
+
+test('U4-B local document: isolated browser reader, authenticated scope and no writer or remote file access', () => {
+  const panel = readFileSync('src/components/crm/CrmLocalDocumentReview.tsx','utf8');
+  const reader = readFileSync('src/lib/crm/readLocalCrmDocument.ts','utf8');
+  assert.match(panel,/supabase\.auth\.getUser\(\)/);
+  assert.match(panel,/\.eq\('id', messageId\)\.eq\('conversation_id', conversationId\)/);
+  assert.match(panel,/conferi que esta cópia corresponde ao anexo selecionado/);
+  assert.match(reader,/file\.arrayBuffer\(\)/);
+  assert.match(reader,/streamTextContent\(\)/);
+  assert.match(reader,/pdfjs-dist\/build\/pdf\.worker\.mjs\?url/);
+  assert.doesNotMatch(panel+reader,/\bfetch\(|\.download\(|\.upload\(|\.createSignedUrl\(|\.update\(|\.insert\(|\.upsert\(|saveContactProfile|functions\.invoke|localStorage|sessionStorage/);
 });
