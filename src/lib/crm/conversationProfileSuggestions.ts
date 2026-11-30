@@ -13,7 +13,83 @@ export interface CrmConversationProfileMessage {
   content: string | null;
   created_at: string;
   message_type?: string | null;
+  media_url?: string | null;
+  media_mime_type?: string | null;
+  media_filename?: string | null;
+  media_caption?: string | null;
 }
+/** Only declared media metadata. Never fetch media_url, expose it, interpret
+ * file names or captions as verified document content, or claim access. */
+export const CRM_ATTACHMENT_REVIEW_LIMIT = 20;
+export type CrmAttachmentKind = 'pdf' | 'office' | 'text_file' | 'image' | 'audio' | 'video' | 'document' | 'unknown';
+export const CRM_ATTACHMENT_LABELS: Record<CrmAttachmentKind, string> = {
+  pdf: 'PDF', office: 'Documento Office', text_file: 'Arquivo de texto',
+  image: 'Imagem', audio: 'Áudio', video: 'Vídeo', document: 'Documento (formato não confirmado)', unknown: 'Mídia (tipo não confirmado)',
+};
+export interface CrmAttachmentEvidence {
+  messageId: string;
+  createdAt: string;
+  kind: CrmAttachmentKind;
+  referencePresent: boolean;
+  captionPresent: boolean;
+  metadataConflict: boolean;
+  contentRead: false;
+}
+export interface CrmAttachmentReview {
+  total: number;
+  items: CrmAttachmentEvidence[];
+  truncated: boolean;
+}
+const MEDIA_MESSAGE_TYPES = new Set(['image', 'audio', 'video', 'document', 'file', 'ptt', 'voice', 'sticker']);
+const messageType = (message: CrmConversationProfileMessage) => String(message.message_type ?? '').trim().toLowerCase();
+const present = (value?: string | null) => Boolean(value?.trim());
+function hasMediaMetadata(message: CrmConversationProfileMessage): boolean {
+  return MEDIA_MESSAGE_TYPES.has(messageType(message))
+    || [message.media_url, message.media_mime_type, message.media_filename, message.media_caption].some(present);
+}
+function isDirectProfileText(message: CrmConversationProfileMessage): boolean {
+  return message.sender === 'customer' && messageType(message) === 'text' && !hasMediaMetadata(message);
+}
+function declaredAttachmentKind(message: CrmConversationProfileMessage): { kind: CrmAttachmentKind; metadataConflict: boolean } {
+  const type = messageType(message);
+  const mime = String(message.media_mime_type ?? '').split(';')[0].trim().toLowerCase();
+  const mediaType = type === 'ptt' || type === 'voice' ? 'audio' : type === 'sticker' ? 'image' : type;
+  const mimeKind: CrmAttachmentKind | null = mime === 'application/pdf' ? 'pdf'
+    : mime === 'text/plain' ? 'text_file'
+    : ['application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint',
+       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+       'application/vnd.openxmlformats-officedocument.presentationml.presentation'].includes(mime) ? 'office'
+    : mime.startsWith('image/') ? 'image' : mime.startsWith('audio/') ? 'audio'
+    : mime.startsWith('video/') ? 'video' : null;
+  if (mediaType === 'image' || mediaType === 'audio' || mediaType === 'video') {
+    const conflict = Boolean(mimeKind && mimeKind !== mediaType);
+    return { kind: conflict ? 'unknown' : mediaType, metadataConflict: conflict };
+  }
+  if (mediaType === 'document' || mediaType === 'file') {
+    const conflict = mimeKind === 'audio' || mimeKind === 'video' || mimeKind === 'image';
+    return { kind: conflict ? 'unknown' : mimeKind ?? 'document', metadataConflict: conflict };
+  }
+  // A text row with media metadata is inconsistent; not text evidence.
+  return { kind: 'unknown', metadataConflict: true };
+}
+export function buildCrmAttachmentReview(messages: readonly CrmConversationProfileMessage[]): CrmAttachmentReview {
+  const seen = new Set<string>();
+  const items: CrmAttachmentEvidence[] = [];
+  for (const message of [...messages].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))) {
+    if (message.sender !== 'customer' || !message.id || !message.created_at || !hasMediaMetadata(message) || seen.has(message.id)) continue;
+    seen.add(message.id);
+    items.push({
+      messageId: message.id, createdAt: message.created_at,
+      ...declaredAttachmentKind(message),
+      referencePresent: present(message.media_url),
+      captionPresent: present(message.media_caption),
+      contentRead: false,
+    });
+  }
+  return { total: items.length, items: items.slice(0, CRM_ATTACHMENT_REVIEW_LIMIT), truncated: items.length > CRM_ATTACHMENT_REVIEW_LIMIT };
+}
+
 export interface CrmConversationProfileSuggestion {
   field: CrmConversationProfileField;
   value: string;
@@ -184,7 +260,7 @@ export function proposeCrmConversationProfileFields(
   const commercialUncertain = new Set<CrmCommercialCategory>();
   // Only direct inbound customer text. Ignore instructions and quoted/agent/AI content.
   for (const message of messages) {
-    if (message.sender !== 'customer' || !message.id || !message.created_at || !message.content) continue;
+    if (!isDirectProfileText(message) || !message.id || !message.created_at || !message.content) continue;
     // Não extrair um trecho que pode ocultar correções ou autoria no final.
     if (message.content.length > CRM_CONVERSATION_MESSAGE_TEXT_LIMIT) continue;
     const body = message.content;
