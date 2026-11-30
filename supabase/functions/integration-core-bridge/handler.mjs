@@ -218,9 +218,11 @@ function validateActionPayload(payload, nowMs, universalAdmission = false) {
       'region',
       'shop_status',
       'last_refreshed_at',
+      'consent_attempt_id',
     ];
     if (!hasExactKeys(payload, required, optional)) return false;
-    return UUID.test(payload.channel_account_id)
+    return (payload.consent_attempt_id === undefined || UUID.test(payload.consent_attempt_id))
+      && UUID.test(payload.channel_account_id)
       && Number.isSafeInteger(payload.partner_id) && payload.partner_id > 0
       && Number.isSafeInteger(payload.shop_id) && payload.shop_id > 0
       && isNullablePositiveInteger(payload.main_account_id)
