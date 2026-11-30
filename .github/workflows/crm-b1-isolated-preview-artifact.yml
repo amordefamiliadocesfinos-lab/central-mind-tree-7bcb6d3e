@@ -31,12 +31,12 @@ jobs:
         run: npm run build
       - name: Record exact built commit
         run: |
-          printf '%s\n' "$GITHUB_SHA" > dist/CRM_B1_BUILD_COMMIT.txt
+          printf '%s\n' "$(git rev-parse HEAD)" > dist/CRM_B1_BUILD_COMMIT.txt
           printf '%s\n' "Static test build: no production deployment" > dist/CRM_B1_README.txt
       - name: Upload preview artifact only
         uses: actions/upload-artifact@v4
         with:
-          name: crm-b1-isolated-preview-${{ github.sha }}
+          name: crm-b1-isolated-preview-${{ github.event.pull_request.head.sha || github.sha }}
           path: dist/
           if-no-files-found: error
           retention-days: 3
