@@ -90,15 +90,3 @@
 **Decisão de sequência:** preservar P0 factual (025/022 → A3/A4) e registrar B1 como candidato de correção mínima: sinalizar “áudio não analisado” e impedir aparente lastro de transcrição inexistente nas sugestões, **sem adicionar regras que bloqueiem Resultado humano automaticamente**. Levar proposta à Camada Mestre em G2 antes de iniciar código ou deploy.
 
 **Nenhuma nova falha funcional foi declarada só por divergência semântica provável.** Vincular `CRM-VID-01/02/04/10` e `CRM-UAT-02/10/14`. UAT permanece aberta.
-
-## G2 — B1 correção mínima preparada em branch (30/11/2026)
-
-Após autorização do proprietário para continuar respeitando o mapa, foi preparada **correção mínima B1 em branch isolada**, sem integração, deploy ou gravação de dados produtivos:
-
-- `src/lib/crm/aiContext.ts`: detecta exclusivamente mensagens `audio/ptt/voice` cujo `content` seja marcador de áudio (como “Áudio recebido”, vazio ou variantes técnicas reconhecidas). O payload para IA passa a declarar **“Áudio não transcrito: conteúdo falado indisponível. Não inferir fala, acordo, entrega ou resolução”** e `contentAvailability: audio_untranscribed`. Preserve o `content` original no banco.
-- **Texto comum**, inclusive uma mensagem escrita literalmente “Áudio recebido”, permanece intacto; **áudio que já contém conteúdo textual semântico** também permanece intacto. Não inventar transcrição nem bloquear a escolha manual dos Resultados.
-- `src/lib/crm/aiContext.test.ts`: regressões para marcador, texto, áudio com conteúdo semântico, conversa mista e transporte do aviso aos modos `reply` e `result`.
-- **Limites:** é uma proteção de proveniência na janela atual, não transcrição, resumo de todo histórico, prova de adequação de 025/022 nem garantia de que outro serviço não mantenha memória diversa. Pendências A1/A2 e CRM-UAT continuam abertas; evitar inferir que mensagens fora da janela foram analisadas.
-- **Portão:** CI/TypeScript/build + revisão de diff e prova em preview antes de merge/publicação. Sem alteração dos 33 Resultados, writer, RLS, banco ou Meta.
-
-**Estado:** `DESENVOLVIMENTO PREPARADO / AGUARDA CI E REVISÃO`. A continuidade B2/B3/C é independente, sem tratar este delta como homologado.
