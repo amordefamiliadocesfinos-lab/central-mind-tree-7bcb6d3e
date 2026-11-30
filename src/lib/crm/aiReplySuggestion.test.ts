@@ -1,5 +1,6 @@
 import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
+import { isRecentIdenticalCrmOutbound } from './recentReplySimilarity';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -40,6 +41,18 @@ async function run() {
   const noMessages = summarizeCrmAssistantReply(context(), null);
   assert(noMessages.basis.includes('Sem mensagens recentes') && noMessages.limitation === null,
     'B2: sem janela de mensagens não inventar origem nem áudio.');
+
+  // CRM B3 — alerta consultivo não interfere no envio ou no catálogo canônico.
+  const now = new Date('2026-11-30T14:00:00Z');
+  const recent = [{ sender: 'agent', message_type: 'text', content: 'Pode conferir o recebimento?', created_at: '2026-11-30T13:30:00Z' }];
+  assert(isRecentIdenticalCrmOutbound('  PODE   CONFERIR O RECEBIMENTO? ', recent, now),
+    'B3: conteúdo idêntico enviado recentemente deve gerar somente aviso.');
+  assert(!isRecentIdenticalCrmOutbound('Pode conferir o recebimento?', [{ ...recent[0], sender: 'customer' }], now),
+    'B3: fala do cliente jamais equivale a reenvio do operador.');
+  assert(!isRecentIdenticalCrmOutbound('Pode conferir o recebimento?', [{ ...recent[0], created_at: '2026-11-28T12:00:00Z' }], now),
+    'B3: mensagem fora das 24 horas não deve gerar alerta.');
+  assert(!isRecentIdenticalCrmOutbound('Bom dia', recent, now) && !isRecentIdenticalCrmOutbound('Pode conferir o pagamento?', recent, now),
+    'B3: saudação curta e mensagem diferente não geram alerta.');
 
   // A. Cliente demonstra interesse → resposta coerente que avança a conversa.
   const a = await suggestCrmReplyFromContext(
