@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react';
+import {directOrderCash} from '@/lib/financial/economicCashEvidence';
+import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {logisticsEvidence,attributedFee,attributedFinancialCost} from '@/lib/financial/commercialEvidence';
 import { supabase } from '@/integrations/supabase/client';
 import { reconcileEconomicPrediction } from '@/lib/economic-engine/reconciliation';
@@ -171,13 +173,9 @@ export function useEconomicReconciliation() {
         settlementOrderCount = (settlementOrders ?? []).length;
       }
 
-      const { data: directEntries, error: directEntriesError } = await db
-        .from('financial_entries')
-        .select('id,value,value_paid,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status')
-        .eq('type', 'receber')
-        .eq('order_id', order.id);
-      if (directEntriesError) throw directEntriesError;
-
+      const directEntries=await readFinancialPages<any>((from,to)=>db.from('financial_entries')
+        .select('id,type,value,value_paid:value_paid::text,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status',{count:'exact'})
+        .eq('type','receber').eq('order_id',order.id).order('id').range(from,to));
       const { data: logisticsEntries, error: logisticsEntriesError } = await db
         .from('financial_entries')
         .select('id,value,value_paid,is_conciliated,payment_date,created_at')
@@ -193,80 +191,59 @@ export function useEconomicReconciliation() {
         .eq('order_id', order.id);
       if (economicAttributionsError) throw economicAttributionsError;
 
-      const { data: linkedRows, error: linkedRowsError } = await db
-        .from('financial_order_links')
-        .select('allocated_value,financial_entry:financial_entries(id,value,value_paid,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status)')
-        .eq('order_id', order.id);
-      if (linkedRowsError) throw linkedRowsError;
-
-      const financialFactsById = new Map<string, {
-        entry: any;
-        source: 'direct' | 'linked';
-        allocatedValue: number | null;
-        attributableRealized: number | null;
-      }>();
-
-      for (const entry of directEntries ?? []) {
-        if(entry.lifecycle_status!=='active')continue;
-        financialFactsById.set(entry.id, {
-          entry,
-          source: 'direct',
-          allocatedValue: null,
-          attributableRealized: Number(entry.value_paid || 0),
-        });
+      const linkedRows=await readFinancialPages<any>((from,to)=>db.from('financial_order_links')
+        .select('id,allocated_value,financial_entry:financial_entries(id,type,value,value_paid,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status)',{count:'exact'})
+        .eq('order_id',order.id).order('id').range(from,to));
+      const activeDirect=directEntries.filter(e=>e.lifecycle_status==='active');
+      // Read relations by entry, not just this order, so a shared obligation
+      // cannot be counted as exclusive direct cash.
+      const movements:any[]=[],allLinks:any[]=[];
+      for(const entry of activeDirect){
+        const [m,l]=await Promise.all([
+          readFinancialPages<any>((from,to)=>db.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date',{count:'exact'}).eq('entry_id',entry.id).order('id').range(from,to)),
+          readFinancialPages<any>((from,to)=>db.from('financial_order_links').select('id,financial_entry_id,order_id',{count:'exact'}).eq('financial_entry_id',entry.id).order('id').range(from,to)),
+        ]);
+        movements.push(...m);allLinks.push(...l);
       }
-
-      for (const row of linkedRows ?? []) {
-        const entry = row.financial_entry;
-        if (!entry?.id || entry.lifecycle_status!=='active' || financialFactsById.has(entry.id)) continue;
-        const value = Number(entry.value || 0);
-        const valuePaid = Number(entry.value_paid || 0);
-        const fullyRealized = value > 0 && valuePaid >= value - 0.005;
-        financialFactsById.set(entry.id, {
-          entry,
-          source: 'linked',
-          allocatedValue: numeric(row.allocated_value),
-          attributableRealized: fullyRealized ? numeric(row.allocated_value) : null,
-        });
+      const cash=directOrderCash(order.id,activeDirect,movements,allLinks);
+      const financialFactsById=new Map<string,{entry:any;source:'direct'|'linked';allocatedValue:number|null;attributableRealized:number|null}>();
+      for(const entry of activeDirect)financialFactsById.set(entry.id,{entry,source:'direct',allocatedValue:null,attributableRealized:cash?.entryAmounts[entry.id]??null});
+      for(const row of linkedRows){
+        const entry=row.financial_entry;
+        if(!entry?.id||entry.lifecycle_status!=='active'||financialFactsById.has(entry.id))continue;
+        financialFactsById.set(entry.id,{entry,source:'linked',allocatedValue:numeric(row.allocated_value),attributableRealized:null});
       }
-
-      const financialFacts = [...financialFactsById.values()];
-      const financialEntries = financialFacts.map((fact) => fact.entry);
-      const financialAttributionComplete = financialFacts.length > 0 &&
-        financialFacts.every((fact) => fact.attributableRealized !== null);
-      const financialGrossRealized = financialFacts.length > 0 && financialAttributionComplete
-        ? financialFacts.reduce((sum, fact) => sum + Number(fact.attributableRealized || 0), 0)
-        : null;
-
-      const settlement = settlementLink?.settlement ?? null;
-      const financialConciliated = financialFacts.length > 0 &&
-        financialAttributionComplete &&
-        (
-          financialEntries.every((entry) => Boolean(entry.is_conciliated)) ||
-          (
-            settlement?.status === 'conciliado' &&
-            financialFacts.every((fact) => Number(fact.entry.value_paid || 0) > 0)
-          )
-        );
+      const financialFacts=[...financialFactsById.values()];
+      const financialEntries=financialFacts.map(f=>f.entry);
+      const financialAttributionComplete=Boolean(cash?.complete&&financialFacts.length>0&&financialFacts.every(f=>f.attributableRealized!==null)&&linkedRows.length===0);
+      // Existing Core has no explicit net-payout movement/fee allocation for
+      // this consumer. Preserve the subtotal and leave net unknown.
+      const financialGrossRealized=null;
+      const financialConciliated=financialAttributionComplete&&financialEntries.every(e=>e.is_conciliated===true);
+      const settlement=settlementLink?.settlement??null;
+      const identifiedSettlement=Boolean(order.channel_account_id&&settlement?.channel_account_id===order.channel_account_id&&(!snapshot.channel_account_id||snapshot.channel_account_id===order.channel_account_id)&&normalizedLinks.length===1);
       const predictedRepasse = numeric(snapshot.result_snapshot?.repasse);
 
       const comparison = reconcileEconomicPrediction({
         predictedRepasse,
         orderGross: numeric(order.total_value),
-        settlementOrderGross: numeric(settlementLink?.gross_value),
-        settlementOrderFee: numeric(settlementLink?.fee_value),
-        settlementOrderNet: numeric(settlementLink?.net_value),
-        settlementGross: numeric(settlement?.gross_value),
-        settlementFee: numeric(settlement?.fee_value),
-        settlementNet: numeric(settlement?.net_value),
+        settlementOrderGross: identifiedSettlement?numeric(settlementLink?.gross_value):null,
+        settlementOrderFee: identifiedSettlement?numeric(settlementLink?.fee_value):null,
+        settlementOrderNet: identifiedSettlement?numeric(settlementLink?.net_value):null,
+        settlementGross: identifiedSettlement?numeric(settlement?.gross_value):null,
+        settlementFee: identifiedSettlement?numeric(settlement?.fee_value):null,
+        settlementNet: identifiedSettlement?numeric(settlement?.net_value):null,
         settlementOrderCount,
         financialGrossRealized,
+        financialCashObserved:cash?.amount??null,
+        financialNetEvidence:null,
         financialConciliated,
         financialAttributionComplete,
       });
 
       const pending = [...comparison.pending];
       if (normalizedLinks.length > 1) pending.push('multiple_settlements');
+      if(settlement&&!identifiedSettlement)pending.push('settlement_identity');
       const effectiveStatus = normalizedLinks.length > 1 && comparison.status === 'reconciled'
         ? 'partial'
         : comparison.status;
@@ -300,6 +277,9 @@ export function useEconomicReconciliation() {
           lifecycleStatus: fact.entry.lifecycle_status,
         })),
         grossRealized: financialGrossRealized,
+        cashObserved:cash?.amount??null,
+        cashEvidence:cash,
+        financialNetEvidence:null,
         economicAttributions: economicAttributions ?? [],
         logisticsEntries: logisticsEntries ?? [],
         attributionComplete: financialAttributionComplete,
@@ -338,6 +318,7 @@ export function useEconomicReconciliation() {
       const comparisonSnapshot = {
         schemaVersion: '2.0.0',
         predictedRepasse, observedNet: comparison.observedNet, financialNet: comparison.financialNet,
+        financialCashObserved:comparison.financialCashObserved,
         predictedVsObservedDelta: comparison.predictedVsObservedDelta, predictedVsFinancialDelta: comparison.predictedVsFinancialDelta,
         observedVsFinancialDelta: comparison.observedVsFinancialDelta, notes: comparison.notes,
         economic: economicComparison,
