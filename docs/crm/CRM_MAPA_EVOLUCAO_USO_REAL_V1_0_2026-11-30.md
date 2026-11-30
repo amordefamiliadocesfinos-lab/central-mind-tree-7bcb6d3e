@@ -145,3 +145,9 @@ Para cada item: `ID | fonte (vídeo+mm:ss/PR/doc) | contexto seguro | esperado |
 
 ## 9. Resultado esperado do mapa
 Manter intactos o processo comercial e a arquitetura já implementados; transformar o vídeo de uso real em evidências verificáveis, correções mínimas justificadas e aprendizagem durável. Não excluir nenhum dos 18 achados, não criar 18 bugs nem 34º Resultado por precaução. A cada nova gravação, revisar apenas o delta e atualizar a trilha de decisão sem bloquear desenvolvimento independente.
+
+## 10. Checkpoint de execução factual A → B → C — 30/11/2026
+
+**Execução investigativa somente leitura registrada:** [Checkpoint A-B-C com contraprovas na base oficial](./CRM_CHECKPOINT_EXECUCAO_MAPA_A_B_C_2026-11-30.md). A1/A2: gravados resultados 025/022, mas conteúdo de áudio e acordo/resolução permanecem sem prova semântica; A3: Pedido de R$ 520,29 com R$ 58,29 de frete, Pix pendente, oito linhas físicas e um documento vinculados; A4: uma tarefa atualmente ativa por contato em ambos os casos. B1: análise do helper mostra que conteúdo dos áudios não é transcrito nesse caminho, e amostra de 13 mensagens do tipo áudio contém conteúdo de 14 caracteres; não presumir interpretação. B2/B3/C1–C4: situações classificadas e vinculadas, sem confundir UAT parcial com conclusão.
+
+**Próxima prioridade:** concluir evidência semântica de A1/A2 (áudios/histórico autorizado), e preparar decisão restrita B1 para tornar os limites do Assistente explícitos. Não executar gravação em produção como teste nem modificar catálogo de Resultados por hipótese.
