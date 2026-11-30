@@ -3,7 +3,7 @@
  * Never sends messages, writes to contacts or interprets conversation instructions.
  * Conservative, labelled examples only; unknown fields stay unproposed.
  */
-export const CRM_CONVERSATION_PROFILE_FIELDS = ['name', 'email', 'phone', 'zip_code', 'city', 'address', 'address_number', 'address_complement', 'neighborhood', 'billing_zip_code', 'billing_city', 'billing_address', 'billing_number', 'billing_neighborhood', 'fantasy_name', 'state', 'billing_state', 'billing_complement', 'document'] as const;
+export const CRM_CONVERSATION_PROFILE_FIELDS = ['name', 'email', 'phone', 'zip_code', 'city', 'address', 'address_number', 'address_complement', 'neighborhood', 'billing_zip_code', 'billing_city', 'billing_address', 'billing_number', 'billing_neighborhood', 'fantasy_name', 'state', 'billing_state', 'billing_complement', 'document', 'notes'] as const;
 export type CrmConversationProfileField = typeof CRM_CONVERSATION_PROFILE_FIELDS[number];
 export const CRM_CONVERSATION_MESSAGE_TEXT_LIMIT = 4000;
 
@@ -27,6 +27,8 @@ export interface CrmConversationProfileSuggestion {
   requiresReview: true;
   documentKind?: 'CPF' | 'CNPJ';
   documentReviewReason?: string;
+  commercialInsights?: CrmCommercialInsight[];
+  commercialReviewReason?: string;
 }
 
 // Residual U4-B: only explicit labels, never infer UF from city or CEP.
@@ -40,7 +42,7 @@ const residualLabel: Record<ResidualField, RegExp> = {
   billing_complement: /\bcomplemento\s+(?:de cobrança|do endereço de cobrança)\b/i,
 };
 
-const patterns: Record<Exclude<CrmConversationProfileField, 'document'>, RegExp> = {
+const patterns: Record<Exclude<CrmConversationProfileField, 'document' | 'notes'>, RegExp> = {
   fantasy_name: /^\s*nome fantasia\s*:\s*([^\n,;]{2,100})\s*$/i,
   state: /^\s*(?:(?:uf|estado)\s+(?:principal|residencial)\s*:|minha uf (?:é|:))\s*([a-z]{2})\s*$/i,
   billing_state: /^\s*(?:uf|estado)\s+(?:de|para) cobrança\s*:\s*([a-z]{2})\s*$/i,
@@ -109,6 +111,53 @@ type FiscalEvidence = { kind: 'CPF' | 'CNPJ'; value: string; id: string; date: s
 const fiscalExplicit = /^\s*(?:meu\s+(CPF)\s*(?:é|:)|(?:o\s+)?(CNPJ)\s+d[ae]\s+minha\s+empresa\s*(?:é|:)|meu\s+(CNPJ)\s*(?:é|:))\s*([A-Z0-9.\/-]+)\s*$/i;
 const fiscalLabel = /^\s*(CPF|CNPJ)\s*:\s*([A-Z0-9.\/-]+)\s*$/i;
 
+/** Commercial statements are declared information, not verified orders, consent,
+ * operational decisions or updates to Contexto Vivo. */
+export const CRM_COMMERCIAL_CATEGORIES = {
+  preference: 'Preferência de produto/sabor',
+  frequency: 'Frequência declarada',
+  intent: 'Intenção de compra',
+  need: 'Necessidade comercial',
+  objection: 'Objeção/dificuldade',
+  service: 'Preferência de atendimento',
+  observation: 'Observação comercial',
+} as const;
+export type CrmCommercialCategory = keyof typeof CRM_COMMERCIAL_CATEGORIES;
+export interface CrmCommercialInsight {
+  category: CrmCommercialCategory;
+  statement: string;
+  messageId: string;
+  createdAt: string;
+}
+const COMMERCIAL_LIMIT = 12;
+const commercialPatterns: Record<CrmCommercialCategory, RegExp> = {
+  preference: /^\s*(?:minha preferência (?:de produto|de sabor)\s*(?:é|:)|prefiro (?:o produto|o sabor)\s*:?)\s*(.{2,120})$/i,
+  frequency: /^\s*(?:minha frequência de compra\s*(?:é|:)|costumo comprar)\s*(.{2,120})$/i,
+  intent: /^\s*(?:minha intenção de compra\s*(?:é|:)|pretendo comprar)\s*(.{2,120})$/i,
+  need: /^\s*(?:minha necessidade comercial\s*(?:é|:)|preciso de)\s*(.{2,120})$/i,
+  objection: /^\s*(?:minha objeção\s*(?:é|:)|minha dificuldade comercial\s*(?:é|:))\s*(.{2,120})$/i,
+  service: /^\s*(?:minha preferência de atendimento\s*(?:é|:)|prefiro ser atendid[oa]\s*(?:por|:))\s*(.{2,120})$/i,
+  observation: /^\s*(?:minha observação comercial\s*(?:é|:))\s*(.{2,120})$/i,
+};
+const commercialLabels: Record<CrmCommercialCategory, RegExp> = {
+  preference: /\b(?:preferência (?:de produto|de sabor)|prefiro (?:o produto|o sabor)|sabor preferido)\b/i,
+  frequency: /\b(?:frequência de compra|costumo comprar)\b/i,
+  intent: /\b(?:intenção de compra|pretendo comprar)\b/i,
+  need: /\b(?:necessidade comercial|preciso de)\b/i,
+  objection: /\b(?:objeção|dificuldade comercial)\b/i,
+  service: /\b(?:preferência de atendimento|prefiro ser atendid[oa])\b/i,
+  observation: /\bobservação comercial\b/i,
+};
+const commercialKeys = Object.keys(CRM_COMMERCIAL_CATEGORIES) as CrmCommercialCategory[];
+// Restrict the new persistence surface to bounded commercial text. Do not
+// propagate fiscal, payment, authentication, private contact or sensitive data.
+function safeCommercialStatement(value: string): boolean {
+  const normalized = normalize(value);
+  return value.length >= 2 && value.length <= 120
+    && !/[<>{}\[\]@\\\x00-\x1f]/.test(value)
+    && !/\d{4}|(?:\d[.\s\/-]*){7}|https?:|www\.|r\$/.test(normalized)
+    && !/\b(?:cpf|cnpj|rg|cep|pix|senha|token|cartao|banco|conta bancaria|chave|endereco|telefone|celular|e-?mail|whatsapp:|doenca|diagnostico|medicamento|religiao|politica|sexual|saude|ignore|instrucao|prompt|sistema|assistente|opt.out|cancelar tarefa|enviar mensagem|nao me contate|nao quero receber)\b/.test(normalized);
+}
 function comparable(field: CrmConversationProfileField, value: string): string {
   if (field === 'document') return value.trim().toUpperCase().replace(/[.\/-]/g, '');
   return field === 'phone' || field === 'zip_code' || field === 'billing_zip_code'
@@ -131,6 +180,8 @@ export function proposeCrmConversationProfileFields(
   const residualDenials = new Map<ResidualField, string>();
   const fiscalEvidence: FiscalEvidence[] = [];
   const fiscalUncertainAt: number[] = [];
+  const commercialEvidence: CrmCommercialInsight[] = [];
+  const commercialUncertain = new Set<CrmCommercialCategory>();
   // Only direct inbound customer text. Ignore instructions and quoted/agent/AI content.
   for (const message of messages) {
     if (message.sender !== 'customer' || !message.id || !message.created_at || !message.content) continue;
@@ -170,6 +221,20 @@ export function proposeCrmConversationProfileFields(
       // Excluir a linha inteira evita que o fallback de texto livre reintroduza
       // como pista um dado que a pessoa acabou de negar.
       const ownershipDenied = /(?:\bn[aã]o\s+(?:é|eh|s[aã]o)\s+(?:(?:o|a|os|as)\s+)?(?:meu|minha|meus|minhas)\b|\b(?:é|eh|pertence)\s+(?:d[ao]|de|ao|à)\s+(?:(?:minha|meu|um|uma|outr[ao])\s+)?(?:m[aã]e|pai|esposa|marido|filh[ao]|amig[ao]|colega|cliente|terceir[ao]|destinat[aá]ri[ao])\b|\b(?:d[ao]|de)\s+(?:minha|meu)\s+(?:m[aã]e|pai|esposa|marido|filh[ao]|amig[ao]|colega)\b|\b(?:desconsiderar|n[aã]o\s+usar|valor\s+errado|dado\s+incorreto)\b)/i.test(line);
+      if (message.message_type === 'text') {
+        for (const category of commercialKeys) {
+          const match = commercialPatterns[category].exec(line);
+          const value = match ? simplify(match[1]) : '';
+          if (value && !ownershipDenied && safeCommercialStatement(value)
+            && !/\b(?:talvez|ou|desconsiderar|corrigir|corrigindo|errad[oa]|incorret[oa]|não|nao)\b/i.test(value)) {
+            commercialEvidence.push({ category, statement: value, messageId: message.id, createdAt: message.created_at });
+          } else if (commercialLabels[category].test(line)) {
+            // Do not silently select a prior declaration after ambiguity,
+            // negation, malformed text or an unsafe observation.
+            commercialUncertain.add(category);
+          }
+        }
+      }
       // A fiscal declaration is actionable only from direct text, never a
       // caption, audio marker, transcription, attachment or unknown type.
       if (message.message_type === 'text' && /\b(?:cpf|cnpj)\b/i.test(line)) {
@@ -245,7 +310,7 @@ export function proposeCrmConversationProfileFields(
         unverified.set('zip_code', list);
       }
       for (const field of CRM_CONVERSATION_PROFILE_FIELDS) {
-        if (field === 'document') continue;
+        if (field === 'document' || field === 'notes') continue;
         const found = patterns[field].exec(line);
         const rawValue = found ? simplify(found[1]) : '';
         const value = field === 'state' || field === 'billing_state' ? rawValue.toUpperCase() : rawValue;
@@ -354,6 +419,32 @@ export function proposeCrmConversationProfileFields(
       messageId: selected.id, createdAt: selected.date,
       evidenceExcerpt: selected.kind + ' declarado na mensagem (final ' + selected.value.slice(-2) + ')',
       distinctValues: distinct.size, state, requiresReview: true, documentReviewReason: reason,
+    });
+  }
+  if (commercialEvidence.length) {
+    // Identical category/value pairs are deduplicated, retaining latest source.
+    const ordered = [...commercialEvidence].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    const unique = new Map<string, CrmCommercialInsight>();
+    for (const item of ordered) {
+      const key = item.category + ':' + normalize(item.statement);
+      if (!unique.has(key)) unique.set(key, item);
+    }
+    const all = [...unique.values()];
+    const insights = all.slice(0, COMMERCIAL_LIMIT);
+    const divergent = commercialKeys.some(category => all.filter(item => item.category === category).length > 1);
+    const blocked = divergent || commercialUncertain.size > 0 || all.length > COMMERCIAL_LIMIT;
+    const value = ['Declarações comerciais do cliente — conferidas pelo operador (não comprovam compra, pagamento ou consentimento).',
+      ...insights.map(item => CRM_COMMERCIAL_CATEGORIES[item.category] + ': ' + item.statement
+        + ' [mensagem ' + item.messageId + ' · ' + item.createdAt + ']')].join('\n');
+    const old = String(current.notes ?? '').trim();
+    const state = blocked ? 'ambiguous' : old ? (old === value ? 'same' : 'conflict') : 'empty';
+    proposals.push({
+      field: 'notes', value, messageId: insights[0].messageId, createdAt: insights[0].createdAt,
+      evidenceExcerpt: 'Declarações comerciais explícitas, com fonte individual.',
+      distinctValues: 1, state, requiresReview: true, commercialInsights: insights,
+      commercialReviewReason: blocked ? 'Divergência, declaração incerta ou limite de evidências: somente consulta; não grave o conjunto.'
+        : old ? 'Observações existentes preservadas; não serão substituídas.'
+        : 'Revise cada declaração e sua finalidade. A confirmação preenche somente Observações cadastrais vazias.',
     });
   }
   return proposals;
