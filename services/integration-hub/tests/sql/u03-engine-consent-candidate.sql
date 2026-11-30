@@ -112,3 +112,20 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.guard_consent_drain() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER z_engine_consent_drain BEFORE INSERT ON shopee_engine_private.transitions FOR EACH ROW EXECUTE FUNCTION shopee_engine_private.guard_consent_drain();
+
+CREATE FUNCTION shopee_engine_private.guard_consent_work() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ IF TG_TABLE_NAME='shopee_cycle_state' THEN
+  IF NEW.lease_id IS NULL OR NEW.lease_id IS NOT DISTINCT FROM OLD.lease_id THEN RETURN NEW; END IF;
+ ELSE
+  IF NOT NEW.enabled OR NEW.paused THEN RETURN NEW; END IF;
+  -- Author and consent use the same account row lock before admission.
+  PERFORM 1 FROM public.shopee_cycle_state WHERE channel_account_id=NEW.channel_account_id FOR UPDATE;
+ END IF;
+ IF EXISTS(SELECT 1 FROM shopee_engine_private.consent_attempts WHERE channel_account_id=NEW.channel_account_id AND state='claimed')
+ THEN RAISE EXCEPTION 'open consent blocks new work' USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION shopee_engine_private.guard_consent_work() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER u03_consent_lease_guard BEFORE UPDATE ON public.shopee_cycle_state FOR EACH ROW EXECUTE FUNCTION shopee_engine_private.guard_consent_work();
+CREATE TRIGGER u03_consent_policy_guard BEFORE INSERT ON public.shopee_cycle_policy_revisions FOR EACH ROW EXECUTE FUNCTION shopee_engine_private.guard_consent_work();
