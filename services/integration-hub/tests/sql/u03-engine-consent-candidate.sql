@@ -88,6 +88,7 @@ BEGIN
  RETURN jsonb_build_object('status','persisted');
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.claim_engine_consent(text),shopee_engine_private.persist_engine_consent(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_consent(text),shopee_engine_private.persist_engine_consent(uuid,uuid,jsonb) TO service_role;
 -- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
 DO $$ BEGIN
  IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
@@ -105,7 +106,7 @@ DO $$ BEGIN
   IF pg_has_role(current_user,'u03_refresh_executor','SET') OR pg_has_role(current_user,'u03_refresh_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
  END IF;
 END $$;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_consent(text),shopee_engine_private.persist_engine_consent(uuid,uuid,jsonb) TO service_role;
+
 CREATE FUNCTION public.claim_shopee_engine_consent(p_hash text) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT shopee_engine_private.claim_engine_consent($1)
 $$;
