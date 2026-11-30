@@ -6,6 +6,9 @@ on:
       - 'src/lib/crm/conversationProfileSuggestions.test.ts'
       - 'src/components/crm/ConversationProfileSuggestions.tsx'
       - 'src/components/crm/ContactProfileOverview.tsx'
+      - 'src/components/crm/CrmLocalDocumentReview.tsx'
+      - 'src/lib/crm/localDocumentEvidence.ts'
+      - 'src/lib/crm/readLocalCrmDocument.ts'
       - '.github/workflows/crm-u4b-conversation-evidence.yml'
 jobs:
   validate:
