@@ -34,3 +34,11 @@ export function compareObligation(row:ObligationComparison,dueDate:string,todayD
   // A read-side candidate cannot authorize CRM events or mutation.
   wouldBeFullySettled:known?remaining===0n:null};
 }
+
+// Candidate read-side CRM transition, not an event writer or authorization.
+// Only a new structured settlement that closes the principal can produce a candidate fact.
+// A retry (no transition) or cash rectification must not create another payment fact.
+export function d1ReceiptTransition(before:ReturnType<typeof compareObligation>,after:ReturnType<typeof compareObligation>,operation:'settlement'|'rectification'){
+ if(operation!=='settlement'||before.basis!=='structured'||after.basis!=='structured'||before.entryId!==after.entryId||before.original!==after.original||before.principalRemaining===null||before.principalRemaining<=0n||after.principalRemaining!==0n||before.principalPaid===null||after.principalPaid===null||after.principalPaid<=before.principalPaid)return null;
+ return {externalId:'financial-entry:'+after.entryId+':paid',principal:after.original};
+}
