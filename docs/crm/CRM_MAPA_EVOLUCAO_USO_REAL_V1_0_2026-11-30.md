@@ -247,3 +247,16 @@ Manter intactos o processo comercial e a arquitetura já implementados; transfor
 **C4 — PR [#1318](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1318):** a UI já bloqueia mensagem livre com janela Meta encerrada e trata opt-out; o link de WhatsApp externo não deve parecer um contorno dessas restrições. Texto informativo contextual esclarece que a navegação externa **não registra envio no CRM nem dispensa consentimento/opt-out/regras do canal**. Sem mudar server writer, Meta, permissão, link ou comportamento de envio. Testes no `whatsappOperational.test.ts`, incluindo timestamp futuro.
 
 **Regra de aceite:** CI TypeScript, build, regressões e diff seguro antes de merge; verificar estado da PR para confirmar integração. **Não dar baixa em UAT, A1/A2 ou qualquer um dos 18 achados só porque C3/C4 tiveram engenharia concluída.**
+
+## 19. Fechamento de engenharia C3/C4 — contraprovas funcionais diferidas
+
+**Execução autorizada:** continuar por diferença, sem bloquear engenharia em razão de UAT. **C3 e C4 foram integradas à `main` após sucesso de TypeScript, build e regressões CRM**. Sem alterações de banco, RLS, writers, regras Meta, opt-out ou envio real.
+
+| Frente | PR | Merge SHA | Delta e evidência | Estado |
+|---|---|---|---|---|
+| **C3** — motivos dos impedimentos na Start | [#1317](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1317) | `6b96c7421addb264b14b669c09d7c3fe4770b1fc` | Expandir motivos **agregados** dos contatos bloqueados, reaproveitando `candidate.reason` sem expor ID/nome; testes no `startOpportunityPresentation.test.ts`; [CRM CI #46476165612](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/actions/runs/46476165612) `SUCCESS` | **INTEGRADO SEM UAT** |
+| **C4** — WhatsApp externo e restrições | [#1318](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1318) | `e84cfeb6890ea77196db3d4b99d118c2a5e7e03e` | Orientação informativa quando opt-out ativo ou janela Meta encerrada: abrir WhatsApp externo não registra mensagem no CRM nem autoriza contornar restrições; testes no `whatsappOperational.test.ts`; [CRM CI #46476176664](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/actions/runs/46476176664) `SUCCESS` | **INTEGRADO SEM UAT** |
+
+**Sincronização Lovable na consulta logo após o merge:** GitHub `main` = `6b96c7421addb264b14b669c09d7c3fe4770b1fc`; Lovable `latest_commit_sha=e84cfeb6890ea77196db3d4b99d118c2a5e7e03e`, `is_published=true`. O Lovable ainda não refletia o **último merge C3** nessa consulta. **Não afirmar que o código de C3 está publicado**, nem que o estado `is_published=true` homologa o atendimento real.
+
+**Resultado do mapa:** engenharia B1/B2/B3/C1/C2/C3/C4 avançou por delta. Os `CRM-VID-01…18`, `CRM-UAT-01…16`, mérito semântico dos Resultados A1/A2 e comprovação visual/uso real seguem na **fila UAT DIFERIDA**, sem bloquear engenharia e sem falsa baixa. Próxima atividade não é reconstruir ou criar novas implementações por hipótese; monitorar sincronização do último commit e continuar qualquer pendência técnica **com evidência concreta**, preservando os mapas soberanos e contratos oficiais.
