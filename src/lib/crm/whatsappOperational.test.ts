@@ -1,4 +1,4 @@
-import { getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from './whatsappOperational';
+import { CRM_EXTERNAL_WHATSAPP_NOTICE, getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from './whatsappOperational';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`CRM WhatsApp operacional: ${message}`);
@@ -31,4 +31,9 @@ assert(
 );
 assert(getWhatsAppContactUrl(null) === null, 'contato sem telefone não deve gerar URL.');
 
+assert(CRM_EXTERNAL_WHATSAPP_NOTICE.includes('navegação externa') && CRM_EXTERNAL_WHATSAPP_NOTICE.includes('opt-out')
+  && CRM_EXTERNAL_WHATSAPP_NOTICE.includes('não registra envio'),
+  'C4: orientação externa precisa preservar opt-out e autoria do envio.');
+assert(!isMetaCustomerServiceWindowOpen('2026-09-21T18:00:00.001Z', now),
+  'C4: timestamp futuro não pode autorizar mensagem livre por margem de relógio.');
 console.log('whatsappOperational.test: OK');

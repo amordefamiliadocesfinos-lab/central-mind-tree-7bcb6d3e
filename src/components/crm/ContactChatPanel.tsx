@@ -25,7 +25,7 @@ import { loadPostSaleEligibility } from '@/lib/crm/postSale';
 import { evaluatePostSaleApproach } from '@/lib/crm/postSaleApproach';
 import { resolveCrmLifecycleOpportunity } from '@/lib/crm/lifecycleOpportunity';
 import { clearPostSaleOrderContext, setPostSaleOrderContext } from '@/lib/crm/postSaleOrderContext';
-import { getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from '@/lib/crm/whatsappOperational';
+import { CRM_EXTERNAL_WHATSAPP_NOTICE, getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from '@/lib/crm/whatsappOperational';
 import { isInstagramCustomerServiceWindowOpen } from '../../../supabase/functions/_shared/instagram/message-window';
 
 
@@ -819,6 +819,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
               </a>
             )}
           </div>
+        )}
+        {whatsappUrl && (commercialOptOut || metaWindowClosed) && (
+          <p className="text-[11px] text-muted-foreground" role="status">
+            {CRM_EXTERNAL_WHATSAPP_NOTICE}
+          </p>
         )}
         {attachment && (
           <div className="flex items-center gap-2 rounded-md border bg-muted/50 px-2 py-1 text-xs">

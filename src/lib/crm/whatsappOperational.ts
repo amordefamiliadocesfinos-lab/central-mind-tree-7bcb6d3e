@@ -25,3 +25,6 @@ export function isMetaCustomerServiceWindowOpen(
 export function getWhatsAppContactUrl(handle: string | null | undefined): string | null {
   return buildWhatsAppUrl(handle);
 }
+
+/** C4: texto educativo; não concede permissão de envio externo. */
+export const CRM_EXTERNAL_WHATSAPP_NOTICE = 'Abrir o WhatsApp é uma navegação externa: não registra envio no CRM nem dispensa consentimento, opt-out e regras do canal.';
