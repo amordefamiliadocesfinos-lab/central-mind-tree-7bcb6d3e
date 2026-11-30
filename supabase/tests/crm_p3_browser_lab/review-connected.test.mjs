@@ -1,0 +1,85 @@
+import {chromium} from 'playwright';
+import {createServer} from 'node:http';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {resolve,extname} from 'node:path';
+import {randomUUID,randomBytes,createHmac} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {createLabPorts} from '../crm_p3_connected_ports_LAB_ONLY.mjs';
+import {privateInbound} from '../../candidates/crm_p3_private_adapters_LAB_ONLY.mjs';
+import {reviewGateway} from './review-gateway.mjs';
+const work=process.env.CRM_P2_WORKSPACE;assert.ok(work?.startsWith('/tmp/crm-p2-disposable-'));
+assert.equal(process.env.CRM_P3_LAB_ONLY,'YES');
+const env=Object.fromEntries(readFileSync(work+'/status.private','utf8').split('\n').filter(x=>x.includes('=')).map(x=>{const i=x.indexOf('=');return [x.slice(0,i),x.slice(i+1).trim().replace(/^"|"$/g,'')]}));
+const db='supabase_db_crm-p2-isolated-lab';
+assert.equal(execFileSync('docker',['ps','--filter','name=^/'+db+'$','--format','{{.Names}}'],{encoding:'utf8'}).trim(),db);
+const sql=source=>execFileSync('docker',['exec','-i',db,'psql','-X','-A','-t','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{input:source,encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();
+sql(readFileSync('../../candidates/crm_p3_review_context_LAB_ONLY.sql','utf8'));sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
+const secret=randomBytes(32).toString('hex'),conf={enabled:true,labOnly:true};
+const ports=createLabPorts({labOnly:true,api:env.API_URL,anon:env.ANON_KEY,service:env.SERVICE_ROLE_KEY,fixtureSecret:secret});
+const manifest=JSON.parse(readFileSync('dist/manifest.json'));
+const allowed=new Set(manifest.assets.map(a=>'/'+a.path));allowed.add('/');
+const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.gz':'application/octet-stream','.json':'application/json'};
+const external=[],pageErrors=[];let delayRead=false,readStarted=false,revokeAfterRead=false,reads=0;
+const server=createServer(async(req,res)=>{
+ const path=req.url;const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; style-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"};
+ try{
+  if(req.method==='POST'&&['/lab/ocr/authorize','/lab/ocr/read'].includes(path)){
+   const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1024){res.writeHead(404,headers);return res.end()}chunks.push(chunk)}
+   if(path.endsWith('/read')){readStarted=true;reads++;if(delayRead)await new Promise(r=>setTimeout(r,900))}
+   const response=await reviewGateway(new Request('http://127.0.0.1'+path,{method:'POST',headers:{authorization:req.headers.authorization||''},body:Buffer.concat(chunks)}),ports,conf,path.endsWith('/read')?'read':'authorize');
+   if(path.endsWith('/read')&&response.ok&&revokeAfterRead){revokeAfterRead=false;revoke()}
+   const bytes=Buffer.from(await response.arrayBuffer());
+   res.writeHead(response.status,{...headers,'Content-Type':response.headers.get('content-type')||'application/octet-stream'});return res.end(bytes);
+  }
+  if(req.method!=='GET'||!allowed.has(path)){res.writeHead(404,headers);return res.end()}
+  const file=path==='/'?'review.html':path.slice(1);
+  res.writeHead(200,{...headers,'Content-Type':types[extname(file)]||'application/octet-stream'});res.end(readFileSync(resolve('dist',file)));
+ }catch{if(!res.headersSent)res.writeHead(404,headers);res.end()}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
+let browser,a,ctx;
+const revoke=()=>sql("UPDATE crm_p2_private.access_grants SET revoked_at=now() WHERE auth_user_id='"+a.id+"' AND purpose='ocr';");
+const restore=()=>sql("UPDATE crm_p2_private.access_grants SET revoked_at=NULL WHERE auth_user_id='"+a.id+"' AND purpose='ocr';");
+async function identity(){
+ const email='crm-p35-'+randomUUID()+'@example.test',password=randomBytes(24).toString('hex');
+ const call=async(path,body,token)=>{const res=await fetch(env.API_URL+path,{method:'POST',redirect:'error',headers:{apikey:token,authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});assert.ok(res.ok,'local auth');return res.json()};
+ const user=await call('/auth/v1/admin/users',{email,password,email_confirm:true},env.SERVICE_ROLE_KEY);
+ const auth=await call('/auth/v1/token?grant_type=password',{email,password},env.ANON_KEY);
+ return {id:user.id,token:auth.access_token};
+}
+try{
+ browser=await chromium.launch({headless:true,args:['--disable-background-networking','--disable-sync','--no-first-run']});
+ const context=await browser.newContext({serviceWorkers:'block'});
+ await context.route('**/*',route=>{if(route.request().url().startsWith(origin+'/'))return route.continue();external.push(route.request().url());return route.abort()});
+ context.on('request',request=>{if(!request.url().startsWith(origin+'/')&&!request.url().startsWith('blob:'))external.push(request.url())});
+ const page=await context.newPage();page.on('pageerror',e=>pageErrors.push(e.message));
+ await page.goto(origin);await page.waitForFunction(()=>window.reviewReady===true);
+ const pdf=new Uint8Array(await page.evaluate(()=>window.syntheticPdf()));
+ a=await identity();const b=await identity(),contact=randomUUID(),other=randomUUID(),conv=randomUUID(),message=randomUUID();
+ sql("INSERT INTO public.contacts VALUES ('"+contact+"'),('"+other+"'); INSERT INTO public.service_conversations VALUES ('"+conv+"','"+contact+"'); INSERT INTO public.service_messages VALUES ('"+message+"','"+conv+"','customer');");
+ for(const [u,c] of [[a,contact],[b,other]])sql("INSERT INTO public.app_users VALUES ('"+randomUUID()+"','"+u.id+"',true,'Administrador'); INSERT INTO public.app_user_module_grants VALUES ('"+u.id+"','crm'); INSERT INTO crm_p2_private.access_grants VALUES ('"+u.id+"','"+c+"','read',now()+interval '1 hour',NULL),('"+u.id+"','"+c+"','ocr',now()+interval '1 hour',NULL);");
+ const e={receiptId:randomUUID(),provider:'meta',direction:'inbound',sender:'customer',instance:'fixture-p35',externalMessageId:randomUUID(),mediaId:randomUUID(),messageId:message,conversationId:conv,contactId:contact,mime:'application/pdf'};
+ const raw=JSON.stringify(e),sig='sha256='+createHmac('sha256',secret).update(raw).digest('hex');
+ assert.equal(await ports.acceptSignedFixture(raw,sig,pdf),true);assert.equal((await privateInbound(e.receiptId,conf,ports)).state,'ready');
+ const asset=sql("SELECT asset_id FROM crm_p2_private.reservations WHERE receipt_id='"+e.receiptId+"' AND state='ready';");assert.ok(asset);
+ ctx={assetId:asset,contactId:contact,conversationId:conv,messageId:message};
+ const open=async(config,scope,user)=>page.evaluate(x=>window.openReview(x.config,x.scope,x.token),{config,scope,token:user.token});
+ const begin=async()=>{await page.locator('#ocr-confirm').check();await page.getByRole('button',{name:'Analisar documento'}).click()};
+ const findings=page.getByLabel('Informações reconhecidas');
+ const waitText=async text=>page.waitForFunction(t=>document.querySelector('[role=status]').textContent.includes(t),text,{timeout:120000});
+ const empty=async()=>assert.equal(await findings.textContent(),'');
+ await open({},ctx,a);assert.equal(await page.getByRole('button',{name:'Analisar documento'}).isDisabled(),true);assert.equal(reads,0);
+ await open(conf,ctx,b);await begin();await waitText('indisponível');await empty();
+ await open(conf,{...ctx,contactId:other},a);await begin();await waitText('indisponível');await empty();assert.equal(reads,0);
+ await open(conf,ctx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await findings.textContent(),/página 1/);await page.locator('#ocr-reviewed').check();
+ assert.equal(await page.getByRole('button',{name:/salvar/i}).count(),0);
+ revoke();await waitText('Autorização indisponível');await empty();restore();
+ await open(conf,ctx,a);delayRead=true;readStarted=false;await begin();for(let i=0;i<50&&!readStarted;i++)await new Promise(r=>setTimeout(r,100));assert.ok(readStarted);await page.getByRole('button',{name:'Cancelar análise'}).click();await waitText('cancelada');await page.waitForTimeout(1200);await empty();
+ await open(conf,ctx,a);readStarted=false;await begin();for(let i=0;i<50&&!readStarted;i++)await new Promise(r=>setTimeout(r,100));assert.ok(readStarted);await page.evaluate(x=>window.switchReview(x),{...ctx,contactId:other});await waitText('Atendimento alterado');await page.waitForTimeout(1200);await empty();delayRead=false;
+ await open(conf,ctx,a);revokeAfterRead=true;await begin();await waitText('indisponível');await empty();restore();
+ await open(conf,ctx,a);await begin();await waitText('Análise concluída');await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
+ assert.equal(external.length,0);assert.equal(pageErrors.length,0,'browser errors '+pageErrors.join('; '));assert.equal(sql("SELECT count(*) FROM public.service_messages WHERE id='"+message+"';"),'1');
+ writeFileSync('review-evidence.json',JSON.stringify({scope:'synthetic lab',format:'application/pdf',tests:['default off','wrong contact JWT','context mismatch','real OCR','review without writer','revocation after display','cancel','switch contact','revocation during analysis','close'],externalRequests:external.length,reads},null,2));
+ console.log('CRM_P3_5_CONNECTED_BROWSER_REVIEW_PASS');
+}finally{await browser?.close();await new Promise(r=>server.close(r))}
