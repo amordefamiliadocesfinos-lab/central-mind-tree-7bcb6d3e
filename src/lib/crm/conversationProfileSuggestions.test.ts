@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { proposeCrmConversationProfileFields, buildCrmConversationSaveReport, normalizeCrmFiscalDocument } from './conversationProfileSuggestions';
+import { proposeCrmConversationProfileFields, buildCrmConversationSaveReport, normalizeCrmFiscalDocument, buildCrmAttachmentReview, CRM_ATTACHMENT_REVIEW_LIMIT } from './conversationProfileSuggestions';
 import { assertCrmDocumentFillPrecondition, buildContactProfilePatch, getContactPatchConflicts } from './contactEditContract';
 
 const msg = (id: string, sender: string, content: string, created_at = '2026-11-27T12:00:00Z') => ({
-  id, sender, content, created_at,
+  id, sender, content, created_at, message_type: 'text',
 });
 
 test('B1 extracts labelled contact evidence only from customer messages', () => {
@@ -663,7 +663,7 @@ test('U4-B fiscal: agent, quoted, third-party, non-text and malformed sources ne
     fiscalMsg('audio', 'Meu CPF é ' + cpfFixture, undefined, 'audio'),
     fiscalMsg('invalid', 'Meu CPF é 11111111111'),
     fiscalMsg('other', 'CPF da minha mãe: ' + cpfFixture),
-    { ...msg('unknown', 'customer', 'Meu CPF é ' + cpfFixture) },
+    { ...msg('unknown', 'customer', 'Meu CPF é ' + cpfFixture), message_type: undefined },
   ], { person_type: 'fisica' });
   assert.equal(result.find(x => x.field === 'document'), undefined);
 });
@@ -688,7 +688,7 @@ test('U4-B fiscal: fresh row guard refuses concurrent person type or document ch
   const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
   const writer = readFileSync('src/lib/crm/contactProfileWriter.ts', 'utf8');
   assert.match(panel, /Conferi titularidade e finalidade do documento/);
-  assert.equal(panel.split("select('id,sender,content,created_at,message_type')").length, 3);
+  assert.equal(panel.split("select('id,sender,content,created_at,message_type,media_url,media_mime_type,media_filename,media_caption')").length, 3);
   assert.match(panel, /saveContactProfile\(\{ contactId: contact.id, baseline: contact, draft: patch, documentPersonType \}\)/);
   assert.match(writer, /assertCrmDocumentFillPrecondition\(input.baseline, latest, patch, input.documentPersonType\)/);
   assert.match(writer, /\.eq\('updated_at', latest.updated_at\)/);
@@ -769,4 +769,65 @@ test('U4-B commercial: no autonomous writes and existing writer rejects concurre
   assert.match(panel, /CRM_COMMERCIAL_CATEGORIES\[insight.category\]/);
   assert.match(panel, /String\(contact\[item.field\] \?\? ''\).trim\(\)/);
   assert.doesNotMatch(panel, /\.update\(|\.insert\(|\.upsert\(|persistCrmLiveContext|refreshCrmLiveContext/);
+});
+
+
+test('U4-B attachments: declared PDF, Office, text file, image, audio, video and missing reference are classified without accessing or exposing files', () => {
+  const rows = [
+    { ...msg('pdf', 'customer', 'PDF'), message_type: 'document', media_mime_type: 'application/pdf', media_url: 'https://example.invalid/private.pdf', media_filename: 'private.pdf', media_caption: 'private caption' },
+    { ...msg('office', 'customer', 'document'), message_type: 'document', media_mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    { ...msg('txt', 'customer', 'document'), message_type: 'document', media_mime_type: 'text/plain' },
+    { ...msg('image', 'customer', 'image'), message_type: 'image', media_mime_type: 'image/jpeg' },
+    { ...msg('audio', 'customer', 'audio'), message_type: 'audio', media_mime_type: 'audio/ogg' },
+    { ...msg('video', 'customer', 'video'), message_type: 'video', media_mime_type: 'video/mp4' },
+    { ...msg('agent', 'agent', 'PDF'), message_type: 'document', media_mime_type: 'application/pdf' },
+    msg('plain', 'customer', 'Texto direto'),
+  ];
+  const result = buildCrmAttachmentReview(rows);
+  assert.equal(result.total, 6);
+  assert.deepEqual(result.items.map(item => item.kind), ['pdf','office','text_file','image','audio','video']);
+  assert.equal(result.items[0].referencePresent, true);
+  assert.equal(result.items[0].captionPresent, true);
+  assert.equal(result.items[1].referencePresent, false);
+  assert.ok(result.items.every(item => item.contentRead === false));
+  assert.ok(!JSON.stringify(result).includes('example.invalid'));
+  assert.ok(!JSON.stringify(result).includes('private.pdf'));
+  assert.ok(!JSON.stringify(result).includes('private caption'));
+});
+
+test('U4-B attachments: mismatched MIME and text with media metadata remain inconsistent, never direct text', () => {
+  const rows = [
+    { ...msg('wrong', 'customer', 'Meu nome é Pessoa Errada'), message_type: 'image', media_mime_type: 'application/pdf' },
+    { ...msg('caption', 'customer', 'E-mail: errado@example.com'), media_caption: 'E-mail: errado@example.com' },
+    { ...msg('doc', 'customer', 'Cidade: Errada'), message_type: 'document' },
+    { ...msg('unknown', 'customer', 'Cidade: Errada'), message_type: undefined },
+    msg('valid', 'customer', 'Cidade: Itapema'),
+  ];
+  const review = buildCrmAttachmentReview(rows);
+  assert.equal(review.total, 3);
+  assert.equal(review.items[0].kind, 'unknown');
+  assert.equal(review.items[0].metadataConflict, true);
+  assert.equal(review.items[1].metadataConflict, true);
+  assert.equal(review.items[2].kind, 'document');
+  const proposals = proposeCrmConversationProfileFields(rows, {});
+  assert.deepEqual(proposals.map(item => [item.field,item.value]), [['city','Itapema']]);
+});
+
+test('U4-B attachments: deduplicated source inventory explicitly marks bounded results', () => {
+  const rows = Array.from({ length: CRM_ATTACHMENT_REVIEW_LIMIT + 1 }, (_, i) =>
+    ({ ...msg('doc-' + i, 'customer', 'PDF'), message_type: 'document', media_mime_type: 'application/pdf' }));
+  const result = buildCrmAttachmentReview([...rows, rows[0]]);
+  assert.equal(result.total, CRM_ATTACHMENT_REVIEW_LIMIT + 1);
+  assert.equal(result.items.length, CRM_ATTACHMENT_REVIEW_LIMIT);
+  assert.equal(result.truncated, true);
+});
+
+test('U4-B attachments: scoped read and reread include metadata, human gate and no media fetch or new writer', () => {
+  const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
+  assert.equal(panel.split("select('id,sender,content,created_at,message_type,media_url,media_mime_type,media_filename,media_caption')").length, 3);
+  assert.match(panel, /!attachmentReview \|\| attachmentReview\.truncated \|\| \(attachmentReview\.total > 0 && !attachmentsChecked\)/);
+  assert.match(panel, /JSON\.stringify\(currentHistory\) !== analyzedHistoryRef\.current/);
+  assert.match(panel, /Conferi os anexos na conversa original/);
+  assert.match(panel, /confirmRequestId !== analysisRequestRef\.current/);
+  assert.doesNotMatch(panel, /\bfetch\(|\.download\(|\.upload\(|\.createSignedUrl\(|\.update\(|\.insert\(|\.upsert\(/);
 });
