@@ -7,9 +7,12 @@ import {Label} from '@/components/ui/label';
 import {supabase} from '@/integrations/supabase/client';
 import {formatCurrency} from '@/lib/utils';
 import {format} from 'date-fns';
+import {readFinancialPages} from '@/lib/financial/readFinancialPages';
+import {receiptMovementMatches} from '@/lib/financial/settlementPreview';
+import {moneyCents} from '@/lib/financial/manualMoney';
 
 type Shop={id:string;name:string};
-type Receipt={id:string;description:string;value:number;value_paid:number;payment_date:string|null;marketplace_account:string|null;channel_account_id:string|null};
+type Receipt={id:string;value:string;movement_date:string;account_id:string|null;account:{name:string}|null;entry:{description:string;marketplace_account:string|null;channel_account_id:string|null;lifecycle_status:string}|null};
 export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOpenChange:(v:boolean)=>void}){
  const [shops,setShops]=useState<Shop[]>([]);
  const [shop,setShop]=useState('');
@@ -37,18 +40,21 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOp
  const inspect=async(e:React.FormEvent)=>{
   e.preventDefault();reset();
   const selected=shops.find(s=>s.id===shop);
-  const value=Number(amount);
-  if(!selected||!date||!Number.isFinite(value)||value<=0)return;
+  const value=moneyCents(amount);
+  if(!selected||!date||value===null||value<=0){setError('Informe um crédito positivo em centavos exatos.');return;}
   setLoading(true);
   try{
    const [receipts,unknown,orders]=await Promise.all([
-    supabase.from('financial_entries').select('id,description,value,value_paid,payment_date,marketplace_account,channel_account_id').eq('lifecycle_status','active').eq('type','receber').eq('sales_channel','shopee').eq('payment_date',date).order('id').limit(500),
+    readFinancialPages<Receipt>(async(from,to)=>{
+     const response=await supabase.from('financial_movements').select('id,value:value::text,movement_date,account_id,account:financial_accounts(name),entry:financial_entries!inner(description,marketplace_account,channel_account_id,lifecycle_status,type)',{count:'exact'}).eq('entry.type','receber').eq('movement_date',date).order('id').range(from,to);
+     return {...response,data:response.data as unknown as Receipt[]|null};
+    }),
     supabase.from('financial_entries').select('id,order:orders!financial_entries_order_id_fkey!inner(channel)',{count:'exact',head:true}).eq('lifecycle_status','active').eq('type','receber').in('order.channel',['marketplace','ecommerce']).is('channel_account_id',null).not('order_id','is',null),
     supabase.from('financial_entries').select('id',{count:'exact',head:true}).eq('lifecycle_status','active').eq('type','receber').eq('channel_account_id',selected.id).not('order_id','is',null)
    ]);
-   if(receipts.error||unknown.error||orders.error||unknown.count===null||orders.count===null||(receipts.data||[]).length>=500)throw new Error('Consulta incompleta. Não é possível confirmar a ausência de duplicidade.');
-   // Include all same-value receipts on the date, even if store attribution is unclear.
-   setMatches(((receipts.data||[]) as Receipt[]).filter(r=>Number(r.value_paid)===value||Number(r.value)===value));
+   if(unknown.error||orders.error||unknown.count===null||orders.count===null)throw new Error('Consulta incompleta. Não é possível confirmar a ausência de duplicidade.');
+   // Include exact same-date movements even if source or store is uncertain.
+   setMatches(receiptMovementMatches(receipts,date,amount));
    setUnassigned(unknown.count);setLinked(orders.count);setChecked(true);
   }catch(err){setError(err instanceof Error?err.message:'Falha na consulta.');}
   finally{setLoading(false);}
@@ -62,10 +68,10 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOp
  </form>
  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
  {checked&&<div className="space-y-2 border rounded-lg p-3">
- <strong>{matches.length?'Possíveis recebimentos já registrados':'Nenhuma coincidência exata por data de quitação e valor'}</strong>
- {matches.map(r=><div key={r.id} className="border-t pt-2 text-sm"><p>{r.description} · {formatCurrency(Number(r.value_paid))}</p><p className="text-muted-foreground">{r.marketplace_account||'Loja não identificada'}</p></div>)}
+ <strong>{matches.length?'Possíveis recebimentos já registrados':'Nenhum movimento individual com coincidência exata de data e valor'}</strong>
+ {matches.map(r=><div key={r.id} className="border-t pt-2 text-sm"><p>{r.entry?.description||'Origem não visível'} · {formatCurrency(Number(r.value))}</p><p className="text-muted-foreground">{r.account?.name||'Conta financeira não identificada'} · {r.entry?.channel_account_id===shop?'Loja selecionada':r.entry?.marketplace_account||'Loja diferente ou não identificada'} · {r.entry?.lifecycle_status||'Estado não identificado'}</p></div>)}
  <p className="text-sm">Obrigações vinculadas à loja: {linked}. Obrigações de marketplace/e-commerce sem ID de loja: {unassigned}. Inclui quitadas e abertas.</p>
- <p className="text-sm text-muted-foreground">A ausência de coincidência não comprova que a receita é nova. Confira o extrato e os pedidos correspondentes. Registro e conciliação permanecem separados; nenhuma nova receita será criada nesta assistência.</p>
+ <p className="text-sm text-muted-foreground">A consulta usa movimentos legados por data efetiva, inclusive históricos com obrigação cancelada. Um repasse pode agrupar vários movimentos; a ausência de coincidência individual não comprova que a receita é nova. Não certifica caixa efetivo retificado D1. Confira o extrato e os pedidos correspondentes. Registro e conciliação permanecem separados; nenhuma nova receita será criada nesta assistência.</p>
  </div>}
  <Button variant="outline" onClick={()=>onOpenChange(false)}>Fechar</Button>
  </DialogContent></Dialog>;

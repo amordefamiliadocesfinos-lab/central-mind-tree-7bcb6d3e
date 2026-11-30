@@ -1,5 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {settlementPreview,matchesSettlementAccount} from './settlementPreview.ts';
+import {settlementPreview,matchesSettlementAccount,selectedLegacyBalance,receiptMovementMatches} from './settlementPreview.ts';
 test('gross minus observed fees compared to bank credit without rounding invalid input',()=>{assert.equal(settlementPreview(100,20,80)?.matches,true);assert.equal(settlementPreview(100,20,79)?.difference,-1);assert.equal(settlementPreview(100,101,0),null);assert.equal(settlementPreview(100,0.001,100),null);});
 test('only same canonical Shopee account; no text inference',()=>{const order={channel:'shopee',channel_account_id:'a'};assert.equal(matchesSettlementAccount({order},'a'),true);assert.equal(matchesSettlementAccount({order,channel_account_id:'b'},'a'),false);assert.equal(matchesSettlementAccount({order},'b'),false);assert.equal(matchesSettlementAccount({order:{channel:'marketplace',channel_account_id:'a'}},'a'),false);});
+test('exact input and selected legacy balance reject fractional or duplicate obligations',()=>{
+ assert.equal(settlementPreview('100.00','2.00','98.00')?.matches,true);
+ assert.equal(settlementPreview('100.000000001','2','98'),null);
+ const e={id:'a',value:'100.00',value_paid:'33.33'};
+ assert.equal(selectedLegacyBalance([e,{id:'b',value:'1.00',value_paid:'0'}]),6767);
+ assert.equal(selectedLegacyBalance([e,e]),null);
+ assert.equal(selectedLegacyBalance([{...e,value_paid:'33.333'}]),null);
+});
+test('receipt matching uses effective movement date and actual movement amount, not principal',()=>{
+ const m={id:'m',movement_date:'2026-11-30',value:'95.00',value_paid:'100.00'};
+ assert.deepEqual(receiptMovementMatches([m],'2026-11-30','95.00'),[m]);
+ assert.deepEqual(receiptMovementMatches([m],'2026-11-30','100'),[]);
+ assert.deepEqual(receiptMovementMatches([m],'2026-11-29','95'),[]);
+});

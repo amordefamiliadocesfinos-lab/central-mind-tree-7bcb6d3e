@@ -8,7 +8,7 @@ import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/compo
 import {supabase} from '@/integrations/supabase/client';
 import {formatCurrency} from '@/lib/utils';
 import {format} from 'date-fns';
-import {settlementPreview,matchesSettlementAccount} from '@/lib/financial/settlementPreview';
+import {settlementPreview,matchesSettlementAccount,selectedLegacyBalance} from '@/lib/financial/settlementPreview';
 
 interface Props {open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void}
 type Shop={id:string;name:string};
@@ -43,8 +43,9 @@ export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
  },[open]);
  const visible=entries.filter(e=>matchesSettlementAccount(e,shop));
  const chosen=visible.filter(e=>selected.includes(e.id));
- const balance=chosen.reduce((sum,e)=>sum+Number(e.value)-Number(e.value_paid),0);
- const preview=gross.trim()&&fee.trim()&&credit.trim()?settlementPreview(Number(gross),Number(fee),Number(credit)):null;
+ const balanceCents=selectedLegacyBalance(chosen);
+ const balance=balanceCents===null?null:balanceCents/100;
+ const preview=gross.trim()&&fee.trim()&&credit.trim()?settlementPreview(gross,fee,credit):null;
  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
  <DialogHeader><DialogTitle>Preparar repasse Shopee</DialogTitle><DialogDescription>Conferência consultiva de valores observados e conta comercial. Não registra baixa, receita ou conciliação. A gravação depende da validação do contrato financeiro.</DialogDescription></DialogHeader>
  {loading&&<p role="status">Consultando contas e recebíveis...</p>}
@@ -60,9 +61,9 @@ export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
  <div className="rounded border p-3 space-y-2"><strong>Recebíveis da loja selecionada</strong>
  {shop&&!loading&&!error&&!visible.length&&<p className="text-sm text-muted-foreground">Nenhum recebível ativo com vínculo direto e identidade compatível. Não crie outra receita para preencher a lacuna.</p>}
  {visible.map(e=><label key={e.id} className="flex items-center gap-2 border-t py-2"><Checkbox checked={selected.includes(e.id)} onCheckedChange={v=>setSelected(old=>v?[...old,e.id]:old.filter(id=>id!==e.id))}/><span className="flex-1">{e.order.order_number} · {e.order.customer_name}</span><strong>{formatCurrency(Number(e.value)-Number(e.value_paid))}</strong></label>)}
- <p className="text-sm">Saldo selecionado: {formatCurrency(balance)}</p></div>
- {preview&&shop&&account&&date&&<div className="rounded border p-3 space-y-1"><p>Líquido calculado: <strong>{formatCurrency(preview.net)}</strong></p><p>Crédito informado: {formatCurrency(preview.bankCredit)}</p><p>Diferença: {formatCurrency(preview.difference)}</p><p className="text-sm">{preview.matches?'Valores informados coincidem aritmeticamente; isso não comprova conciliação.':'Valores divergentes: confira taxas, subsídios e outros ajustes.'}</p><p className="text-sm">Saldo selecionado versus bruto informado: {formatCurrency(balance-preview.gross)}</p></div>}
- <p className="text-sm text-muted-foreground">Valores previstos pelo Motor Econômico não são evidência bancária. Pedidos sem identidade ou sem obrigação vinculada ficam fora da seleção. Não há gravação neste diálogo.</p>
+ <p className="text-sm">Saldo legado selecionado (não certifica principal D1): {balance===null?'Indisponível — confira a integridade dos recebíveis':formatCurrency(balance)}</p></div>
+ {preview&&shop&&account&&date&&<div className="rounded border p-3 space-y-1"><p>Líquido calculado: <strong>{formatCurrency(preview.net)}</strong></p><p>Crédito informado: {formatCurrency(preview.bankCredit)}</p><p>Diferença: {formatCurrency(preview.difference)}</p><p className="text-sm">{preview.matches?'Valores informados coincidem aritmeticamente; isso não comprova conciliação nem autoriza quitação.':'Valores divergentes: confira taxas, subsídios e outros ajustes.'}</p><p className="text-sm">Saldo legado selecionado versus bruto informado: {balance===null?'Indisponível':formatCurrency(balance-preview.gross)}</p></div>}
+ <p className="text-sm text-muted-foreground">Valores previstos pelo Motor Econômico não são evidência bancária. Pedidos sem identidade ou sem obrigação vinculada ficam fora da seleção. As deduções do repasse não são novas despesas de caixa se já estiverem incorporadas ao líquido. Sem rateio comprovado por pedido, o bruto selecionado não é principal liquidado. Não há gravação neste diálogo.</p>
  <Button variant="outline" onClick={()=>onOpenChange(false)}>Fechar</Button>
  </DialogContent></Dialog>;
 }
