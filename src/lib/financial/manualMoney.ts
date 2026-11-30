@@ -23,3 +23,15 @@ export function validateManualPayment(value:number|string,principal:number|strin
  if(payment>remaining)throw new Error('A baixa não pode superar o saldo de '+(remaining/100).toFixed(2)+'.');
  return {amount:payment/100,fullyPaid:payment===remaining};
 }
+
+export function balanceAdjustment(current:number|string,target:number|string){
+ const signed=(value:number|string)=>{
+  const raw=String(value).trim(),negative=raw.startsWith('-');
+  const amount=moneyCents(negative?raw.slice(1):raw);
+  if(amount===null)throw Error('Saldo fracionado ou inválido. Confira a integridade financeira; não arredonde o histórico.');
+  return negative?-amount:amount;
+ };
+ const before=signed(current),after=signed(target),delta=after-before;
+ if(!Number.isSafeInteger(delta))throw Error('Diferença fora da precisão suportada.');
+ return {type:delta>=0?'receber' as const:'pagar' as const,value:Math.abs(delta)/100,target:after/100};
+}
