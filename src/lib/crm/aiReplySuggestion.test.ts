@@ -51,6 +51,8 @@ async function run() {
     'B3: fala do cliente jamais equivale a reenvio do operador.');
   assert(!isRecentIdenticalCrmOutbound('Pode conferir o recebimento?', [{ ...recent[0], created_at: '2026-11-28T12:00:00Z' }], now),
     'B3: mensagem fora das 24 horas não deve gerar alerta.');
+  assert(!isRecentIdenticalCrmOutbound('Pode conferir o recebimento?', [{ ...recent[0], message_type: 'audio' }], now),
+    'B3: o marcador de áudio não pode ser tratado como mensagem de texto duplicada.');
   assert(!isRecentIdenticalCrmOutbound('Bom dia', recent, now) && !isRecentIdenticalCrmOutbound('Pode conferir o pagamento?', recent, now),
     'B3: saudação curta e mensagem diferente não geram alerta.');
 
