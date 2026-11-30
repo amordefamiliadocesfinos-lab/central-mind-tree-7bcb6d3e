@@ -12,10 +12,10 @@ import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {remainingCents} from '@/lib/financial/manualMoney';
 import {settlementPreview,matchesSettlementAccount,selectedLegacyBalance} from '@/lib/financial/settlementPreview';
 
-interface Props {open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void}
+interface Props {open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void;onInspectReceipt?:(initial:{shop:string;date:string;amount:string})=>void;onOpenAccounts?:()=>void}
 type Shop={id:string;name:string};
 type Entry={id:string;value:string;value_paid:string;channel_account_id:string|null;order:{id:string;order_number:string;customer_name:string;channel:string;channel_account_id:string|null;deleted_at:string|null}};
-export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
+export function MarketplaceSettlementDialog({open,onOpenChange,onInspectReceipt,onOpenAccounts}:Props){
  const [shops,setShops]=useState<Shop[]>([]);
  const [accounts,setAccounts]=useState<Shop[]>([]);
  const [entries,setEntries]=useState<Entry[]>([]);
@@ -63,14 +63,19 @@ export function MarketplaceSettlementDialog({open,onOpenChange}:Props){
  <div><Label>Deduções líquidas observadas (taxas)</Label><Input type="number" min="0" step=".01" value={fee} onChange={e=>setFee(e.target.value)}/></div>
  <div><Label>Crédito observado no extrato bancário</Label><Input type="number" min="0" step=".01" value={credit} onChange={e=>setCredit(e.target.value)}/></div>
  </div>
- {!loading&&!error&&!accounts.length&&<p role="status" className="text-sm text-muted-foreground">Nenhuma conta bancária ativa cadastrada. Cadastre a conta real do crédito antes de preparar o repasse; não utilize uma conta de cartão como substituta.</p>}
+ {!loading&&!error&&!accounts.length&&<p role="status" className="text-sm text-muted-foreground">Nenhuma conta bancária ativa cadastrada. Para registrar um crédito bancário, cadastre a conta real. Para conferir um crédito já lançado no Caixa Principal, use Recebimento Shopee. Não utilize cartão como conta de depósito.</p>}
  <div className="rounded border p-3 space-y-2"><strong>Recebíveis da loja selecionada</strong>
  {shop&&!loading&&!error&&!visible.length&&<p className="text-sm text-muted-foreground">Nenhum recebível ativo com vínculo direto e identidade compatível. Não crie outra receita para preencher a lacuna.</p>}
  {visible.map(e=><label key={e.id} className="flex items-center gap-2 border-t py-2"><Checkbox disabled={remainingCents(e.value,e.value_paid)===null} checked={selected.includes(e.id)} onCheckedChange={v=>setSelected(old=>v===true?Array.from(new Set([...old,e.id])):old.filter(id=>id!==e.id))}/><span className="flex-1">{e.order.order_number} · {e.order.customer_name}</span><strong>{remainingCents(e.value,e.value_paid)===null?'Saldo inconsistente':formatCurrency(remainingCents(e.value,e.value_paid)!/100)}</strong></label>)}
  <p className="text-sm">Saldo legado selecionado (não certifica principal D1): {!chosen.length?'Selecione recebíveis':balance===null?'Indisponível — confira a integridade dos recebíveis':formatCurrency(balance)}</p></div>
  {!loading&&!error&&gross.trim()&&fee.trim()&&credit.trim()&&!preview&&<p role="alert" className="text-sm text-destructive">Confira valores em centavos exatos e deduções que não excedam o bruto.</p>}
- {preview&&shop&&account&&date&&<div className="rounded border p-3 space-y-1"><p>Líquido calculado: <strong>{formatCurrency(preview.net)}</strong></p><p>Crédito informado: {formatCurrency(preview.bankCredit)}</p><p>Diferença: {formatCurrency(preview.difference)}</p><p className="text-sm">{preview.matches?'Valores informados coincidem aritmeticamente; isso não comprova conciliação nem autoriza quitação.':'Valores divergentes: confira taxas, subsídios e outros ajustes.'}</p><p className="text-sm">Saldo legado selecionado versus bruto informado: {balance===null?'Indisponível':formatCurrency(balance-preview.gross)}</p></div>}
+ {preview&&shop&&date&&<div className="rounded border p-3 space-y-1">{!account&&<p className="text-xs text-muted-foreground">Prévia aritmética sem conta bancária identificada.</p>}<p>Líquido calculado: <strong>{formatCurrency(preview.net)}</strong></p><p>Crédito informado: {formatCurrency(preview.bankCredit)}</p><p>Diferença: {formatCurrency(preview.difference)}</p><p className="text-sm">{preview.matches?'Valores informados coincidem aritmeticamente; isso não comprova conciliação nem autoriza quitação.':'Valores divergentes: confira taxas, subsídios e outros ajustes.'}</p><p className="text-sm">Saldo legado selecionado versus bruto informado: {balance===null?'Indisponível':formatCurrency(balance-preview.gross)}</p></div>}
+ <p className="text-sm text-muted-foreground">Se você conhece somente o valor recebido, use a conferência de recebimento. Não informe o líquido no campo bruto nem presuma que a taxa é zero.</p>
  <p className="text-sm text-muted-foreground">Valores previstos pelo Motor Econômico não são evidência bancária. Pedidos sem identidade ou sem obrigação vinculada ficam fora da seleção. As deduções do repasse não são novas despesas de caixa se já estiverem incorporadas ao líquido. Sem rateio comprovado por pedido, o bruto selecionado não é principal liquidado. Não há gravação neste diálogo.</p>
+ <div className="flex flex-wrap justify-end gap-2">
+ {onOpenAccounts&&!loading&&!error&&!accounts.length&&<Button variant="outline" onClick={onOpenAccounts}>Abrir Caixas e Bancos</Button>}
+ {onInspectReceipt&&<Button disabled={loading||!!error||!shop||!date} onClick={()=>onInspectReceipt({shop,date,amount:credit})}>Conferir recebimento já registrado</Button>}
  <Button variant="outline" onClick={()=>onOpenChange(false)}>Fechar</Button>
+ </div>
  </DialogContent></Dialog>;
 }

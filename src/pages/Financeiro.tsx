@@ -34,6 +34,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 export default function Financeiro() {
   const isMobile = useIsMobile();
   const [receiptAssistOpen,setReceiptAssistOpen]=useState(false);
+  const [receiptInitial,setReceiptInitial]=useState<{shop:string;date:string;amount:string}|null>(null);
   const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -116,7 +117,7 @@ export default function Financeiro() {
 
       <div className="container mx-auto p-4 space-y-4">
         <Button variant="outline" className="w-full justify-start" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
-        {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen}/>}
+        {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
         <Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
         {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
@@ -124,8 +125,8 @@ export default function Financeiro() {
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('receber')}><TrendingUp className="h-5 w-5 text-emerald-600" /> Nova conta a receber</Button>
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('pagar')}><TrendingDown className="h-5 w-5 text-red-500" /> Nova conta a pagar</Button>
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('contas')}><ArrowRightLeft className="h-5 w-5 text-blue-600" /> Transferir</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-5 w-5 text-orange-600" /> Conciliar repasse</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>setReceiptAssistOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
+          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-5 w-5 text-orange-600" /> Preparar repasse</Button>
+          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
         </section>
         {/* Period selector */}
         <div className="flex flex-wrap items-center gap-2">
@@ -189,7 +190,7 @@ export default function Financeiro() {
         />
         <UncategorizedReviewDialog open={reviewImportedOpen} onOpenChange={setReviewImportedOpen} categories={categories} onChanged={() => {fetchEntries();fetchAccounts();}} />
         <FinancialIntegrityDialog open={integrityOpen} onOpenChange={setIntegrityOpen} onChanged={() => {fetchEntries();fetchAccounts();}} />
-        <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => {fetchEntries();fetchAccounts();}} />
+        <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => {fetchEntries();fetchAccounts();}} onOpenAccounts={()=>{setSettlementOpen(false);setActiveTab('contas');}} onInspectReceipt={initial=>{setReceiptInitial(initial);setSettlementOpen(false);setReceiptAssistOpen(true);}} />
 
         {readError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{readError} <Button variant="outline" size="sm" onClick={()=>fetchEntries()}>Consultar novamente</Button></div>}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">

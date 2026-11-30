@@ -14,7 +14,7 @@ import {moneyCents} from '@/lib/financial/manualMoney';
 
 type Shop={id:string;name:string};
 type Receipt={id:string;value:string;movement_date:string;account_id:string|null;account:{name:string}|null;entry:{description:string;marketplace_account:string|null;channel_account_id:string|null;lifecycle_status:string}|null};
-export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOpenChange:(v:boolean)=>void}){
+export function ShopeeReceiptAssistDialog({open,onOpenChange,initial}:{open:boolean;onOpenChange:(v:boolean)=>void;initial?:{shop:string;date:string;amount:string}|null}){
  const [shops,setShops]=useState<Shop[]>([]);
  const [shop,setShop]=useState('');
  const [date,setDate]=useState(format(new Date(),'yyyy-MM-dd'));
@@ -32,15 +32,15 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOp
  useEffect(()=>{
   if(!open)return;
   let cancelled=false;
-  reset();setShops([]);setShop('');setLoading(true);
+  reset();setShops([]);setShop('');setDate(initial?.date||format(new Date(),'yyyy-MM-dd'));setAmount(initial?.amount||'');setLoading(true);
   supabase.from('channel_accounts').select('id,name,platform:digital_platforms!inner(name)').eq('is_active',true).ilike('platform.name','%shopee%').order('name').then(({data,error})=>{
    if(cancelled)return;
    if(error)setError('Não foi possível carregar as contas comerciais.');
-   else setShops((data||[]) as Shop[]);
+   else {const rows=(data||[]) as Shop[];setShops(rows);if(initial?.shop&&rows.some(s=>s.id===initial.shop))setShop(initial.shop);}
    setLoading(false);
   });
   return()=>{cancelled=true;request.current?.abort();};
- },[open]);
+ },[open,initial]);
  const reset=()=>{setChecked(false);setMatches([]);setDayReceipts([]);setRecordedAccount('');setChosenIds([]);setUnassigned(null);setLinked(null);setError('');};
  const inspect=async(e:React.FormEvent)=>{
   e.preventDefault();reset();
