@@ -266,6 +266,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     const response=await query.range(from,to).abortSignal(controller.signal);
     return {...response,data:response.data as unknown as MovementWithDetails[]|null};
     },controller.signal);
+    if(rows.some(row=>!row.entry||!['pagar','receber'].includes(row.entry.type)))throw Error('Há movimento sem obrigação visível; o extrato não pode ser consolidado.');
     if(!controller.signal.aborted)setMovements(rows);
     }catch(e){if(!controller.signal.aborted)setMovementError(e instanceof Error?e.message:'Extrato indisponível.');}
     finally{if(!controller.signal.aborted)setLoading(false);}
@@ -1175,7 +1176,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                     {loading || movementError ? (
                       <TableRow>
                         <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
-                          Carregando...
+                          {loading?'Carregando…':'Extrato indisponível. Consulte novamente.'}
                         </TableCell>
                       </TableRow>
                     ) : filteredMovements.length === 0 ? (
