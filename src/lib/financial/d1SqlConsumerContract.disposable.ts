@@ -3,6 +3,8 @@ import {readFileSync} from 'node:fs';
 import {projectRealizedCash,type CashMovementRow} from './realizedCash.ts';
 import {strategicPosition,type PositionAccount,type PositionEntry} from './strategicPosition.ts';
 import {projectCash} from './cashProjection.ts';
+import {remainingCents,validateManualPayment} from './manualMoney.ts';
+import {calculateAdjustedSettlement} from './adjustedSettlementCandidate.ts';
 import {compareObligation,type ObligationComparison} from './d1ConsumerCompatibilityCandidate.ts';
 // This executable consumes real PostgreSQL output from the existing disposable CI.
 // No synthetic JSON substitutes for the SQL projection.
@@ -108,3 +110,26 @@ assert.equal(structuredForecast.opening,341);assert.equal(structuredForecast.inc
 assert.equal(structuredForecast.days[0].events.length,1);
 assert.equal(structuredForecast.days[0].events[0].id,partial.entryId);
 console.log('PASS SQL -> actual FIN-F11, strategicPosition and projectCash: no double-count, same effective date, exact fixture totals; structured subset only, 1 unknown principal excluded explicitly; no production certification');
+
+// The current simple payment validator consumes the paid basis it receives.
+// Prove why its legacy input cannot be used for a structured obligation.
+const paidRow=rows.find(r=>r.entry_id===full.entryId)!;
+assert.equal(remainingCents(paidRow.original_value,paidRow.legacy_paid),1000);
+assert.equal(validateManualPayment('10.00',paidRow.original_value,paidRow.legacy_paid).fullyPaid,true);
+assert.equal(remainingCents(paidRow.original_value,centsText(full.principalPaid!)),0);
+assert.throws(()=>validateManualPayment('10.00',paidRow.original_value,centsText(full.principalPaid!)));
+const partialRow=rows.find(r=>r.entry_id===partial.entryId)!;
+assert.equal(remainingCents(partialRow.original_value,partialRow.legacy_paid),6000);
+assert.equal(remainingCents(partialRow.original_value,centsText(partial.principalPaid!)),5000);
+assert.equal(validateManualPayment('50.00',partialRow.original_value,partialRow.legacy_paid).fullyPaid,false);
+assert.equal(validateManualPayment('50.00',partialRow.original_value,centsText(partial.principalPaid!)).fullyPaid,true);
+// Candidate calculator consumes explicitly known principal, not the effective cash.
+// This is a preview; no simulated payment is persisted and no CRM event is emitted.
+const next=calculateAdjustedSettlement({direction:partialRow.type,remainingPrincipal:centsText(partial.principalRemaining!),principal:'50.00',discount:'5.00',fee:'2.00'});
+assert.equal(next.principal,5000n);assert.equal(next.cash,4300n);assert.equal(next.remainingPrincipal,0n);assert.equal(next.fullySettled,true);
+assert.throws(()=>calculateAdjustedSettlement({direction:partialRow.type,remainingPrincipal:centsText(partial.principalRemaining!),principal:'60.00'}));
+// Retification changed effective cash from 90 to 95; it did not create principal
+// or another payment-confirmed fact. Unknown principal cannot authorize a D1 payment.
+assert.equal(full.principalPaid,10000n);assert.equal(full.effectiveCash,9500n);
+assert.equal(legacy.wouldBeFullySettled,null);assert.equal(legacy.principalRemaining,null);
+console.log('PASS SQL -> actual manual payment validation and adjusted settlement candidate: false legacy remainder, exact principal cap, distinct net cash, no new payment fact');
