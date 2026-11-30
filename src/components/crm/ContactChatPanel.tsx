@@ -820,6 +820,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             )}
           </div>
         )}
+        {whatsappUrl && (commercialOptOut || metaWindowClosed) && (
+          <p className="text-[11px] text-muted-foreground" role="status">
+            Abrir o WhatsApp é uma navegação externa: não registra envio no CRM nem dispensa consentimento, opt-out e regras do canal.
+          </p>
+        )}
         {attachment && (
           <div className="flex items-center gap-2 rounded-md border bg-muted/50 px-2 py-1 text-xs">
             {attachment.type.startsWith('audio/') ? <Mic className="h-3.5 w-3.5" /> : attachment.type.startsWith('video/') ? <Video className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
