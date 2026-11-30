@@ -1,3 +1,4 @@
+import { U03_ACTIONS, validateU03Payload } from './u03-engine-bridge.mjs';
 import { D11_ACTIONS, validateD11Payload } from './d11-bridge.mjs';
 const LEGACY_MAX_BODY_BYTES = 1024;
 const LIVE_MAX_BODY_BYTES = 64 * 1024;
@@ -13,6 +14,7 @@ const encoder = new TextEncoder();
 
 const LIVE_ACTIONS = new Set([
   ...D11_ACTIONS,
+  ...U03_ACTIONS,
   'shopee.cycle.acquire',
   'shopee.cycle.finish',
   'shopee.adao_f12.acquire',
@@ -95,6 +97,7 @@ function validateActionPayload(payload, nowMs) {
   }
 
   if (!LIVE_ACTIONS.has(payload.action)) return false;
+  if (U03_ACTIONS.includes(payload.action)) return validateU03Payload(payload);
   if (D11_ACTIONS.includes(payload.action)) {
     if (!validateD11Payload(payload)) return false;
     // Reuse the exact existing projection contract, not an arbitrary JSON writer.
