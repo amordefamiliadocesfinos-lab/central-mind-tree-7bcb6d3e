@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { financialOriginLinks } from '@/lib/financial/originLinks';
 import {CashPlanComparison} from './CashPlanComparison';
 import {useEffect,useState} from 'react';
 import {format,startOfMonth,endOfMonth,parseISO} from 'date-fns';
@@ -8,7 +10,7 @@ import {Label} from '@/components/ui/label';
 import {supabase} from '@/integrations/supabase/client';
 import {useRealizedCash} from '@/hooks/useRealizedCash';
 import {formatCurrency} from '@/lib/utils';
-import {reviewPeriodEntries,type ClosingEntry} from '@/lib/financial/periodClosing';
+import {reviewPeriodEntries,filterClosingFindings,closingIssueLabels,type ClosingIssue,type ClosingEntry} from '@/lib/financial/periodClosing';
 
 export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChange:(v:boolean)=>void}){
  const [start,setStart]=useState(format(startOfMonth(new Date()),'yyyy-MM-dd'));
@@ -17,16 +19,20 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
  const [review,setReview]=useState<ReturnType<typeof reviewPeriodEntries>|null>(null);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(true);
+ const [issue,setIssue]=useState<ClosingIssue|'all'>('all');
+ const [page,setPage]=useState(0);
+ const findings=review?filterClosingFindings(review.findings,issue):[];
+ const pageSize=20;
  const cash=useRealizedCash({startDate:parseISO(period.start),endDate:parseISO(period.end)},period.revision);
  useEffect(()=>{
   const controller=new AbortController();
-  setReview(null);setError('');setLoading(true);
+  setReview(null);setError('');setLoading(true);setIssue('all');setPage(0);
   async function read(){
    const rows:ClosingEntry[]=[];let countExpected:number|null=null;
    for(let offset=0;;offset+=500){
-    const {data,error,count}=await supabase.from('financial_entries').select('id,type,value,value_paid,due_date,category_id,is_conciliated,payment_date',{count:'exact'}).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
+    const {data,error,count}=await supabase.from('financial_entries').select('id,type,description,value,value_paid,due_date,category_id,is_conciliated,payment_date,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)',{count:'exact'}).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
     if(error||count===null||!data||(countExpected!==null&&countExpected!==count))throw Error('Consulta de obrigações incompleta ou alterada.');
-    countExpected=count;rows.push(...data as ClosingEntry[]);
+    countExpected=count;rows.push(...data as unknown as ClosingEntry[]);
     if(rows.length===count)break;
     if(data.length!==500||rows.length>count)throw Error('Consulta incompleta.');
    }
@@ -45,6 +51,24 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
  {cash.report&&<div className="rounded border p-3 space-y-1"><strong>Caixa realizado — movimentos visíveis</strong><p>Entradas: {formatCurrency(cash.report.incoming)}</p><p>Saídas: {formatCurrency(cash.report.outgoing)}</p><p>Variação líquida: {formatCurrency(cash.report.net)}</p><p className="text-xs text-muted-foreground">Inclui transferências internas e não representa lucro.</p></div>}
  {open&&cash.report&&<CashPlanComparison key={period.start+':'+period.end} actual={cash.report} start={period.start} end={period.end}/>}
  {review&&<div className="rounded border p-3 space-y-1"><strong>Obrigações ativas com vencimento no período</strong><p>A pagar atualmente: {formatCurrency(review.payable)}</p><p>A receber atualmente: {formatCurrency(review.receivable)}</p><p>Sem categoria: {review.uncategorized}</p><p>Com pagamento e sem marca de conciliação: {review.unconfirmed}</p><p>Pago acima do valor: {review.overpaid}</p></div>}
+ {review&&<section className="rounded border p-3 space-y-3" aria-label="Lançamentos para revisar">
+ <h3 className="font-semibold">Lançamentos para revisar ({review.findings.length})</h3>
+ <p className="text-xs text-muted-foreground">Obrigações ativas por vencimento. Cada lançamento aparece uma única vez, mesmo com vários motivos. A marca de conciliação é apenas um estado registrado; não prova crédito bancário.</p>
+ <div className="flex flex-wrap gap-2" aria-label="Filtrar pendências">
+ {(['all','uncategorized','unconfirmed','overpaid'] as const).map(key=><Button key={key} type="button" size="sm" variant={issue===key?'default':'outline'} aria-pressed={issue===key} onClick={()=>{setIssue(key);setPage(0);}}>{key==='all'?'Todas':closingIssueLabels[key]} ({key==='all'?review.findings.length:review[key]})</Button>)}
+ </div>
+ {!findings.length&&<p className="text-sm text-muted-foreground">Nenhum lançamento neste recorte de revisão. Isso não certifica fechamento ou conciliação.</p>}
+ {findings.slice(page*pageSize,(page+1)*pageSize).map(({entry,issues})=><div key={entry.id} className="rounded border p-3 space-y-2 text-sm">
+ <strong className="break-words">{entry.description||'Lançamento sem descrição'}</strong>
+ <p>{entry.type==='pagar'?'A pagar':'A receber'} · Vencimento: {entry.due_date.split('-').reverse().join('/')}</p>
+ <p>Valor: {formatCurrency(Number(entry.value))} · Pago/recebido: {formatCurrency(Number(entry.value_paid))}</p>
+ <p>Data de pagamento registrada: {entry.payment_date?.split('-').reverse().join('/')||'Não informada'}</p>
+ <div className="flex flex-wrap gap-1">{issues.map(key=><span key={key} className="rounded border px-2 py-1 text-xs">{closingIssueLabels[key]}</span>)}</div>
+ <p className="break-all text-xs text-muted-foreground">Referência: {entry.id}</p>
+ <div className="flex flex-wrap gap-2">{financialOriginLinks(entry).map(link=><Button key={link.to} asChild size="sm" variant="outline"><Link to={link.to} onClick={()=>onOpenChange(false)}>{link.label}</Link></Button>)}</div>
+ </div>)}
+ {findings.length>pageSize&&<div className="flex justify-between items-center"><Button type="button" size="sm" variant="outline" disabled={page===0} onClick={()=>setPage(v=>v-1)}>Anterior</Button><span className="text-xs">{page+1} / {Math.ceil(findings.length/pageSize)}</span><Button type="button" size="sm" variant="outline" disabled={(page+1)*pageSize>=findings.length} onClick={()=>setPage(v=>v+1)}>Próxima</Button></div>}
+ </section>}
  <div className="rounded border p-3 text-sm space-y-2"><strong>Conferências ainda necessárias</strong><p>Extratos bancários, transferências, repasses Shopee e diferenças de integridade monetária. A marca de conciliação não é prova independente de crédito bancário.</p><p>Fiscal e tributos: pendência independente, fora deste ciclo. Nenhum valor tributário presumido.</p><p>Leitura paginada não transacional; confirme alterações na origem. Este relatório não certifica fechamento.</p></div>
  <Button variant="outline" onClick={()=>onOpenChange(false)}>Fechar</Button>
  </DialogContent></Dialog>;
