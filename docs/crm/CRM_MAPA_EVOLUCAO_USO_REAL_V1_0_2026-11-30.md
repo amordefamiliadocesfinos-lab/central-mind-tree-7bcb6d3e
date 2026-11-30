@@ -219,3 +219,21 @@ Manter intactos o processo comercial e a arquitetura já implementados; transfor
 **Sequência:** integrar somente PRs com CI aprovada, revisão segura e branch integrável; executar outras frentes em paralelo sem aguardarem UAT. A ausência de vídeo não autoriza omitir regressão, revisar escopo nem escrever em clientes. Após merge, registrar SHA; se o Lovable publicar automaticamente, conferir publicação à parte e não afirmar deploy apenas por GitHub.
 
 **Critério de fechamento técnico:** `IMPLEMENTADO + CI` e, quando realmente mergeado, `INTEGRADO SEM UAT`. **Critério de fechamento funcional:** ficará reservado à fila UAT diferida, sem data presumida.
+
+## 17. Integração técnica do lote B1/B2/B3/C1/C2 — UAT diferida
+
+**Autoridade:** proprietário decidiu adiar as contraprovas de uso real e liberar a engenharia sem aguardar homologação de interface. **Resultado técnico comprovado:** cinco PRs foram de fato **MERGED** na `main` em 30/11/2026, após validação específica dos deltas:
+
+| Frente | PR | Commit de integração | Evidência de engenharia | Estado funcional |
+|---|---|---|---|---|
+| B1 — Áudio sem transcrição identificado no contexto do Assistente | [#1310](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1310) | `af479713807f9dd934b29aa213036c496bb537af` | TypeScript, build e CRM regressions `SUCCESS`; workflow temporário de preview removido após prova de artefato | **INTEGRADO SEM UAT** |
+| B2 — Objetivo/motivo/base de resposta sugerida | [#1312](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1312) | `2a1d61fbc68b9e6ba2798c4c756e35b515637cca` | CRM Technical Validation `SUCCESS`; envio manual preservado | **INTEGRADO SEM UAT** |
+| B3 — Aviso consultivo de texto idêntico recente, sem bloqueio de envio | [#1313](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1313) | `09a8b31347f66949a24534bb125a5b593cdb3c7c` | CI CRM `SUCCESS` após atualização controlada da branch e testes de autoria/tempo/tipo | **INTEGRADO SEM UAT** |
+| C1 — Confirmação de Pedido com status de pagamento e quantidade de documentos anexados | [#1315](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1315) | `ea297575ee2e50f12d57b2c9ba9a36207079f8d1` | CI CRM, teste legado U3 e contrato Operações `SUCCESS` após preservar a estrutura de toast e mover testes para suíte de registro | **INTEGRADO SEM UAT** |
+| C2 — Busca por código, rótulo e descrição nos **33** Resultados | [#1314](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1314) | `2dd95c56f87eaccf8241d23c519624c23f3c3aa7` | CI CRM e CRM U2 `SUCCESS`; catálogo preservado | **INTEGRADO SEM UAT** |
+
+**Ordem lógica preservada:** fidelidade/contraprova A investigada, B1/B2/B3 entregues; C1/C2 entregues. **C3/C4:** revisão do código atual identificou proteções já existentes (Start informa impedimentos e `Analisar mais 8`; Meta diferencia janela de 24h, link externo e opt-out). Sem falha técnica concreta comprovada, não inventar correção nem repetir implementações; **continuar por diferença** quando houver lacuna observável, com UAT real diferida.
+
+**Pendências não eliminadas:** A1 e A2 carecem dos áudios semanticamente comprovados; outros achados do vídeo `CRM-VID-01…18` e portões `CRM-UAT-01…16` continuam rastreados. Não afirmar resolução de cliente, fechamento de 33 cenários, publicação Lovable ou homologação produtiva por causa de merge no GitHub.
+
+**Regra de continuidade:** futuras melhorias técnicas independentes podem prosseguir com revisão, CI e controle de regressão. Quando o proprietário retomar as contraprovas de uso real, testar somente os saldos funcionais do mapa no aplicativo publicado identificado por versão; preservar fila UAT sem bloquear novas entregas.
