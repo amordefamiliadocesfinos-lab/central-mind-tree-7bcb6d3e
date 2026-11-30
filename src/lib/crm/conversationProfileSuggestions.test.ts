@@ -554,3 +554,46 @@ test('U4-B closeout: post-save UI exposes three distinct evidence outcomes witho
   assert.match(panel, /Pendentes \(\{saveReport\.pending\.length\}\)/);
   assert.doesNotMatch(panel, /\.upsert\(|\.insert\(/);
 });
+
+
+test('U4-B residual: explicit trade name, principal and billing UF, billing complement use the existing field contract', () => {
+  const items = proposeCrmConversationProfileFields([
+    msg('residual', 'customer', ['Nome fantasia: Loja Exemplo', 'UF principal: sc', 'UF de cobrança: rs', 'Complemento de cobrança: Sala 2'].join('\n')),
+  ], {});
+  const values = Object.fromEntries(items.map(item => [item.field, item.value]));
+  assert.deepEqual(values, { fantasy_name: 'Loja Exemplo', state: 'SC', billing_state: 'RS', billing_complement: 'Sala 2' });
+  assert.ok(items.every(item => item.state === 'empty' && item.requiresReview && item.messageId === 'residual'));
+  const patch = buildContactProfilePatch({}, values);
+  assert.deepEqual(patch, values);
+  assert.deepEqual(getContactPatchConflicts({}, { billing_state: 'PR' }, patch), ['billing_state']);
+});
+
+test('U4-B residual: invalid, ambiguous, third-party, delivery or unlabelled evidence cannot fill new fields', () => {
+  const items = proposeCrmConversationProfileFields([
+    msg('invalid', 'customer', ['UF principal: ZZ', 'UF de cobrança: SC ou PR', 'UF de entrega: SP', 'UF: MG', 'Nome fantasia: Loja A ou Loja B', 'Complemento de cobrança: Sala 3, desconsiderar'].join('\n')),
+    msg('third', 'customer', 'Dados da minha mãe\nNome fantasia: Loja Outra\nUF principal: SC'),
+    msg('quoted', 'customer', '> Nome fantasia: Loja Citada'),
+    msg('agent', 'agent', 'Nome fantasia: Loja Agente'),
+  ], {});
+  assert.equal(items.length, 0);
+});
+
+test('U4-B residual: existing values, different declarations and later denial never overwrite', () => {
+  const items = proposeCrmConversationProfileFields([
+    msg('old', 'customer', 'Nome fantasia: Loja Exemplo\nUF principal: SC\nUF de cobrança: RS\nComplemento de cobrança: Sala 2', '2026-11-30T12:00:00Z'),
+    msg('new', 'customer', 'UF principal: PR\nComplemento de cobrança errado', '2026-11-30T13:00:00Z'),
+  ], { fantasy_name: 'Loja Atual', billing_state: 'rs' });
+  const by = Object.fromEntries(items.map(item => [item.field, item.state]));
+  assert.deepEqual(by, { fantasy_name: 'conflict', state: 'ambiguous', billing_state: 'same', billing_complement: 'ambiguous' });
+});
+
+test('U4-B residual: fiscal and notes remain outside extraction and no writer is introduced', () => {
+  const items = proposeCrmConversationProfileFields([
+    msg('excluded', 'customer', 'CPF: 00000000000\nObservações: texto livre\nPreferência: chocolate\nUF principal: SC'),
+  ], {});
+  assert.deepEqual(items.map(item => item.field), ['state']);
+  const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
+  assert.match(panel, /fantasy_name: 'Nome fantasia'/);
+  assert.match(panel, /billing_state: 'UF de cobrança'/);
+  assert.doesNotMatch(panel, /\.update\(|\.insert\(|\.upsert\(/);
+});
