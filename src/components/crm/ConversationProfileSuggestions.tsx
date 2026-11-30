@@ -5,6 +5,8 @@ import { saveContactProfile } from '@/lib/crm/contactProfileWriter';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { CrmLocalDocumentReview } from './CrmLocalDocumentReview';
+import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
+import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED } from '@/lib/crm/privateDocumentPilot';
 import {
   proposeCrmConversationProfileFields,
   CRM_COMMERCIAL_CATEGORIES,
@@ -268,6 +270,7 @@ export function ConversationProfileSuggestions({
               <p className="font-medium">{CRM_ATTACHMENT_LABELS[item.kind]} — conteúdo não analisado</p>
               <p className="text-muted-foreground">{item.referencePresent ? 'Referência registrada; acesso não verificado' : 'Sem referência de arquivo registrada'}.{item.captionPresent ? ' Legenda presente, não interpretada.' : ''}{item.metadataConflict ? ' Metadados inconsistentes; conferir na conversa.' : ''}</p>
               <p className="text-[10px] text-muted-foreground">Fonte: mensagem {item.messageId} · {item.createdAt}</p>
+              {CRM_PRIVATE_DOCUMENT_PILOT_ENABLED && (item.kind === 'pdf' || item.kind === 'image') && !item.metadataConflict && !editing && !saving && conversationId && <CrmPrivateDocumentPilot key={`${contact.id}|${conversationId}|${item.messageId}`} contactId={contact.id} conversationId={conversationId} messageId={item.messageId} />}
               {(item.kind === 'pdf' || item.kind === 'text_file') && item.referencePresent && !item.metadataConflict && !attachmentReview.truncated && !scanLimitReached && !oversizedMessageCount && !editing && !saving && conversationId && (
                 localAttachmentId === item.messageId
                   ? <CrmLocalDocumentReview key={`${contact.id}|${conversationId}|${item.messageId}`} contactId={contact.id} conversationId={conversationId} messageId={item.messageId} kind={item.kind} onClose={() => setLocalAttachmentId(null)} />
