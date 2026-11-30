@@ -219,14 +219,12 @@ export function useEconomicReconciliation() {
       for (const row of linkedRows ?? []) {
         const entry = row.financial_entry;
         if (!entry?.id || entry.lifecycle_status!=='active' || financialFactsById.has(entry.id)) continue;
-        const value = Number(entry.value || 0);
-        const valuePaid = Number(entry.value_paid || 0);
-        const fullyRealized = value > 0 && valuePaid >= value - 0.005;
+        // A principal allocation is not independent evidence of net cash per order.
         financialFactsById.set(entry.id, {
           entry,
           source: 'linked',
           allocatedValue: numeric(row.allocated_value),
-          attributableRealized: fullyRealized ? numeric(row.allocated_value) : null,
+          attributableRealized: null,
         });
       }
 
@@ -241,13 +239,11 @@ export function useEconomicReconciliation() {
       const settlement = settlementLink?.settlement ?? null;
       const financialConciliated = financialFacts.length > 0 &&
         financialAttributionComplete &&
-        (
-          financialEntries.every((entry) => Boolean(entry.is_conciliated)) ||
-          (
-            settlement?.status === 'conciliado' &&
-            financialFacts.every((fact) => Number(fact.entry.value_paid || 0) > 0)
-          )
-        );
+        financialEntries.every(entry=>Boolean(entry.is_conciliated));
+      // The inspected Core has no independent link from a bank movement to
+      // the settlement/order net. Do not reuse settlement.net_value or infer it
+      // from accumulated value_paid. D1 and bank-evidence adoption are separate gates.
+      const financialNetObserved: number|null=null;
       const predictedRepasse = numeric(snapshot.result_snapshot?.repasse);
 
       const comparison = reconcileEconomicPrediction({
@@ -261,6 +257,7 @@ export function useEconomicReconciliation() {
         settlementNet: numeric(settlement?.net_value),
         settlementOrderCount,
         financialGrossRealized,
+        financialNetObserved,
         financialConciliated,
         financialAttributionComplete,
       });
@@ -300,6 +297,9 @@ export function useEconomicReconciliation() {
           lifecycleStatus: fact.entry.lifecycle_status,
         })),
         grossRealized: financialGrossRealized,
+        grossRealizedBasis: 'legacy_value_paid_direct_only',
+        netObserved: financialNetObserved,
+        netEvidence: 'not_available',
         economicAttributions: economicAttributions ?? [],
         logisticsEntries: logisticsEntries ?? [],
         attributionComplete: financialAttributionComplete,
