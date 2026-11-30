@@ -11,6 +11,8 @@ export type EconomicReconciliationInput = {
   settlementNet: number | null;
   settlementOrderCount: number | null;
   financialGrossRealized: number | null;
+  /** Independent financial evidence of net cash attributable to this order; never copied from settlement. */
+  financialNetObserved?: number | null;
   financialConciliated: boolean;
   financialAttributionComplete: boolean;
 };
@@ -64,17 +66,12 @@ export function reconcileEconomicPrediction(
   let financialNet: number | null = null;
 
   if (input.financialConciliated && input.financialAttributionComplete) {
-    if (input.settlementOrderCount === 1 && known(input.settlementNet)) {
-      financialNet = round2(input.settlementNet);
-    } else if (orderLevelNetIsAllocated) {
-      financialNet = round2(input.settlementOrderNet!);
+    if (known(input.financialNetObserved) && input.financialNetObserved >= 0) {
+      financialNet = round2(input.financialNetObserved);
     } else {
-      pending.push('financial_net_allocation');
-      if (known(input.financialGrossRealized)) {
-        notes.push(
-          'Financeiro possui valor realizado bruto do Pedido, mas o líquido econômico não é atribuível sem alocação da taxa.',
-        );
-      }
+      pending.push('financial_net_evidence');
+      if (!orderLevelNetIsAllocated && input.settlementOrderCount !== 1) pending.push('financial_net_allocation');
+      notes.push('Líquido financeiro exige evidência independente de caixa atribuível ao Pedido. O líquido do settlement não é essa evidência.');
     }
   } else {
     if (!input.financialConciliated) pending.push('financial_reconciliation');
@@ -82,6 +79,10 @@ export function reconcileEconomicPrediction(
       pending.push('financial_attribution');
       notes.push('O valor financeiro realizado não está integralmente atribuível ao Pedido selecionado.');
     }
+  }
+  if (known(observedNet) && known(financialNet) && observedNet !== financialNet) {
+    pending.push('financial_net_mismatch');
+    notes.push('Líquido externo e financeiro divergem; conferir evidências antes de concluir a reconciliação.');
   }
 
   if (!known(input.predictedRepasse)) {
@@ -105,7 +106,7 @@ export function reconcileEconomicPrediction(
 
   let status: ReconciliationStatus = 'pending';
 
-  if (known(input.predictedRepasse) && known(observedNet) && known(financialNet)) {
+  if (known(input.predictedRepasse) && known(observedNet) && known(financialNet) && observedNet === financialNet) {
     status = 'reconciled';
   } else if (
     known(input.predictedRepasse) &&
