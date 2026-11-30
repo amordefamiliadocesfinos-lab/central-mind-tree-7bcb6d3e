@@ -8,6 +8,7 @@ INSERT INTO auth.users(id) VALUES('dddddddd-dddd-4ddd-8ddd-dddddddddddd') ON CON
 \ir u03-engine-authority-candidate.sql
 \ir u03-engine-fence-candidate.sql
 \ir u03-engine-policy-fence-candidate.sql
+\ir u03-engine-intake-direct-fence-candidate.sql
 \ir u03-engine-intake-candidate.sql
 DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM public.channel_accounts WHERE id='b4027369-5abf-4ac1-ab24-862334fae892' AND name='SHOPEE ADÃO' AND is_active AND platform_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
@@ -44,6 +45,14 @@ BEGIN
  l:=(x->>'lease_id')::uuid;
  obs:=public.d11_fixture_observe(a,'fixture_u03_intake');
  SELECT p INTO projection FROM u03_projection;
+ IF has_function_privilege('service_role','shopee_engine_private.create_shopee_api_order(jsonb,jsonb)','EXECUTE')
+ OR pg_has_role('service_role','u03_intake_executor','MEMBER') THEN RAISE EXCEPTION 'canonical writer directly accessible'; END IF;
+ BEGIN
+ PERFORM public.create_shopee_api_order(projection-'items',projection->'items');
+ RAISE EXCEPTION 'legacy writer bypass accepted';
+ EXCEPTION WHEN check_violation THEN
+ IF SQLERRM<>'legacy intake outside engine scope' THEN RAISE; END IF;
+ END;
  x:=public.commit_shopee_d11_intake(a,l,1,obs,projection);
  IF x->>'status' IS DISTINCT FROM 'intake_written' THEN RAISE EXCEPTION 'migrated canonical intake refused: %',x; END IF;
  oid:=(x->>'order_id')::uuid;
