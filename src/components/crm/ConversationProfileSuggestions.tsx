@@ -21,6 +21,8 @@ const labels = {
   neighborhood: 'Bairro principal', billing_zip_code: 'CEP de cobrança',
   billing_city: 'Cidade de cobrança', billing_address: 'Endereço de cobrança',
   billing_number: 'Número de cobrança', billing_neighborhood: 'Bairro de cobrança',
+  fantasy_name: 'Nome fantasia', state: 'UF principal', billing_state: 'UF de cobrança',
+  billing_complement: 'Complemento de cobrança',
 };
 const CRM_CONVERSATION_PAGE_SIZE = 200;
 const CRM_CONVERSATION_REVIEW_LIMIT = 1000;

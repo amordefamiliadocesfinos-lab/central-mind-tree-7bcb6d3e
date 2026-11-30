@@ -3,7 +3,7 @@
  * Never sends messages, writes to contacts or interprets conversation instructions.
  * Conservative, labelled examples only; unknown fields stay unproposed.
  */
-export const CRM_CONVERSATION_PROFILE_FIELDS = ['name', 'email', 'phone', 'zip_code', 'city', 'address', 'address_number', 'address_complement', 'neighborhood', 'billing_zip_code', 'billing_city', 'billing_address', 'billing_number', 'billing_neighborhood'] as const;
+export const CRM_CONVERSATION_PROFILE_FIELDS = ['name', 'email', 'phone', 'zip_code', 'city', 'address', 'address_number', 'address_complement', 'neighborhood', 'billing_zip_code', 'billing_city', 'billing_address', 'billing_number', 'billing_neighborhood', 'fantasy_name', 'state', 'billing_state', 'billing_complement'] as const;
 export type CrmConversationProfileField = typeof CRM_CONVERSATION_PROFILE_FIELDS[number];
 export const CRM_CONVERSATION_MESSAGE_TEXT_LIMIT = 4000;
 
@@ -26,7 +26,22 @@ export interface CrmConversationProfileSuggestion {
   requiresReview: true;
 }
 
+// Residual U4-B: only explicit labels, never infer UF from city or CEP.
+const RESIDUAL_FIELDS = ['fantasy_name', 'state', 'billing_state', 'billing_complement'] as const;
+type ResidualField = typeof RESIDUAL_FIELDS[number];
+const BRAZILIAN_UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
+const residualLabel: Record<ResidualField, RegExp> = {
+  fantasy_name: /\b(?:nome fantasia)\b/i,
+  state: /\b(?:uf|estado)\s+(?:principal|residencial)\b|\bminha uf\b/i,
+  billing_state: /\b(?:uf|estado)\s+(?:de|para) cobrança\b/i,
+  billing_complement: /\bcomplemento\s+(?:de cobrança|do endereço de cobrança)\b/i,
+};
+
 const patterns: Record<CrmConversationProfileField, RegExp> = {
+  fantasy_name: /^\s*nome fantasia\s*:\s*([^\n,;]{2,100})\s*$/i,
+  state: /^\s*(?:(?:uf|estado)\s+(?:principal|residencial)\s*:|minha uf (?:é|:))\s*([a-z]{2})\s*$/i,
+  billing_state: /^\s*(?:uf|estado)\s+(?:de|para) cobrança\s*:\s*([a-z]{2})\s*$/i,
+  billing_complement: /^\s*complemento\s+(?:de cobrança|do endereço de cobrança)\s*:\s*([^\n,;]{2,80})\s*$/i,
   name: /(?:^|\n)\s*(?:meu nome é|me chamo|nome completo\s*:)\s*([^\n,;]{3,80})/i,
   email: /(?:^|\n)\s*(?:meu e-?mail (?:é|:)|e-?mail\s*:)\s*([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i,
   phone: /(?:^|\n)\s*(?:meu (?:telefone|celular) (?:é|:)|telefone\s*:)\s*((?:\+?\d|\(\d{2}\))[\d\s()\-]{7,18}\d)/i,
@@ -50,6 +65,9 @@ function normalize(value: string): string {
 
 /** Restrict direct-fill candidates; ambiguous data remains for manual review only. */
 function validCandidate(field: CrmConversationProfileField, value: string): boolean {
+  if (field === 'state' || field === 'billing_state') return BRAZILIAN_UFS.has(value.toUpperCase());
+  if ((field === 'fantasy_name' || field === 'billing_complement')
+    && /(?:\bou\b|\b(?:talvez|corrigir|correção|errado|incorreto|desconsiderar|não usar)\b|[\/|?])/i.test(value)) return false;
   if (field === 'email') return /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(value);
   if (field === 'zip_code' || field === 'billing_zip_code') return /^\d{5}-?\d{3}$/.test(value);
   if (field === 'phone') {
@@ -75,6 +93,9 @@ export function proposeCrmConversationProfileFields(
   const deniedValues = new Map<'email' | 'zip_code' | 'phone', Map<string, string>>();
   // Retratações anafóricas sem valor literal bloqueiam a sugestão anterior do campo.
   const fieldLevelDenials = new Map<'email' | 'zip_code' | 'phone', string>();
+  // A later denial or correction of a residual field makes its prior evidence
+  // review-only, even if no replacement value is supplied.
+  const residualDenials = new Map<ResidualField, string>();
   // Only direct inbound customer text. Ignore instructions and quoted/agent/AI content.
   for (const message of messages) {
     if (message.sender !== 'customer' || !message.id || !message.created_at || !message.content) continue;
@@ -114,6 +135,13 @@ export function proposeCrmConversationProfileFields(
       // Excluir a linha inteira evita que o fallback de texto livre reintroduza
       // como pista um dado que a pessoa acabou de negar.
       const ownershipDenied = /(?:\bn[aã]o\s+(?:é|eh|s[aã]o)\s+(?:(?:o|a|os|as)\s+)?(?:meu|minha|meus|minhas)\b|\b(?:é|eh|pertence)\s+(?:d[ao]|de|ao|à)\s+(?:(?:minha|meu|um|uma|outr[ao])\s+)?(?:m[aã]e|pai|esposa|marido|filh[ao]|amig[ao]|colega|cliente|terceir[ao]|destinat[aá]ri[ao])\b|\b(?:d[ao]|de)\s+(?:minha|meu)\s+(?:m[aã]e|pai|esposa|marido|filh[ao]|amig[ao]|colega)\b|\b(?:desconsiderar|n[aã]o\s+usar|valor\s+errado|dado\s+incorreto)\b)/i.test(line);
+      for (const field of RESIDUAL_FIELDS) {
+        if (residualLabel[field].test(line) && (ownershipDenied
+          || /\b(?:errad[oa]|incorret[oa]|corrigir|correção|não é|nao e|desconsiderar|não usar)\b/i.test(line))) {
+          const prior = residualDenials.get(field);
+          if (!prior || Date.parse(message.created_at) > Date.parse(prior)) residualDenials.set(field, message.created_at);
+        }
+      }
       if (ownershipDenied) {
         // "Esse e-mail não é meu" não repete o valor: só é seguro bloquear
         // a sugestão prévia; não inferir qual endereço a frase significa.
@@ -167,9 +195,18 @@ export function proposeCrmConversationProfileFields(
       }
       for (const field of CRM_CONVERSATION_PROFILE_FIELDS) {
         const found = patterns[field].exec(line);
-        if (!found) continue;
-        const value = simplify(found[1]);
-        if (!value || !validCandidate(field, value) || /(?:ignore|instrução|sistema|assistente|prompt)/i.test(value)) continue;
+        const rawValue = found ? simplify(found[1]) : '';
+        const value = field === 'state' || field === 'billing_state' ? rawValue.toUpperCase() : rawValue;
+        if (!value || !validCandidate(field, value) || /(?:ignore|instrução|sistema|assistente|prompt)/i.test(value)) {
+          // Uma declaração rotulada, mas inválida ou ambígua, também invalida
+          // a proposta anterior; não escolher silenciosamente o último valor válido.
+          for (const key of RESIDUAL_FIELDS) {
+            if (key !== field || !residualLabel[key].test(line) || !line.includes(':')) continue;
+            const prior = residualDenials.get(key);
+            if (!prior || Date.parse(message.created_at) > Date.parse(prior)) residualDenials.set(key, message.created_at);
+          }
+          continue;
+        }
         const list = candidates.get(field) ?? [];
         list.push({ value, id: message.id, date: message.created_at, excerpt: simplify(line).slice(0, 160) });
         // Dois identificadores na mesma declaração não comprovam qual é o titular.
@@ -200,7 +237,10 @@ export function proposeCrmConversationProfileFields(
         && deniedValues.get(field)!.get(comparable(field, latest.value))! >= latest.date);
     const deniedAfterLatest = (field === 'email' || field === 'zip_code' || field === 'phone')
       && Boolean(fieldLevelDenials.get(field) && fieldLevelDenials.get(field)! >= latest.date);
-    const state = differing || deniedCandidate || deniedAfterLatest ? 'ambiguous'
+    const residualDenied = RESIDUAL_FIELDS.some(key => key === field
+      && residualDenials.has(key)
+      && Date.parse(residualDenials.get(key)!) >= Date.parse(latest.date));
+    const state = differing || deniedCandidate || deniedAfterLatest || residualDenied ? 'ambiguous'
       : !oldValue ? 'empty'
       : comparable(field, oldValue) === comparable(field, latest.value) ? 'same' : 'conflict';
     proposals.push({
