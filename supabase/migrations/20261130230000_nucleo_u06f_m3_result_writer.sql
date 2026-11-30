@@ -98,36 +98,7 @@ BEGIN
  OR p_after IS DISTINCT FROM nucleo_u06f_private.m3_result_fields(p_after)
  OR EXISTS(SELECT 1 FROM jsonb_each(p_before) x WHERE jsonb_typeof(x.value)<>'string')
  OR EXISTS(SELECT 1 FROM jsonb_each(p_after) x WHERE jsonb_typeof(x.value)<>'string' OR char_length(x.value#>>'{}')>12000)
- OR (btrim(p_before->>'result_source')='' AND p_after->>'result_source' !~ '^https://github[.]com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/(issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*|blob/[^[:space:]]+) RAISE EXCEPTION 'U06-F RE payload invalido' USING ERRCODE='22023'; END IF;
- PERFORM pg_advisory_xact_lock(hashtextextended('m3-request:'||p_request::text,0));
- SELECT * INTO w FROM public.nucleo_development_workstreams d WHERE d.id=p_workstream FOR UPDATE;
- IF NOT FOUND OR w.code<>p_code OR NOT EXISTS(
- SELECT 1 FROM public.nucleo_development_workstreams root LEFT JOIN public.nucleo_development_workstreams parent ON parent.parent_id=root.id AND parent.kind='frente'
- WHERE root.code=p_module AND root.kind='modulo' AND root.parent_id IS NULL
- AND ((w.kind='frente' AND w.parent_id=root.id) OR (w.kind='subfrente' AND w.parent_id=parent.id)))
- THEN RAISE EXCEPTION 'U06-F RE alvo fora do modulo' USING ERRCODE='42501'; END IF;
- SELECT * INTO e FROM public.nucleo_development_events d WHERE d.registration_request_id=p_request;
- IF FOUND THEN
-  IF e.workstream_id IS DISTINCT FROM p_workstream OR e.registration_reference IS DISTINCT FROM p_decision OR e.registration_origin<>'administrativo_lovable'
-   OR (e.before_state->>'updated_at')::timestamptz IS DISTINCT FROM p_expected_updated_at
-   OR nucleo_u06f_private.m3_result_fields(e.before_state) IS DISTINCT FROM p_before
-   OR nucleo_u06f_private.m3_result_fields(e.after_state) IS DISTINCT FROM p_after
-   OR NOT nucleo_u06f_private.m3_result_delta_ok(e.before_state,e.after_state)
-  THEN RAISE EXCEPTION 'U06-F RE request divergente' USING ERRCODE='23505'; END IF;
-  RETURN QUERY SELECT e.id,e.workstream_id,(e.after_state->>'updated_at')::timestamptz,e.registration_origin,'confirmado_existente'::text; RETURN;
- END IF;
- j:=to_jsonb(w);
- IF w.updated_at IS DISTINCT FROM p_expected_updated_at OR nucleo_u06f_private.m3_result_fields(j) IS DISTINCT FROM p_before THEN RAISE EXCEPTION 'U06-F RE estado anterior divergente' USING ERRCODE='40001'; END IF;
- IF NOT nucleo_u06f_private.m3_result_delta_ok(j,j||p_after) THEN RAISE EXCEPTION 'U06-F RE mudança não autorizada ou sem delta' USING ERRCODE='42501'; END IF;
- PERFORM set_config('nucleo.u06f_m3_context',jsonb_build_object('operation','result_v1','request',p_request,'workstream',p_workstream,'decision',p_decision,'module',p_module,'code',p_code)::text,true);
- UPDATE public.nucleo_development_workstreams d SET user_need=p_after->>'user_need',expected_result=p_after->>'expected_result',result_source=p_after->>'result_source',achieved_result=p_after->>'achieved_result',result_evidence=p_after->>'result_evidence' WHERE d.id=p_workstream RETURNING * INTO w;
- PERFORM set_config('nucleo.u06f_m3_context','',true);
- SELECT * INTO e FROM public.nucleo_development_events d WHERE d.registration_request_id=p_request;
- IF NOT FOUND OR e.before_state IS DISTINCT FROM j OR e.after_state IS DISTINCT FROM to_jsonb(w) OR nucleo_u06f_private.m3_result_fields(e.after_state) IS DISTINCT FROM p_after OR e.registration_origin<>'administrativo_lovable' OR e.actor_auth_uid IS NOT NULL THEN RAISE EXCEPTION 'U06-F RE readback divergente'; END IF;
- RETURN QUERY SELECT e.id,e.workstream_id,w.updated_at,e.registration_origin,'confirmado_por_readback'::text;
-END;$$;
-REVOKE ALL ON FUNCTION nucleo_u06f_private.register_m3_result(uuid,uuid,text,text,timestamptz,jsonb,jsonb,text) FROM PUBLIC,anon,authenticated,service_role;
-)
+ OR (btrim(p_before->>'result_source')='' AND p_after->>'result_source' !~ '^https://github[.]com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/(issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*|blob/[^[:space:]]+)$')
  THEN RAISE EXCEPTION 'U06-F RE payload invalido' USING ERRCODE='22023'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('m3-request:'||p_request::text,0));
  SELECT * INTO w FROM public.nucleo_development_workstreams d WHERE d.id=p_workstream FOR UPDATE;
