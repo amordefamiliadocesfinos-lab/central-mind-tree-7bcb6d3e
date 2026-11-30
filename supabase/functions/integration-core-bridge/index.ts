@@ -502,6 +502,17 @@ async function executeAction(payload: Record<string, unknown>) {
   }
 
   if (payload.action === 'shopee.oauth_state.consume') {
+    const consentEnabled = Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
+      && Deno.env.get('SHOPEE_U03_CONSENT_ENABLED') === 'true';
+    if (consentEnabled) {
+      const result = await core.rpc('claim_shopee_engine_consent', {p_hash: String(payload.state_hash)});
+      if (result.error) return { status: 503, body: { error: 'u03_consent_unavailable' } };
+      if (result.data?.status === 'claimed') {
+        return {status: 200, body: {status: 'ok', action: payload.action,
+          channel_account_id: result.data.channel_account_id, consent_mode: 'protected', consent_attempt_id: result.data.attempt_id}};
+      }
+      if (result.data?.status !== 'legacy') return {status: 409, body: {error: 'u03_consent_not_admitted'}};
+    }
     const usedAt = new Date().toISOString();
     const { data, error } = await core
       .from('shopee_oauth_states')
@@ -522,6 +533,7 @@ async function executeAction(payload: Record<string, unknown>) {
         status: 'ok',
         action: payload.action,
         channel_account_id: String(data.channel_account_id),
+        ...(consentEnabled ? {consent_mode: 'legacy'} : {}),
       },
     };
   }
@@ -534,7 +546,7 @@ async function executeAction(payload: Record<string, unknown>) {
 
     const { data, error } = await core
       .from('shopee_oauth_connections')
-      .select('partner_id,shop_id,access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at,refresh_token_expires_at,last_refreshed_at')
+      .select('partner_id,shop_id,access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at,refresh_token_expires_at,last_refreshed_at,last_authenticated_at')
       .eq('channel_account_id', channelAccountId)
       .eq('environment', LIVE)
       .maybeSingle();
@@ -559,6 +571,7 @@ async function executeAction(payload: Record<string, unknown>) {
         access_token_expires_at: data.access_token_expires_at,
         refresh_token_expires_at: data.refresh_token_expires_at,
         last_refreshed_at: data.last_refreshed_at,
+        last_authenticated_at: data.last_authenticated_at,
       },
     };
   }
@@ -595,6 +608,26 @@ async function executeAction(payload: Record<string, unknown>) {
     const account = await activeChannelAccount(core, channelAccountId);
     if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
     if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+
+    const consentEnabled = Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
+      && Deno.env.get('SHOPEE_U03_CONSENT_ENABLED') === 'true';
+    if (payload.consent_attempt_id !== undefined) {
+      if (!consentEnabled) return {status: 503, body: {error: 'u03_consent_unavailable'}};
+      const {action: _action, consent_attempt_id, ...connection} = payload;
+      const result = await core.rpc('persist_shopee_engine_consent', {
+        p_account: channelAccountId,p_attempt: String(consent_attempt_id),p: connection,
+      });
+      if (result.error) return {status: 503,body:{error:'u03_consent_persistence_unconfirmed'}};
+      return result.data?.status === 'persisted'
+        ? {status: 200,body:{status:'ok',action:payload.action}}
+        : {status:409,body:{error:'u03_consent_receipt_refused'}};
+    }
+    if (consentEnabled) {
+      const result = await core.rpc('read_shopee_engine_scope',{p_account:channelAccountId});
+      if (result.error) return {status:503,body:{error:'u03_engine_unavailable'}};
+      if (result.data?.mode !== 'legacy' || result.data?.generation !== 0)
+        return {status:409,body:{error:'u03_consent_receipt_required'}};
+    }
 
     const now = new Date().toISOString();
     const { error } = await core.from('shopee_oauth_connections').upsert({
