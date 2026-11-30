@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
 import { buildRecurrenceDueDates } from '@/lib/financial/recurrence';
+import {isManualDeletionCandidate} from '@/lib/financial/integrityDiagnostics';
 import { readFinancialPages } from '@/lib/financial/readFinancialPages';
 import { requirePositiveMoney, validateManualPayment } from '@/lib/financial/manualMoney';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
@@ -391,7 +392,7 @@ export function useFinancial() {
       .select('id,value_paid,payment_date,is_conciliated,lifecycle_status,order_id,purchase_order_id,parent_entry_id,recurrence_series_id,updated_at')
       .eq('id',id).maybeSingle();
     if(readError||!current)throw Error('Não foi possível confirmar a obrigação; nenhuma exclusão executada.');
-    if(current.lifecycle_status!=='active'||Number(current.value_paid)!==0||current.payment_date||current.is_conciliated||current.order_id||current.purchase_order_id||current.parent_entry_id||current.recurrence_series_id)throw Error('Obrigação com histórico, origem ou recorrência protegida. Use a revisão financeira ou a rotina de origem.');
+    if(!isManualDeletionCandidate(current))throw Error('Obrigação com histórico, origem ou recorrência protegida. Use a revisão financeira ou a rotina de origem.');
     const [moves,links,production,children]=await Promise.all([
       supabase.from('financial_movements').select('id').eq('entry_id',id).limit(1),
       (supabase.from as any)('financial_order_links').select('id').eq('financial_entry_id',id).limit(1),
