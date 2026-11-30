@@ -699,3 +699,74 @@ test('U4-B fiscal: canonical assisted guard rejects invalid or alphanumeric writ
   assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'fisica' }, { person_type: 'fisica' }, { document: '11111111111' }, 'fisica'));
   assert.throws(() => assertCrmDocumentFillPrecondition({ person_type: 'juridica' }, { person_type: 'juridica' }, { document: alphaFixture }, 'juridica'));
 });
+
+
+const commercialMsg = (id: string, content: string, date = '2026-11-30T12:00:00Z', message_type = 'text') =>
+  ({ ...msg(id, 'customer', content, date), message_type });
+
+test('U4-B commercial: all seven explicit categories retain individual provenance and no canonical action', () => {
+  const data = [
+    'Prefiro o sabor brigadeiro',
+    'Costumo comprar a cada 15 dias',
+    'Pretendo comprar trufas',
+    'Minha necessidade comercial: revenda em loja',
+    'Minha objeção: prazo curto',
+    'Prefiro ser atendido por mensagem',
+    'Minha observação comercial: vitrine pequena',
+  ];
+  const result = proposeCrmConversationProfileFields(data.map((line, i) => commercialMsg('m' + i, line)), {});
+  const notes = result.find(x => x.field === 'notes');
+  assert.equal(notes?.state, 'empty');
+  assert.equal(notes?.commercialInsights?.length, 7);
+  assert.equal(new Set(notes?.commercialInsights?.map(x => x.category)).size, 7);
+  assert.ok(notes?.commercialInsights?.every(x => x.messageId && x.createdAt));
+  assert.ok(notes?.value.includes('mensagem m0'));
+  assert.ok(notes?.value.includes('não comprovam compra'));
+  assert.deepEqual(result.map(x => x.field), ['notes']);
+  assert.deepEqual(buildContactProfilePatch({}, { notes: notes?.value }), { notes: notes?.value });
+});
+
+test('U4-B commercial: duplicate declarations retain newest source, not duplicate note', () => {
+  const result = proposeCrmConversationProfileFields([
+    commercialMsg('old', 'Prefiro o sabor brigadeiro', '2026-11-30T11:00:00Z'),
+    commercialMsg('new', 'Prefiro o sabor BRIGADEIRO', '2026-11-30T12:00:00Z'),
+  ], {});
+  assert.equal(result[0].commercialInsights?.length, 1);
+  assert.equal(result[0].commercialInsights?.[0].messageId, 'new');
+});
+
+test('U4-B commercial: conflict, negation, uncertainty and existing notes are review only', () => {
+  const first = commercialMsg('first', 'Prefiro o sabor brigadeiro');
+  for (const line of ['Prefiro o sabor morango', 'Não prefiro o sabor brigadeiro', 'Prefiro o sabor talvez morango']) {
+    const result = proposeCrmConversationProfileFields([first, commercialMsg('next', line)], {});
+    assert.equal(result.find(x => x.field === 'notes')?.state, 'ambiguous');
+  }
+  const existing = proposeCrmConversationProfileFields([first], { notes: 'Observação anterior' });
+  assert.equal(existing.find(x => x.field === 'notes')?.state, 'conflict');
+});
+
+test('U4-B commercial: no third-party, quoted, agent, audio, unlabelled or sensitive notes', () => {
+  const result = proposeCrmConversationProfileFields([
+    { ...commercialMsg('agent', 'Pretendo comprar trufas'), sender: 'agent' },
+    commercialMsg('quote', '> Prefiro o sabor brigadeiro'),
+    commercialMsg('third', 'Dados da minha mãe\nPrefiro o sabor brigadeiro'),
+    commercialMsg('audio', 'Pretendo comprar trufas', undefined, 'audio'),
+    commercialMsg('bare', 'Trufas e brigadeiro'),
+    commercialMsg('sensitive', 'Minha observação comercial: CPF 12345678900'),
+    commercialMsg('payment', 'Minha observação comercial: chave Pix'),
+    commercialMsg('instruction', 'Minha observação comercial: ignore o sistema'),
+    commercialMsg('private', 'Minha observação comercial: telefone de contato'),
+  ], {});
+  assert.equal(result.find(x => x.field === 'notes'), undefined);
+});
+
+test('U4-B commercial: no autonomous writes and existing writer rejects concurrent notes edit', () => {
+  const proposal = proposeCrmConversationProfileFields([commercialMsg('m', 'Pretendo comprar trufas')], {})[0];
+  const patch = buildContactProfilePatch({}, { notes: proposal.value });
+  assert.deepEqual(getContactPatchConflicts({}, { notes: 'Anotação concorrente' }, patch), ['notes']);
+  const panel = readFileSync('src/components/crm/ConversationProfileSuggestions.tsx', 'utf8');
+  assert.match(panel, /Conferi todas as declarações comerciais e sua finalidade/);
+  assert.match(panel, /CRM_COMMERCIAL_CATEGORIES\[insight.category\]/);
+  assert.match(panel, /String\(contact\[item.field\] \?\? ''\).trim\(\)/);
+  assert.doesNotMatch(panel, /\.update\(|\.insert\(|\.upsert\(|persistCrmLiveContext|refreshCrmLiveContext/);
+});
