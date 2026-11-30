@@ -6,6 +6,8 @@ import {upsertLiveShopeeOrderListSnapshot,upsertLiveShopeeOrderSnapshot,sha256He
 const SN=/^[A-Za-z0-9]{8,100}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
+// Candidate cutover gate; Core still must admit the exact account/lease.
+const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
 const id=v=>typeof v==='string'&&UUID.test(v);
 const cap=(v,n)=>Number.isSafeInteger(v)&&v>0&&v<=n;
 const fail=code=>({ok:false,code,ordersWritten:0,effects:0});
@@ -16,7 +18,7 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
  persistList=upsertLiveShopeeOrderListSnapshot,persistDetail=upsertLiveShopeeOrderSnapshot,fetchImpl=globalThis.fetch}={}){
  return async function discover({accountId,leaseId,revision,deadline:outerDeadline=Infinity}={}){
   if(enabled!==true)return fail('d11_discovery_disabled');
-  if(!id(accountId)||legacy.has(accountId.toLowerCase())||!id(leaseId)||!cap(revision,2147483647))return fail('d11_discovery_scope_refused');
+  if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!cap(revision,2147483647))return fail('d11_discovery_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
   try{
    const s=await adapters.readDiscoveryScope(scope);
@@ -104,7 +106,7 @@ export function createD11DiscoveryRound({enabled=false,now=Date.now,call,
  discover=createD11DiscoveryPage({enabled,now,call,adapters})}={}){
  return async function run({accountId}={}){
   if(enabled!==true)return fail('d11_discovery_disabled');
-  if(!id(accountId)||legacy.has(accountId.toLowerCase()))return fail('d11_discovery_scope_refused');
+  if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase())))return fail('d11_discovery_scope_refused');
   const started=now();
   let lease;
   try{lease=await adapters.acquirePreflight(accountId)}catch{return fail('d11_discovery_acquire_unconfirmed');}
