@@ -65,7 +65,7 @@ BEGIN
  SET CONSTRAINTS u03_ship_binding IMMEDIATE;
  SET CONSTRAINTS u03_ship_binding DEFERRED;
  RESET ROLE;
-END $;
+END $$;
 INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload,payload_hash,observed_at)
  SELECT channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,
  jsonb_set(jsonb_set(payload,'{response,order_list,0,order_status}','"PROCESSED"'),'{response,order_list,0,package_list,0,logistics_status}','"LOGISTICS_REQUEST_CREATED"'),
@@ -86,7 +86,7 @@ BEGIN
  SET CONSTRAINTS u03_label_binding IMMEDIATE;
  SET CONSTRAINTS u03_label_binding DEFERRED;
  RESET ROLE;
-END $;
+END $$;
 -- Force the deferred ledger proof before the fixture pauses its policy.
 SET CONSTRAINTS u03_ship_binding,u03_label_binding IMMEDIATE;
 SET CONSTRAINTS u03_ship_binding,u03_label_binding DEFERRED;
@@ -149,6 +149,6 @@ BEGIN
  THEN RAISE EXCEPTION 'repeat persistence overwrote tokens'; END IF;
  SET CONSTRAINTS u03_oauth_receipt IMMEDIATE;
  RESET ROLE;
-END $;
+END $$;
 SET CONSTRAINTS u03_oauth_receipt IMMEDIATE;
 \echo U03.2 canonical ship/label claim and OAuth receipt assertions passed
