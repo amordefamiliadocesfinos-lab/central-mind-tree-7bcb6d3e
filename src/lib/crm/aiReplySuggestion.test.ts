@@ -46,6 +46,8 @@ async function run() {
   const paymentPending = formatCrmSaleFeedback({ paymentStatus: 'pendente', documentsTotal: 2, documentsAttached: 1 });
   assert(paymentPending.includes('pagamento a receber') && paymentPending.includes('1/2'),
     'C1: confirmação deve declarar pagamento pendente e anexos efetivos.');
+  assert(formatCrmSaleFeedback({ paymentStatus: 'pendente', documentsTotal: 2, documentsAttached: 0 }).includes('0/2'),
+    'C1: falha total de anexo não pode parecer documento salvo.');
   const paid = formatCrmSaleFeedback({ paymentStatus: 'pago', documentsTotal: 0, documentsAttached: 0 });
   assert(paid.includes('marcado como pago') && !paid.includes('documentos'),
     'C1: não transformar pagamento informado em liquidação externa nem inventar anexos.');
