@@ -75,3 +75,20 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'revoked author accepted'; END IF;
 END $$;
 RESET ROLE;
+
+-- Canonical acquisition is invoked through the new private fence.
+UPDATE public.shopee_oauth_connections SET shop_status='NORMAL',authorization_expires_at=clock_timestamp()+interval '1 day'
+ WHERE channel_account_id='d26c7a30-aa4a-4441-8012-600d70453689';
+UPDATE public.shopee_cycle_policy_revisions SET capabilities='{"discover":true,"intake":true,"ship":false,"label":false,"refresh":false}'::jsonb
+ WHERE channel_account_id='d26c7a30-aa4a-4441-8012-600d70453689';
+DO $$ DECLARE r jsonb; BEGIN
+ IF shopee_engine_private.acquire_engine_cycle('b4027369-5abf-4ac1-ab24-862334fae892',1156446003,2047685,'legacy',0)->>'status' IS DISTINCT FROM 'engine_scope_refused'
+ OR shopee_engine_private.acquire_engine_cycle('d26c7a30-aa4a-4441-8012-600d70453689',1357031949,2047685,'d11',1)->>'status' IS DISTINCT FROM 'engine_scope_refused'
+ THEN RAISE EXCEPTION 'transition/stale generation acquisition accepted'; END IF;
+ r:=shopee_engine_private.acquire_engine_cycle('d26c7a30-aa4a-4441-8012-600d70453689',1357031949,2047685,'d11',0);
+ IF r->>'status' IS DISTINCT FROM 'acquired' OR r->>'engine_generation' IS DISTINCT FROM '0'
+ OR r->>'policy_revision' IS DISTINCT FROM '1'
+ THEN RAISE EXCEPTION 'canonical D11 acquisition not preserved: %',r; END IF;
+ IF has_function_privilege('service_role','shopee_engine_private.acquire_engine_cycle(uuid,bigint,bigint,text,integer)','EXECUTE')
+ THEN RAISE EXCEPTION 'candidate acquisition exposed'; END IF;
+END $$;
