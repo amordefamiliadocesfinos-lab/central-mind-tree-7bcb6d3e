@@ -20,6 +20,18 @@ BEGIN
  RETURN NEW;
 END $$;
 CREATE TRIGGER fixture_movement_effect AFTER INSERT ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION public.fixture_movement_effect();
+-- Canonical identities needed by the manual receipt candidate.
+CREATE TABLE public.digital_platforms(id uuid PRIMARY KEY,name text NOT NULL);
+CREATE TABLE public.channel_accounts(id uuid PRIMARY KEY,name text NOT NULL,platform_id uuid NOT NULL REFERENCES public.digital_platforms,is_active boolean NOT NULL);
+CREATE TABLE public.financial_categories(id uuid PRIMARY KEY,name text NOT NULL,type text NOT NULL,is_active boolean NOT NULL);
+ALTER TABLE public.financial_entries ADD COLUMN issue_date date, ADD COLUMN competence_date date, ADD COLUMN sales_channel text, ADD COLUMN marketplace_account text, ADD COLUMN channel_account_id uuid REFERENCES public.channel_accounts, ADD COLUMN platform_id uuid REFERENCES public.digital_platforms, ADD COLUMN purchase_order_id uuid;
+INSERT INTO public.digital_platforms VALUES ('00000000-0000-0000-0000-000000000020','Shopee'),('00000000-0000-0000-0000-000000000025','Outro canal');
+INSERT INTO public.channel_accounts VALUES
+ ('00000000-0000-0000-0000-000000000021','Loja A','00000000-0000-0000-0000-000000000020',true),
+ ('00000000-0000-0000-0000-000000000022','Loja B','00000000-0000-0000-0000-000000000020',true),
+ ('00000000-0000-0000-0000-000000000023','Inativa','00000000-0000-0000-0000-000000000020',false),
+ ('00000000-0000-0000-0000-000000000026','Outro','00000000-0000-0000-0000-000000000025',true);
+INSERT INTO public.financial_categories VALUES ('00000000-0000-0000-0000-000000000024','Vendas','receber',true);
 -- Reproduce the known missing version strictly in the lab, not the Cloud.
 \ir ../migrations/20260812210000_imported_movement_reconciliation.sql
 \ir ../../docs/architecture/proposals/FIN_E3_ATOMIC_WRITERS_CANDIDATE_NAO_APLICAR.sql
@@ -92,4 +104,35 @@ BEGIN
  IF (SELECT count(*) FROM public.financial_entries WHERE id IN(c3,c4) AND value_paid=0 AND payment_date IS NULL)<>2 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance-55 OR (SELECT count(*) FROM public.financial_movements)<>before_count+2 THEN RAISE EXCEPTION 'invoice rollback mismatch'; END IF;
  IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_reconcile_candidate(text,uuid,uuid,uuid,text,numeric,date,text,text)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_invoice_candidate(uuid,uuid,uuid,date,date,date,jsonb)','EXECUTE')) THEN RAISE EXCEPTION 'candidate execute leak'; END IF;
  RAISE NOTICE 'PASS E3 reconciliation and invoice: full evidence, exact identity, idempotency, request collision and atomic rollback';
+END $$;
+
+DO $$
+DECLARE a uuid:='00000000-0000-0000-0000-000000000011'; b uuid:='00000000-0000-0000-0000-000000000012'; card uuid:='00000000-0000-0000-0000-000000000013';
+ shop uuid:='00000000-0000-0000-0000-000000000021'; other uuid:='00000000-0000-0000-0000-000000000022'; d date:='2026-11-30'; e uuid; res jsonb; bal numeric; n int; m int;
+BEGIN
+ SELECT current_balance INTO bal FROM public.financial_accounts WHERE id=b;
+ res:=public.fin_e3_manual_shopee_receipt_candidate(shop,b,d,463.22,true);
+ IF res->>'entry_id'<>'6097be16-e1ac-8ad0-a6a1-438fb8ef7cfd' OR (res->>'replayed')::boolean IS DISTINCT FROM false
+ OR NOT EXISTS(SELECT 1 FROM public.financial_entries WHERE id=(res->>'entry_id')::uuid AND channel_account_id=shop AND sales_channel='shopee' AND value=463.22 AND value_paid=463.22 AND payment_date=d AND NOT is_conciliated AND order_id IS NULL AND purchase_order_id IS NULL)
+ OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>bal+463.22 THEN RAISE EXCEPTION 'manual receipt result mismatch'; END IF;
+ SELECT count(*) INTO n FROM public.financial_entries; SELECT count(*) INTO m FROM public.financial_movements;
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate(shop,a,d,463.22,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'manual receipt requires review' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate(shop,b,d,13.37,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'injected movement failure' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate(shop,b,d,0.001,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid manual receipt' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate(shop,b,d,77,false); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid manual receipt' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate(shop,card,d,77,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid receipt identities' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate('00000000-0000-0000-0000-000000000023',b,d,77,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid receipt identities' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate('00000000-0000-0000-0000-000000000026',b,d,77,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid receipt identities' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_entries)<>n OR (SELECT count(*) FROM public.financial_movements)<>m OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>bal+463.22 THEN RAISE EXCEPTION 'manual receipt rollback mismatch'; END IF;
+ -- Identified different shop can post its own equal credit.
+ res:=public.fin_e3_manual_shopee_receipt_candidate(other,a,d,463.22,true);
+ IF NOT EXISTS(SELECT 1 FROM public.financial_entries WHERE id=(res->>'entry_id')::uuid AND channel_account_id=other AND account_id=a) THEN RAISE EXCEPTION 'distinct shop mismatch'; END IF;
+ -- Unknown historical origin must block; never repair an orphan implicitly.
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id,marketplace_account) VALUES('receber','Legado',78,d,b,'Shopee antigo') RETURNING id INTO e;
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,78,d);
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate(shop,a,d,78,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'manual receipt requires review' THEN RAISE; END IF; END;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id,channel_account_id,sales_channel) VALUES('receber','Pendente',79,d,b,shop,'shopee');
+ BEGIN PERFORM public.fin_e3_manual_shopee_receipt_candidate(shop,a,d,79,true); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'manual receipt requires review' THEN RAISE; END IF; END;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_manual_shopee_receipt_candidate(uuid,uuid,date,numeric,boolean)','EXECUTE')) THEN RAISE EXCEPTION 'manual receipt API grant leak'; END IF;
+ RAISE NOTICE 'PASS manual receipt: browser UUID parity, canonical identities, exact cash, duplicate protection and atomic rollback';
 END $$;
