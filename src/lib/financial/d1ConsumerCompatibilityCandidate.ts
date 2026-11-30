@@ -34,3 +34,27 @@ export function compareObligation(row:ObligationComparison,dueDate:string,todayD
   // A read-side candidate cannot authorize CRM events or mutation.
   wouldBeFullySettled:known?remaining===0n:null};
 }
+
+// Candidate read-side group contract for active obligations already selected by
+// the competent origin (e.g. production closing or order). No writes, no CRM
+// emission, no allocation of shared receipts, no inference of reconciliation.
+// An unknown principal keeps the group result unknown; cash remains separate.
+export function compareObligationGroup(rows:readonly ObligationComparison[],dueDate:string,todayDate:string){
+ const ids=new Set<string>();
+ let original=0n,legacyPaid=0n,effectiveCash=0n,knownPrincipal=0n,remaining=0n,unknownCount=0;
+ for(const row of rows){
+  if(!row.entry_id||ids.has(row.entry_id))throw Error('Duplicate or missing obligation identity');
+  ids.add(row.entry_id);
+  const c=compareObligation(row,dueDate,todayDate);
+  original+=c.original;legacyPaid+=c.legacyPaid;effectiveCash+=c.effectiveCash;
+  knownPrincipal+=c.knownPrincipal;
+  if(c.principalRemaining===null)unknownCount++;else remaining+=c.principalRemaining;
+ }
+ const complete=rows.length>0&&unknownCount===0;
+ const principalPaid=complete?knownPrincipal:null;
+ const principalRemaining=complete?remaining:null;
+ return {count:rows.length,unknownCount,original,legacyPaid,effectiveCash,knownPrincipal,
+  principalPaid,principalRemaining,
+  wouldBeFullySettled:complete?remaining===0n:null,
+  settlementState:!complete?null:remaining===0n?'pago' as const:knownPrincipal>0n?'parcial' as const:'em_aberto' as const};
+}
