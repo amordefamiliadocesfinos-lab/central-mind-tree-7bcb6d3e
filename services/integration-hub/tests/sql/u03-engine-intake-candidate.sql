@@ -131,6 +131,7 @@ BEGIN
  RETURN jsonb_build_object('status','intake_written','order_id',oid,'separation_id',sep,'observation_id',p_observation);
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) TO service_role;
 -- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
 DO $$ BEGIN
  IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
@@ -147,7 +148,7 @@ DO $$ BEGIN
   IF pg_has_role(current_user,'u03_intake_executor','SET') OR pg_has_role(current_user,'u03_intake_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
  END IF;
 END $$;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.commit_shopee_d11_intake(p_account uuid,p_lease uuid,p_revision integer,p_observation uuid,p_projection jsonb)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT shopee_engine_private.commit_shopee_d11_intake($1,$2,$3,$4,$5)
