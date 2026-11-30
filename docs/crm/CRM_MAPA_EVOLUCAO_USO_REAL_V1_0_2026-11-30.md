@@ -237,3 +237,13 @@ Manter intactos o processo comercial e a arquitetura já implementados; transfor
 **Pendências não eliminadas:** A1 e A2 carecem dos áudios semanticamente comprovados; outros achados do vídeo `CRM-VID-01…18` e portões `CRM-UAT-01…16` continuam rastreados. Não afirmar resolução de cliente, fechamento de 33 cenários, publicação Lovable ou homologação produtiva por causa de merge no GitHub.
 
 **Regra de continuidade:** futuras melhorias técnicas independentes podem prosseguir com revisão, CI e controle de regressão. Quando o proprietário retomar as contraprovas de uso real, testar somente os saldos funcionais do mapa no aplicativo publicado identificado por versão; preservar fila UAT sem bloquear novas entregas.
+
+## 18. Retomada C3/C4 — delta técnico após lote B1–C2
+
+**Autoridade:** ordem de continuar conforme o mapa; UAT de uso real permanece **DIFERIDA**, sem bloqueio à engenharia. Confirmado neste checkpoint que o Lovable informa `latest_commit_sha=30e388324334723ad05acc4ea85f7ad2d7b508c2`, igual ao commit `main` consultado, e `is_published=true`. Isso **não** comprova qual bundle está efetivamente servido nem equivale a homologação autenticada.
+
+**C3 — PR [#1317](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1317):** a Start já contava contatos bloqueados, mas não expunha seus motivos agregados. Refino puramente consultivo: operador pode expandir contagens por motivo já calculado em `StartOpportunityCandidate.reason`, **sem nomes/IDs**, sem rodar consulta adicional, abrir atendimento, alterar elegibilidade ou gerar campanha. Regressões no `startOpportunityPresentation.test.ts` para agrupamento, `blocked` e separação de `no_signal`.
+
+**C4 — PR [#1318](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1318):** a UI já bloqueia mensagem livre com janela Meta encerrada e trata opt-out; o link de WhatsApp externo não deve parecer um contorno dessas restrições. Texto informativo contextual esclarece que a navegação externa **não registra envio no CRM nem dispensa consentimento/opt-out/regras do canal**. Sem mudar server writer, Meta, permissão, link ou comportamento de envio. Testes no `whatsappOperational.test.ts`, incluindo timestamp futuro.
+
+**Regra de aceite:** CI TypeScript, build, regressões e diff seguro antes de merge; verificar estado da PR para confirmar integração. **Não dar baixa em UAT, A1/A2 ou qualquer um dos 18 achados só porque C3/C4 tiveram engenharia concluída.**
