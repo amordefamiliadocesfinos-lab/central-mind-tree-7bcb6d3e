@@ -14,7 +14,7 @@ CREATE FUNCTION d11_policy_private.begin_engine_transition(
  p_account uuid,p_expected_generation integer,p_request uuid,p_evidence text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE actor uuid:=d11_policy_private.request_actor();
- s jsonb; prior shopee_engine_private.transitions%ROWTYPE; n bigint;
+ s jsonb; prior shopee_engine_private.transitions%ROWTYPE; n bigint; initialized boolean:=false; epoch_now bigint;
 BEGIN
  IF actor IS NULL OR NOT EXISTS(SELECT 1 FROM public.app_admin_capabilities
    WHERE auth_user_id=actor AND capability='shopee_manage_cycle_policy' AND active AND revoked_at IS NULL)
@@ -28,13 +28,29 @@ BEGIN
  -- Preserve canonical cycle lock order. The state must already exist; no
  -- caller-supplied cursor, lease, actor, shop, mode or time is accepted.
  PERFORM 1 FROM public.shopee_cycle_state WHERE channel_account_id=p_account FOR UPDATE;
- IF NOT FOUND THEN RETURN jsonb_build_object('status','account_state_missing'); END IF;
+ IF NOT FOUND THEN
+  -- Adão may have no generic cycle row yet. Initialize only the exact
+  -- verified legacy identity, before any policy or lease exists.
+  s:=public.read_shopee_engine_scope(p_account);
+  IF p_expected_generation<>0 OR s IS NULL OR s->>'mode' IS DISTINCT FROM 'legacy' OR s->>'generation' IS DISTINCT FROM '0'
+  THEN RETURN jsonb_build_object('status','account_state_missing'); END IF;
+  epoch_now:=floor(extract(epoch FROM clock_timestamp()))::bigint;
+  INSERT INTO public.shopee_cycle_state(channel_account_id,time_from,time_to)
+   VALUES(p_account,epoch_now-604800,epoch_now-30) ON CONFLICT DO NOTHING;
+  initialized:=FOUND;
+  PERFORM 1 FROM public.shopee_cycle_state WHERE channel_account_id=p_account FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('status','account_state_missing'); END IF;
+ END IF;
  PERFORM 1 FROM public.app_admin_capabilities
  WHERE auth_user_id=actor AND capability='shopee_manage_cycle_policy' AND active AND revoked_at IS NULL FOR SHARE;
- IF NOT FOUND THEN RETURN jsonb_build_object('status','author_refused'); END IF;
+ IF NOT FOUND THEN
+  IF initialized THEN RAISE EXCEPTION 'author revoked during initialization' USING ERRCODE='23514'; END IF;
+  RETURN jsonb_build_object('status','author_refused'); END IF;
  PERFORM 1 FROM public.app_users WHERE auth_user_id=actor AND is_active FOR SHARE;
  GET DIAGNOSTICS n=ROW_COUNT;
- IF n<>1 THEN RETURN jsonb_build_object('status','author_refused'); END IF;
+ IF n<>1 THEN
+  IF initialized THEN RAISE EXCEPTION 'author inactive during initialization' USING ERRCODE='23514'; END IF;
+  RETURN jsonb_build_object('status','author_refused'); END IF;
  s:=public.read_shopee_engine_scope(p_account);
  IF s IS NULL THEN RETURN jsonb_build_object('status','account_refused'); END IF;
  SELECT * INTO prior FROM shopee_engine_private.transitions WHERE request_id=p_request;
