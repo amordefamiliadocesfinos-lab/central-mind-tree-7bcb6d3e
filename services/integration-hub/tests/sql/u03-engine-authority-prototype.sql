@@ -171,5 +171,19 @@ DO $$ DECLARE x jsonb; a uuid:='b4027369-5abf-4ac1-ab24-862334fae892'; BEGIN
  THEN RAISE EXCEPTION 'duplicate acquisition admitted'; END IF;
 END $$;
 RESET ROLE;
+\ir u03-engine-admin-reader-candidate.sql
+SET LOCAL ROLE authenticated;
+DO $$ DECLARE x jsonb; BEGIN
+ x:=public.read_shopee_engine_admin_accounts();
+ IF x->>'status' IS DISTINCT FROM 'ok' OR jsonb_array_length(x->'accounts')<>5
+ OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(x->'accounts') a WHERE a->>'name'='SHOPEE ADÃO' AND a->>'mode'='d11' AND a->>'generation'='2')
+ OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(x->'accounts') a WHERE a->>'name'='SHOPEE PRISCILA' AND a->>'mode'='unknown')
+ OR x::text LIKE '%ciphertext%' THEN RAISE EXCEPTION 'admin projection mismatch: %',x; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub','dddddddd-dddd-4ddd-8ddd-dddddddddddd',true);
+DO $$ BEGIN
+ IF public.read_shopee_engine_admin_accounts()->>'status' IS DISTINCT FROM 'author_refused' THEN RAISE EXCEPTION 'unauthorized admin projection'; END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;
 \echo U03.1 candidate: baseline, exclusive transition, generation, rollback, history and ACL assertions passed
