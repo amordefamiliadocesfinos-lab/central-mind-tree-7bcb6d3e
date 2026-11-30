@@ -1,0 +1,39 @@
+name: CRM P3 Browser OCR WASM
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/tests/crm_p3_browser_lab/**'
+      - '.github/workflows/crm-p3-browser-wasm.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: supabase/tests/crm_p3_browser_lab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Bootstrap lock for review only (never a successful browser proof)
+        if: ${{ hashFiles('supabase/tests/crm_p3_browser_lab/package-lock.json') == '' }}
+        run: |
+          npm install --package-lock-only --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          node -e 'const s=require("fs").readFileSync("package-lock.json").toString("base64"); for(let i=0;i<s.length;i+=1200) console.log("CRM_LOCK_CHUNK:"+i+":"+s.slice(i,i+1200));'
+          exit 1
+      - name: Install locked packages and review integrity
+        run: |
+          npm ci --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          node prepare.mjs
+          npm exec -- playwright install --with-deps chromium
+      - name: Real browser OCR using local assets only
+        run: node browser.test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crm-p3-browser-ocr-evidence
+          path: supabase/tests/crm_p3_browser_lab/evidence.json
+          if-no-files-found: error
