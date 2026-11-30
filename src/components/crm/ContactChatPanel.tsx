@@ -25,7 +25,7 @@ import { loadPostSaleEligibility } from '@/lib/crm/postSale';
 import { evaluatePostSaleApproach } from '@/lib/crm/postSaleApproach';
 import { resolveCrmLifecycleOpportunity } from '@/lib/crm/lifecycleOpportunity';
 import { clearPostSaleOrderContext, setPostSaleOrderContext } from '@/lib/crm/postSaleOrderContext';
-import { getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from '@/lib/crm/whatsappOperational';
+import { CRM_EXTERNAL_WHATSAPP_NOTICE, getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from '@/lib/crm/whatsappOperational';
 import { isInstagramCustomerServiceWindowOpen } from '../../../supabase/functions/_shared/instagram/message-window';
 
 
@@ -822,7 +822,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
         )}
         {whatsappUrl && (commercialOptOut || metaWindowClosed) && (
           <p className="text-[11px] text-muted-foreground" role="status">
-            Abrir o WhatsApp é uma navegação externa: não registra envio no CRM nem dispensa consentimento, opt-out e regras do canal.
+            {CRM_EXTERNAL_WHATSAPP_NOTICE}
           </p>
         )}
         {attachment && (
