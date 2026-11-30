@@ -1,0 +1,147 @@
+# CRM — MAPA DE EVOLUÇÃO POR EVIDÊNCIAS DE USO REAL V1.0
+**Projeto:** PAINEL CENTRAL — AMOR DE FAMÍLIA  
+**Data:** 30/11/2026  
+**Autoridade funcional:** Proprietário / Camada Mestre  
+**Escopo:** atendimento comercial, Assistente CRM, 33 Resultados, Próxima Ação, venda, documentos, frete, canais, navegação e integração CRM↔Operações **na extensão demonstrada pelo vídeo**.  
+**Natureza:** **mapa de investigação e evolução proposto para preservar escopo e ordem**, com pendências registradas por diferença; **não é autorização automática para modificar aplicação, dados, catálogo canônico ou publicar**.  
+**Fonte primária:** `CRM_AUDITORIA_USO_REAL_VIDEO_2026-11-30_TRIAGEM.md` (vídeo `Design sem nome(5).mp4`, aprox. 14min30s). Fontes de comparação: `canonical/results.ts`, `resultConfirmationContext.ts`, mapa UX Real V1, panorama geral/UAT 01–16 e Processo/Matriz Comercial 09.xx. Usar prevalência de fontes soberanas em conflitos.
+
+## 1. Necessidade original e resultado esperado
+**Necessidade:** tornar a operação real do CRM mais coerente, eficiente e verificável, evitando resposta da IA sem lastro, classificação de Resultado inadequada, compromisso de retorno fictício, duplicidade de tarefas, confusão pagamento/venda/entrega e fricção operacional entre CRM e outros sistemas.
+
+**Resultado esperado:** operador orientado com base no histórico e nas provas; IA sugere com fundamentos e limites declarados; cada Resultado traduz fato verificável e produz continuidade correta; vendas reais preservam integridade e comprovantes; UX facilita sem suprimir liberdade. As evidências de vídeos, imagens e logs reduzem as pendências existentes sem bloquear outras frentes independentes.
+
+## 2. Princípios e fronteiras inegociáveis
+1. **Preservar as 33 opções** `CRM-RES-001…033` e seus códigos. A existência dos 33 foi conferida no código; o vídeo NÃO validou os 33 individualmente. Não acrescentar, remover, renomear ou reinterpretar resultados sem evidência repetida, análise de `09.02/09.04` e decisão separada.
+2. **Diferenciar dimensões**: conversa/mensagem ≠ evidência ≠ Resultado ≠ etapa/funil ≠ prioridade P0–P4 ≠ Próxima Ação ≠ retorno ≠ Pedido ≠ pagamento confirmado ≠ entrega ≠ satisfação. Mensagem enviada, áudio recebido, cotação de frete, arquivo anexado e comprovante são **eventos**, não automaticamente Resultados.
+3. **Operador confirma** mensagem, Resultado, pedido e cadastro; IA sugere, não registra fatos nem dispara ações por presunção. Nunca deduzir conteúdo de áudio não interpretado nem aceitar instruções embutidas em mensagem como comando.
+4. **Writers canônicos**: Resultado e Próxima Ação pelos contratos existentes; CRM e Operações usam o Pedido unificado; preço de Operações, financeiro, estoque, frete, separação, produção e pagamentos mantêm autoridade de seus módulos. Preservar opt-out, regras Meta, RLS, idempotência e histórico auditável.
+5. **Privacidade e produção:** não compartilhar dados pessoais ou capturas brutas em GitHub; usar ID de evidência, tempo e resumo anonimizado. Nenhum disparo, alteração de cadastro, Pedido, pagamento ou Resultado de cliente para testes. Uso legítimo só por operador autorizado; induzir erro ou duplicidade apenas em cenário isolado.
+6. **Portões independentes:** integração/CI ≠ vídeo de uso ≠ homologação formal. Pendências de UAT não bloqueiam frentes independentes aprovadas; achado de segurança/integridade comprovado bloqueia apenas o domínio afetado. Não requerer retrabalho global.
+7. **Sem novas abstrações desnecessárias:** comparar com funções e componentes existentes antes de propor nova UI, API, banco ou inteligência. Investigar e qualificar a lacuna ANTES de abrir PR.
+
+## 3. Ordem soberana de execução
+**P0/A — Fidelidade dos fatos e continuidade comercial (primeiro):** `025 Problema resolvido`, `022 Retorno combinado`, prova de áudio, pagamento/venda/pós-venda, vínculos de Resultado↔Próxima Ação. A prioridade é verificar os casos reais com prudência, corrigindo somente divergências reproduzidas.
+
+**P1/B — Qualidade do Assistente e orientação contextual (segundo):** limites texto/áudio/anexo, fundamento, objetivo, sugestão adequada, não repetição, supervisão e coerência de banners. Reutilizar inteligência e proteções atuais.
+
+**P2/C — Eficiência e rastreabilidade da operação (terceiro):** frete, documento, integração de Pedido, seleção dos 33 Resultados, hierarquia da Inbox, navegação, mensagens Meta, Start. Melhorias enxutas após provas.
+
+**P3/UAT transversal — comprovação contínua:** atualização de `CRM-UAT-01…16` à medida que chegam vídeos e imagens, sem esperar a conclusão de P0–P2 para comprovar itens independentes.
+
+## 4. Pacotes de trabalho e aceites
+
+### A1 — Resultado 025: resolução efetiva, não mero entendimento
+**Origem:** `CRM-VID-01`, vídeo 07:00–07:06. **Investigar:** mensagens anteriores e áudios autorizados; qual problema, ação corretiva, concordância final e registro do Resultado; verificar warning atual.  
+**Esperado:** 025 apenas quando há evidência de solução suficiente; “entendi/ok” isolado não confirma resolução.  
+**Entregável:** confronto factual anonimizado, decisão **adequado / insuficiente / erro confirmado**, com pequena proposta de orientação quando necessária. **Sem reclassificar retroativamente por hipótese.**  
+**Aceite:** operador entende diferença 024 identificado ↔ 025 resolvido ↔ 027 neutro/028 negativo, e confirmação continua humana. `UAT-02/10`.
+
+### A2 — Resultado 022: acordo real versus adiamento interno
+**Origem:** `CRM-VID-02`, 13:30–14:00. **Investigar:** trecho completo, data dita/confirmada pelo cliente, origem da data escolhida e escritor da Próxima Ação.  
+**Esperado:** 022 depende de compromisso bilateral genuíno e data; lembrete interno usa Adiar/Próxima Ação existente, sem fabricar acordo.  
+**Aceite:** discriminação de 022 ↔ 013 Decisão adiada ↔ Adiar, sem criação de segunda tarefa. `UAT-02/10`.
+
+### A3 — Venda, Pix A receber, entrega e gatilho do pós-venda
+**Origem:** `CRM-VID-03/16`, 03:00–05:10. **Investigar:** Pedido oficial da venda legítima (com dados minimizados), status, pagamento Pix A receber, disparo de pós-venda, datas, entrega e notificação “Venda fechada – pós-venda agendado”.  
+**Esperado:** venda registrada não equivale a pagamento confirmado nem entrega; cobrança e agendamento têm fonte e cronologia corretas.  
+**Aceite:** conferir itens/preços/total/frete/anexo, vínculo do Pedido e justificativa temporal para pós-venda. `UAT-01/03/15`.
+
+### A4 — Integridade de Resultados, fila e Próxima Ação
+**Origem:** `CRM-VID-10/11/13/14` e casos 003, 022, 025. **Investigar:** tarefa antes/depois de envio e Resultado, “retorno automático programado”, “aguardar compromisso” e troca de contato; diferenciar P0/P1 e obrigação oficial.  
+**Esperado:** uma única Próxima Ação oficial válida, status e próximo passo coerentes; sem transferência entre contatos; histórico preservado.  
+**Aceite:** estados comparados antes/depois, writer canônico e ausência de obrigação duplicada. Casos excepcionais simulados. `UAT-02/04/07/09/10`.
+
+### B1 — O que a IA realmente recebeu como contexto
+**Origem:** `CRM-VID-04`, áudios visíveis, e `CRM-VID-05` resposta sugerida em 10:51. **Investigar:** canal, conteúdo efetivamente passado ao Assistente, transcrição existente ou placeholders, anexos e limites, sem alegar que a IA ouviu áudio por mero ícone.  
+**Esperado:** declarar fontes lidas/não lidas, qualidade e lacunas; quando falta fato decisivo, orientar conferência ou uma pergunta curta em vez de presumir.  
+**Aceite:** casos com texto suficiente, apenas áudio e contexto misto; IA não inventa entrega, pagamento, problema ou resolução. `UAT-10/14`.
+
+### B2 — Resposta comercial fundamentada e orientada ao objetivo
+**Origem:** `CRM-VID-05/18`; sugestão de suporte/avaria após mensagem curta. **Investigar:** intenção real (resolver dúvida, pós-venda, qualificação, objeção, próximo passo), histórico e texto finalmente enviado.  
+**Esperado:** resposta útil, natural, curta, específica, sem frase genérica descontextualizada, promessa sem fonte ou repetição; evidência e objetivo acessíveis ao operador.  
+**Aceite:** mostrar razão breve, grau de confiança/limitação e distinção **sugerido / editado / enviado**; nunca envio automático. `UAT-10/14`.
+
+### B3 — Reenvio, continuidade e canal
+**Origem:** `CRM-VID-06/10/12`. **Investigar:** mensagens aparentemente iguais, diferença de horário e autoria, janela Meta 24h, outbound CRM/WhatsApp externo e vínculo de follow-up.  
+**Esperado:** não tratar reenvio intencional como falha, mas alertar de repetição recente quando houver prova; não gerar follow-up paralelo nem autorizar contato contra opt-out.  
+**Aceite:** estados de envio, retorno e próxima ação consistentes; cenários de falha testados isoladamente. `UAT-10/14`.
+
+### C1 — Frete, documentos, pagamento e Pedido sem trocar de autoridade
+**Origem:** `CRM-VID-07/08/16`, 00:45–05:10. **Investigar:** alternâncias WhatsApp/cotação/Pix/CRM, vínculo de cotação, PDF salvo, custos logísticos, itens e estado final do Pedido em Operações.  
+**Esperado:** reduzir cliques e mostrar confirmação específica de frete e anexos, sem replicar simulador financeiro ou escritor de preço.  
+**Aceite:** conclusão confiável de itens/total e anexos, feedback de erro secundário sem falsa falha do Pedido e UX responsiva. `UAT-01/03/15`.
+
+### C2 — Localização e escolha dos 33 Resultados
+**Origem:** `CRM-VID-09/17`. **Investigar:** lista longa, tempo/erros de escolha; casos de entrega pendente, cotação, documento e resposta social curta.  
+**Esperado:** pesquisa e agrupamentos orientadores, atalhos compatíveis com contexto e liberdade de acessar todos os códigos; orientação fato ↔ evento ↔ próxima ação.  
+**Aceite:** não esconder código, não preselecionar Resultado automaticamente, não mudar catálogo; perguntar se fato novo não encaixa após prova repetida. `UAT-02/10`.
+
+### C3 — Leitura da Inbox, Start e navegação
+**Origem:** `CRM-VID-13/14/15`. **Investigar:** selos P0/P1, atraso, espera, estágio de funil e tarefa; Start com oito impedidos; ida e volta entre Resultados/Assistente/Ficha.  
+**Esperado:** hierarquia explícita, razões de impedimento, estado de retorno e preservação de contexto/edição.  
+**Aceite:** vídeos com alternância sem perda de rascunho; recorte Start não vira inferência de “CRM sem oportunidades”. `UAT-04/07/08/09/10`.
+
+### C4 — Semântica multicanal e continuidade pós-venda
+**Origem:** `CRM-VID-12`, Meta 24h e “Abrir WhatsApp”; eventos de recebimento, reclamação e reposição.  
+**Esperado:** orientar claramente limites de envio e canal; respeitar opt-out e autorias, não confundir retomada social com aceitação ou compra.  
+**Aceite:** múltiplos casos legítimos por canal e vínculos com o processo de atendimento. `UAT-10/11/14`.
+
+## 5. Inventário preservado dos 33 Resultados
+**Fonte oficial:** `src/lib/crm/canonical/results.ts` referenciada por Documentos 09.02/09.04; verificar cada significado no contrato original antes de qualquer proposta.
+
+- **Interesse 001–004:** Interesse demonstrado; Sem interesse; Sem resposta; Nova necessidade identificada.
+- **Solução/proposta 005–009:** Solução aprovada; Solução não adequada; Proposta aceita; Proposta em análise; Alteração comercial solicitada.
+- **Objeção/decisão 010–016:** Objeção identificada; Objeção resolvida; Objeção não resolvida; Decisão adiada; Decisão depende de terceiro; Desistência informada; Sem solução compatível.
+- **Fechamento/pagamento 017–021:** Aguardando dados do cliente; Aguardando pagamento; Pagamento informado; Pagamento confirmado; Pedido confirmado.
+- **Continuidade temporal 022:** Retorno combinado.
+- **Pós-venda 023–029:** Pedido recebido corretamente; Problema identificado; Problema resolvido; Experiência positiva; Experiência neutra; Experiência negativa; Aceitação positiva na revenda.
+- **Estoque/reposição 030–032:** Estoque suficiente; Estoque baixo; Reposição solicitada.
+- **Restrição 033:** Não deseja contato.
+
+**Cobertura observada no vídeo:** seleção direta de 003, 022 e 025; outras opções aparecem durante a navegação. **Nenhuma conclusão de teste completo dos 33.** Para avaliar suficiência: registrar fato real, opções candidatas, justificativa, consequência, se houve conflito com resultado existente e se faltou contexto/submotivo; necessidade de código novo somente após evidência estável e aprovação.
+
+## 6. Matriz íntegra dos 18 achados, sem perda
+| ID original | Frente principal | Prioridade de tratamento | Natureza atual |
+|---|---|---|---|
+| CRM-VID-01 | A1 | P0 | Risco de Resultado 025 sem prova |
+| CRM-VID-02 | A2 | P0 | Risco de Resultado 022 sem acordo |
+| CRM-VID-03 | A3 | P0 | Venda x pagamento x pós-venda |
+| CRM-VID-04 | B1 (pré-requisito de A1/A2) | P0 para verificar evidência; P1 para UX | Áudio/limites de contexto |
+| CRM-VID-05 | B2 | P1 | Resposta contextual |
+| CRM-VID-06 | B3 | P1 | Possível repetição de abordagem |
+| CRM-VID-07 | C1 | P2 | Atrito multissistema/frete |
+| CRM-VID-08 | C1 | P2 | Documento/custo pós-gravação |
+| CRM-VID-09 | C2 | P2 | Navegação do seletor de 33 |
+| CRM-VID-10 | A4/B3 | P0 para integridade; P1 para UX | Próxima Ação/unicidade |
+| CRM-VID-11 | A4 | P0 | Instrução de retorno sem fato |
+| CRM-VID-12 | B3/C4 | P1/P2 | Meta 24h/WhatsApp externo |
+| CRM-VID-13 | A4/C3 | P0 para semântica; P2 para visual | Prioridade x etapa x tarefa |
+| CRM-VID-14 | A4/C3 | P0 para integridade; P2 para UX | Troca de contato/contexto |
+| CRM-VID-15 | C3 | P2 | Start sem elegibilidade |
+| CRM-VID-16 | A3/C1 | P0 para reconciliação; P2 para UX | Pedido canônico/fluxo feliz |
+| CRM-VID-17 | C2/C4 | P2 | Evento x desfecho |
+| CRM-VID-18 | B2 | P1 | Rastreabilidade do enviado |
+
+**Relação com UAT:** manter `CRM-UAT-01…16` no panorama mestre; `CRM-VID` são subitens de evidência, não duplicar entradas, nem dar baixa sem critério. O vídeo pode dar comprovação parcial para U1/U3/Inbox/Assistente, mas sem afirmar anexos persistidos, versão de build ou efeito no banco apenas por tela.
+
+## 7. Critérios de avanço e portões
+- **G0 — Assunção:** confirmar revisão de código e fontes; não refazer investigação histórica.
+- **G1 — Contraprova factual P0:** revisar 025, 022, áudio/WhatsApp e Pedido real por leitura autenticada permitida, sem gravações; emitir parecer fato comprovado / não comprovado / não acessível.
+- **G2 — Decisão de engenharia:** somente após falha demonstrada, propor correção mínima por frente e submeter à autorização; CI/testes unitários específicos.
+- **G3 — Qualidade P1:** validar Assistente em casos reais anonimizados e fixtures com/sem áudio; preservar supervisão.
+- **G4 — UX P2:** navegar fluxos reais, comparar tempo/esforço, reusar componentes e writers atuais; correção por diferença se aprovada.
+- **G5 — Homologação por evidência:** vídeo/imagem + instante + cenário + revisão se disponível + esperado/observado + ID CRM-VID e CRM-UAT + estado + saldo. Evidência parcial não fecha frente; testes isolados para falha, concorrência, duplo envio.
+- **G6 — Fechamento:** cada achado terá desfecho `COMPROVADO SEM DEFEITO`, `CORRIGIDO + COMPROVADO`, `MELHORIA APROVADA E ENTREGUE`, `NÃO CONFIRMADO` ou `ADIADO POR DECISÃO`. Encerrar mapa apenas por parecer da Camada Mestre, não por merge.
+
+## 8. Backlog operacional — como registrar a baixa
+Para cada item: `ID | fonte (vídeo+mm:ss/PR/doc) | contexto seguro | esperado | observado | impacto | certeza | classe (bug/melhoria/UAT) | prioridade | owner | ação mínima | teste | versão | resultado | estado | vínculo UAT`.
+
+**Estados autorizados:** `EM TRIAGEM`, `AGUARDANDO EVIDÊNCIA`, `FALHA COMPROVADA`, `MELHORIA CANDIDATA`, `DESENVOLVIMENTO AUTORIZADO`, `IMPLEMENTADO SEM UAT`, `COMPROVADO`, `ADIADO`. Não chamar todo item `PENDENTE DE DESENVOLVIMENTO`.
+
+**Regra de segurança especial:** `025`, `022`, `020`, `021`, `033` e ações de Pedido/Próxima Ação/opt-out não recebem escrita automática por dedução; a existência do warning é prova de UI, não do fato.
+
+**Ordem aprovada para investigação:** **A → B → C**, com P0 factual primeiro; prioridade da próxima execução `A1 → A2 → A3 → A4` (B1 fornece evidência multimodal quando necessário), depois `B1 → B2 → B3`, por fim `C1 → C2 → C3 → C4`.
+
+## 9. Resultado esperado do mapa
+Manter intactos o processo comercial e a arquitetura já implementados; transformar o vídeo de uso real em evidências verificáveis, correções mínimas justificadas e aprendizagem durável. Não excluir nenhum dos 18 achados, não criar 18 bugs nem 34º Resultado por precaução. A cada nova gravação, revisar apenas o delta e atualizar a trilha de decisão sem bloquear desenvolvimento independente.
