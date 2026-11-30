@@ -1,3 +1,4 @@
+import {CashPlanComparison} from './CashPlanComparison';
 import {useEffect,useState} from 'react';
 import {format,startOfMonth,endOfMonth,parseISO} from 'date-fns';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
@@ -42,6 +43,7 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
  {(loading||cash.loading)&&<p role="status">Consultando...</p>}
  {(error||cash.error)&&<p role="alert" className="text-destructive">{error||cash.error}</p>}
  {cash.report&&<div className="rounded border p-3 space-y-1"><strong>Caixa realizado — movimentos visíveis</strong><p>Entradas: {formatCurrency(cash.report.incoming)}</p><p>Saídas: {formatCurrency(cash.report.outgoing)}</p><p>Variação líquida: {formatCurrency(cash.report.net)}</p><p className="text-xs text-muted-foreground">Inclui transferências internas e não representa lucro.</p></div>}
+ {open&&cash.report&&<CashPlanComparison key={period.start+':'+period.end} actual={cash.report} start={period.start} end={period.end}/>}
  {review&&<div className="rounded border p-3 space-y-1"><strong>Obrigações ativas com vencimento no período</strong><p>A pagar atualmente: {formatCurrency(review.payable)}</p><p>A receber atualmente: {formatCurrency(review.receivable)}</p><p>Sem categoria: {review.uncategorized}</p><p>Com pagamento e sem marca de conciliação: {review.unconfirmed}</p><p>Pago acima do valor: {review.overpaid}</p></div>}
  <div className="rounded border p-3 text-sm space-y-2"><strong>Conferências ainda necessárias</strong><p>Extratos bancários, transferências, repasses Shopee e diferenças de integridade monetária. A marca de conciliação não é prova independente de crédito bancário.</p><p>Fiscal e tributos: pendência independente, fora deste ciclo. Nenhum valor tributário presumido.</p><p>Leitura paginada não transacional; confirme alterações na origem. Este relatório não certifica fechamento.</p></div>
  <Button variant="outline" onClick={()=>onOpenChange(false)}>Fechar</Button>
