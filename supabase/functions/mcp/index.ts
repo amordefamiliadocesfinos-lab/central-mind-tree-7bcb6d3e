@@ -187,6 +187,69 @@ var create_task_default = defineTool5({
 import { createClient as createClient6 } from "npm:@supabase/supabase-js@^2.86.0";
 import { defineTool as defineTool6 } from "npm:@lovable.dev/mcp-js@0.20.0";
 import { z as z6 } from "npm:zod@^3.25.76";
+
+// src/lib/financial/dueSummary.ts
+function canReadFinancialSummary(profile) {
+  return Boolean(profile?.is_active && profile.access_model === "legacy" && (profile.role ?? "").trim().toLocaleUpperCase("pt-BR") !== "PRODU\xC7\xC3O");
+}
+function validateDuePeriod(from, to) {
+  const valid = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v + "T00:00:00Z")) && (/* @__PURE__ */ new Date(v + "T00:00:00Z")).toISOString().slice(0, 10) === v;
+  if (!valid(from) || !valid(to) || from > to) throw Error("Per\xEDodo de vencimentos inv\xE1lido.");
+}
+function summarizeDuePeriod(rows, from, to) {
+  validateDuePeriod(from, to);
+  const raw = (v) => {
+    const s = String(v);
+    if (!/^\d+(\.\d+)?$/.test(s)) throw Error("Valor financeiro inv\xE1lido.");
+    return s;
+  };
+  const scale = rows.reduce((max, r) => Math.max(max, (raw(r.value).split(".")[1] || "").length, (raw(r.value_paid).split(".")[1] || "").length), 2);
+  const factor = 10n ** BigInt(scale);
+  const units = (v) => {
+    const [w, f = ""] = raw(v).split(".");
+    return BigInt(w) * factor + BigInt(f.padEnd(scale, "0"));
+  };
+  const sums = { receber_total: 0n, receber_pago: 0n, receber_aberto: 0n, pagar_total: 0n, pagar_pago: 0n, pagar_aberto: 0n };
+  const seen = /* @__PURE__ */ new Set();
+  let overpaid = 0;
+  for (const r of rows) {
+    if (seen.has(r.id) || !r.id || !["receber", "pagar"].includes(r.type) || r.due_date < from || r.due_date > to) throw Error("Obriga\xE7\xE3o incompat\xEDvel com o recorte.");
+    seen.add(r.id);
+    const t = r.type, v = units(r.value), p = units(r.value_paid);
+    sums[t + "_total"] += v;
+    sums[t + "_pago"] += p;
+    sums[t + "_aberto"] += v > p ? v - p : 0n;
+    if (p > v) overpaid++;
+  }
+  const n = (v) => {
+    const amount = Number(v) / Number(factor);
+    if (!Number.isFinite(amount)) throw Error("Total financeiro fora da precis\xE3o suportada.");
+    return amount;
+  };
+  return { receber_total: n(sums.receber_total), receber_pago: n(sums.receber_pago), pagar_total: n(sums.pagar_total), pagar_pago: n(sums.pagar_pago), count: seen.size, receber_aberto: n(sums.receber_aberto), pagar_aberto: n(sums.pagar_aberto), obrigacoes_pagamento_excedente: overpaid, base_temporal: "due_date", data_inicial: from, data_final: to, fonte: "financial_entries ativas vis\xEDveis \xE0 sess\xE3o", ressalva: "Pago/recebido acumulado das obriga\xE7\xF5es com vencimento no recorte; n\xE3o \xE9 caixa realizado no per\xEDodo nem lucro. Leitura paginada n\xE3o transacional." };
+}
+
+// src/lib/financial/readFinancialPages.ts
+async function readFinancialPages(load, signal) {
+  const size = 500, rows = [], seen = /* @__PURE__ */ new Set();
+  let expected = null;
+  for (let from = 0; ; from += size) {
+    if (signal?.aborted) throw Error("Consulta cancelada.");
+    const { data, count, error } = await load(from, from + size - 1);
+    if (signal?.aborted) throw Error("Consulta cancelada.");
+    if (error || !Array.isArray(data) || count === null || !Number.isSafeInteger(count) || count < 0 || expected !== null && expected !== count) throw Error("Leitura financeira incompleta ou alterada. Consulte novamente.");
+    expected = count;
+    for (const row of data) {
+      if (!row.id || seen.has(row.id)) throw Error("Registros duplicados ou inconsistentes durante a leitura. Consulte novamente.");
+      seen.add(row.id);
+      rows.push(row);
+    }
+    if (rows.length === expected) return rows;
+    if (data.length !== size || rows.length > expected) throw Error("Leitura financeira incompleta. Consulte novamente.");
+  }
+}
+
+// src/lib/mcp/tools/financial-summary.ts
 function sb6(ctx) {
   return createClient6(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
     global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
@@ -196,28 +259,31 @@ function sb6(ctx) {
 var financial_summary_default = defineTool6({
   name: "financial_summary",
   title: "Resumo financeiro",
-  description: "Retorna totais a receber e a pagar (abertos e pagos) em um intervalo de datas de vencimento.",
+  description: "Retorna obriga\xE7\xF5es ativas a receber e a pagar por vencimento, com totais, saldos abertos e pagamentos acumulados. N\xE3o representa caixa realizado no per\xEDodo ou lucro.",
   inputSchema: {
     from_date: z6.string().describe("Data inicial YYYY-MM-DD (due_date)."),
     to_date: z6.string().describe("Data final YYYY-MM-DD (due_date).")
   },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async ({ from_date, to_date }, ctx) => {
-    if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "N\xE3o autenticado" }], isError: true };
-    const { data, error } = await sb6(ctx).from("financial_entries").select("type,status,value,value_paid,due_date").gte("due_date", from_date).lte("due_date", to_date);
-    if (error) return { content: [{ type: "text", text: error.message }], isError: true };
-    const totals = { receber_total: 0, receber_pago: 0, pagar_total: 0, pagar_pago: 0, count: data?.length ?? 0 };
-    for (const r of data ?? []) {
-      const v = Number(r.value ?? 0), vp = Number(r.value_paid ?? 0);
-      if (r.type === "receber") {
-        totals.receber_total += v;
-        totals.receber_pago += vp;
-      } else if (r.type === "pagar") {
-        totals.pagar_total += v;
-        totals.pagar_pago += vp;
-      }
+    const denied = () => ({ content: [{ type: "text", text: "Acesso financeiro n\xE3o autorizado." }], isError: true });
+    if (!ctx.isAuthenticated()) return denied();
+    try {
+      validateDuePeriod(from_date, to_date);
+      const client = sb6(ctx);
+      const { data: authData, error: authError } = await client.auth.getUser(ctx.getToken());
+      if (authError || !authData.user) return denied();
+      const { data: profile, error: profileError } = await client.from("app_users").select("is_active,access_model,role").eq("auth_user_id", authData.user.id).eq("is_active", true).maybeSingle();
+      if (profileError || !canReadFinancialSummary(profile)) return denied();
+      const rows = await readFinancialPages(async (from, to) => {
+        const response = await client.from("financial_entries").select("id,type,value:value::text,value_paid:value_paid::text,due_date", { count: "exact" }).eq("lifecycle_status", "active").gte("due_date", from_date).lte("due_date", to_date).order("id").range(from, to);
+        return { ...response, data: response.data };
+      });
+      const totals = summarizeDuePeriod(rows, from_date, to_date);
+      return { content: [{ type: "text", text: JSON.stringify(totals) }], structuredContent: totals };
+    } catch (e) {
+      return { content: [{ type: "text", text: e instanceof Error ? e.message : "Resumo financeiro indispon\xEDvel." }], isError: true };
     }
-    return { content: [{ type: "text", text: JSON.stringify(totals) }], structuredContent: totals };
   }
 });
 
