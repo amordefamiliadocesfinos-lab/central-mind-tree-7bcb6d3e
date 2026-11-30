@@ -15,6 +15,15 @@ ALTER TABLE public.shopee_oauth_connections ADD COLUMN id uuid DEFAULT gen_rando
  ADD COLUMN last_refreshed_at timestamptz, ADD COLUMN updated_at timestamptz;
 \ir u03-engine-effects-candidate.sql
 \ir u03-engine-direct-guards-candidate.sql
+\ir u03-engine-rpc-candidate.sql
+DO $$ BEGIN
+ IF has_table_privilege('service_role','shopee_engine_private.refresh_attempts','INSERT')
+ OR has_table_privilege('service_role','shopee_engine_private.refresh_attempts','UPDATE')
+ OR has_function_privilege('authenticated','public.claim_shopee_engine_refresh(uuid,uuid,integer,bigint,bigint,integer,timestamptz)','EXECUTE')
+ OR has_function_privilege('anon','public.read_shopee_engine_lease(uuid,uuid,integer)','EXECUTE')
+ OR pg_has_role('service_role','u03_refresh_executor','MEMBER')
+ THEN RAISE EXCEPTION 'RPC privilege boundary failed'; END IF;
+END $$;
 UPDATE public.shopee_cycle_policy_revisions SET
  capabilities='{"discover":true,"intake":true,"ship":true,"label":true,"refresh":true}'::jsonb,
  fiscal_mode='cpf_no_invoice_step',shipping_mode='simple_dropoff',shipping_evidence_ref='fixture/logistics',
@@ -37,19 +46,26 @@ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; l uuid; obs uuid; x json
 BEGIN
  SELECT lease_id INTO l FROM public.shopee_cycle_state WHERE channel_account_id=a;
  obs:=public.d11_fixture_observe(a,'fixture_u03_ship');
- IF shopee_engine_private.claim_engine_effect(a,1357031949,2047685,1,l,1,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status' IS DISTINCT FROM 'engine_scope_refused'
+ SET LOCAL ROLE service_role;
+ IF public.read_shopee_engine_lease(a,l,1)->>'generation' IS DISTINCT FROM '0'
+ OR public.read_shopee_engine_lease(a,l,2) IS NOT NULL
+ THEN RAISE EXCEPTION 'RPC scope read failed'; END IF;
+ IF public.claim_shopee_engine_effect(a,l,1,1357031949,2047685,1,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status' IS DISTINCT FROM 'engine_scope_refused'
  THEN RAISE EXCEPTION 'stale engine claim admitted'; END IF;
- IF shopee_engine_private.claim_engine_effect(a,255964662,2047685,0,l,1,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status' IS DISTINCT FROM 'engine_scope_refused'
+ IF public.claim_shopee_engine_effect(a,l,1,255964662,2047685,0,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status' IS DISTINCT FROM 'engine_scope_refused'
  THEN RAISE EXCEPTION 'wrong shop claim admitted'; END IF;
- x:=shopee_engine_private.claim_engine_effect(a,1357031949,2047685,0,l,1,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs);
+ x:=public.claim_shopee_engine_effect(a,l,1,1357031949,2047685,0,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs);
  IF x->>'status' IS DISTINCT FROM 'claimed' OR x->>'fresh' IS DISTINCT FROM 'true'
  THEN RAISE EXCEPTION 'canonical shipment claim failed: %',x; END IF;
  attempt:=(x->>'attempt_id')::uuid;
- IF shopee_engine_private.claim_engine_effect(a,1357031949,2047685,0,l,1,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status' IS DISTINCT FROM 'already_claimed'
+ IF public.claim_shopee_engine_effect(a,l,1,1357031949,2047685,0,'ship','U03SYNTHETIC1','PKG1',repeat('a',64),obs)->>'status' IS DISTINCT FROM 'already_claimed'
  THEN RAISE EXCEPTION 'shipment replay failed'; END IF;
  IF public.resolve_shopee_d11_effect(a,l,1,obs,'ship',attempt,repeat('a',64),'uncertain')->>'state' IS DISTINCT FROM 'uncertain'
  THEN RAISE EXCEPTION 'resolution of existing attempt failed'; END IF;
-END $$;
+ SET CONSTRAINTS u03_ship_binding IMMEDIATE;
+ SET CONSTRAINTS u03_ship_binding DEFERRED;
+ RESET ROLE;
+END $;
 INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload,payload_hash,observed_at)
  SELECT channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,
  jsonb_set(jsonb_set(payload,'{response,order_list,0,order_status}','"PROCESSED"'),'{response,order_list,0,package_list,0,logistics_status}','"LOGISTICS_REQUEST_CREATED"'),
@@ -59,14 +75,18 @@ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; l uuid; obs uuid; x json
 BEGIN
  SELECT lease_id INTO l FROM public.shopee_cycle_state WHERE channel_account_id=a;
  obs:=public.d11_fixture_observe(a,'fixture_u03_label');
- x:=shopee_engine_private.claim_engine_effect(a,1357031949,2047685,0,l,1,'label','U03SYNTHETIC1','PKG1',repeat('b',64),obs);
+ SET LOCAL ROLE service_role;
+ x:=public.claim_shopee_engine_effect(a,l,1,1357031949,2047685,0,'label','U03SYNTHETIC1','PKG1',repeat('b',64),obs);
  IF x->>'status' IS DISTINCT FROM 'claimed' OR x->>'fresh' IS DISTINCT FROM 'true'
  THEN RAISE EXCEPTION 'canonical document claim failed: %',x; END IF;
- IF shopee_engine_private.claim_engine_effect(a,1357031949,2047685,0,l,1,'label','U03SYNTHETIC1','PKG1',repeat('b',64),obs)->>'status' IS DISTINCT FROM 'already_claimed'
+ IF public.claim_shopee_engine_effect(a,l,1,1357031949,2047685,0,'label','U03SYNTHETIC1','PKG1',repeat('b',64),obs)->>'status' IS DISTINCT FROM 'already_claimed'
  OR (SELECT count(*) FROM public.shopee_shipping_arrangement_attempts WHERE channel_account_id=a)<>1
  OR (SELECT count(*) FROM public.shopee_shipping_document_attempts WHERE channel_account_id=a)<>1
  THEN RAISE EXCEPTION 'duplicate effect'; END IF;
-END $$;
+ SET CONSTRAINTS u03_label_binding IMMEDIATE;
+ SET CONSTRAINTS u03_label_binding DEFERRED;
+ RESET ROLE;
+END $;
 -- Force the deferred ledger proof before the fixture pauses its policy.
 SET CONSTRAINTS u03_ship_binding,u03_label_binding IMMEDIATE;
 SET CONSTRAINTS u03_ship_binding,u03_label_binding DEFERRED;
@@ -103,27 +123,32 @@ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; l uuid; b timestamptz; t
 BEGIN
  SELECT lease_id INTO l FROM public.shopee_cycle_state WHERE channel_account_id=a;
  SELECT last_refreshed_at INTO b FROM public.shopee_oauth_connections WHERE channel_account_id=a;
- IF shopee_engine_private.claim_engine_refresh(a,1357031949,2047685,1,l,1,b)->>'status' IS DISTINCT FROM 'engine_scope_refused'
- OR shopee_engine_private.claim_engine_refresh(a,1357031949,2047685,0,l,1,b-interval '1 second')->>'status' IS DISTINCT FROM 'engine_connection_refused'
+ SET LOCAL ROLE service_role;
+ IF public.claim_shopee_engine_refresh(a,l,1,1357031949,2047685,1,b)->>'status' IS DISTINCT FROM 'engine_scope_refused'
+ OR public.claim_shopee_engine_refresh(a,l,1,1357031949,2047685,0,b-interval '1 second')->>'status' IS DISTINCT FROM 'engine_connection_refused'
  THEN RAISE EXCEPTION 'stale refresh admitted'; END IF;
- x:=shopee_engine_private.claim_engine_refresh(a,1357031949,2047685,0,l,1,b);
+ x:=public.claim_shopee_engine_refresh(a,l,1,1357031949,2047685,0,b);
  IF x->>'status' IS DISTINCT FROM 'claimed' THEN RAISE EXCEPTION 'refresh claim failed: %',x; END IF;
  attempt:=(x->>'attempt_id')::uuid;
- IF shopee_engine_private.claim_engine_refresh(a,1357031949,2047685,0,l,1,b)->>'status' IS DISTINCT FROM 'refresh_requires_reconciliation'
+ IF public.claim_shopee_engine_refresh(a,l,1,1357031949,2047685,0,b)->>'status' IS DISTINCT FROM 'refresh_requires_reconciliation'
  THEN RAISE EXCEPTION 'duplicate refresh admitted'; END IF;
+ RESET ROLE;
  -- Simulate pause and lease expiry AFTER POST (no transport). Persistence
  -- must be allowed only on matching receipt, never a second external action.
  INSERT INTO public.shopee_cycle_policy_revisions(channel_account_id,revision,environment,shop_id,partner_id,history_cutoff)
  VALUES(a,2,'live',1357031949,2047685,1);
  UPDATE public.shopee_cycle_state SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE channel_account_id=a;
  t:=clock_timestamp();
- IF shopee_engine_private.persist_engine_refresh('f81cb160-badf-4382-863e-b8fd78bdfe7a',attempt,'fixture-access','fixture-refresh',t+interval '4 hours',t+interval '30 days',t)->>'status' IS DISTINCT FROM 'refresh_receipt_refused'
+ SET LOCAL ROLE service_role;
+ IF public.persist_shopee_engine_refresh('f81cb160-badf-4382-863e-b8fd78bdfe7a',attempt,'fixture-access','fixture-refresh',t+interval '4 hours',t+interval '30 days',t)->>'status' IS DISTINCT FROM 'refresh_receipt_refused'
  THEN RAISE EXCEPTION 'cross-account persistence accepted'; END IF;
- IF shopee_engine_private.persist_engine_refresh(a,attempt,'fixture-access','fixture-refresh',t+interval '4 hours',t+interval '30 days',t)->>'status' IS DISTINCT FROM 'persisted'
+ IF public.persist_shopee_engine_refresh(a,attempt,'fixture-access','fixture-refresh',t+interval '4 hours',t+interval '30 days',t)->>'status' IS DISTINCT FROM 'persisted'
  THEN RAISE EXCEPTION 'post-pause persistence failed'; END IF;
- IF shopee_engine_private.persist_engine_refresh(a,attempt,'fixture-different','fixture-different',t+interval '4 hours',t+interval '30 days',t)->>'status' IS DISTINCT FROM 'refresh_receipt_refused'
+ IF public.persist_shopee_engine_refresh(a,attempt,'fixture-different','fixture-different',t+interval '4 hours',t+interval '30 days',t)->>'status' IS DISTINCT FROM 'refresh_receipt_refused'
  OR (SELECT access_token_ciphertext FROM public.shopee_oauth_connections WHERE channel_account_id=a) IS DISTINCT FROM 'fixture-access'
  THEN RAISE EXCEPTION 'repeat persistence overwrote tokens'; END IF;
-END $$;
+ SET CONSTRAINTS u03_oauth_receipt IMMEDIATE;
+ RESET ROLE;
+END $;
 SET CONSTRAINTS u03_oauth_receipt IMMEDIATE;
 \echo U03.2 canonical ship/label claim and OAuth receipt assertions passed
