@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CRM_CANONICAL_RESULTS } from '@/lib/crm/canonical/results';
+import { filterCrmResults } from '@/lib/crm/resultSearch';
 import type { CrmResultCode } from '@/lib/crm/canonical/types';
 import { getTaskContextResultCodes, getTaskContextQuickResultCodes } from '@/lib/crm/taskResultContext';
 import { getCrmResultScheduledFor, type CrmResultSelectionOrigin } from '@/lib/crm/resultRegistrationPresentation';
@@ -32,6 +33,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [resultCode, setResultCode] = useState<CrmResultCode | ''>('');
+  const [resultSearch, setResultSearch] = useState('');
   const [selectionOrigin, setSelectionOrigin] = useState<CrmResultSelectionOrigin>('manual');
   const [submittingResult, setSubmittingResult] = useState(false);
   const resultWriteInFlight = useRef(false);
@@ -51,6 +53,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
     .map(code => CRM_CANONICAL_RESULTS.find(result => result.code === code))
     .filter((result): result is (typeof CRM_CANONICAL_RESULTS)[number] => Boolean(result));
   const chooseResult = (code: CrmResultCode) => {
+    setResultSearch('');
     setResultCode(code);
     setSelectionOrigin('manual');
     setDate('');
@@ -59,11 +62,15 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
   const otherResults = contextualResults.length
     ? CRM_CANONICAL_RESULTS.filter(result => !contextualCodeSet.has(result.code))
     : CRM_CANONICAL_RESULTS;
+  const shownContextualResults = filterCrmResults(contextualResults, resultSearch);
+  const shownOtherResults = filterCrmResults(otherResults, resultSearch);
+  const anyResultMatches = shownContextualResults.length + shownOtherResults.length > 0;
 
   // CRM-COR-01: trocar de contato/conversa limpa todo estado temporário do formulário.
   useEffect(() => {
     setMode(null);
     setResultCode('');
+    setResultSearch('');
     setSelectionOrigin('manual');
     setDate('');
     setTime('');
@@ -85,6 +92,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
     if (!openModeRequest || (openModeRequest.contextKey && openModeRequest.contextKey !== contextKey)) return;
     setMode(openModeRequest.mode);
     setResultCode('');
+    setResultSearch('');
     setSelectionOrigin('manual');
     setDate('');
     setTime('');
@@ -138,16 +146,24 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
               <p className="text-[10px] text-muted-foreground">Outras opções permanecem no seletor completo abaixo. Nenhuma opção é registrada automaticamente.</p>
             </div>
           )}
+          <Input
+            aria-label="Buscar nos 33 Resultados"
+            placeholder="Buscar Resultado por número ou descrição..."
+            value={resultSearch}
+            onChange={event => setResultSearch(event.target.value)}
+            className="h-8 text-xs"
+          />
+          {!anyResultMatches && <p role="status" className="text-xs text-muted-foreground">Nenhum Resultado encontrado. Limpe a busca para ver todas as 33 opções.</p>}
           <Select value={resultCode} onValueChange={value => chooseResult(value as CrmResultCode)}>
             <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Selecione o resultado do atendimento" /></SelectTrigger>
             <SelectContent className="max-h-72">
-              {contextualResults.length > 0 && (
+              {shownContextualResults.length > 0 && (
                 <>
                   <SelectGroup>
                     <SelectLabel className="pl-2 text-[10px] uppercase tracking-wide text-muted-foreground">
                       Mais relacionados a: {taskContextTitle}
                     </SelectLabel>
-                    {contextualResults.map(result => (
+                    {shownContextualResults.map(result => (
                       <SelectItem key={result.code} value={result.code} className="text-xs">
                         {result.code.replace('CRM-RES-', '')} · {result.label}
                       </SelectItem>
@@ -156,7 +172,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
                   <SelectSeparator />
                   <SelectGroup>
                     <SelectLabel className="pl-2 text-[10px] uppercase tracking-wide text-muted-foreground">Outros resultados</SelectLabel>
-                    {otherResults.map(result => (
+                    {shownOtherResults.map(result => (
                       <SelectItem key={result.code} value={result.code} className="text-xs">
                         {result.code.replace('CRM-RES-', '')} · {result.label}
                       </SelectItem>
@@ -164,7 +180,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
                   </SelectGroup>
                 </>
               )}
-              {contextualResults.length === 0 && otherResults.map(result => (
+              {shownContextualResults.length === 0 && shownOtherResults.map(result => (
                 <SelectItem key={result.code} value={result.code} className="text-xs">
                   {result.code.replace('CRM-RES-', '')} · {result.label}
                 </SelectItem>
