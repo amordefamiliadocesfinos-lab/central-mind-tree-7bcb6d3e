@@ -138,3 +138,8 @@ A análise do vídeo de uso real gerou um **mapa complementar, sem alterar o esc
 ## Checkpoint residual U4-B e retomada transversal (30/11/2026)
 
 [Consolidação U4-B e reconciliação CRM↔Digital](./CRM_CHECKPOINT_U4B_E_RECONCILIACAO_DIGITAL_2026-11-30.md). PRs #1321/#1325/#1329/#1331/#1332 integradas sem UAT. Por decisão posterior do proprietário, a [arquitetura privada P0](./CRM_U4B_ARQUITETURA_ARMAZENAMENTO_PRIVADO_V1_0_PROPOSTA_2026-11-30.md) está preservada na main (#1333), mas P1–P6 e leitura automática/OCR dependentes estão DIFERIDOS, fora da fila ativa. Risco não sanado. Próxima frente independente: reconciliação CRM↔Digital conforme ação vigente Core, com diagnóstico de identidade/atribuição e proposta consultiva de rotulagem dos indicadores; preservar autoridade do Digital e não disparar, vincular ou alterar dados por inferência. UAT diferida intacta.
+
+
+## Decisão posterior — Digital indisponível (30/11/2026)
+
+Por ordem do proprietário, a reconciliação de identidade CRM↔Digital e atividades transversais dependentes estão **DIFERIDAS**, fora da fila ativa. O diagnóstico permanece no [checkpoint U4-B e Digital, seção 6](./CRM_CHECKPOINT_U4B_E_RECONCILIACAO_DIGITAL_2026-11-30.md). Preservar campanhas, dados, canais, indicadores e contratos. A próxima atividade independente é a consolidação do patrimônio técnico CRM no Núcleo (U06-F), mantendo propostas/rascunhos, UAT e os demais adiamentos. Não inferir novas intervenções nem reabrir entregas.
