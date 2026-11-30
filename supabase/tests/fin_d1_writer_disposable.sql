@@ -39,6 +39,7 @@ END $$;
 
 -- Isolated production-closing consumer fixture. Roll back before later shared-fixture tests.
 BEGIN;
+ALTER TABLE fin_settlement_private.settlements DISABLE TRIGGER fixture_fail;
 CREATE TABLE public.production_closing_financial_entries(closing_id uuid NOT NULL,financial_entry_id uuid NOT NULL REFERENCES public.financial_entries);
 \ir ../../docs/architecture/proposals/FIN_D1_PRODUCTION_CLOSING_CONSUMER_NAO_APLICAR.sql
 DO $$
