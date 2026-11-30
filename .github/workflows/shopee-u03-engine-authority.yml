@@ -1,0 +1,41 @@
+name: Shopee U03 engine authority (disposable)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/integration-hub/tests/sql/u03-engine-authority-*.sql'
+      - '.github/workflows/shopee-u03-engine-authority.yml'
+permissions:
+  contents: read
+jobs:
+  engine-authority:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: u03-ci-local-only
+          POSTGRES_DB: u03_engine_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d u03_engine_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: u03-ci-local-only
+      PGDATABASE: u03_engine_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prove engine modes, generation, rollback, account isolation and ACL
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f services/integration-hub/tests/sql/u03-engine-authority-prototype.sql
+      - name: Verify rollback of fixture and candidate
+        run: |
+          test "$(psql -X -Atc "SELECT to_regnamespace('shopee_engine_private') IS NULL")" = t
+          test "$(psql -X -Atc "SELECT to_regclass('public.shopee_cycle_policy_revisions') IS NULL")" = t
+          test "$(psql -X -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')")" = 0
