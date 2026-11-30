@@ -57,3 +57,39 @@ BEGIN
  IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_transfer_candidate(uuid,uuid,uuid,numeric,date,text)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_import_new_candidate(uuid,text,numeric,date,text,text,uuid,uuid,text,text,text)','EXECUTE')) THEN RAISE EXCEPTION 'candidate execute leak'; END IF;
  RAISE NOTICE 'PASS E3 candidates: exact transfer, replay, collisions, rollback, bank and card semantics, orphan rejection and no API execution';
 END $$;
+
+DO $$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; card uuid:='00000000-0000-0000-0000-000000000013'; d date:='2026-11-30';
+ e uuid; mid uuid; res jsonb; c1 uuid;c2 uuid;c3 uuid;c4 uuid; k uuid:=gen_random_uuid(); items jsonb; before_balance numeric; before_count int;
+BEGIN
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('receber','Revisão',100,d,b) RETURNING id INTO e;
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date,notes) VALUES(e,b,40,d,'legacy') RETURNING id INTO mid;
+ SELECT current_balance INTO before_balance FROM public.financial_accounts WHERE id=b;
+ BEGIN PERFORM public.fin_e3_reconcile_candidate('movement',NULL,mid,b,'receber',40,d+1,repeat('0',64),NULL); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'incompatible existing movement' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_reconcile_candidate('entry',e,NULL,b,'receber',61,d,repeat('0',64),NULL); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'reconciliation exceeds remaining' THEN RAISE; END IF; END;
+ res:=public.fin_e3_reconcile_candidate('entry',e,NULL,b,'receber',60,d,repeat('e',64),NULL);
+ IF (SELECT value_paid FROM public.financial_entries WHERE id=e)<>100 OR (SELECT is_conciliated FROM public.financial_entries WHERE id=e) OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance+60 THEN RAISE EXCEPTION 'partial evidence mismatch'; END IF;
+ SELECT count(*) INTO before_count FROM public.financial_movements;
+ res:=public.fin_e3_reconcile_candidate('movement',NULL,mid,b,'receber',40,d,repeat('f',64),NULL);
+ IF (res->>'movement_id')::uuid<>mid OR NOT (SELECT is_conciliated FROM public.financial_entries WHERE id=e) OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance+60 OR (SELECT count(*) FROM public.financial_movements)<>before_count THEN RAISE EXCEPTION 'existing evidence mismatch'; END IF;
+ res:=public.fin_e3_reconcile_candidate('movement',NULL,mid,b,'receber',40,d,repeat('f',64),NULL);
+ IF (res->>'replayed')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'reconciliation replay mismatch'; END IF;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra A',25,d,card) RETURNING id INTO c1;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra B',30,d,card) RETURNING id INTO c2;
+ items:=jsonb_build_array(jsonb_build_object('id',c1,'value',25,'paid',0,'due_date',d),jsonb_build_object('id',c2,'value',30,'paid',0,'due_date',d));
+ SELECT current_balance INTO before_balance FROM public.financial_accounts WHERE id=b;
+ SELECT count(*) INTO before_count FROM public.financial_movements;
+ res:=public.fin_e3_invoice_candidate(k,card,b,d,d,d,items);
+ IF (res->>'count')::integer<>2 OR (SELECT count(*) FROM public.financial_entries WHERE id IN(c1,c2) AND value_paid=value AND payment_date=d)<>2 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance-55 OR (SELECT current_balance FROM public.financial_accounts WHERE id=card)<>0 OR (SELECT count(*) FROM public.financial_movements)<>before_count+2 THEN RAISE EXCEPTION 'invoice mismatch'; END IF;
+ res:=public.fin_e3_invoice_candidate(k,card,b,d,d,d,items);
+ IF (res->>'replayed')::boolean IS DISTINCT FROM true OR (SELECT count(*) FROM public.financial_movements)<>before_count+2 THEN RAISE EXCEPTION 'invoice replay mismatch'; END IF;
+ BEGIN PERFORM public.fin_e3_invoice_candidate(k,card,b,d,d,d,jsonb_build_array(items->0)); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invoice replay conflict' THEN RAISE; END IF; END;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra C',20,d,card) RETURNING id INTO c3;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Compra D',13.37,d,card) RETURNING id INTO c4;
+ items:=jsonb_build_array(jsonb_build_object('id',c3,'value',20,'paid',0,'due_date',d),jsonb_build_object('id',c4,'value',13.37,'paid',0,'due_date',d));
+ BEGIN PERFORM public.fin_e3_invoice_candidate(k,card,b,d,d,d,items); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invoice replay conflict' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_invoice_candidate(gen_random_uuid(),card,b,d,d,d,items); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'injected movement failure' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_entries WHERE id IN(c3,c4) AND value_paid=0 AND payment_date IS NULL)<>2 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance-55 OR (SELECT count(*) FROM public.financial_movements)<>before_count+2 THEN RAISE EXCEPTION 'invoice rollback mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_reconcile_candidate(text,uuid,uuid,uuid,text,numeric,date,text,text)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_invoice_candidate(uuid,uuid,uuid,date,date,date,jsonb)','EXECUTE')) THEN RAISE EXCEPTION 'candidate execute leak'; END IF;
+ RAISE NOTICE 'PASS E3 reconciliation and invoice: full evidence, exact identity, idempotency, request collision and atomic rollback';
+END $$;
