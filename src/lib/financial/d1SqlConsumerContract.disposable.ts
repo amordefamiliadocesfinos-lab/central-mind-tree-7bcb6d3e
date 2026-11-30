@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {projectRealizedCash,type CashMovementRow} from './realizedCash.ts';
+import {strategicPosition,type PositionAccount,type PositionEntry} from './strategicPosition.ts';
+import {projectCash} from './cashProjection.ts';
 import {compareObligation,type ObligationComparison} from './d1ConsumerCompatibilityCandidate.ts';
 // This executable consumes real PostgreSQL output from the existing disposable CI.
 // No synthetic JSON substitutes for the SQL projection.
 const file=process.env.FIN_D1_EXPORT_FILE;
 assert.ok(file,'SQL export path required');
-const rows:ObligationComparison[]=JSON.parse(readFileSync(file,'utf8'));
+type Direction='receber'|'pagar';
+type Movement={movement_id:string;entry_id:string;account_id:string;movement_date:string;legacy_cash:string;effective_cash:string;type:Direction};
+type Account={account_id:string;legacy_balance:string;signed_delta:string|null;projected_balance:string|null;invalid_count:string;is_active:boolean};
+type Period={movement_date:string;account_id:string;direction:Direction;legacy_cash:string;effective_cash:string;cash_delta:string;movement_count:string;unmapped_principal_count:string;invalid_count:string};
+const exported:{obligations:(ObligationComparison&{type:Direction})[];movements:Movement[];accounts:Account[];periods:Period[]}=JSON.parse(readFileSync(file,'utf8'));
+const rows=exported.obligations;
 assert.equal(rows.length,3);
 assert.equal(new Set(rows.map(r=>r.entry_id)).size,3);
 for(const row of rows) {
@@ -38,3 +46,65 @@ assert.equal(full.structuredStatus,'pago');
 assert.equal(full.effectiveCash,9500n);
 assert.equal(full.wouldBeFullySettled,true);
 console.log('PASS SQL -> TypeScript: exact amounts, null unknown principal, partial, full, rectifications');
+
+// Real existing read-side consumers, with synthetic metadata only where the
+// disposable schema intentionally has no application fields. No UI or writer activation.
+const byId=new Map(rows.map(r=>[r.entry_id,r]));
+const movementRows=(basis:'legacy_cash'|'effective_cash'):CashMovementRow[]=>exported.movements.map(m=>{
+ const e=byId.get(m.entry_id);assert.ok(e);
+ assert.equal(e.type,m.type);
+ return {id:m.movement_id,entry_id:m.entry_id,movement_date:m.movement_date,value:m[basis],
+ account_id:m.account_id,account:{id:m.account_id,name:'fixture'},
+ entry:{id:e.entry_id,type:e.type,description:'fixture',value:Number(e.original_value),value_paid:Number(e.legacy_paid),due_date:'2026-11-27'}};
+});
+const original=movementRows('legacy_cash'),effective=movementRows('effective_cash');
+assert.equal(original.length,5);
+assert.deepEqual(original.map(m=>m.id),effective.map(m=>m.id));
+assert.deepEqual(original.map(m=>m.movement_date),effective.map(m=>m.movement_date));
+const legacyCash=projectRealizedCash(original,'2026-11-01','2026-11-30');
+const effectiveCash=projectRealizedCash(effective,'2026-11-01','2026-11-30');
+assert.equal(legacyCash.incoming,330);assert.equal(effectiveCash.incoming,341);
+assert.equal(legacyCash.outgoing,0);assert.equal(effectiveCash.outgoing,0);
+assert.equal(projectRealizedCash(effective,'2026-11-27','2026-11-27').incoming,146);
+assert.equal(projectRealizedCash(effective,'2026-11-02','2026-11-02').incoming,95);
+for(const p of exported.periods){
+ assert.equal(p.invalid_count,'0');
+ const matches=(ms:CashMovementRow[])=>ms.filter(m=>m.account_id===p.account_id&&m.entry?.type===p.direction);
+ const l=projectRealizedCash(matches(original),p.movement_date,p.movement_date);
+ const e=projectRealizedCash(matches(effective),p.movement_date,p.movement_date);
+ const key=p.direction==='receber'?'incoming':'outgoing';
+ assert.equal(l[key],Number(p.legacy_cash));assert.equal(e[key],Number(p.effective_cash));
+ assert.equal(e[key]-l[key],Number(p.cash_delta));assert.equal(e.movements.length,Number(p.movement_count));
+}
+assert.equal(exported.accounts.length,1);
+const a=exported.accounts[0];
+assert.equal(a.invalid_count,'0');assert.equal(Number(a.legacy_balance),330);assert.equal(Number(a.signed_delta),11);assert.equal(Number(a.projected_balance),341);
+const accounts=(basis:'legacy_balance'|'projected_balance'):PositionAccount[]=>exported.accounts.map(row=>{
+ assert.equal(row.invalid_count,'0');const balance=row[basis];assert.notEqual(balance,null);
+ return {id:row.account_id,type:'caixa',is_active:row.is_active,current_balance:balance!};
+});
+// Due dates and account type here are fixture metadata, NOT claimed production facts.
+const today='2026-11-27';
+const all=rows.map(row=>({row,comparison:compareObligation(row,today,today)}));
+const known=all.filter(x=>x.comparison.basis==='structured');
+const unknown=all.filter(x=>x.comparison.basis!=='structured');
+assert.equal(unknown.length,1);assert.equal(unknown[0].comparison.principalRemaining,null);
+assert.equal(known.length,2);
+const centsText=(c:bigint)=>(c/100n).toString()+'.'+(c%100n).toString().padStart(2,'0');
+// Compare only the same explicitly structured subset on both sides. Never
+// certify a complete principal forecast by treating unknown obligations as zero.
+const entries=(basis:'legacy'|'principal'):PositionEntry[]=>known.map(({row,comparison})=>{
+ const paid=basis==='legacy'?row.legacy_paid:centsText(comparison.principalPaid!);
+ return {id:row.entry_id,type:row.type,value:row.original_value,value_paid:paid,due_date:today};
+});
+const legacyPosition=strategicPosition(accounts('legacy_balance'),entries('legacy'),today);
+const structuredPosition=strategicPosition(accounts('projected_balance'),entries('principal'),today);
+assert.equal(legacyPosition.cash,330);assert.equal(structuredPosition.cash,341);
+assert.equal(legacyPosition.receivable,70);assert.equal(structuredPosition.receivable,50);
+const legacyForecast=projectCash(accounts('legacy_balance'),entries('legacy'),today,30);
+const structuredForecast=projectCash(accounts('projected_balance'),entries('principal'),today,30);
+assert.equal(legacyForecast.opening,330);assert.equal(legacyForecast.incoming,70);assert.equal(legacyForecast.closing,400);
+assert.equal(structuredForecast.opening,341);assert.equal(structuredForecast.incoming,50);assert.equal(structuredForecast.closing,391);
+assert.equal(structuredForecast.days[0].events.length,1);
+assert.equal(structuredForecast.days[0].events[0].id,partial.entryId);
+console.log('PASS SQL -> actual FIN-F11, strategicPosition and projectCash: no double-count, same effective date, exact fixture totals; structured subset only, 1 unknown principal excluded explicitly; no production certification');
