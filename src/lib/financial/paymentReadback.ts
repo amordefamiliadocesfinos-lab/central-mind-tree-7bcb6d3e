@@ -8,3 +8,11 @@ export function confirmedLegacyReceipt(row:PaymentReadback|null,expected:{entryI
  if((expected.date&&expected.date!==date)||(expected.value!==undefined&&moneyCents(expected.value)!==cents))return null;
  return {externalId:'financial-entry:'+row.id+':paid',contactId:row.contact_id,metadata:{financialEntryId:row.id,orderId:row.order_id,paymentDate:date,amount:cents/100}};
 }
+
+export function confirmedUnifiedReceipt(row:PaymentReadback|null,movements:{entry_id:string;account_id:string|null;value:number|string;movement_date:string}[],expected:{entryId:string;contactId:string;orderId:string;accountId:string;value:number|string;date?:string}){
+ if(!row||movements.length!==1)return null;
+ const m=movements[0],amount=moneyCents(m.value);
+ if(m.entry_id!==expected.entryId||m.account_id!==expected.accountId||amount===null||amount===0||amount!==moneyCents(expected.value)||(row.payment_date!==null&&row.payment_date!==m.movement_date))return null;
+ // Unified sale writes the movement date, not necessarily payment_date on the obligation.
+ return confirmedLegacyReceipt({...row,payment_date:m.movement_date},expected);
+}
