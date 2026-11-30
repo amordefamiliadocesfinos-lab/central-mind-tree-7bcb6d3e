@@ -1,3 +1,4 @@
+import {toast} from 'sonner';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useState, useMemo, useEffect } from 'react';
@@ -748,7 +749,7 @@ export function FinancialEntriesList({
                                 <CalendarPlus className="mr-2 h-4 w-4" />
                                 Adicionar à Rotina
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => onDeleteEntry(entry.id)} className="text-red-500">
+                              <DropdownMenuItem onClick={async()=>{if(!confirm('Excluir esta obrigação manual sem histórico?'))return;try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}} className="text-red-500">
                                 <Trash2 className="mr-2 h-4 w-4" />
                                 Excluir
                               </DropdownMenuItem>
