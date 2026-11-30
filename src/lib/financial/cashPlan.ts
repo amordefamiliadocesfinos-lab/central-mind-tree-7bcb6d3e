@@ -1,4 +1,4 @@
-import {moneyCents} from './manualMoney';
+import {moneyCents} from './manualMoney.ts';
 type ActualCash={incoming:number;outgoing:number};
 export function compareCashPlan(plannedIncoming:string,plannedOutgoing:string,actual:ActualCash){
  if(plannedIncoming.trim()===''||plannedOutgoing.trim()==='')return null;
