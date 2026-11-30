@@ -1,0 +1,14 @@
+{
+  "name": "crm-p3-browser-ocr-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.1.2",
+    "@tesseract.js-data/por": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "pdfjs-dist": "6.1.200",
+    "playwright": "1.58.2"
+  }
+}
