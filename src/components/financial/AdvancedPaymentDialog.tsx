@@ -84,7 +84,8 @@ export function AdvancedPaymentDialog({
       const parts=[data.principal,data.interest,data.penalty,data.discount,data.fee,data.marketplaceFee].map(v=>moneyCents(v||'0'));
       if(parts.some(v=>v===null))throw Error('Informe valores não negativos em centavos exatos.');
       if(parts.every(v=>v===0))return {id:data.id,result:null,error:''};
-      const result=previewLegacySettlement({direction:entry.type,remainingPrincipal:(remaining/100).toFixed(2),principal:data.principal||'0',interest:data.interest||'0',penalty:data.penalty||'0',discount:data.discount||'0',fee:data.fee||'0',marketplaceFee:data.marketplaceFee||'0'});
+      const result=previewLegacySettlement({direction:entry.type,remainingPrincipal:(BigInt(remaining)/100n).toString()+'.'+(BigInt(remaining)%100n).toString().padStart(2,'0'),principal:data.principal||'0',interest:data.interest||'0',penalty:data.penalty||'0',discount:data.discount||'0',fee:data.fee||'0',marketplaceFee:data.marketplaceFee||'0'});
+      if(result.cash>BigInt(Number.MAX_SAFE_INTEGER)||moneyCents(Number(result.cash)/100)!==Number(result.cash))throw Error('Valor previsto fora da precisão monetária da interface.');
       return {id:data.id,result,error:''};
     }catch(e){return {id:data.id,result:null,error:e instanceof Error?e.message:'Cálculo indisponível.'};}
   }),[entries,entriesData]);
