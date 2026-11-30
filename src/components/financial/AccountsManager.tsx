@@ -15,6 +15,8 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
+import {balanceAdjustment,requirePositiveMoney} from '@/lib/financial/manualMoney';
+import type {Database} from '@/integrations/supabase/types';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency, cn } from '@/lib/utils';
@@ -101,6 +103,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const [payInvoiceLoading, setPayInvoiceLoading] = useState(false);
   const [payInvoiceSubmitting, setPayInvoiceSubmitting] = useState(false);
   const [adjustDialogOpen, setAdjustDialogOpen] = useState(false);
+  const directBusy=useRef(false);
+  const [directSubmitting,setDirectSubmitting]=useState(false);
+  const [directReview,setDirectReview]=useState(false);
   const [entryDialogOpen, setEntryDialogOpen] = useState(false);
   const [contactDialogOpen, setContactDialogOpen] = useState(false);
   const [editing, setEditing] = useState<FinancialAccount | null>(null);
@@ -553,49 +558,44 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     }
   };
 
+  const readCashAccount=async(id:string)=>{
+    const {data,error}=await supabase.from('financial_accounts').select('id,name,type,is_active,current_balance').eq('id',id).maybeSingle();
+    if(error||!data||!data.is_active||!['caixa','banco'].includes(data.type))throw Error('Selecione uma conta ativa de caixa ou banco.');
+    return data;
+  };
+  const postDirectCash=async(payload:Database['public']['Tables']['financial_entries']['Insert'],date:string)=>{
+    const {data:entry,error:entryError}=await supabase.from('financial_entries').insert({...payload,payment_date:null}).select('id').single();
+    if(entryError||!entry)throw Error('Criação da obrigação não confirmada.');
+    const {data:movement,error:movError}=await supabase.from('financial_movements').insert({entry_id:entry.id,account_id:payload.account_id,value:payload.value,movement_date:date,notes:payload.notes}).select('id').single();
+    if(movError||!movement)throw Error('Obrigação registrada; movimento não confirmado.');
+    const {data:paid,error:paidError}=await supabase.from('financial_entries').update({payment_date:date}).eq('id',entry.id).select('id,value,value_paid,payment_date,account_id').single();
+    if(paidError||!paid||Number(paid.value)!==payload.value||Number(paid.value_paid)!==payload.value||paid.payment_date!==date||paid.account_id!==payload.account_id)throw Error('Movimento registrado, mas quitação não confirmada.');
+  };
+  const runDirectPosting=async(action:()=>Promise<void>)=>{
+    if(directBusy.current||directReview)return;
+    directBusy.current=true;setDirectSubmitting(true);
+    try{await action();}
+    catch(e){setDirectReview(true);toast({variant:'destructive',title:'Operação não confirmada',description:(e instanceof Error?e.message:'Falha na gravação.')+' Confira as obrigações e movimentos antes de repetir.'});}
+    finally{directBusy.current=false;setDirectSubmitting(false);refreshAfterChange();}
+  };
   const handleAdjustBalance = async (e: React.FormEvent) => {
     e.preventDefault();
-    const account = accounts.find(a => a.id === adjustForm.account_id);
-    if (!account) return;
-
-    const newBalance = parseFloat(adjustForm.new_balance);
-    const difference = newBalance - account.current_balance;
-    
-    if (difference === 0) {
-      toast({ title: 'Saldo já está correto' });
-      return;
-    }
-
-    // Create adjustment entry
-    const { data: entry, error: entryError } = await supabase
-      .from('financial_entries')
-      .insert({
-        type: difference > 0 ? 'receber' : 'pagar',
-        description: `Ajuste de saldo - ${account.name}`,
-        value: Math.abs(difference),
-        due_date: format(new Date(), 'yyyy-MM-dd'),
-        notes: adjustForm.notes || 'Ajuste manual de saldo',
-      })
-      .select()
-      .single();
-
-    if (entryError) {
-      toast({ variant: 'destructive', title: 'Erro ao ajustar saldo' });
-      return;
-    }
-
-    // Create movement
-    await supabase.from('financial_movements').insert({
-      entry_id: entry.id,
-      account_id: adjustForm.account_id,
-      value: Math.abs(difference),
-      movement_date: format(new Date(), 'yyyy-MM-dd'),
+    if(directBusy.current||directReview)return;
+    const shown=accounts.find(a=>a.id===adjustForm.account_id);
+    if(!shown||!adjustForm.notes.trim()){toast({variant:'destructive',title:'Selecione a conta e informe o motivo do ajuste.'});return;}
+    let adjustment:ReturnType<typeof balanceAdjustment>;
+    try{adjustment=balanceAdjustment(shown.current_balance,adjustForm.new_balance);}
+    catch(e){toast({variant:'destructive',title:e instanceof Error?e.message:'Saldo inválido.'});return;}
+    if(!adjustment.value){toast({title:'Saldo já está correto'});return;}
+    await runDirectPosting(async()=>{
+      const account=await readCashAccount(shown.id);
+      if(Number(account.current_balance)!==Number(shown.current_balance))throw Error('O saldo registrado mudou. Atualize e confira novamente.');
+      const date=format(new Date(),'yyyy-MM-dd');
+      await postDirectCash({type:adjustment.type,description:'Ajuste de saldo - '+account.name,value:adjustment.value,due_date:date,original_due_date:date,issue_date:date,competence_date:date,account_id:account.id,notes:adjustForm.notes.trim()},date);
+      const current=await readCashAccount(account.id);
+      if(Number(current.current_balance)!==adjustment.target)throw Error('Movimento registrado, mas o saldo esperado não foi confirmado. Confira as movimentações.');
+      toast({title:'Saldo ajustado!'});setAdjustDialogOpen(false);setAdjustForm({account_id:'',new_balance:'',notes:''});
     });
-
-    toast({ title: 'Saldo ajustado!' });
-    setAdjustDialogOpen(false);
-    setAdjustForm({ account_id: '', new_balance: '', notes: '' });
-    refreshAfterChange();
   };
 
   const exportCSV = () => {
@@ -628,6 +628,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   };
 
   const handleOpenEntryDialog = () => {
+    if(directBusy.current)return;
+    setDirectReview(false);
     setEntryForm({
       type: 'pagar',
       description: '',
@@ -635,7 +637,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       date: format(new Date(), 'yyyy-MM-dd'),
       competence_date: format(new Date(), 'yyyy-MM-dd'),
       category_id: '',
-      account_id: accounts[0]?.id || '',
+      account_id: accounts.find(a=>a.is_active&&a.type!=='cartao')?.id || '',
       contact_id: '',
       contact_name: '',
       notes: '',
@@ -647,52 +649,19 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   const handleCreateEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    const value = parseFloat(entryForm.value);
-    if (!entryForm.description || !value || !entryForm.account_id) {
-      toast({ variant: 'destructive', title: 'Preencha os campos obrigatórios' });
-      return;
-    }
-
-    // Create entry
-    const { data: entry, error: entryError } = await supabase
-      .from('financial_entries')
-      .insert({
-        type: entryForm.type,
-        description: entryForm.description,
-        value,
-        due_date: entryForm.date,
-        payment_date: entryForm.date,
-        category_id: entryForm.category_id || null,
-        contact_id: entryForm.contact_id || null,
-        notes: entryForm.notes || null,
-        sales_channel: entryForm.sales_channel || null,
-        marketplace_account: entryForm.marketplace_account || null,
-      })
-      .select()
-      .single();
-
-    if (entryError) {
-      toast({ variant: 'destructive', title: 'Erro ao criar lançamento' });
-      return;
-    }
-
-    // Create movement (already paid/received)
-    const { error: movError } = await supabase.from('financial_movements').insert({
-      entry_id: entry.id,
-      account_id: entryForm.account_id,
-      value,
-      movement_date: entryForm.date,
-        notes: entryForm.notes || null,
+    if(directBusy.current||directReview)return;
+    let value:number;
+    try{value=requirePositiveMoney(entryForm.value)/100;}
+    catch(e){toast({variant:'destructive',title:e instanceof Error?e.message:'Valor inválido.'});return;}
+    if(!entryForm.description.trim()||!entryForm.account_id||!entryForm.date||!entryForm.competence_date){toast({variant:'destructive',title:'Preencha descrição, conta, valor e datas.'});return;}
+    await runDirectPosting(async()=>{
+      await readCashAccount(entryForm.account_id);
+      await postDirectCash({
+        type:entryForm.type,description:entryForm.description.trim(),value,due_date:entryForm.date,original_due_date:entryForm.date,issue_date:entryForm.date,competence_date:entryForm.competence_date,
+        account_id:entryForm.account_id,category_id:entryForm.category_id||null,contact_id:entryForm.contact_id||null,notes:entryForm.notes||null,sales_channel:entryForm.sales_channel||null,marketplace_account:entryForm.marketplace_account||null,
+      },entryForm.date);
+      toast({title:'Lançamento criado!'});setEntryDialogOpen(false);
     });
-
-    if (movError) {
-      toast({ variant: 'destructive', title: 'Erro ao registrar movimentação' });
-      return;
-    }
-
-    toast({ title: 'Lançamento criado!' });
-    setEntryDialogOpen(false);
-    refreshAfterChange();
   };
 
   const totalBalance = accounts.reduce((sum, a) => sum + a.current_balance, 0);
@@ -1282,7 +1251,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <Button 
                 variant="outline" 
                 className="w-full justify-start gap-2"
-                onClick={() => setAdjustDialogOpen(true)}
+                onClick={() => {if(!directBusy.current){setDirectReview(false);setAdjustDialogOpen(true);}}}
               >
                 <Settings2 className="h-4 w-4" />
                 Ajustar saldos
@@ -1704,13 +1673,14 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       </Dialog>
 
       {/* Adjust Balance Dialog */}
-      <Dialog open={adjustDialogOpen} onOpenChange={setAdjustDialogOpen}>
+      <Dialog open={adjustDialogOpen} onOpenChange={v=>{if(!directBusy.current)setAdjustDialogOpen(v);}}>
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Ajustar saldo</DialogTitle>
           </DialogHeader>
 
           <form onSubmit={handleAdjustBalance} className="space-y-4">
+            {directReview&&<p role="alert" className="text-sm text-destructive">Confira os registros antes de abrir uma nova operação. O legado ainda não grava todos os passos em uma transação.</p>}
             <div className="space-y-2">
               <Label>Conta *</Label>
               <Select 
@@ -1728,7 +1698,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                   <SelectValue placeholder="Selecionar conta" />
                 </SelectTrigger>
                 <SelectContent>
-                  {accounts.map((acc) => (
+                  {accounts.filter(a=>a.is_active&&a.type!=='cartao').map((acc) => (
                     <SelectItem key={acc.id} value={acc.id}>
                       {acc.name} - Saldo atual: {formatCurrency(acc.current_balance)}
                     </SelectItem>
@@ -1759,17 +1729,17 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             </div>
 
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setAdjustDialogOpen(false)}>
+              <Button type="button" variant="outline" disabled={directSubmitting} onClick={() => setAdjustDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit">Ajustar</Button>
+              <Button type="submit" disabled={directSubmitting||directReview}>Ajustar</Button>
             </div>
           </form>
         </DialogContent>
       </Dialog>
 
       {/* Entry Dialog - Lançamento caixa */}
-      <Dialog open={entryDialogOpen} onOpenChange={setEntryDialogOpen}>
+      <Dialog open={entryDialogOpen} onOpenChange={v=>{if(!directBusy.current)setEntryDialogOpen(v);}}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Lançamento caixa</DialogTitle>
@@ -1777,6 +1747,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
           </DialogHeader>
 
           <form onSubmit={handleCreateEntry} className="space-y-4">
+            {directReview&&<p role="alert" className="text-sm text-destructive">Confira os registros antes de abrir uma nova operação. O legado ainda não grava todos os passos em uma transação.</p>}
             {/* Categoria */}
             <div className="space-y-2">
               <Label>Categoria</Label>
@@ -1865,7 +1836,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                     <SelectValue placeholder="Selecionar conta" />
                   </SelectTrigger>
                   <SelectContent>
-                    {accounts.map((acc) => (
+                    {accounts.filter(a=>a.is_active&&a.type!=='cartao').map((acc) => (
                       <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
                     ))}
                   </SelectContent>
@@ -1922,10 +1893,10 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             <div className="border-t border-dashed pt-4" />
 
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setEntryDialogOpen(false)}>
+              <Button type="button" variant="outline" disabled={directSubmitting} onClick={() => setEntryDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" className="bg-emerald-600 hover:bg-emerald-700">
+              <Button type="submit" disabled={directSubmitting||directReview} className="bg-emerald-600 hover:bg-emerald-700">
                 Salvar
               </Button>
             </div>
