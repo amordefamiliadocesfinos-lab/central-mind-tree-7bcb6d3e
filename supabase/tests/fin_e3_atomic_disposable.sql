@@ -136,3 +136,56 @@ BEGIN
  IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_manual_shopee_receipt_candidate(uuid,uuid,date,numeric,boolean)','EXECUTE')) THEN RAISE EXCEPTION 'manual receipt API grant leak'; END IF;
  RAISE NOTICE 'PASS manual receipt: browser UUID parity, canonical identities, exact cash, duplicate protection and atomic rollback';
 END $$;
+
+-- Reproduce the inspected permissive table ACL and two RPC signatures in the lab.
+-- RPC stubs test only ACL; no CRM data, no claim of full CRM compatibility.
+GRANT ALL ON TABLE public.financial_accounts,public.financial_entries,public.financial_movements TO anon,authenticated,service_role;
+ALTER TABLE public.financial_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.financial_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.financial_movements ENABLE ROW LEVEL SECURITY;
+CREATE POLICY fixture_open ON public.financial_accounts FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY fixture_open ON public.financial_entries FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY fixture_open ON public.financial_movements FOR ALL USING (true) WITH CHECK (true);
+CREATE FUNCTION public.merge_contacts(uuid,uuid) RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $stub$ SELECT '{}'::jsonb $stub$;
+CREATE FUNCTION public.recalculate_contact_payment_metrics(uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $stub$ BEGIN RETURN; END $stub$;
+GRANT EXECUTE ON FUNCTION public.merge_contacts(uuid,uuid),public.recalculate_contact_payment_metrics(uuid) TO PUBLIC,anon,authenticated,service_role;
+\ir ../../docs/architecture/proposals/FIN_ANON_CONTAINMENT_NAO_APLICAR.sql
+DO $test$
+DECLARE tbl text; priv text; api_role text; fn text;
+BEGIN
+ FOREACH api_role IN ARRAY ARRAY['authenticated','service_role'] LOOP
+  FOREACH tbl IN ARRAY ARRAY['public.financial_accounts','public.financial_entries','public.financial_movements'] LOOP
+   FOREACH priv IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE'] LOOP
+    IF NOT has_table_privilege(api_role,tbl,priv) THEN RAISE EXCEPTION 'existing ACL lost'; END IF;
+   END LOOP;
+  END LOOP;
+  FOREACH fn IN ARRAY ARRAY['public.merge_contacts(uuid,uuid)','public.recalculate_contact_payment_metrics(uuid)'] LOOP
+   IF NOT has_function_privilege(api_role,fn,'EXECUTE') THEN RAISE EXCEPTION 'existing RPC ACL lost'; END IF;
+  END LOOP;
+ END LOOP;
+END
+$test$;
+BEGIN;
+SET LOCAL ROLE anon;
+DO $test$
+BEGIN
+ BEGIN PERFORM count(*) FROM public.financial_accounts; RAISE EXCEPTION 'anonymous read allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN UPDATE public.financial_entries SET notes=notes WHERE false; RAISE EXCEPTION 'anonymous update allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM count(*) FROM public.financial_movements; RAISE EXCEPTION 'anonymous movement read allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.merge_contacts(NULL,NULL); RAISE EXCEPTION 'anonymous merge allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.recalculate_contact_payment_metrics(NULL); RAISE EXCEPTION 'anonymous metrics allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END
+$test$;
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+DO $test$
+BEGIN
+ PERFORM count(*) FROM public.financial_accounts;
+ PERFORM count(*) FROM public.financial_movements;
+ UPDATE public.financial_entries SET notes=notes WHERE false;
+ PERFORM public.merge_contacts(NULL,NULL);
+ PERFORM public.recalculate_contact_payment_metrics(NULL);
+END
+$test$;
+ROLLBACK;
+DO $test$ BEGIN RAISE NOTICE 'PASS anonymous containment: denied direct access and RPC execution; existing authenticated/service ACL preserved (synthetic lab only)'; END $test$;
