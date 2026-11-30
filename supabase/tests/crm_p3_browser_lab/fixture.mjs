@@ -30,3 +30,5 @@ window.rejectOversize=async()=>{
  try{await rasterize(bytes,'image/png',{bytes:5242880},new AbortController().signal);return false}catch{return true}
 };
 window.labReady=true;
+
+export {scannedPdf};
