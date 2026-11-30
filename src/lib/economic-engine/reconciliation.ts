@@ -11,6 +11,8 @@ export type EconomicReconciliationInput = {
   settlementNet: number | null;
   settlementOrderCount: number | null;
   financialGrossRealized: number | null;
+  financialCashObserved?: number | null;
+  financialNetEvidence?: {amount:number;movementIds:string[]} | null;
   financialConciliated: boolean;
   financialAttributionComplete: boolean;
 };
@@ -19,6 +21,7 @@ export type EconomicReconciliationResult = {
   status: ReconciliationStatus;
   observedNet: number | null;
   financialNet: number | null;
+  financialCashObserved: number | null;
   predictedVsObservedDelta: number | null;
   predictedVsFinancialDelta: number | null;
   observedVsFinancialDelta: number | null;
@@ -63,26 +66,18 @@ export function reconcileEconomicPrediction(
 
   let financialNet: number | null = null;
 
+  const evidence=input.financialNetEvidence;
+  const validNet=evidence&&known(evidence.amount)&&evidence.amount>=0&&Number.isSafeInteger(Math.round(evidence.amount*100))&&Math.round(evidence.amount*100)/100===evidence.amount&&evidence.movementIds.length>0&&evidence.movementIds.every(id=>Boolean(id))&&new Set(evidence.movementIds).size===evidence.movementIds.length;
   if (input.financialConciliated && input.financialAttributionComplete) {
-    if (input.settlementOrderCount === 1 && known(input.settlementNet)) {
-      financialNet = round2(input.settlementNet);
-    } else if (orderLevelNetIsAllocated) {
-      financialNet = round2(input.settlementOrderNet!);
-    } else {
-      pending.push('financial_net_allocation');
-      if (known(input.financialGrossRealized)) {
-        notes.push(
-          'Financeiro possui valor realizado bruto do Pedido, mas o líquido econômico não é atribuível sem alocação da taxa.',
-        );
-      }
-    }
+    if(validNet)financialNet=evidence.amount;
+    else {pending.push('financial_net_allocation');notes.push('Líquido financeiro exige movimentos efetivos e atribuição explícita de taxas; não é copiado do repasse declarado.');}
   } else {
     if (!input.financialConciliated) pending.push('financial_reconciliation');
-    if (!input.financialAttributionComplete) {
-      pending.push('financial_attribution');
-      notes.push('O valor financeiro realizado não está integralmente atribuível ao Pedido selecionado.');
-    }
+    if (!input.financialAttributionComplete) pending.push('financial_attribution');
   }
+  const financialCashObserved=known(input.financialCashObserved)&&input.financialCashObserved>=0?input.financialCashObserved:null;
+  if(financialCashObserved!==null)notes.push('Subtotal de movimentos diretamente atribuíveis; não equivale a principal liquidado, repasse líquido ou lucro.');
+  if(observedNet!==null&&financialNet!==null&&round2(observedNet-financialNet)!==0){pending.push('financial_net_divergence');notes.push('O líquido financeiro comprovado diverge do líquido comercial informado.');}
 
   if (!known(input.predictedRepasse)) {
     pending.push('predicted_repasse');
@@ -105,14 +100,14 @@ export function reconcileEconomicPrediction(
 
   let status: ReconciliationStatus = 'pending';
 
-  if (known(input.predictedRepasse) && known(observedNet) && known(financialNet)) {
+  if (known(input.predictedRepasse) && known(observedNet) && known(financialNet) && pending.length===0) {
     status = 'reconciled';
   } else if (
     known(input.predictedRepasse) &&
     (
       known(observedNet) ||
       known(financialNet) ||
-      known(input.financialGrossRealized) ||
+      known(input.financialCashObserved) || known(input.financialGrossRealized) ||
       known(input.orderGross)
     )
   ) {
@@ -120,7 +115,7 @@ export function reconcileEconomicPrediction(
   } else if (
     known(input.orderGross) ||
     known(input.settlementGross) ||
-    known(input.financialGrossRealized)
+    known(input.financialCashObserved) || known(input.financialGrossRealized)
   ) {
     status = 'inconclusive';
   }
@@ -129,6 +124,7 @@ export function reconcileEconomicPrediction(
     status,
     observedNet,
     financialNet,
+    financialCashObserved,
     predictedVsObservedDelta,
     predictedVsFinancialDelta,
     observedVsFinancialDelta,

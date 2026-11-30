@@ -1,4 +1,4 @@
-import { reconcileEconomicPrediction } from './reconciliation';
+import { reconcileEconomicPrediction } from './reconciliation.ts';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('economic-engine/reconciliation.test: ' + message);
@@ -19,6 +19,7 @@ const singleOrder = reconcileEconomicPrediction({
   settlementNet: 64.73,
   settlementOrderCount: 1,
   financialGrossRealized: 97.85,
+  financialNetEvidence:{amount:64.73,movementIds:['receipt','fee']},
   financialConciliated: true,
   financialAttributionComplete: true,
 });
@@ -58,6 +59,7 @@ const allocatedOrder = reconcileEconomicPrediction({
   settlementNet: 250,
   settlementOrderCount: 3,
   financialGrossRealized: 97.85,
+  financialNetEvidence:{amount:64.75,movementIds:['allocated-receipt','allocated-fee']},
   financialConciliated: true,
   financialAttributionComplete: true,
 });
@@ -101,3 +103,15 @@ equal(incompleteFinancialAttribution.financialNet, null, 'líquido financeiro n�
 assert(incompleteFinancialAttribution.pending.includes('financial_attribution'), 'atribuição financeira deve ficar pendente');
 
 console.log('economic-engine/reconciliation.test: OK');
+
+const explicit={predictedRepasse:95,orderGross:100,settlementOrderGross:100,settlementOrderFee:5,settlementOrderNet:95,settlementGross:100,settlementFee:5,settlementNet:95,settlementOrderCount:1,financialGrossRealized:null,financialCashObserved:100,financialConciliated:true,financialAttributionComplete:true};
+const unsupported=reconcileEconomicPrediction(explicit);
+equal(unsupported.financialNet,null,'repasse e quitação não constituem evidência independente de líquido');
+equal(unsupported.financialCashObserved,100,'subtotal de caixa separado');
+equal(unsupported.status,'partial','não declarar conciliação por coincidência');
+const divergent=reconcileEconomicPrediction({...explicit,financialNetEvidence:{amount:94,movementIds:['m']}});
+equal(divergent.financialNet,94,'preservar valor financeiro divergente');
+equal(divergent.observedVsFinancialDelta,-1,'diferença independente');
+equal(divergent.status,'partial','divergência não reconciliada');
+assert(divergent.pending.includes('financial_net_divergence'),'explicitar divergência');
+for(const evidence of [{amount:95,movementIds:[]},{amount:95,movementIds:['m','m']},{amount:95.001,movementIds:['m']}])equal(reconcileEconomicPrediction({...explicit,financialNetEvidence:evidence}).financialNet,null,'evidência inválida');

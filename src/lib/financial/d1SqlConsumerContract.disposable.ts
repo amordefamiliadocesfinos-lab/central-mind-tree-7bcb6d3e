@@ -1,3 +1,5 @@
+import {attributedNetCash} from './economicCashEvidence.ts';
+import {reconcileEconomicPrediction} from '../economic-engine/reconciliation.ts';
 import {compareReceiptGroup} from './settlementPreview.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -145,3 +147,16 @@ assert.equal(compareReceiptGroup(receiptBasis('legacy_cash'),'2026-11-02',receip
 assert.equal(compareReceiptGroup(receiptBasis('effective_cash'),'2026-11-02',receiptAccount,'fixture-shop','95.00')?.matches,true);
 assert.equal(compareReceiptGroup(receiptBasis('effective_cash'),'2026-11-02',receiptAccount,'fixture-shop','100.00')?.matches,false);
 console.log('PASS SQL -> receipt comparison: effective movement once, not principal; fixture identity only');
+
+// Fixture has a single explicitly attributed net receipt. Attribution and
+// conciliation flags are synthetic here, not inferred from amount or date.
+const netEvidence=attributedNetCash(observed.map(m=>({id:m.movement_id,direction:m.type,value:m.effective_cash})));
+assert.equal(netEvidence?.amount,95);
+const economicInput={predictedRepasse:95,orderGross:100,settlementOrderGross:100,settlementOrderFee:5,settlementOrderNet:95,settlementGross:100,settlementFee:5,settlementNet:95,settlementOrderCount:1,financialGrossRealized:null,financialCashObserved:95,financialConciliated:true,financialAttributionComplete:true};
+assert.equal(reconcileEconomicPrediction(economicInput).financialNet,null);
+const economicResult=reconcileEconomicPrediction({...economicInput,financialNetEvidence:netEvidence});
+assert.equal(economicResult.financialNet,95);assert.equal(economicResult.status,'reconciled');
+assert.equal(economicResult.predictedVsFinancialDelta,0);
+assert.equal(full.principalPaid,10000n);
+assert.equal(reconcileEconomicPrediction({...economicInput,financialNetEvidence:attributedNetCash(observed.map(m=>({id:m.movement_id,direction:m.type,value:m.legacy_cash})))}).status,'partial');
+console.log('PASS SQL -> economic reconciliation: effective cash once, not principal, independent attribution required');
