@@ -51,6 +51,9 @@ CREATE POLICY u03_exec_receipt_resolve ON shopee_engine_private.refresh_attempts
 GRANT EXECUTE ON FUNCTION public.read_shopee_engine_scope(uuid),public.check_shopee_engine_scope(uuid,bigint,bigint,text,integer),
  public.read_shopee_cycle_policy(uuid),public.admit_shopee_cycle_policy(uuid,text),public.check_shopee_cycle_policy_lease(uuid,uuid,integer,text),
  shopee_engine_private.lock_effect_scope(uuid,bigint,bigint,text,integer,uuid,integer) TO u03_refresh_executor;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_refresh(uuid,bigint,bigint,integer,uuid,integer,timestamptz),
+ shopee_engine_private.persist_engine_refresh(uuid,uuid,text,text,timestamptz,timestamptz,timestamptz),
+ shopee_engine_private.mark_engine_refresh_uncertain(uuid,uuid) TO service_role;
 -- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
 DO $$ BEGIN
  IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
@@ -72,9 +75,7 @@ DO $$ BEGIN
   IF pg_has_role(current_user,'u03_refresh_executor','SET') OR pg_has_role(current_user,'u03_refresh_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
  END IF;
 END $$;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_refresh(uuid,bigint,bigint,integer,uuid,integer,timestamptz),
- shopee_engine_private.persist_engine_refresh(uuid,uuid,text,text,timestamptz,timestamptz,timestamptz),
- shopee_engine_private.mark_engine_refresh_uncertain(uuid,uuid) TO service_role;
+
 CREATE FUNCTION public.claim_shopee_engine_refresh(p_account uuid,p_lease uuid,p_revision integer,p_shop bigint,p_partner bigint,p_generation integer,p_before timestamptz)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT shopee_engine_private.claim_engine_refresh($1,$4,$5,$6,$2,$3,$7)
