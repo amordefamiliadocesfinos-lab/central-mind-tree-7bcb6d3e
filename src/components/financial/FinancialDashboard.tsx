@@ -402,6 +402,7 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
 
 interface FinancialDashboardProps {
   entries?: FinancialEntry[];
+  entriesUnavailable?:boolean;
   accounts?: ReturnType<typeof useFinancial>['accounts'];
   summary?: ReturnType<ReturnType<typeof useFinancial>['getDashboardSummary']>;
   filters?: ReturnType<typeof useFinancial>['filters'];
@@ -414,6 +415,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
   const summary = props.summary ?? hook.getDashboardSummary();
   const cash = useRealizedCash(props.filters ?? hook.filters, entries);
   const [settlementTotals, setSettlementTotals] = useState({ gross: 0, fees: 0, net: 0 });
+  const entriesUnavailable=props.entriesUnavailable??(hook.loading||!!hook.readError);
   const sales = entries.filter(e => e.type === 'receber');
   const withoutChannel = sales.filter(e => !e.sales_channel).length;
   const marketplace = sales.filter(e => ['shopee', 'mercado_livre', 'marketplace', 'ecommerce'].includes(e.sales_channel || ''));
@@ -454,13 +456,15 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
         <SummaryCard title="Taxas de marketplace" value={settlementTotals.fees} icon={<TrendingDown />} variant="danger" />
         <SummaryCard title="Marketplace líquido" value={settlementTotals.net} icon={<CheckCircle />} variant="success" />
       </div>
-      <div className={`rounded-md border px-3 py-2 text-xs ${withoutChannel ? 'border-amber-400 bg-amber-500/10' : 'text-muted-foreground'}`}>{withoutChannel ? `${withoutChannel} venda(s) sem canal precisam de classificação.` : 'Todas as vendas do período possuem canal informado.'}</div>
+      {!entriesUnavailable&&<><div className={`rounded-md border px-3 py-2 text-xs ${withoutChannel ? 'border-amber-400 bg-amber-500/10' : 'text-muted-foreground'}`}>{withoutChannel ? `${withoutChannel} venda(s) sem canal precisam de classificação.` : 'Todas as vendas do período possuem canal informado.'}</div>
 
       <div className="grid gap-2 md:grid-cols-2">
         <TypeSummary title="A receber — recorte selecionado" summary={summary.receber} type="receber" />
         <TypeSummary title="A pagar — recorte selecionado" summary={summary.pagar} type="pagar" />
       </div>
 
+      </>}
+      {entriesUnavailable&&<p role="status" className="text-sm text-muted-foreground">Indicadores de obrigações indisponíveis enquanto a leitura não é confirmada.</p>}
       <StrategicAnalysisPanel cash={cash}/>
       <IndustrialEvidencePanel/>
       <StructuralEvidencePanel filters={props.filters ?? hook.filters}/>
