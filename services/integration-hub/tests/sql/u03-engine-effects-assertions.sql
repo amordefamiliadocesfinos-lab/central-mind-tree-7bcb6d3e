@@ -12,10 +12,17 @@ ALTER TABLE public.orders ADD COLUMN status text, ADD COLUMN operational_status 
 ALTER TABLE public.shopee_oauth_connections ADD COLUMN id uuid DEFAULT gen_random_uuid() NOT NULL,
  ADD COLUMN access_token_ciphertext text, ADD COLUMN refresh_token_ciphertext text,
  ADD COLUMN access_token_expires_at timestamptz, ADD COLUMN refresh_token_expires_at timestamptz,
- ADD COLUMN last_refreshed_at timestamptz, ADD COLUMN updated_at timestamptz;
+ ADD COLUMN last_refreshed_at timestamptz, ADD COLUMN updated_at timestamptz,
+ ADD COLUMN last_authenticated_at timestamptz, ADD COLUMN shop_name text, ADD COLUMN region text,
+ ADD COLUMN main_account_id bigint, ADD COLUMN merchant_id bigint;
+CREATE TABLE public.shopee_oauth_states(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),state_hash text UNIQUE NOT NULL,
+ channel_account_id uuid NOT NULL REFERENCES public.channel_accounts(id),environment text NOT NULL,
+ expires_at timestamptz NOT NULL,used_at timestamptz);
+ALTER TABLE public.shopee_oauth_states ENABLE ROW LEVEL SECURITY;
 \ir u03-engine-effects-candidate.sql
 \ir u03-engine-direct-guards-candidate.sql
 \ir u03-engine-rpc-candidate.sql
+\ir u03-engine-consent-candidate.sql
 DO $$ BEGIN
  IF has_table_privilege('service_role','shopee_engine_private.refresh_attempts','INSERT')
  OR has_table_privilege('service_role','shopee_engine_private.refresh_attempts','UPDATE')
@@ -151,4 +158,6 @@ BEGIN
  RESET ROLE;
 END $$;
 SET CONSTRAINTS u03_oauth_receipt IMMEDIATE;
+SET CONSTRAINTS u03_oauth_receipt DEFERRED;
+\ir u03-engine-consent-assertions.sql
 \echo U03.2 canonical ship/label claim and OAuth receipt assertions passed
