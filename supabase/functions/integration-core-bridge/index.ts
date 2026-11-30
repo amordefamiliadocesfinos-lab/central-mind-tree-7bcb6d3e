@@ -335,7 +335,12 @@ async function executeAction(payload: Record<string, unknown>) {
       p_account: String(payload.channel_account_id),
     });
     if (error) return { status: 503, body: { error: 'u03_engine_unavailable' } };
-    if (data?.account_id !== payload.channel_account_id || data?.mode !== 'legacy' || data?.generation !== 0) {
+    // An existing lease may be released without admitting a new discovery
+    // page while transitioning. The underlying RPC validates lease/candidate.
+    const draining = payload.action === 'shopee.cycle.finish' && payload.page === null
+      && data?.mode === 'transitioning';
+    if (data?.account_id !== payload.channel_account_id
+      || (!draining && (data?.mode !== 'legacy' || data?.generation !== 0))) {
       return { status: 409, body: { error: 'u03_legacy_entry_refused' } };
     }
   }
