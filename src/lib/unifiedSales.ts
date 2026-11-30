@@ -1,6 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import { resolvePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
+import { confirmedUnifiedReceipt } from '@/lib/financial/paymentReadback';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
 
@@ -62,7 +63,7 @@ export interface UnifiedSaleResult {
   already_registered?: boolean;
 }
 
-async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult) {
+async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult, receipt:ReturnType<typeof confirmedUnifiedReceipt>) {
   if (!order.contact_id || result.already_registered) return;
 
   const occurredAt = new Date().toISOString();
@@ -87,21 +88,14 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
     }
   }
 
-  if (order.payment_status === 'pago') {
+  if (receipt) {
     const paymentFact = await executeExternalCrmFact({
-      source: 'frontend',
-      eventType: 'payment_confirmed',
-      timestamp: occurredAt,
-      contactId: order.contact_id,
-      externalId: `financial-entry:${result.financial_entry_id}:paid`,
-      metadata: {
-        ...commonMetadata,
-        paymentDate: order.payment_date || occurredAt.slice(0, 10),
-        amount: result.total_value,
-      },
+      source:'frontend',eventType:'payment_confirmed',
+      timestamp:occurredAt,contactId:receipt.contactId,externalId:receipt.externalId,
+      metadata:{...commonMetadata,...receipt.metadata},
     });
     if (paymentFact.status !== 'applied') {
-      console.warn('F6-I: payment_confirmed da venda unificada não materializado no CRM', paymentFact);
+      console.warn('F6-I: payment_confirmed da venda unificada não materializado no CRM',paymentFact);
     }
   }
 }
@@ -123,8 +117,19 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
   if (error) throw error;
   const result = data as UnifiedSaleResult;
 
+  let receipt:ReturnType<typeof confirmedUnifiedReceipt>=null;
+  if(order.payment_status==='pago'&&order.contact_id&&order.financial_account_id&&!result.already_registered){
+    try{
+      const [entry,movements]=await Promise.all([
+        supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id').eq('id',result.financial_entry_id).maybeSingle(),
+        supabase.from('financial_movements').select('entry_id,account_id,value,movement_date').eq('entry_id',result.financial_entry_id).limit(2),
+      ]);
+      if(!entry.error&&!movements.error&&movements.data)receipt=confirmedUnifiedReceipt(entry.data,movements.data,{entryId:result.financial_entry_id,contactId:order.contact_id,orderId:result.order_id,accountId:order.financial_account_id,value:result.total_value,date:order.payment_date||undefined});
+      if(!receipt)console.warn('F6-I: recebimento da venda não confirmado por readback; fato CRM não emitido.');
+    }catch(e){console.warn('F6-I: leitura financeira da venda indisponível',e);}
+  }
   try {
-    await emitCrmSaleFacts(order, result);
+    await emitCrmSaleFacts(order, result, receipt);
   } catch (factError) {
     // A venda já foi confirmada transacionalmente. Não fabricar rollback lógico.
     // O erro fica explícito para observação/reprocessamento sem reintroduzir writer paralelo no banco.
@@ -134,9 +139,9 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
   if (order.contact_id) {
     refreshCrmLiveContext({
       contactId: order.contact_id,
-      type: order.payment_status === 'pago' ? 'payment' : 'sale',
+      type: receipt ? 'payment' : 'sale',
       occurredAt: new Date().toISOString(),
-      summary: order.payment_status === 'pago' ? 'Pagamento de venda confirmado.' : 'Nova venda registrada.',
+      summary: receipt ? 'Pagamento de venda confirmado.' : 'Nova venda registrada.',
       memory: {
         purchase_pattern: {
           last_purchase_at: order.order_date || new Date().toISOString(),
