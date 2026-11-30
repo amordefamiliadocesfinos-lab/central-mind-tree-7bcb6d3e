@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { ShopeeEngineOverview } from './ShopeeEngineOverview';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -108,6 +109,8 @@ export function ShopeeCyclePolicyControl() {
 
   if (!admin) return null;
   return (
+    <div className="space-y-3">
+    <ShopeeEngineOverview />
     <Card>
       <CardContent className="space-y-3 py-4">
         <details>
@@ -162,5 +165,6 @@ export function ShopeeCyclePolicyControl() {
         </details>
       </CardContent>
     </Card>
+    </div>
   );
 }
