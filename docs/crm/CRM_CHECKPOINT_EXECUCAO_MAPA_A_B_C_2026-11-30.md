@@ -72,3 +72,21 @@
 **Regra operacional:** não há fato suficiente para modificar o Resultado de clientes, adicionar código 034, alterar writer do Pedido, montar transcrição de áudio em produção, alterar Meta, publicar ou fazer merge. Próximo passo com maior valor: **conferência semântica autorizada dos áudios e contexto de A1/A2**, sem inferir conteúdo, seguida de proposta mínima para B1 com testes e decisão da Camada Mestre. Continuar demais frentes independentes normalmente.
 
 **Relação com filas existentes:** `CRM-VID-01…18` continuam íntegros no mapa de evolução; `CRM-UAT-01…16` seguem abertos na extensão não comprovada. Não dar baixa global com base nestes SELECTs; evidências parciais podem ser anexadas aos itens específicos.
+
+## Continuidade G1 — confronto da conversa real A1/A2 (30/11/2026)
+
+**Método:** consulta `SELECT` ao histórico da conversa e a metadados de Resultado, sem alteração de clientes; nomes, telefone, IDs e trechos identificáveis não são armazenados neste checkpoint.
+
+**Achado novo e importante:** os Resultados `CRM-RES-025` (15:24:22 UTC) e `CRM-RES-022` (15:31:21 UTC) foram registrados para **o mesmo contato**, apenas cerca de sete minutos apartados. É **uma jornada comercial contínua**, não duas contas independentes. Quatro mensagens de áudio estão registradas no dia entre outros eventos; a fonte de texto do CRM armazena marcador curto em mensagens áudio, sem transcrição comprovada.
+
+**A1 — sequência factual de pós-venda:** mensagens anteriores do cliente registram reclamação de atraso, impacto comercial e preocupação com avaria. O operador pergunta se houve entrega e se o material chegou bem. A resposta textual visível subsequente é de entendimento, mas não confirma explicitamente que mercadoria foi recebida sem avaria ou que a reclamação foi resolvida. **Veredito: `025` gravado, base textual insuficiente para comprovar resolução; áudio não analisado.** Estado: `AGUARDANDO EVIDÊNCIA SEMÂNTICA`. Não corrigir histórico por inferência.
+
+**A2 — sequência factual de retorno:** perto do registro de `022`, a frase de despedida/continuidade “vai me avisando então boas vendas” é **mensagem enviada pelo operador**, não acordo textual manifestado pelo cliente. Em seguida há figurinha recebida; o último texto explícito do cliente no período é curto, sem compromisso datado. O banco registra `CRM-PA-014` com data e retorno definidos, mas **data escolhida pelo operador não prova acordo bilateral**. **Veredito: continuidade gravada; acordo não comprovado no texto; áudio não analisado.** Estado: `AGUARDANDO EVIDÊNCIA SEMÂNTICA`.
+
+**Nota de precisão:** consulta anterior contou uma tarefa ativa **por consulta de cada código**, mas ambos se referem ao mesmo contato. Portanto não inferir que existam duas tarefas ativas. A apuração atual confirmou a identidade compartilhada entre os dois Resultados.
+
+**B1 — delimitação do problema de áudio:** `src/lib/crm/aiContext.ts` carrega `message_type`, mas o objeto `CrmAiMessage` passado ao Assistente retém só texto/direção/remetente/data; para mensagens de áudio a base observada contém marcador e não transcrição. Busca estrutural por tabelas públicas cujo nome sugira transcrição/áudio não localizou tabelas dedicadas; isso não exclui transcrição em outros serviços/armazenamento. **Lacuna de proveniência demonstrada nesse caminho**, ainda sem autorização de código/transcrição automática.
+
+**Decisão de sequência:** preservar P0 factual (025/022 → A3/A4) e registrar B1 como candidato de correção mínima: sinalizar “áudio não analisado” e impedir aparente lastro de transcrição inexistente nas sugestões, **sem adicionar regras que bloqueiem Resultado humano automaticamente**. Levar proposta à Camada Mestre em G2 antes de iniciar código ou deploy.
+
+**Nenhuma nova falha funcional foi declarada só por divergência semântica provável.** Vincular `CRM-VID-01/02/04/10` e `CRM-UAT-02/10/14`. UAT permanece aberta.
