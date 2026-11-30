@@ -597,3 +597,13 @@ test('U4-B residual: fiscal and notes remain outside extraction and no writer is
   assert.match(panel, /billing_state: 'UF de cobrança'/);
   assert.doesNotMatch(panel, /\.update\(|\.insert\(|\.upsert\(/);
 });
+
+
+test('U4-B residual: a later malformed explicit declaration cannot silently preserve a writable earlier value', () => {
+  const result = proposeCrmConversationProfileFields([
+    msg('valid', 'customer', 'UF principal: SC\nNome fantasia: Loja Exemplo', '2026-11-30T12:00:00Z'),
+    msg('uncertain', 'customer', 'UF principal: SC ou PR\nNome fantasia: Loja A ou Loja B', '2026-11-30T13:00:00Z'),
+  ], {});
+  assert.equal(result.find(item => item.field === 'state')?.state, 'ambiguous');
+  assert.equal(result.find(item => item.field === 'fantasy_name')?.state, 'ambiguous');
+});
