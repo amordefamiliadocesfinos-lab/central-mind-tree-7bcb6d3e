@@ -7,6 +7,9 @@ import { Button } from '@/components/ui/button';
 import {
   proposeCrmConversationProfileFields,
   CRM_COMMERCIAL_CATEGORIES,
+  buildCrmAttachmentReview,
+  CRM_ATTACHMENT_LABELS,
+  type CrmAttachmentReview,
   buildCrmConversationSaveReport,
   type CrmConversationSaveReport,
   type CrmConversationProfileMessage,
@@ -47,6 +50,8 @@ export function ConversationProfileSuggestions({
   const [oversizedMessageCount, setOversizedMessageCount] = useState(0);
   const [analyzedLatestMessageId, setAnalyzedLatestMessageId] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<CrmConversationProfileSuggestion[] | null>(null);
+  const [attachmentReview, setAttachmentReview] = useState<CrmAttachmentReview | null>(null);
+  const [attachmentsChecked, setAttachmentsChecked] = useState(false);
   const [saveReport, setSaveReport] = useState<CrmConversationSaveReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedFields, setSelectedFields] = useState<CrmConversationProfileField[]>([]);
@@ -56,13 +61,15 @@ export function ConversationProfileSuggestions({
   // Apenas RAM da aba atual; nenhuma cópia adicional em storage ou no servidor.
   const analyzedHistoryRef = useRef<string | null>(null);
   useEffect(() => {
-    onReviewChange?.(selectedFields.length > 0 || saving);
-  }, [selectedFields, saving, onReviewChange]);
+    onReviewChange?.(selectedFields.length > 0 || attachmentsChecked || saving);
+  }, [selectedFields, attachmentsChecked, saving, onReviewChange]);
 
   // A resposta de uma consulta antiga não pode ser aplicada após troca de atendimento.
   useEffect(() => {
     setLoading(false);
     setSuggestions(null);
+    setAttachmentReview(null);
+    setAttachmentsChecked(false);
     setSaveReport(null);
     setSelectedFields([]);
     setScannedCount(0);
@@ -79,6 +86,8 @@ export function ConversationProfileSuggestions({
     setLoading(true);
     setSelectedFields([]);
     setSuggestions(null);
+    setAttachmentReview(null);
+    setAttachmentsChecked(false);
     setSaveReport(null);
     setScannedCount(0);
     setScanLimitReached(false);
@@ -104,7 +113,7 @@ export function ConversationProfileSuggestions({
       const collected: CrmConversationProfileMessage[] = [];
       for (let offset = 0; offset < CRM_CONVERSATION_REVIEW_LIMIT; offset += CRM_CONVERSATION_PAGE_SIZE) {
         const { data, error: queryError } = await supabase.from('service_messages')
-          .select('id,sender,content,created_at,message_type')
+          .select('id,sender,content,created_at,message_type,media_url,media_mime_type,media_filename,media_caption')
           .eq('conversation_id', requestedConversationId)
           .eq('sender', 'customer')
           .order('created_at', { ascending: false })
@@ -123,6 +132,7 @@ export function ConversationProfileSuggestions({
       setOversizedMessageCount(collected.filter(message => (message.content?.length ?? 0) > CRM_CONVERSATION_MESSAGE_TEXT_LIMIT).length);
       setAnalyzedLatestMessageId(collected[0]?.id ?? null);
       setScanLimitReached(collected.length >= CRM_CONVERSATION_REVIEW_LIMIT);
+      setAttachmentReview(buildCrmAttachmentReview(collected));
       setSuggestions(proposeCrmConversationProfileFields(collected, contact));
     } catch {
       if (isCurrentRequest()) setError('Não foi possível confirmar a conversa vinculada ou consultar suas mensagens autorizadas.');
@@ -133,6 +143,8 @@ export function ConversationProfileSuggestions({
 
   const confirmSelected = async () => {
     if (saveRef.current || loading || scanLimitReached || oversizedMessageCount > 0 || !analyzedHistoryRef.current || !analyzedLatestMessageId || !conversationId || !suggestions || !selectedFields.length || editing) return;
+    if (!attachmentReview || attachmentReview.truncated || (attachmentReview.total > 0 && !attachmentsChecked)) return;
+    const confirmRequestId = analysisRequestRef.current;
     const accepted = suggestions.filter(item => selectedFields.includes(item.field) && item.state === 'empty');
     if (!accepted.length || accepted.length !== selectedFields.length) return;
     const fiscal = accepted.find(item => item.field === 'document');
@@ -170,7 +182,7 @@ export function ConversationProfileSuggestions({
       const currentHistory: CrmConversationProfileMessage[] = [];
       for (let offset = 0; offset < CRM_CONVERSATION_REVIEW_LIMIT; offset += CRM_CONVERSATION_PAGE_SIZE) {
         const { data: pageData, error: historyError } = await supabase.from('service_messages')
-          .select('id,sender,content,created_at,message_type')
+          .select('id,sender,content,created_at,message_type,media_url,media_mime_type,media_filename,media_caption')
           .eq('conversation_id', conversationId)
           .eq('sender', 'customer')
           .order('created_at', { ascending: false })
@@ -184,6 +196,7 @@ export function ConversationProfileSuggestions({
       if (currentHistory.length >= CRM_CONVERSATION_REVIEW_LIMIT || JSON.stringify(currentHistory) !== analyzedHistoryRef.current) {
         throw new Error('O histórico mudou desde a análise ou está incompleto. Confira novamente antes de preencher.');
       }
+      if (confirmRequestId !== analysisRequestRef.current) throw new Error('Atendimento alterado; confira novamente.');
       // Escritor oficial: releitura, delta e comparação de versão antes de salvar.
       const saved = documentPersonType
         ? await saveContactProfile({ contactId: contact.id, baseline: contact, draft: patch, documentPersonType })
@@ -193,6 +206,8 @@ export function ConversationProfileSuggestions({
       setSaveReport(report);
       setSelectedFields([]);
       setSuggestions(null);
+    setAttachmentReview(null);
+    setAttachmentsChecked(false);
       analyzedHistoryRef.current = null;
       if (report.filled.length) toast.success(`${report.filled.length} campo(s) confirmado(s) na ficha.`);
       if (report.pending.some(field => selectedFields.includes(field))) toast.warning('Nem todos os campos selecionados foram confirmados. Consulte o resumo antes de tentar novamente.');
@@ -235,9 +250,28 @@ export function ConversationProfileSuggestions({
       )}
       {suggestions !== null && (
         <p className="text-[11px] text-muted-foreground">
-          Mensagens do cliente examinadas: {scannedCount}.
+          Mensagens do cliente consultadas: {scannedCount}. Apenas texto direto sem metadados de mídia é usado para sugerir preenchimento.
           {scanLimitReached ? ' Limite de 1.000 atingido; o histórico pode conter outras informações.' : ''}
         </p>
+      )}
+      {attachmentReview && attachmentReview.total > 0 && (
+        <section aria-label="Conferência de anexos da conversa" className="space-y-1.5 rounded-md border p-2 text-xs">
+          <h4 className="font-semibold">Anexos do cliente ({attachmentReview.total})</h4>
+          <p className="text-muted-foreground">Somente metadados registrados. Nenhum arquivo, imagem, áudio, vídeo ou legenda foi interpretado; tipo e referência não comprovam conteúdo, autenticidade ou acesso.</p>
+          {attachmentReview.items.map(item => (
+            <div key={item.messageId} className="rounded border p-1.5">
+              <p className="font-medium">{CRM_ATTACHMENT_LABELS[item.kind]} — conteúdo não analisado</p>
+              <p className="text-muted-foreground">{item.referencePresent ? 'Referência registrada; acesso não verificado' : 'Sem referência de arquivo registrada'}.{item.captionPresent ? ' Legenda presente, não interpretada.' : ''}{item.metadataConflict ? ' Metadados inconsistentes; conferir na conversa.' : ''}</p>
+              <p className="text-[10px] text-muted-foreground">Fonte: mensagem {item.messageId} · {item.createdAt}</p>
+            </div>
+          ))}
+          {attachmentReview.truncated ? <p role="alert" className="text-amber-700 dark:text-amber-300">Lista parcial de anexos; preenchimento bloqueado. Confira o histórico no atendimento.</p>
+            : <label className="flex items-start gap-2">
+                <input type="checkbox" checked={attachmentsChecked} disabled={editing || saving || scanLimitReached || oversizedMessageCount > 0}
+                  onChange={event => setAttachmentsChecked(event.target.checked)} />
+                <span>Conferi os anexos na conversa original e não há conflito com as declarações textuais selecionadas. Não estou confirmando leitura pelo Assistente.</span>
+              </label>}
+        </section>
       )}
       {suggestions?.map(item => (
         <div key={item.field} className="rounded-md border bg-muted/20 p-2 text-xs">
@@ -288,7 +322,7 @@ export function ConversationProfileSuggestions({
       )}
       {suggestions && suggestions.length > 0 && (
         <div className="space-y-1.5">
-          <Button type="button" size="sm" disabled={saving || scanLimitReached || oversizedMessageCount > 0 || !selectedFields.length || editing}
+          <Button type="button" size="sm" disabled={saving || scanLimitReached || oversizedMessageCount > 0 || !selectedFields.length || editing || !attachmentReview || attachmentReview.truncated || (attachmentReview.total > 0 && !attachmentsChecked)}
             onClick={() => void confirmSelected()}>
             {saving ? 'Confirmando campos...' : `Confirmar e preencher ${selectedFields.length} campo(s) vazio(s)`}
           </Button>
