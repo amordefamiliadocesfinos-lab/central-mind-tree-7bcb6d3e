@@ -147,5 +147,6 @@ DO $$ BEGIN
  IF public.read_shopee_engine_scope('f81cb160-badf-4382-863e-b8fd78bdfe7a') IS NOT NULL
  THEN RAISE EXCEPTION 'duplicate connection accepted'; END IF;
 END $$;
+\ir u03-engine-author-assertions.sql
 ROLLBACK;
 \echo U03.1 candidate: baseline, exclusive transition, generation, rollback, history and ACL assertions passed
