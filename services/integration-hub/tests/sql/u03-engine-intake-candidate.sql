@@ -2,9 +2,9 @@
 -- Disposable candidate: first transactional proof for exact official mappings.
 -- No route or production migration. Do not use legacy alias or special sealed
 -- presentation without a dedicated transaction proof.
-CREATE OR REPLACE FUNCTION public.commit_shopee_d11_intake(
+CREATE FUNCTION shopee_engine_private.commit_shopee_d11_intake(
  p_account uuid,p_lease uuid,p_revision integer,p_observation uuid,p_projection jsonb
-) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,pg_temp AS $$
 DECLARE v public.shopee_cycle_state%ROWTYPE; e jsonb; o jsonb; raw_item jsonb; line jsonb;
  m public.marketplace_product_mappings%ROWTYPE; c record;
  items jsonb; sn text; item_id text; model_id text; pair text; seen text[]:=ARRAY[]::text[];
@@ -111,7 +111,7 @@ BEGIN
  THEN RETURN jsonb_build_object('status','intake_observation_refused'); END IF;
  -- Call the SAME canonical writer. Any mismatch after writing raises and
  -- rolls back the whole RPC transaction, not a partial order or separation.
- x:=public.create_shopee_api_order(p_projection-'items',items);
+ x:=shopee_engine_private.create_shopee_api_order(p_projection-'items',items);
  oid:=(x->>'order_id')::uuid; sep:=(x->>'separation_id')::uuid;
  IF oid IS NULL OR sep IS NULL OR x->>'already_registered' IS DISTINCT FROM 'false'
   OR NOT EXISTS(SELECT 1 FROM public.orders WHERE id=oid AND channel_account_id=p_account AND order_number=sn
@@ -130,5 +130,14 @@ BEGIN
  THEN RAISE EXCEPTION 'd11_intake_postwrite_integrity_failed'; END IF;
  RETURN jsonb_build_object('status','intake_written','order_id',oid,'separation_id',sep,'observation_id',p_observation);
 END $$;
+REVOKE ALL ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT CREATE ON SCHEMA shopee_engine_private TO u03_intake_executor;
+ALTER FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) OWNER TO u03_intake_executor;
+REVOKE CREATE ON SCHEMA shopee_engine_private FROM u03_intake_executor;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) TO service_role;
+CREATE OR REPLACE FUNCTION public.commit_shopee_d11_intake(p_account uuid,p_lease uuid,p_revision integer,p_observation uuid,p_projection jsonb)
+ RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
+ SELECT shopee_engine_private.commit_shopee_d11_intake($1,$2,$3,$4,$5)
+$$;
 REVOKE ALL ON FUNCTION public.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) TO service_role;
