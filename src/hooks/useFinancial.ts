@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
 import { buildRecurrenceDueDates } from '@/lib/financial/recurrence';
+import { requirePositiveMoney, validateManualPayment } from '@/lib/financial/manualMoney';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
 
 export interface FinancialCategory {
@@ -214,6 +215,7 @@ export function useFinancial() {
   }, [filters]);
 
   const createEntry = async (entry: Omit<FinancialEntry, 'id' | 'value_paid' | 'is_conciliated' | 'created_at' | 'updated_at'> & { saveAndPay?: boolean }) => {
+    requirePositiveMoney(entry.value);
     const recurrenceSeriesId = entry.recurrence_type ? crypto.randomUUID() : null;
     const { data, error } = await supabase
       .from('financial_entries')
@@ -398,19 +400,22 @@ export function useFinancial() {
     if (!accountId) throw new Error('Selecione a conta financeira da baixa.');
     const { data: current, error: currentError } = await supabase
       .from('financial_entries')
-      .select('value,value_paid,type,contact_id,order_id')
+      .select('value,value_paid,type,contact_id,order_id,lifecycle_status')
       .eq('id', entryId)
       .single();
     if (currentError) throw currentError;
-    const remaining = Number(current.value) - Number(current.value_paid || 0);
-    if (value <= 0 || value > remaining + 0.005) throw new Error(`A baixa não pode superar o saldo de ${remaining.toFixed(2)}.`);
+    if(current.lifecycle_status!=='active')throw new Error('A obrigação não está ativa.');
+    const payment=validateManualPayment(value,current.value,current.value_paid??0);
+    const {data:account,error:accountError}=await supabase.from('financial_accounts').select('id,is_active').eq('id',accountId).maybeSingle();
+    if(accountError)throw accountError;
+    if(!account?.is_active)throw new Error('Selecione uma conta financeira ativa.');
     const movementDate = paymentDate || format(new Date(), 'yyyy-MM-dd');
     const { error } = await supabase
       .from('financial_movements')
       .insert({
         entry_id: entryId,
         account_id: accountId,
-        value,
+        value:payment.amount,
         movement_date: movementDate,
         notes,
       });
@@ -420,14 +425,15 @@ export function useFinancial() {
       throw error;
     }
 
-    const fullyPaid = Number(current.value_paid || 0) + value >= Number(current.value) - 0.005;
+    const fullyPaid = payment.fullyPaid;
 
     // Update payment_date if fully paid
     if (fullyPaid) {
-      await supabase
+      const {error:dateError}=await supabase
         .from('financial_entries')
         .update({ payment_date: movementDate })
         .eq('id', entryId);
+      if(dateError){fetchEntries();fetchAccounts();throw new Error('Movimento registrado, mas a data de quitação não foi confirmada. Confira antes de repetir.');}
     }
 
     // F6-I: o Financeiro produz o fato; somente o motor canônico F5 decide/materializa CRM.

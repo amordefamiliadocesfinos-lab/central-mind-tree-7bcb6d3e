@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +12,7 @@ import { FinancialEntry, FinancialAccount, FinancialCategory } from '@/hooks/use
 import { formatCurrency } from '@/lib/utils';
 import { Loader2, ChevronUp, Info, Calendar as CalendarIcon } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
+import { moneyCents, remainingCents, validateManualPayment } from '@/lib/financial/manualMoney';
 
 interface AdvancedPaymentDialogProps {
   open: boolean;
@@ -47,6 +48,9 @@ export function AdvancedPaymentDialog({
   onUpdateEntry,
 }: AdvancedPaymentDialogProps) {
   const [loading, setLoading] = useState(false);
+  const busy=useRef(false);
+  const [review,setReview]=useState(false);
+  const [error,setError]=useState('');
   const [useGroupedPosting, setUseGroupedPosting] = useState(false);
   const [useSingleCategory, setUseSingleCategory] = useState(false);
   const [useDueDateAsPayment, setUseDueDateAsPayment] = useState(false);
@@ -66,7 +70,7 @@ export function AdvancedPaymentDialog({
       penalty: 0,
       fee: 0,
       marketplaceFee: 0,
-      receivedValue: isPartial ? 0 : (entry.value - entry.value_paid),
+      receivedValue: isPartial ? 0 : ((remainingCents(entry.value,entry.value_paid)??0)/100),
     }))
   );
 
@@ -91,8 +95,9 @@ export function AdvancedPaymentDialog({
       
       // Recalculate received value based on adjustments
       if (['interest', 'discount', 'penalty', 'fee', 'marketplaceFee'].includes(field)) {
-        const baseValue = entry.value - entry.value_paid;
-        newData.receivedValue = baseValue + newData.interest - newData.discount + newData.penalty - newData.fee - newData.marketplaceFee;
+        const base=remainingCents(entry.value,entry.value_paid);
+        const values=[newData.interest,newData.discount,newData.penalty,newData.fee,newData.marketplaceFee].map(moneyCents);
+        newData.receivedValue=base===null||values.some(v=>v===null)?0:(base+(values[0]??0)-(values[1]??0)+(values[2]??0)-(values[3]??0)-(values[4]??0))/100;
       }
       
       return newData;
@@ -102,7 +107,20 @@ export function AdvancedPaymentDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     
-    setLoading(true);
+    if(busy.current||review)return;
+    setError('');
+    try{
+      for(const data of entriesData){
+        const item=entries.find(e=>e.id===data.id);
+        if(!item||remainingCents(item.value,item.value_paid)===null)throw new Error('Saldo histórico fracionado ou inconsistente. Confira a integridade financeira.');
+        if([data.interest,data.discount,data.penalty,data.fee,data.marketplaceFee,data.receivedValue].some(v=>moneyCents(v)===null))throw new Error('Informe valores não negativos em centavos exatos.');
+        if(data.receivedValue===0)continue;
+        validateManualPayment(data.receivedValue,item.value,item.value_paid);
+        if(!accounts.some(a=>a.id===(useGroupedPosting?globalAccountId:data.accountId)&&a.is_active))throw new Error('Selecione contas financeiras ativas para todas as baixas.');
+      }
+      if(!entriesData.some(d=>d.receivedValue>0))throw new Error('Informe ao menos uma baixa positiva.');
+    }catch(e){setError(e instanceof Error?e.message:'Dados inválidos.');return;}
+    busy.current=true;setLoading(true);
     try {
       for (const data of entriesData) {
         if (data.receivedValue > 0) {
@@ -121,8 +139,10 @@ export function AdvancedPaymentDialog({
         }
       }
       onOpenChange(false);
+    } catch(e){
+      setReview(true);setError((e instanceof Error?e.message:'Baixa não confirmada.')+' Confira os registros antes de repetir; parte do lote pode ter sido gravada.');
     } finally {
-      setLoading(false);
+      busy.current=false;setLoading(false);
     }
   };
 
@@ -133,7 +153,7 @@ export function AdvancedPaymentDialog({
   const remaining = entry.value - entry.value_paid;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={next=>{if(!busy.current)onOpenChange(next);}}>
       <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Baixa de lançamentos</DialogTitle>
@@ -143,6 +163,8 @@ export function AdvancedPaymentDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-6">
+          {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+          <p className="text-xs text-muted-foreground">A baixa atual registra o valor movimentado. O contrato de liquidação estruturada de principal e ajustes (D1) ainda não está ativo.</p>
           {/* Toggle options */}
           <div className="flex flex-wrap gap-6">
             <div className="flex items-center gap-2">
@@ -389,10 +411,10 @@ export function AdvancedPaymentDialog({
 
           {/* Actions */}
           <div className="flex justify-end gap-2 pt-4 border-t">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" disabled={loading} onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={loading || totalValue <= 0} className="bg-emerald-600 hover:bg-emerald-700">
+            <Button type="submit" disabled={loading || review || totalValue <= 0} className="bg-emerald-600 hover:bg-emerald-700">
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Baixar pagamento
             </Button>

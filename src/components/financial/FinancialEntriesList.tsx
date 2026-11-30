@@ -29,6 +29,7 @@ import { PaymentDialog } from './PaymentDialog';
 import { AdvancedPaymentDialog } from './AdvancedPaymentDialog';
 import { AddToRoutineDialog } from '@/components/routine/AddToRoutineDialog';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { remainingCents } from '@/lib/financial/manualMoney';
 import { FinancialEntryForm } from './FinancialEntryForm';
 import { SALES_CHANNELS } from '@/lib/salesChannels';
 
@@ -323,8 +324,10 @@ export function FinancialEntriesList({
 
   const handleUnifiedSave = async (data: any) => {
     if (editingEntry) {
+      const remaining=remainingCents(data.value??editingEntry.value,editingEntry.value_paid);
+      if(data.saveAndPay&&(remaining===null||remaining===0))throw new Error('Saldo não permite baixa integral; confira a integridade financeira.');
       await onUpdateEntry(editingEntry.id, data);
-      if (data.saveAndPay) await onRegisterPayment(editingEntry.id, editingEntry.value - editingEntry.value_paid, data.account_id);
+      if (data.saveAndPay && remaining!==null) await onRegisterPayment(editingEntry.id,remaining/100,data.account_id);
     } else await onCreateEntry(data);
     setEditingEntry(undefined);
   };
@@ -833,6 +836,7 @@ export function FinancialEntriesList({
         open={formOpen}
         onOpenChange={setFormOpen}
         entry={editingEntry}
+        templateEntries={entries}
         type={type}
         categories={categories}
         accounts={accounts}

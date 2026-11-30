@@ -31,6 +31,7 @@ import {
 } from '@/hooks/useFinancial';
 import { ShopeeReceiptAssistDialog } from './ShopeeReceiptAssistDialog';
 import { GlobalFinancialSearchDialog } from './GlobalFinancialSearchDialog';
+import {EntryTemplatePicker} from './EntryTemplatePicker';
 import { PaymentDialog } from './PaymentDialog';
 import { MarketplaceSettlementDialog } from './MarketplaceSettlementDialog';
 import {
@@ -445,6 +446,7 @@ export function MobileFinancialView({
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: tipo, valor e vencimento são protegidos. Corrija a compra pelo fluxo de regularização, quando permitido. Pagamentos já registrados exigem retificação financeira, não alteração da obrigação.</p>}
             {formError&&<p role="alert" className="rounded border border-destructive p-2 text-sm text-destructive">{formError}</p>}
+            {!editing&&!needsReview&&<EntryTemplatePicker entries={entries} categories={categories} type={formType} onApply={t=>setForm(f=>({...f,description:t.description,category_id:t.category_id}))}/>}
             {/* Type toggle */}
             <div className="grid grid-cols-2 gap-2">
               <button

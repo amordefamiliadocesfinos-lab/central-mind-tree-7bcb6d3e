@@ -18,12 +18,14 @@ import { cn } from '@/lib/utils';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import {EntryTemplatePicker} from './EntryTemplatePicker';
 import {validateEntryFields,financialOperationError} from '@/lib/financial/formValidation';
 
 interface FinancialEntryFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entry?: FinancialEntry;
+  templateEntries?: FinancialEntry[];
   type: 'pagar' | 'receber';
   categories: FinancialCategory[];
   accounts: FinancialAccount[];
@@ -43,6 +45,7 @@ export function FinancialEntryForm({
   open,
   onOpenChange,
   entry,
+  templateEntries=[],
   type,
   categories,
   accounts,
@@ -197,6 +200,7 @@ export function FinancialEntryForm({
         <form onSubmit={(e) => handleSubmit(e, false)} className="space-y-4">
           {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: valor e vencimento são protegidos. Para corrigir a compra, use a regularização em Compras quando permitida. Se já houve pagamento, não altere a obrigação para ajustar o movimento; confira o comprovante e solicite a retificação financeira.</p>}
           {formError&&<p role="alert" className="rounded border border-destructive p-2 text-sm text-destructive">{formError}</p>}
+          {!entry&&!needsReview&&<EntryTemplatePicker entries={templateEntries} categories={categories} type={type} onApply={t=>setForm(f=>({...f,description:t.description,category_id:t.category_id}))}/>}
           {/* Main fields */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2 col-span-2 sm:col-span-1">
