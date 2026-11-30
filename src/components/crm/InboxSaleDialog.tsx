@@ -19,6 +19,7 @@ import { OperationalDestinationFields } from '@/components/operations/Operationa
 import { PendingOrderDocumentsFields } from '@/components/operations/PendingOrderDocumentsFields';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
 import { uploadOrderDocument } from '@/lib/orders/orderDocuments';
+import { formatCrmSaleFeedback } from '@/lib/crm/saleFeedback';
 import type { PendingOrderDocument } from '@/lib/orders/orderDocuments';
 import { useCommercialPresentations } from '@/hooks/useCommercialPresentations';
 import type { CommercialPresentation } from '@/lib/products/commercialPresentation';
@@ -336,9 +337,14 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           source: 'crm_inbox',
         })),
       );
+      const saleFeedback = formatCrmSaleFeedback({
+        paymentStatus,
+        documentsTotal: pendingDocuments.length,
+        documentsAttached: documentResults.filter(item => item.status === 'fulfilled').length,
+      });
       toast.success(result.already_registered
-        ? `Venda já registrada · ${result.order_number}`
-        : `Venda, operação e financeiro registrados · ${result.order_number}`);
+        ? `Pedido já registrado · ${result.order_number} · ${saleFeedback}`
+        : `Pedido registrado · ${result.order_number} · ${saleFeedback}`);
       if (documentResults.some(result => result.status === 'rejected')) {
         toast.error('Pedido criado, mas um documento não pôde ser anexado.');
       }

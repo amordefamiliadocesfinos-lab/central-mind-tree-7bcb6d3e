@@ -1,4 +1,5 @@
 import { formatCrmResultNextActionDate, getCrmResultScheduledFor } from './resultRegistrationPresentation';
+import { formatCrmSaleFeedback } from './saleFeedback';
 import { filterCrmResults } from './resultSearch';
 import { CRM_CANONICAL_RESULTS } from './canonical/results';
 
@@ -30,4 +31,13 @@ assert(filterCrmResults(CRM_CANONICAL_RESULTS, '025').some(r => r.code === 'CRM-
 assert(filterCrmResults(CRM_CANONICAL_RESULTS, 'PROBLEMA').some(r => r.code === 'CRM-RES-025'), 'busca por nome encontra resolução');
 assert(filterCrmResults(CRM_CANONICAL_RESULTS, 'retorno').some(r => r.code === 'CRM-RES-022'), 'retorno combinado pesquisável');
 assert(filterCrmResults(CRM_CANONICAL_RESULTS, 'xxxxxxxxsemresultado').length === 0, 'busca não cria resultado novo');
+// C1 — estado comercial e anexos como eventos distintos de quitação.
+const c1Pending = formatCrmSaleFeedback({ paymentStatus: 'pendente', documentsTotal: 2, documentsAttached: 1 });
+assert(c1Pending.includes('pagamento a receber') && c1Pending.includes('1/2'),
+  'C1: pagamento pendente e anexo parcial são explícitos.');
+assert(formatCrmSaleFeedback({ paymentStatus: 'pendente', documentsTotal: 2, documentsAttached: 0 }).includes('0/2'),
+  'C1: nenhum documento anexado não pode parecer sucesso.');
+const c1Paid = formatCrmSaleFeedback({ paymentStatus: 'pago', documentsTotal: 0, documentsAttached: 0 });
+assert(c1Paid.includes('marcado como pago') && !c1Paid.includes('documentos'),
+  'C1: status pago vem do formulário, sem comprovação de liquidação.');
 console.log('resultRegistrationPresentation.test: OK');
