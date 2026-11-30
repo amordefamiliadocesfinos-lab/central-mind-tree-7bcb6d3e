@@ -13,6 +13,7 @@ import { formatCurrency } from '@/lib/utils';
 import { Loader2, ChevronUp, Info, Calendar as CalendarIcon } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { moneyCents, remainingCents, validateManualPayment } from '@/lib/financial/manualMoney';
+import { previewLegacySettlement } from '@/lib/financial/adjustedSettlementCandidate';
 
 interface AdvancedPaymentDialogProps {
   open: boolean;
@@ -29,12 +30,12 @@ interface EntryPaymentData {
   id: string;
   accountId: string;
   categoryId: string;
-  interest: number;
-  discount: number;
-  penalty: number;
-  fee: number;
-  marketplaceFee: number;
-  receivedValue: number;
+  interest: string;
+  discount: string;
+  penalty: string;
+  fee: string;
+  marketplaceFee: string;
+  principal: string;
 }
 
 export function AdvancedPaymentDialog({ 
@@ -65,43 +66,36 @@ export function AdvancedPaymentDialog({
       id: entry.id,
       accountId: entry.account_id || '',
       categoryId: entry.category_id || '',
-      interest: 0,
-      discount: 0,
-      penalty: 0,
-      fee: 0,
-      marketplaceFee: 0,
-      receivedValue: isPartial ? 0 : ((remainingCents(entry.value,entry.value_paid)??0)/100),
+      interest: '',
+      discount: '',
+      penalty: '',
+      fee: '',
+      marketplaceFee: '',
+      principal: isPartial ? '' : String((remainingCents(entry.value,entry.value_paid)??0)/100),
     }))
   );
 
-  // Calculate total
-  const totalValue = useMemo(() => {
-    return entriesData.reduce((sum, data) => sum + data.receivedValue, 0);
-  }, [entriesData]);
-
-  const originalTotal = useMemo(() => {
-    return entries.reduce((sum, entry) => sum + entry.value, 0);
-  }, [entries]);
-
-  const updateEntryData = (entryId: string, field: keyof EntryPaymentData, value: any) => {
-    setEntriesData(prev => prev.map(data => {
-      if (data.id !== entryId) return data;
-      
-      const newData = { ...data, [field]: value };
-      
-      // Find the original entry
-      const entry = entries.find(e => e.id === entryId);
-      if (!entry) return newData;
-      
-      // Recalculate received value based on adjustments
-      if (['interest', 'discount', 'penalty', 'fee', 'marketplaceFee'].includes(field)) {
-        const base=remainingCents(entry.value,entry.value_paid);
-        const values=[newData.interest,newData.discount,newData.penalty,newData.fee,newData.marketplaceFee].map(moneyCents);
-        newData.receivedValue=base===null||values.some(v=>v===null)?0:(base+(values[0]??0)-(values[1]??0)+(values[2]??0)-(values[3]??0)-(values[4]??0))/100;
-      }
-      
-      return newData;
-    }));
+  const previews=useMemo(()=>entriesData.map(data=>{
+    const entry=entries.find(e=>e.id===data.id);
+    try{
+      if(!entry)throw Error('Obrigação indisponível.');
+      const remaining=remainingCents(entry.value,entry.value_paid);
+      if(remaining===null)throw Error('Saldo legado fracionado ou inconsistente. Confira a integridade financeira.');
+      const parts=[data.principal,data.interest,data.penalty,data.discount,data.fee,data.marketplaceFee].map(v=>moneyCents(v||'0'));
+      if(parts.some(v=>v===null))throw Error('Informe valores não negativos em centavos exatos.');
+      if(parts.every(v=>v===0))return {id:data.id,result:null,error:''};
+      const result=previewLegacySettlement({direction:entry.type,remainingPrincipal:(BigInt(remaining)/100n).toString()+'.'+(BigInt(remaining)%100n).toString().padStart(2,'0'),principal:data.principal||'0',interest:data.interest||'0',penalty:data.penalty||'0',discount:data.discount||'0',fee:data.fee||'0',marketplaceFee:data.marketplaceFee||'0'});
+      if(result.cash>BigInt(Number.MAX_SAFE_INTEGER)||moneyCents(Number(result.cash)/100)!==Number(result.cash))throw Error('Valor previsto fora da precisão monetária da interface.');
+      return {id:data.id,result,error:''};
+    }catch(e){return {id:data.id,result:null,error:e instanceof Error?e.message:'Cálculo indisponível.'};}
+  }),[entries,entriesData]);
+  const previewError=previews.find(p=>p.error)?.error;
+  const hasAdjusted=previews.some(p=>p.result&&!p.result.canPostLegacy);
+  const totalCents=previews.reduce((sum,p)=>sum+(p.result?.cash??0n),0n);
+  const totalValue=totalCents<=BigInt(Number.MAX_SAFE_INTEGER)?Number(totalCents)/100:null;
+  const canSubmit=!previewError&&!hasAdjusted&&totalValue!==null&&totalValue>0;
+  const updateEntryData=(entryId:string,field:keyof EntryPaymentData,value:string)=>{
+    setEntriesData(prev=>prev.map(data=>data.id===entryId?{...data,[field]:value}:data));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -110,20 +104,23 @@ export function AdvancedPaymentDialog({
     if(busy.current||review)return;
     setError('');
     try{
+      if(previewError)throw Error(previewError);
+      if(hasAdjusted)throw Error('Ajustes exigem a liquidação estruturada D1. Nenhum lançamento foi gravado.');
+      if(!canSubmit)throw Error('Informe ao menos uma baixa positiva válida.');
       for(const data of entriesData){
         const item=entries.find(e=>e.id===data.id);
-        if(!item||remainingCents(item.value,item.value_paid)===null)throw new Error('Saldo histórico fracionado ou inconsistente. Confira a integridade financeira.');
-        if([data.interest,data.discount,data.penalty,data.fee,data.marketplaceFee,data.receivedValue].some(v=>moneyCents(v)===null))throw new Error('Informe valores não negativos em centavos exatos.');
-        if(data.receivedValue===0)continue;
-        validateManualPayment(data.receivedValue,item.value,item.value_paid);
+        const preview=previews.find(p=>p.id===data.id)?.result;
+        if(!item)throw Error('Obrigação indisponível.');
+        if(!preview)continue;
+        validateManualPayment(Number(preview.cash)/100,item.value,item.value_paid);
         if(!accounts.some(a=>a.id===(useGroupedPosting?globalAccountId:data.accountId)&&a.is_active))throw new Error('Selecione contas financeiras ativas para todas as baixas.');
       }
-      if(!entriesData.some(d=>d.receivedValue>0))throw new Error('Informe ao menos uma baixa positiva.');
     }catch(e){setError(e instanceof Error?e.message:'Dados inválidos.');return;}
     busy.current=true;setLoading(true);
     try {
       for (const data of entriesData) {
-        if (data.receivedValue > 0) {
+        const preview=previews.find(p=>p.id===data.id)?.result;
+        if (preview&&preview.canPostLegacy) {
           const currentEntry = entries.find(item => item.id === data.id)!;
           const accountId = useGroupedPosting ? globalAccountId : data.accountId;
           const categoryId = useSingleCategory ? globalCategoryId : data.categoryId;
@@ -134,8 +131,7 @@ export function AdvancedPaymentDialog({
             await onUpdateEntry(data.id, { category_id: categoryId });
           }
           const effectiveDate = useDueDateAsPayment ? currentEntry.due_date : paymentDate;
-          const notes = `Baixa avançada · juros ${data.interest.toFixed(2)} · desconto ${data.discount.toFixed(2)} · multa ${data.penalty.toFixed(2)} · taxa ${data.fee.toFixed(2)} · marketplace ${data.marketplaceFee.toFixed(2)}`;
-          await onConfirm(data.id, data.receivedValue, accountId, notes, effectiveDate);
+          await onConfirm(data.id, Number(preview.cash)/100, accountId, 'Baixa avançada sem ajustes', effectiveDate);
         }
       }
       onOpenChange(false);
@@ -164,7 +160,7 @@ export function AdvancedPaymentDialog({
 
         <form onSubmit={handleSubmit} className="space-y-6">
           {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-          <p className="text-xs text-muted-foreground">A baixa atual registra o valor movimentado. O contrato de liquidação estruturada de principal e ajustes (D1) ainda não está ativo.</p>
+          <p className="text-xs text-muted-foreground">Baixas sem ajustes continuam disponíveis. Para simular ajustes, o saldo legado é apenas uma referência hipotética de principal, não uma classificação do histórico. A gravação com juros, descontos, multas ou tarifas exige o D1 ativo.</p>
           {/* Toggle options */}
           <div className="flex flex-wrap gap-6">
             <div className="flex items-center gap-2">
@@ -233,9 +229,9 @@ export function AdvancedPaymentDialog({
               </div>
             </div>
             <div className="space-y-2">
-              <Label>Valor total</Label>
+              <Label>Total de movimentos (prévia)</Label>
               <Input
-                value={formatCurrency(totalValue)}
+                value={previewError||totalValue===null?'Indisponível':formatCurrency(totalValue)}
                 readOnly
                 className="bg-muted font-medium"
               />
@@ -266,7 +262,7 @@ export function AdvancedPaymentDialog({
               <div className="flex items-center gap-2 p-3 bg-blue-50 dark:bg-blue-950 rounded-lg text-blue-700 dark:text-blue-300">
                 <Info className="h-4 w-4 flex-shrink-0" />
                 <span className="text-sm">
-                  Os cálculos de juros e multa são realizados automaticamente caso haja valores fornecidos na inclusão da conta
+                  Informe o principal pretendido e os ajustes. Tarifa aumenta desembolso e reduz recebimento; a prévia não grava ajustes.
                 </span>
               </div>
 
@@ -274,7 +270,8 @@ export function AdvancedPaymentDialog({
                 const data = entriesData.find(d => d.id === entry.id);
                 if (!data) return null;
                 
-                const entryRemaining = entry.value - entry.value_paid;
+                const entryRemaining = remainingCents(entry.value,entry.value_paid);
+                const preview=previews.find(p=>p.id===entry.id);
                 
                 return (
                   <Card key={entry.id} className="p-4 space-y-4">
@@ -299,7 +296,7 @@ export function AdvancedPaymentDialog({
                     </div>
 
                     {/* Entry fields */}
-                    <div className="grid grid-cols-7 gap-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
                       <div className="space-y-1">
                         <Label className="text-xs">Conta financeira</Label>
                         <Select 
@@ -343,8 +340,8 @@ export function AdvancedPaymentDialog({
                           step="0.01"
                           min="0"
                           className="h-9"
-                          value={data.interest || ''}
-                          onChange={(e) => updateEntryData(entry.id, 'interest', parseFloat(e.target.value) || 0)}
+                          value={data.interest}
+                          onChange={(e) => updateEntryData(entry.id, 'interest', e.target.value)}
                           placeholder="0,00"
                         />
                       </div>
@@ -355,8 +352,8 @@ export function AdvancedPaymentDialog({
                           step="0.01"
                           min="0"
                           className="h-9"
-                          value={data.discount || ''}
-                          onChange={(e) => updateEntryData(entry.id, 'discount', parseFloat(e.target.value) || 0)}
+                          value={data.discount}
+                          onChange={(e) => updateEntryData(entry.id, 'discount', e.target.value)}
                           placeholder="0,00"
                         />
                       </div>
@@ -367,8 +364,8 @@ export function AdvancedPaymentDialog({
                           step="0.01"
                           min="0"
                           className="h-9"
-                          value={data.penalty || ''}
-                          onChange={(e) => updateEntryData(entry.id, 'penalty', parseFloat(e.target.value) || 0)}
+                          value={data.penalty}
+                          onChange={(e) => updateEntryData(entry.id, 'penalty', e.target.value)}
                           placeholder="0,00"
                         />
                       </div>
@@ -379,25 +376,33 @@ export function AdvancedPaymentDialog({
                           step="0.01"
                           min="0"
                           className="h-9"
-                          value={data.fee || ''}
-                          onChange={(e) => updateEntryData(entry.id, 'fee', parseFloat(e.target.value) || 0)}
+                          value={data.fee}
+                          onChange={(e) => updateEntryData(entry.id, 'fee', e.target.value)}
                           placeholder="0,00"
                         />
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-xs">Valor {isReceivable ? 'recebido' : 'pago'}</Label>
+                        <Label className="text-xs">Principal pretendido</Label>
                         <Input
                           type="number"
                           step="0.01"
                           min="0"
-                          max={entryRemaining + data.interest + data.penalty}
+                          max={entryRemaining===null?undefined:entryRemaining/100}
                           className="h-9 font-medium"
-                          value={data.receivedValue || ''}
-                          onChange={(e) => updateEntryData(entry.id, 'receivedValue', parseFloat(e.target.value) || 0)}
+                          value={data.principal}
+                          onChange={(e) => updateEntryData(entry.id, 'principal', e.target.value)}
                           placeholder="0,00"
                         />
                       </div>
+                      {entry.type==='receber'&&<div className="space-y-1"><Label className="text-xs">Taxa marketplace</Label><Input type="number" min="0" step="0.01" className="h-9" value={data.marketplaceFee} onChange={e=>updateEntryData(entry.id,'marketplaceFee',e.target.value)} placeholder="0,00"/></div>}
                     </div>
+                    <p className="text-xs text-muted-foreground">Saldo legado de referência: {entryRemaining===null?'Indisponível':formatCurrency(entryRemaining/100)}.</p>
+                    {preview?.error&&<p role="alert" className="text-sm text-destructive">{preview.error}</p>}
+                    {preview?.result&&<div className="rounded border p-2 text-sm space-y-1">
+                      <p>Principal pretendido: {formatCurrency(Number(preview.result.principal)/100)} · {entry.type==='pagar'?'Desembolso':'Recebimento'} previsto: <strong>{formatCurrency(Number(preview.result.cash)/100)}</strong></p>
+                      <p>Saldo de principal hipotético após operação: {formatCurrency(Number(preview.result.remainingPrincipal)/100)}</p>
+                      {!preview.result.canPostLegacy&&<p className="text-destructive">Simulação somente. Ajustes não podem ser gravados pelo escritor legado.</p>}
+                    </div>}
                   </Card>
                 );
               })}
@@ -414,7 +419,7 @@ export function AdvancedPaymentDialog({
             <Button type="button" variant="outline" disabled={loading} onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={loading || review || totalValue <= 0} className="bg-emerald-600 hover:bg-emerald-700">
+            <Button type="submit" disabled={loading || review || !canSubmit} className="bg-emerald-600 hover:bg-emerald-700">
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Baixar pagamento
             </Button>
