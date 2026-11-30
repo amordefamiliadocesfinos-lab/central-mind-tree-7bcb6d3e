@@ -309,9 +309,9 @@ BEGIN
  END IF;
  RETURN public.finish_shopee_cycle(p_account,p_lease,NULL,p_candidate,'pending',p_code);
 END $$;
-REVOKE ALL ON FUNCTION public.acquire_shopee_d11_preflight(uuid) FROM PUBLIC,anon,authenticated;
+
 REVOKE ALL ON FUNCTION public.finish_shopee_d11_preflight(uuid,uuid,integer,text,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.acquire_shopee_d11_preflight(uuid) TO service_role;
+
 GRANT EXECUTE ON FUNCTION public.finish_shopee_d11_preflight(uuid,uuid,integer,text,text) TO service_role;
 
 
