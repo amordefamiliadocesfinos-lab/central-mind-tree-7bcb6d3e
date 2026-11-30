@@ -1,3 +1,4 @@
+import { U03_ACTIONS, executeU03Action } from './u03-engine-bridge.mjs';
 import { D11_ACTIONS, executeD11BridgeAction, isD11BridgeActionEnabled } from './d11-bridge.mjs';
 import { sanitizeIntakeSnapshot, canonicalShopeeChannelAccount } from './shopee-intake-read-shared.mjs';
 import { syncLogisticsReadState } from './logistics-read-state.mjs';
@@ -302,6 +303,15 @@ async function executeAction(payload: Record<string, unknown>) {
   const core = coreClient();
   if (!core) return { status: 503, body: { error: 'core_unavailable' } };
 
+
+  // U03 uses the same HMAC boundary; never activate through D11 read flags.
+  if (typeof payload.action === 'string' && U03_ACTIONS.includes(payload.action)) {
+    return executeU03Action(core, payload, {
+      enabled: Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true',
+      effectEnabled: Deno.env.get('SHOPEE_D11_EFFECT_CLAIM_ENABLED') === 'true',
+      refreshEnabled: Deno.env.get('SHOPEE_U03_REFRESH_ENABLED') === 'true',
+    });
+  }
 
   // D11 library actions are authenticated by the existing HMAC handler.
   // Independent default-off gates; no effect activation through the read gate.
