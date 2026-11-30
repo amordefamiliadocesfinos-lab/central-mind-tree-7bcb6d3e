@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
   proposeCrmConversationProfileFields,
+  CRM_COMMERCIAL_CATEGORIES,
   buildCrmConversationSaveReport,
   type CrmConversationSaveReport,
   type CrmConversationProfileMessage,
@@ -22,7 +23,7 @@ const labels = {
   billing_city: 'Cidade de cobrança', billing_address: 'Endereço de cobrança',
   billing_number: 'Número de cobrança', billing_neighborhood: 'Bairro de cobrança',
   fantasy_name: 'Nome fantasia', state: 'UF principal', billing_state: 'UF de cobrança',
-  billing_complement: 'Complemento de cobrança', document: 'CPF / CNPJ',
+  billing_complement: 'Complemento de cobrança', document: 'CPF / CNPJ', notes: 'Observações comerciais',
 };
 const CRM_CONVERSATION_PAGE_SIZE = 200;
 const CRM_CONVERSATION_REVIEW_LIMIT = 1000;
@@ -241,15 +242,27 @@ export function ConversationProfileSuggestions({
       {suggestions?.map(item => (
         <div key={item.field} className="rounded-md border bg-muted/20 p-2 text-xs">
           <label className="flex items-start gap-2">
-            <input type="checkbox" className="mt-0.5" aria-label={item.field === 'document' ? 'Conferi titularidade e finalidade do documento; selecionar para confirmação' : `Selecionar ${labels[item.field]}`}
+            <input type="checkbox" className="mt-0.5" aria-label={item.field === 'document' ? 'Conferi titularidade e finalidade do documento; selecionar para confirmação' : item.field === 'notes' ? 'Conferi todas as declarações comerciais e sua finalidade; selecionar observações' : `Selecionar ${labels[item.field]}`}
               checked={selectedFields.includes(item.field)}
               disabled={item.state !== 'empty' || scanLimitReached || oversizedMessageCount > 0 || editing || saving}
               onChange={event => setSelectedFields(current => event.target.checked
                 ? [...current, item.field] : current.filter(field => field !== item.field))} />
-            <span className="font-semibold">{item.documentKind ?? labels[item.field]}: {item.value}</span>
+            <span className="font-semibold">{item.documentKind ?? labels[item.field]}{item.field === 'notes' ? ` (${item.commercialInsights?.length ?? 0} declarações)` : `: ${item.value}`}</span>
           </label>
           <p className="text-muted-foreground">{item.field === 'document' && item.state === 'unverified' ? 'Somente conferência — preenchimento bloqueado' : states[item.state]}</p>
           {item.field === 'document' && <p className="text-[11px] text-muted-foreground">{item.documentReviewReason} {item.state === 'empty' && 'Marque apenas se conferiu a titularidade e a finalidade cadastral na conversa original.'}</p>}
+          {item.field === 'notes' && (
+            <div className="mt-2 space-y-1.5">
+              <p className="text-[11px] text-muted-foreground">{item.commercialReviewReason}</p>
+              {item.commercialInsights?.map(insight => (
+                <div key={insight.category + ':' + insight.messageId + ':' + insight.statement} className="rounded border p-1.5">
+                  <p className="font-medium">{CRM_COMMERCIAL_CATEGORIES[insight.category]}: {insight.statement}</p>
+                  <p className="text-[10px] text-muted-foreground">Fonte: mensagem {insight.messageId} · {insight.createdAt}</p>
+                </div>
+              ))}
+              <p className="text-[10px] text-muted-foreground">Declarações, não fatos operacionais: não alteram pedidos, pagamentos, consentimento, tarefas ou Contexto Vivo.</p>
+            </div>
+          )}
           {item.distinctValues > 1 && (
             <p role="status" className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
               {item.distinctValues} valores diferentes encontrados na conversa. A informação exige confronto das fontes; não escolha apenas a mais recente.
