@@ -1,5 +1,5 @@
-// U03.3 initial candidate. No registration in app/dispatcher, no live flag
-// enabled. The Core must expose protected facades before this can be used.
+// U03.3 candidate. Default off. The Core must expose protected facades
+// before this can be used; a missing facade must never trigger legacy fallback.
 import {callCoreBridgeAction} from './core-bridge.mjs';
 const id=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 const pos=v=>Number.isSafeInteger(v)&&v>0;
@@ -9,7 +9,7 @@ const iso=v=>typeof v==='string'&&v.length<=40&&Number.isFinite(Date.parse(v));
 const pin=s=>id(s?.accountId)&&pos(s.shopId)&&s.partnerId===2047685&&gen(s.generation)&&id(s.leaseId)&&pos(s.revision)&&s.mode==='d11';
 const scope=s=>({channel_account_id:s.accountId,shop_id:s.shopId,partner_id:s.partnerId,engine_generation:s.generation,lease_id:s.leaseId,revision:s.revision});
 export const U03_ACTIONS=Object.freeze({
- claimEffect:'shopee.u03.effect.claim',claimRefresh:'shopee.u03.refresh.claim',
+ readScope:'shopee.u03.scope.read',claimEffect:'shopee.u03.effect.claim',claimRefresh:'shopee.u03.refresh.claim',
  persistRefresh:'shopee.u03.refresh.persist',uncertainRefresh:'shopee.u03.refresh.uncertain'
 });
 export function createU03EngineAdapter({enabled=false,call=callCoreBridgeAction}={}){
@@ -19,6 +19,13 @@ export function createU03EngineAdapter({enabled=false,call=callCoreBridgeAction}
  }
  const receipts=new WeakMap();
  return {
+  async readScope(s){
+   if(!id(s?.accountId)||!id(s.leaseId)||!pos(s.revision))return null;
+   const r=await invoke(U03_ACTIONS.readScope,{channel_account_id:s.accountId,lease_id:s.leaseId,revision:s.revision});
+   if(r?.status!=='engine_scope'||r.account_id!==s.accountId||r.lease_id!==s.leaseId||r.revision!==s.revision)return null;
+   const v={accountId:r.account_id,leaseId:r.lease_id,revision:r.revision,shopId:r.shop_id,partnerId:r.partner_id,generation:r.generation,mode:r.mode};
+   return pin(v)?Object.freeze(v):null;
+  },
   async claimEffect(s,p){
    if(!pin(s)||!['ship','label'].includes(p?.effect)||!id(p.observationId)
    ||!str(p.orderSn,/^[A-Za-z0-9]{8,100}$/)||!str(p.packageNumber,/^[A-Za-z0-9_-]{1,100}$/)||!str(p.requestHash,/^[0-9a-f]{64}$/))return null;
