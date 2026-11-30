@@ -20,3 +20,9 @@ python3 "$GITHUB_WORKSPACE/supabase/tests/crm_p2_disposable_http.py"
 if [ "${CRM_P3_LAB_ONLY:-}" = YES ]; then
   node "$GITHUB_WORKSPACE/supabase/tests/crm_p3_connected.test.mjs"
 fi
+
+if [ "${CRM_P35_LAB_ONLY:-}" = YES ]; then
+  test "${CRM_P3_LAB_ONLY:-}" = YES
+  cd "$GITHUB_WORKSPACE/supabase/tests/crm_p3_browser_lab"
+  node review-connected.test.mjs
+fi

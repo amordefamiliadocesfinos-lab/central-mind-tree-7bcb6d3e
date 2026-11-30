@@ -27,6 +27,6 @@ for(const name of ['tesseract-core.wasm.js','tesseract-core-simd.wasm.js','tesse
 for(const lang of ['por','eng'])copy('node_modules/@tesseract.js-data/'+lang+'/4.0.0_best_int/'+lang+'.traineddata.gz','ocr/lang/'+lang+'.traineddata.gz');
 for(const name of ['pdf.mjs','pdf.worker.mjs'])copy('node_modules/pdfjs-dist/build/'+name,'pdf/'+name);
 copy('../../candidates/crm_p3_browser_ocr_contract_LAB_ONLY.mjs','contract.mjs');
-for(const name of ['adapter.mjs','fixture.mjs','index.html'])copy(name,name);
+for(const name of ['adapter.mjs','fixture.mjs','index.html','review-panel.mjs','review-fixture.mjs','review.html'])copy(name,name);
 writeFileSync(join(dist,'manifest.json'),JSON.stringify(manifest,null,2));
 console.log('CRM_P3_LOCAL_ASSETS_READY',manifest.packages.length,manifest.assets.length);
