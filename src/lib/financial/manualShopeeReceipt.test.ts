@@ -16,3 +16,9 @@ test('manual historic receipt without canonical shop blocks duplicate; other ide
  const rows=[{...base,id:'legacy',entry:{marketplace_account:'SHOPEE VIVIANE',channel_account_id:null}},{...base,id:'same',entry:{channel_account_id:'shop'}},{...base,id:'other',entry:{channel_account_id:'other'}},{...base,id:'different',value:'463.23',entry:{channel_account_id:'shop'}}];
  assert.deepEqual(manualReceiptDuplicates(rows,input).map(r=>r.id),['legacy','same']);
 });
+
+test('legacy unknown origin is blocked across accounts; other date or amount is not an exact match',()=>{
+ const base={value:'463.22',movement_date:input.date};
+ const rows=[{...base,id:'unknown',entry:null},{...base,id:'other-day',movement_date:'2026-11-29',entry:null},{...base,id:'fraction',value:'463.221',entry:null}];
+ assert.deepEqual(manualReceiptDuplicates(rows,{...input,accountId:'bank'}).map(r=>r.id),['unknown']);
+});
