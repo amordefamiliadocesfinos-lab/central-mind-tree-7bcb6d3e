@@ -262,7 +262,7 @@ export function ConversationProfileSuggestions({
       {attachmentReview && attachmentReview.total > 0 && (
         <section aria-label="Conferência de anexos da conversa" className="space-y-1.5 rounded-md border p-2 text-xs">
           <h4 className="font-semibold">Anexos do cliente ({attachmentReview.total})</h4>
-          <p className="text-muted-foreground">Somente metadados registrados. Nenhum arquivo, imagem, áudio, vídeo ou legenda foi interpretado; tipo e referência não comprovam conteúdo, autenticidade ou acesso.</p>
+          <p className="text-muted-foreground">O inventário usa somente metadados registrados; tipo e referência não comprovam conteúdo, autenticidade ou acesso. A leitura de uma cópia local, quando disponível, é uma operação consultiva separada.</p>
           {attachmentReview.items.map(item => (
             <div key={item.messageId} className="rounded border p-1.5">
               <p className="font-medium">{CRM_ATTACHMENT_LABELS[item.kind]} — conteúdo não analisado</p>
