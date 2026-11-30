@@ -102,3 +102,9 @@ O CRM UX Real V1 permanece com as pendências **CRM-UAT-01…06** descritas acim
 **Fonte e fila complementar única:** [Panorama de Auditoria Geral e Fila UAT — 28/11/2026](./CRM_PANORAMA_AUDITORIA_GERAL_E_FILA_UAT_2026-11-28.md), IDs **CRM-UAT-07…16**. Esses itens documentam **provas ainda não localizadas ou não homologadas**, **não** funcionalidades inexistentes nem falhas observadas. Não duplicar o texto extenso nesse mapa; manter a classificação e o resultado por ID no arquivo complementar.
 
 **Regra de continuidade ratificada:** imagens/vídeos de uso real são confrontados com um ou mais IDs e podem dar baixa simultânea nos cenários comprovados; evidência parcial reduz o saldo pendente; laboratório apenas para falhas induzidas de risco. **UAT/homologação não bloqueiam desenvolvimento independente já autorizado**, mas correção de falha material e controles de integridade continuam obrigatórios. O mapa funcional original permanece congelado e a decisão de homologação pertence à Camada Mestre.
+
+## Índice de continuidade — CRM uso real A → B → C (30/11/2026)
+
+A análise do vídeo de uso real gerou um **mapa complementar, sem alterar o escopo UX Real V1 congelado**: [CRM — Mapa de Evolução por Evidências de Uso Real V1.0](./CRM_MAPA_EVOLUCAO_USO_REAL_V1_0_2026-11-30.md).
+
+**Continuidade:** investigar primeiro fatos e decisões **A1 (Resultado 025) → A2 (022) → A3 (venda x pagamento x pós-venda) → A4 (Próxima Ação/unicidade)**; depois **B** (qualidade e contexto do Assistente, inclusive limite dos áudios), e **C** (eficiência, frete, anexos, lista dos 33, navegação). Os 18 achados são subitens rastreáveis da fila `CRM-UAT-01…16`, não novas falhas confirmadas ou autorização de implementação. Não suspender desenvolvimento independente autorizado à espera de vídeos.
