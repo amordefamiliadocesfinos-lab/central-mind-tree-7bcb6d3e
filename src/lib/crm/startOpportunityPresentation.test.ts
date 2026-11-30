@@ -1,4 +1,5 @@
 import { resolveStartOpportunityDisplayState, type StartOpportunityPresentationInput } from './startOpportunityPresentation';
+import { summarizeStartBlockedReasons } from './startBlockedReasons';
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error('CRM C2-04: ' + message);
@@ -29,4 +30,15 @@ caseIs('Candidato verificado preserva destaque mesmo com outras falhas', {
 }, 'recommended');
 caseIs('Falha de lote após resultados preservados', { error: 'indisponível', candidates: [{ state: 'no_signal' }] }, 'error');
 
+// C3: o resumo tem apenas motivos/contagens, sem IDs e sem novo cadastro.
+const summaries = summarizeStartBlockedReasons([
+  { state: 'blocked', reason: 'Tarefa oficial pendente' },
+  { state: 'blocked', reason: 'Tarefa oficial pendente' },
+  { state: 'blocked', reason: 'Opt-out comercial' },
+  { state: 'no_signal', reason: 'Nenhum sinal' },
+]);
+assert(summaries.length === 2 && summaries[0].count === 2 && summaries[0].reason === 'Tarefa oficial pendente',
+  'C3: impedimentos iguais devem aparecer agrupados, sem confundir ausência de sinal.');
+assert(summarizeStartBlockedReasons([{ state: 'available', reason: 'Venda possível' }]).length === 0,
+  'C3: oportunidade válida não vira impedimento.');
 console.log('startOpportunityPresentation.test: OK');

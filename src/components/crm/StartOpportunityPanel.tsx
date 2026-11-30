@@ -13,6 +13,7 @@ import {
 import { selectStartRecommendedOpportunity } from '@/lib/crm/startOpportunityRecommendation';
 import { buildCrmStartDestination } from '@/lib/crm/startOpportunityNavigation';
 import { resolveStartOpportunityDisplayState } from '@/lib/crm/startOpportunityPresentation';
+import { summarizeStartBlockedReasons } from '@/lib/crm/startBlockedReasons';
 import { getCrmStartRecommendationCardClass, getCrmStartRecommendationIconClass, getCrmStartSectionCardClass } from '@/lib/crm/startOpportunityVisualHierarchy';
 import { cn } from '@/lib/utils';
 
@@ -46,6 +47,7 @@ function displayDate(value: string | null) {
 export function StartOpportunityPanel({ active }: { active: boolean }) {
   const [scan, setScan] = useState<ScanState>(EMPTY);
   const [showEvidence, setShowEvidence] = useState(false);
+  const [showBlockedReasons, setShowBlockedReasons] = useState(false);
   const loadingRef = useRef(false);
   const offsetRef = useRef(0);
   const mountedRef = useRef(true);
@@ -118,6 +120,7 @@ export function StartOpportunityPanel({ active }: { active: boolean }) {
   const failed = scan.candidates.filter(c => c.state === 'error').length;
   const insufficient = scan.candidates.filter(c => c.state === 'insufficient').length;
   const blocked = scan.candidates.filter(c => c.state === 'blocked').length;
+  const blockedReasons = useMemo(() => summarizeStartBlockedReasons(scan.candidates), [scan.candidates]);
   const viewState = resolveStartOpportunityDisplayState({
     isLoading: scan.isLoading, analyzedCount: scan.checked,
     hasRecommendation: Boolean(recommended), hasMore: scan.moreAvailable,
@@ -221,7 +224,23 @@ export function StartOpportunityPanel({ active }: { active: boolean }) {
             {(failed > 0 || insufficient > 0) && (
               <p>Verificação incompleta: {failed} consulta(s) com erro e {insufficient} sem evidência suficiente.</p>
             )}
-            {blocked > 0 && <p>{blocked} contato(s) impedido(s), sem ações comerciais paralelas.</p>}
+            {blocked > 0 && (
+              <div className="space-y-1.5">
+                <p>{blocked} contato(s) impedido(s), sem ações comerciais paralelas.</p>
+                <button type="button" className="text-xs font-medium underline underline-offset-2"
+                  aria-expanded={showBlockedReasons}
+                  onClick={() => setShowBlockedReasons(value => !value)}>
+                  {showBlockedReasons ? 'Ocultar motivos' : 'Ver motivos do impedimento'}
+                </button>
+                {showBlockedReasons && (
+                  <ul className="list-disc space-y-0.5 pl-5" aria-label="Motivos agregados do impedimento">
+                    {blockedReasons.map(({ reason, count }) => (
+                      <li key={reason}>{count} contato(s): {reason}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
         )}
 
