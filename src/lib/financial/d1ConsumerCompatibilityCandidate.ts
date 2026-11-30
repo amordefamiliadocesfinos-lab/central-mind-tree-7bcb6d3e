@@ -47,7 +47,7 @@ export function compareObligationGroup(rows:readonly ObligationComparison[],dueD
   ids.add(row.entry_id);
   const c=compareObligation(row,dueDate,todayDate);
   original+=c.original;legacyPaid+=c.legacyPaid;effectiveCash+=c.effectiveCash;
-  knownPrincipal+=c.knownPrincipal;
+  if(c.basis!=='inconsistent')knownPrincipal+=c.knownPrincipal;
   if(c.principalRemaining===null)unknownCount++;else remaining+=c.principalRemaining;
  }
  const complete=rows.length>0&&unknownCount===0;
