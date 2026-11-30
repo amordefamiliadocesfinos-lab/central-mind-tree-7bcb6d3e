@@ -23,11 +23,13 @@ INSERT INTO public.shopee_cycle_policy_revisions
  FROM public.shopee_oauth_connections WHERE channel_account_id IN
  ('d26c7a30-aa4a-4441-8012-600d70453689','f81cb160-badf-4382-863e-b8fd78bdfe7a');
 \ir ../../../../supabase/migrations/20261020225826_shopee_minimum_cycle_state.sql
-ALTER TABLE public.shopee_cycle_state ADD COLUMN lease_policy_revision integer;
+\ir d11-policy-lease-schema.sql
+\ir d11-policy-acquire-candidate.sql
 INSERT INTO public.shopee_cycle_state(channel_account_id,time_from,time_to)
  SELECT id,1,2 FROM public.channel_accounts;
 \ir u03-engine-authority-candidate.sql
 \ir u03-engine-fence-candidate.sql
+\ir u03-engine-acquire-candidate.sql
 
 SET LOCAL ROLE service_role;
 DO $$ BEGIN
@@ -113,6 +115,8 @@ DO $$ BEGIN
  IF NOT public.check_shopee_engine_scope('8a8ad166-0317-4597-8be6-e43fb46b4d1b',531736366,2047685,'d11',2)
  OR public.check_shopee_engine_scope('8a8ad166-0317-4597-8be6-e43fb46b4d1b',531736366,2047685,'legacy',0)
  THEN RAISE EXCEPTION 'exclusive D11 routing failed'; END IF;
+ IF shopee_engine_private.acquire_engine_cycle('8a8ad166-0317-4597-8be6-e43fb46b4d1b',531736366,2047685,'d11',2)->>'status' IS DISTINCT FROM 'engine_migrated_acquire_not_ready'
+ THEN RAISE EXCEPTION 'migrated legacy fallback not blocked'; END IF;
  PERFORM pg_temp.transition(3,'d11','transitioning',531736366);
  BEGIN PERFORM pg_temp.transition(4,'transitioning','legacy',531736366,'fixture/drain');
  RAISE EXCEPTION 'return with active D11 policy accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
