@@ -91,3 +91,8 @@ P0 preparado em proposta. Sem DDL, DML, upload, download, publicação de Edge F
 ## 7. Decisão posterior do proprietário — ADIADA (30/11/2026)
 
 Ordem expressa: não executar agora; manter documentada para posterior e continuar as frentes restantes do CRM. P0 permanece como patrimônio documental **proposto, não homologado**; P1–P6 ficam **DIFERIDOS, fora da fila ativa**, sem prazo presumido. Acesso automático a anexos originais, migração de objetos, alterações de permissões, novos buckets, OCR e expansão dependente da arquitetura ficam suspensos. Preservar leitura local PDF/TXT já integrada pela PR #1332 (`112c4284b4bffe0759a6dc2c7d8299183111411f`), seus limites e UAT diferida. Não declarar risco sanado, nem usar URLs públicas como substituto. Retomada futura exclusivamente por decisão expressa da Camada Mestre, reconciliando SECURITY-P0 e as evidências atuais. Não bloquear evolução comercial independente. Nenhuma alteração produtiva nesta decisão.
+
+
+## 8. Reativação posterior pelo proprietário — 30/11/2026
+
+Ordem expressa: retomar armazenamento privado e OCR dependente. Seção 7 permanece histórica; P1–P6 voltam à fila ativa sob os gates originais. P0 recuperado, não reconstruído. [Contrato P1 de autorização e OCR V1.0](./CRM_U4B_P1_CONTRATO_AUTORIZACAO_DOCUMENTOS_OCR_V1_0_PROPOSTA.md) preparado como proposta; sem grants, alteração de bucket ou execução produtiva. Digital, CA15 e UAT geral permanecem diferidos. P2 depende da decisão competente sobre P1; retenção e piloto produtivo têm gates próprios.
