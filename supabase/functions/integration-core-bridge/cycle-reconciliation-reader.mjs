@@ -10,12 +10,12 @@ const PACKAGE=/^[A-Za-z0-9_-]{1,100}$/;
 const denied=code=>({ok:false,code});
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
 export function createProtectedReconciliationReader(core,{
- now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,
+ now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,universalAdmission=false,
  readAccount=canonicalShopeeChannelAccount,readMappings=readShopeeScopedMappingCatalog,
  attachPhysical=attachMappingPhysicalCatalog,verifyOrder=verifyCycleExistingOrder
 }={}){
  return async function prepare({accountId,leaseId,revision,expectedObservationId=null}={}){
-  if(!UUID.test(accountId??'')||!UUID.test(leaseId??'')||!Number.isSafeInteger(revision)||revision<1||legacy.has(accountId)||(expectedObservationId!==null&&!UUID.test(expectedObservationId)))
+  if(!UUID.test(accountId??'')||!UUID.test(leaseId??'')||!Number.isSafeInteger(revision)||revision<1||(universalAdmission!==true&&legacy.has(accountId))||(expectedObservationId!==null&&!UUID.test(expectedObservationId)))
     return denied('reconcile_scope_invalid');
   const scope={accountId,leaseId,revision,action:'intake'};
   let initial=null, attempted=false, served=false, consumed=false;
