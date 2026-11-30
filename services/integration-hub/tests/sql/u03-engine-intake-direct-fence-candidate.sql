@@ -61,9 +61,22 @@ BEGIN
  RETURN shopee_engine_private.create_shopee_api_order(p_order,p_items);
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.create_legacy_order(jsonb,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'u03_intake_executor','SET') OR pg_has_role(current_user,'u03_intake_executor','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT u03_intake_executor TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA shopee_engine_private TO u03_intake_executor;
 ALTER FUNCTION shopee_engine_private.create_legacy_order(jsonb,jsonb) OWNER TO u03_intake_executor;
 REVOKE CREATE ON SCHEMA shopee_engine_private FROM u03_intake_executor;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR u03_intake_executor FROM %I',current_user);
+  IF pg_has_role(current_user,'u03_intake_executor','SET') OR pg_has_role(current_user,'u03_intake_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
 GRANT EXECUTE ON FUNCTION shopee_engine_private.create_legacy_order(jsonb,jsonb) TO service_role;
 CREATE FUNCTION public.create_shopee_api_order(p_order jsonb,p_items jsonb)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
