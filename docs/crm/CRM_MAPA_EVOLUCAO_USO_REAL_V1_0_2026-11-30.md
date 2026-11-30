@@ -201,3 +201,21 @@ Manter intactos o processo comercial e a arquitetura já implementados; transfor
 - Não reconstruir mapa nem duplicar os 18 achados. Ao retomarmos UAT, executar somente o saldo diferencial com referência ao SHA entregue.
 
 **Saldo do início desta decisão:** B1 PR #1310 teve CI e build exato aprovados em `3bee8b9...`, mas está Draft e sua `mergeable=false` precisa de diagnóstico de conflito/atualização com `main`. Não chamar de integrada até confirmação GitHub. Próxima intervenção sequencial técnica é **B2** (fundamento/objetivo/limites da resposta), mantendo B3 e C após ela.
+
+## 16. Continuidade técnica após decisão de UAT diferida — frentes B/C
+
+**Decisão soberana reafirmada:** provas reais/autenticadas A1/A2/B1 e `CRM-UAT-01…16` ficam na **fila diferida**, sem bloquear outras entregas técnicas. Não estão homologadas. O estado técnico abaixo foi levantado por leitura do código e PRs, não por operação real de cliente.
+
+| Frente | Entrega por diferença | Evidência técnica | Limites |
+|---|---|---|---|
+| **B1** | Proteger IA de áudio sem transcrição em `aiContext` | PR [#1310](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1310); branch reconciliada com main; CI técnica requerida para integração | Sem transcrever; UAT diferida |
+| **B2** | Mostrar objetivo, motivo e base consultada na resposta sugerida | PR [#1312](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1312), CI técnica passou; mantém envio manual | Alerta de áudio só quando sinal B1 presente; UAT diferida |
+| **B3** | Alertar mensagem outbound idêntica recente sem proibir reenvio | PR [#1313](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1313), CI técnica passou | Não prova duplicidade; não modifica Meta, reenvio ou tarefas; UAT diferida |
+| **C1** | Tornar feedback de Pedido/Pix/documentos fiel ao estado registrado | PR [#1315](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1315). U3 testou estrutura legada e exigiu preservar a chamada `toast.success(result.already_registered...)`; corrigido na branch, revalidar CI | Não confundir Pedido com pagamento liquidado; sem novo writer ou simulador |
+| **C2** | Buscar nos 33 Resultados por código e texto com filtro apenas visual | PR [#1314](https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1314), CI CRM e U2 passaram | Catálogo 33/33 intacto, confirmação humana preservada; UAT diferida |
+| **C3** | Avaliar clareza Inbox/Start/navegação | `StartOpportunityPanel.tsx` já mostra impedidos, consultas incompletas e `Analisar mais 8`; navegação possui guardas existentes | **Não duplicar implementação por hipótese**. Sem deltas técnicos novos demonstrados nesta rodada; UX real diferida |
+| **C4** | Avaliar Meta 24h, WhatsApp externo e opt-out | `whatsappOperational.ts` separa verificação UX do servidor autoritativo; `ContactChatPanel.tsx` já bloqueia envio impedido e esclarece link externo | **Não alterar regra Meta/opt-out sem defeito técnico comprovado**. UAT real diferida |
+
+**Sequência:** integrar somente PRs com CI aprovada, revisão segura e branch integrável; executar outras frentes em paralelo sem aguardarem UAT. A ausência de vídeo não autoriza omitir regressão, revisar escopo nem escrever em clientes. Após merge, registrar SHA; se o Lovable publicar automaticamente, conferir publicação à parte e não afirmar deploy apenas por GitHub.
+
+**Critério de fechamento técnico:** `IMPLEMENTADO + CI` e, quando realmente mergeado, `INTEGRADO SEM UAT`. **Critério de fechamento funcional:** ficará reservado à fila UAT diferida, sem data presumida.
