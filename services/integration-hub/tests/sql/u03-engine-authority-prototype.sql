@@ -22,7 +22,12 @@ INSERT INTO public.shopee_cycle_policy_revisions
  'cccccccc-cccc-4ccc-8ccc-cccccccccccc',now(),now()+interval '1 day','fixture/policy'
  FROM public.shopee_oauth_connections WHERE channel_account_id IN
  ('d26c7a30-aa4a-4441-8012-600d70453689','f81cb160-badf-4382-863e-b8fd78bdfe7a');
+\ir ../../../../supabase/migrations/20261020225826_shopee_minimum_cycle_state.sql
+ALTER TABLE public.shopee_cycle_state ADD COLUMN lease_policy_revision integer;
+INSERT INTO public.shopee_cycle_state(channel_account_id,time_from,time_to)
+ SELECT id,1,2 FROM public.channel_accounts;
 \ir u03-engine-authority-candidate.sql
+\ir u03-engine-fence-candidate.sql
 
 SET LOCAL ROLE service_role;
 DO $$ BEGIN
@@ -52,6 +57,18 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'unauthorized access'; END IF;
 END $$;
 
+-- Transaction fence: current lease, current engine, shop and generation all required.
+UPDATE public.shopee_cycle_state SET lease_id='11111111-2222-4333-8444-555555555555',lease_expires_at=clock_timestamp()+interval '1 minute'
+ WHERE channel_account_id='8a8ad166-0317-4597-8be6-e43fb46b4d1b';
+DO $$ BEGIN
+ IF NOT shopee_engine_private.lock_effect_scope('8a8ad166-0317-4597-8be6-e43fb46b4d1b',531736366,2047685,'legacy',0,'11111111-2222-4333-8444-555555555555',NULL)
+ OR shopee_engine_private.lock_effect_scope('8a8ad166-0317-4597-8be6-e43fb46b4d1b',531736366,2047685,'legacy',1,'11111111-2222-4333-8444-555555555555',NULL)
+ OR shopee_engine_private.lock_effect_scope('8a8ad166-0317-4597-8be6-e43fb46b4d1b',531736366,2047685,'d11',0,'11111111-2222-4333-8444-555555555555',1)
+ OR shopee_engine_private.lock_effect_scope('b4027369-5abf-4ac1-ab24-862334fae892',1156446003,2047685,'legacy',0,'11111111-2222-4333-8444-555555555555',NULL)
+ THEN RAISE EXCEPTION 'fence failed'; END IF;
+ IF has_function_privilege('service_role','shopee_engine_private.lock_effect_scope(uuid,bigint,bigint,text,integer,uuid,integer)','EXECUTE')
+ THEN RAISE EXCEPTION 'fence exposed prematurely'; END IF;
+END $$;
 -- Owner-only fixture inserts exercise the structural guard; not an app writer.
 CREATE FUNCTION pg_temp.transition(p_generation integer,p_from text,p_to text,p_shop bigint,p_drain text DEFAULT NULL)
 RETURNS void LANGUAGE sql AS $$
@@ -72,6 +89,8 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'transition must refuse both engines'; END IF;
  BEGIN PERFORM pg_temp.transition(1,'legacy','transitioning',531736366);
  RAISE EXCEPTION 'stale generation accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
+ IF shopee_engine_private.lock_effect_scope('8a8ad166-0317-4597-8be6-e43fb46b4d1b',531736366,2047685,'legacy',0,'11111111-2222-4333-8444-555555555555',NULL)
+ THEN RAISE EXCEPTION 'old lease accepted in transition'; END IF;
  BEGIN PERFORM pg_temp.transition(2,'transitioning','d11',531736366,'fixture/drain');
  RAISE EXCEPTION 'activation without policy accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
@@ -82,6 +101,12 @@ INSERT INTO public.shopee_cycle_policy_revisions
  VALUES ('8a8ad166-0317-4597-8be6-e43fb46b4d1b',1,'live',531736366,2047685,true,false,1,
  'cccccccc-cccc-4ccc-8ccc-cccccccccccc',now(),now()+interval '1 day','fixture/policy');
 DO $$ BEGIN
+ BEGIN PERFORM pg_temp.transition(2,'transitioning','d11',531736366,'fixture/drain');
+ RAISE EXCEPTION 'activation with uncleared lease accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
+ UPDATE public.shopee_cycle_state SET lease_expires_at=clock_timestamp()-interval '1 minute' WHERE channel_account_id='8a8ad166-0317-4597-8be6-e43fb46b4d1b';
+ BEGIN PERFORM pg_temp.transition(2,'transitioning','d11',531736366,'fixture/drain');
+ RAISE EXCEPTION 'activation with expired uncleared lease accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
+ UPDATE public.shopee_cycle_state SET lease_id=NULL,lease_expires_at=NULL WHERE channel_account_id='8a8ad166-0317-4597-8be6-e43fb46b4d1b';
  BEGIN PERFORM pg_temp.transition(2,'transitioning','d11',531736366);
  RAISE EXCEPTION 'activation without drain reference accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
  PERFORM pg_temp.transition(2,'transitioning','d11',531736366,'fixture/drain');
