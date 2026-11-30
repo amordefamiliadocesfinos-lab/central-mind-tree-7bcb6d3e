@@ -1,8 +1,11 @@
 // Internal client adapter; never invoked by a live route in this candidate.
 import {callCoreBridgeAction} from './core-bridge.mjs';
+import {createU03EngineAdapter} from './shopee-u03-engine-adapter.mjs';
 import {createD11OfficialObservation} from './shopee-d11-official-observation.mjs';
 const scopeData=s=>({channel_account_id:s.accountId,lease_id:s.leaseId,revision:s.revision});
-export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false}={}){
+export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false,
+ getEnv=k=>process.env[k],u03=createU03EngineAdapter({enabled:enabled===true&&getEnv('SHOPEE_U03_HUB_ENABLED')==='true',call})}={}){
+ const universal=enabled===true&&getEnv('SHOPEE_U03_HUB_ENABLED')==='true';
  async function invoke(action,data){
   if(enabled!==true)return null;
   const r=await call({action,data,timeoutMs:5000});
@@ -28,9 +31,16 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
   readEffectScope:p=>invoke('shopee.d11.effect.scope',{...scopeData(p),observation_id:p.observationId,effect:p.effect}),
   resolveEffect:p=>invoke('shopee.d11.effect.resolve',{...scopeData(p),observation_id:p.observationId,effect:p.effect,
    attempt_id:p.attemptId,request_hash:p.requestHash,outcome:p.outcome}),
-  claimEffect:p=>invoke('shopee.d11.effect.claim',{
-   ...scopeData(p),shop_id:p.shopId,order_sn:p.orderSn,package_number:p.packageNumber,
-   request_hash:p.requestHash,observation_id:p.observationId,effect:p.effect})
+  claimEffect:async p=>{
+   if(universal){
+    const s=await u03.readScope(p);
+    if(!s||s.shopId!==p.shopId)return null;
+    return u03.claimEffect(s,p);
+   }
+   return invoke('shopee.d11.effect.claim',{
+    ...scopeData(p),shop_id:p.shopId,order_sn:p.orderSn,package_number:p.packageNumber,
+    request_hash:p.requestHash,observation_id:p.observationId,effect:p.effect});
+  }
  };
 }
 // The explicit flag controls the candidate client as well as the server gate.
