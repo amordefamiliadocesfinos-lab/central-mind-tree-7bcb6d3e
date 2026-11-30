@@ -196,7 +196,7 @@ END $$;
 -- A reference to drain evidence still is NOT verification of old runtime or
 -- external calls. No authenticated transition writer exposed by this unit.
 
--- ===== author | 549cf4700a35be86cee8125781150b9d8f8ae917 =====
+-- ===== author | 138d77aaa1c7222774c0f18f7c2c4a5fcbbecb5d =====
 -- Disposable U03.2b candidate. Requires existing D11 authoring contract.
 -- Only BEGIN transition is exposed in the fixture. No finalization or runtime
 -- activation; a string reference is not proof of drain or legacy isolation.
@@ -274,9 +274,22 @@ EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','request
 END $$;
 REVOKE ALL ON FUNCTION d11_policy_private.begin_engine_transition(uuid,integer,uuid,text) FROM PUBLIC,anon,service_role;
 GRANT EXECUTE ON FUNCTION d11_policy_private.begin_engine_transition(uuid,integer,uuid,text) TO authenticated;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT d11_policy_author TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA d11_policy_private TO d11_policy_author;
 ALTER FUNCTION d11_policy_private.begin_engine_transition(uuid,integer,uuid,text) OWNER TO d11_policy_author;
 REVOKE CREATE ON SCHEMA d11_policy_private FROM d11_policy_author;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR d11_policy_author FROM %I',current_user);
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
 CREATE FUNCTION public.begin_shopee_engine_transition(p_account uuid,p_expected_generation integer,p_request uuid,p_evidence text)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT CASE WHEN auth.uid() IS NOT NULL AND auth.uid()=d11_policy_private.request_actor()
@@ -496,7 +509,7 @@ CREATE TRIGGER z_engine_effect_drain BEFORE INSERT ON shopee_engine_private.tran
 -- No new runtime grants. This is a candidate only: the trigger must be
 -- validated with actual service/definer roles and lock order before publication.
 
--- ===== rpc | 54ed63fbc8db68365c98f47cdade246b058822fa =====
+-- ===== rpc | 6e97802e68166c3d199b019cb63df997659d1c57 =====
 -- U03.3 disposable RPC contract. No production grants or migration.
 -- Existing service_role can invoke only these façades. Token receipt mutation
 -- is owned by a dedicated no-login, non-bypass role, not exposed to browsers.
@@ -550,6 +563,16 @@ CREATE POLICY u03_exec_receipt_resolve ON shopee_engine_private.refresh_attempts
 GRANT EXECUTE ON FUNCTION public.read_shopee_engine_scope(uuid),public.check_shopee_engine_scope(uuid,bigint,bigint,text,integer),
  public.read_shopee_cycle_policy(uuid),public.admit_shopee_cycle_policy(uuid,text),public.check_shopee_cycle_policy_lease(uuid,uuid,integer,text),
  shopee_engine_private.lock_effect_scope(uuid,bigint,bigint,text,integer,uuid,integer) TO u03_refresh_executor;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_refresh(uuid,bigint,bigint,integer,uuid,integer,timestamptz),
+ shopee_engine_private.persist_engine_refresh(uuid,uuid,text,text,timestamptz,timestamptz,timestamptz),
+ shopee_engine_private.mark_engine_refresh_uncertain(uuid,uuid) TO service_role;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'u03_refresh_executor','SET') OR pg_has_role(current_user,'u03_refresh_executor','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT u03_refresh_executor TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA shopee_engine_private TO u03_refresh_executor;
 ALTER FUNCTION shopee_engine_private.claim_engine_refresh(uuid,bigint,bigint,integer,uuid,integer,timestamptz) SECURITY DEFINER;
 ALTER FUNCTION shopee_engine_private.persist_engine_refresh(uuid,uuid,text,text,timestamptz,timestamptz,timestamptz) SECURITY DEFINER;
@@ -558,9 +581,13 @@ ALTER FUNCTION shopee_engine_private.claim_engine_refresh(uuid,bigint,bigint,int
 ALTER FUNCTION shopee_engine_private.persist_engine_refresh(uuid,uuid,text,text,timestamptz,timestamptz,timestamptz) OWNER TO u03_refresh_executor;
 ALTER FUNCTION shopee_engine_private.mark_engine_refresh_uncertain(uuid,uuid) OWNER TO u03_refresh_executor;
 REVOKE CREATE ON SCHEMA shopee_engine_private FROM u03_refresh_executor;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_refresh(uuid,bigint,bigint,integer,uuid,integer,timestamptz),
- shopee_engine_private.persist_engine_refresh(uuid,uuid,text,text,timestamptz,timestamptz,timestamptz),
- shopee_engine_private.mark_engine_refresh_uncertain(uuid,uuid) TO service_role;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR u03_refresh_executor FROM %I',current_user);
+  IF pg_has_role(current_user,'u03_refresh_executor','SET') OR pg_has_role(current_user,'u03_refresh_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
+
 CREATE FUNCTION public.claim_shopee_engine_refresh(p_account uuid,p_lease uuid,p_revision integer,p_shop bigint,p_partner bigint,p_generation integer,p_before timestamptz)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT shopee_engine_private.claim_engine_refresh($1,$4,$5,$6,$2,$3,$7)
@@ -585,7 +612,7 @@ GRANT EXECUTE ON FUNCTION public.read_shopee_engine_lease(uuid,uuid,integer),
  public.mark_shopee_engine_refresh_uncertain(uuid,uuid) TO service_role;
 -- Production role ownership/membership and real RLS need separate preflight.
 
--- ===== consent | 0d5fc3b26725b9f891fdf59b2df9c5abbc35e8a1 =====
+-- ===== consent | 20803b9150db04e54dba2d9318f44836cddd41df =====
 -- U03.3 candidate, disposable only. Existing anti-CSRF state, exact shop,
 -- exclusive reservation BEFORE code exchange. No token or code in receipt.
 CREATE TABLE shopee_engine_private.consent_attempts (
@@ -676,11 +703,25 @@ BEGIN
  RETURN jsonb_build_object('status','persisted');
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.claim_engine_consent(text),shopee_engine_private.persist_engine_consent(uuid,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_consent(text),shopee_engine_private.persist_engine_consent(uuid,uuid,jsonb) TO service_role;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'u03_refresh_executor','SET') OR pg_has_role(current_user,'u03_refresh_executor','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT u03_refresh_executor TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA shopee_engine_private TO u03_refresh_executor;
 ALTER FUNCTION shopee_engine_private.claim_engine_consent(text) OWNER TO u03_refresh_executor;
 ALTER FUNCTION shopee_engine_private.persist_engine_consent(uuid,uuid,jsonb) OWNER TO u03_refresh_executor;
 REVOKE CREATE ON SCHEMA shopee_engine_private FROM u03_refresh_executor;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.claim_engine_consent(text),shopee_engine_private.persist_engine_consent(uuid,uuid,jsonb) TO service_role;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR u03_refresh_executor FROM %I',current_user);
+  IF pg_has_role(current_user,'u03_refresh_executor','SET') OR pg_has_role(current_user,'u03_refresh_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
+
 CREATE FUNCTION public.claim_shopee_engine_consent(p_hash text) RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT shopee_engine_private.claim_engine_consent($1)
 $$;
@@ -757,7 +798,7 @@ CREATE CONSTRAINT TRIGGER u03_oauth_receipt AFTER UPDATE ON public.shopee_oauth_
 -- authorize re-consent or change the authentication timestamp.
 -- Old transport POSTs remain an infrastructure drain problem, not SQL proof.
 
--- ===== mode-lifecycle | a73d3ebbd985065873ce6e5b858ed3a3724f12d5 =====
+-- ===== mode-lifecycle | 6c1ae74cf5e00072d2803512d13b3391cf4909c4 =====
 -- U03.3 disposable candidate derived from D11 source, not production migration.
 -- Existing observation, fiscal, mapping, tombstone and lease guards retained.
 -- Resolution and release are not new effects; preserve exact existing binding.
@@ -1075,6 +1116,15 @@ REVOKE ALL ON FUNCTION public.finish_shopee_d11_preflight(uuid,uuid,integer,text
 GRANT EXECUTE ON FUNCTION public.finish_shopee_d11_preflight(uuid,uuid,integer,text,text) TO service_role;
 
 
+-- Replace the existing function as its owner, using a temporary SET grant only.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'unexpected author membership'; END IF;
+  EXECUTE format('GRANT d11_policy_author TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
+GRANT CREATE ON SCHEMA d11_policy_private TO d11_policy_author;
+SET LOCAL ROLE d11_policy_author;
 CREATE OR REPLACE FUNCTION d11_policy_private.append_revision(
  p_account uuid,p_expected_revision integer,p_request uuid,p_operation text,p_config jsonb,p_evidence text
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
@@ -1195,6 +1245,16 @@ EXCEPTION WHEN check_violation OR invalid_text_representation OR numeric_value_o
  WHEN unique_violation THEN RETURN jsonb_build_object('status','request_collision');
 END $$;
 
+
+RESET ROLE;
+REVOKE CREATE ON SCHEMA d11_policy_private FROM d11_policy_author;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR d11_policy_author FROM %I',current_user);
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'author membership retained'; END IF;
+ END IF;
+END $$;
+
 -- ===== policy-fence | fcb534b44a4ba9a0d00aa493b7d51324873f141d =====
 -- U03.3: reject policy-bound work during transition or legacy mode.
 CREATE OR REPLACE FUNCTION public.check_shopee_cycle_policy_lease(
@@ -1214,7 +1274,7 @@ END $$;
 REVOKE ALL ON FUNCTION public.check_shopee_cycle_policy_lease(uuid,uuid,integer,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.check_shopee_cycle_policy_lease(uuid,uuid,integer,text) TO service_role;
 
--- ===== finalize | ca4b6dfca3858b6bfb3168b7d715664fa558f2aa =====
+-- ===== finalize | 7bd050586cb7049cdfe8aef8f57d1d92a1506330 =====
 -- U03.2 candidate only. No production receipt issuer, no cutover approval.
 -- Receipt is independent of the requesting operator. A URL typed into a form
 -- cannot authorize finalization. No application role may insert a receipt.
@@ -1324,9 +1384,22 @@ EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','request
 END $$;
 REVOKE ALL ON FUNCTION d11_policy_private.finish_engine_transition(uuid,integer,uuid,uuid,text) FROM PUBLIC,anon,service_role;
 GRANT EXECUTE ON FUNCTION d11_policy_private.finish_engine_transition(uuid,integer,uuid,uuid,text) TO authenticated;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT d11_policy_author TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA d11_policy_private TO d11_policy_author;
 ALTER FUNCTION d11_policy_private.finish_engine_transition(uuid,integer,uuid,uuid,text) OWNER TO d11_policy_author;
 REVOKE CREATE ON SCHEMA d11_policy_private FROM d11_policy_author;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR d11_policy_author FROM %I',current_user);
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
 CREATE FUNCTION public.finish_shopee_engine_transition(p_account uuid,p_expected_generation integer,p_request uuid,p_receipt uuid,p_evidence text)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT CASE WHEN auth.uid() IS NOT NULL AND auth.uid()=d11_policy_private.request_actor()
@@ -1476,7 +1549,7 @@ GRANT EXECUTE ON FUNCTION public.acquire_shopee_engine_preflight(uuid),public.se
 -- Do not yet select migrated accounts from the running Hub: other D11 RPCs
 -- still need mode-based admission and runtime drain/reauthorization gates.
 
--- ===== intake-direct-fence | 9103580fb15f3e4d79e064888cb0f51db3a2b620 =====
+-- ===== intake-direct-fence | dd31229b43d09532b036fcf576a55b799724537b =====
 -- Disposable only. Keep the canonical writer body/owner; remove direct
 -- service-role access to it. Both entrypoints acquire the same account lock.
 -- No caller-controlled session flag can authorize an order.
@@ -1540,10 +1613,24 @@ BEGIN
  RETURN shopee_engine_private.create_shopee_api_order(p_order,p_items);
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.create_legacy_order(jsonb,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.create_legacy_order(jsonb,jsonb) TO service_role;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'u03_intake_executor','SET') OR pg_has_role(current_user,'u03_intake_executor','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT u03_intake_executor TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA shopee_engine_private TO u03_intake_executor;
 ALTER FUNCTION shopee_engine_private.create_legacy_order(jsonb,jsonb) OWNER TO u03_intake_executor;
 REVOKE CREATE ON SCHEMA shopee_engine_private FROM u03_intake_executor;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.create_legacy_order(jsonb,jsonb) TO service_role;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR u03_intake_executor FROM %I',current_user);
+  IF pg_has_role(current_user,'u03_intake_executor','SET') OR pg_has_role(current_user,'u03_intake_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
+
 CREATE FUNCTION public.create_shopee_api_order(p_order jsonb,p_items jsonb)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT shopee_engine_private.create_legacy_order($1,$2)
@@ -1553,7 +1640,7 @@ GRANT EXECUTE ON FUNCTION public.create_shopee_api_order(jsonb,jsonb) TO service
 -- The D11 commit body is installed as a restricted private definer in the
 -- next source file; the public API remains INVOKER.
 
--- ===== intake | 7c0b42fe0663a1c06ed7ccdca87b21c77f2bfe2a =====
+-- ===== intake | b5f788862cb9b998e668d834b7605428639ebf76 =====
 -- U03.3 candidate. Load after actual commercial schema and authority.
 -- Disposable candidate: first transactional proof for exact official mappings.
 -- No route or production migration. Do not use legacy alias or special sealed
@@ -1687,10 +1774,24 @@ BEGIN
  RETURN jsonb_build_object('status','intake_written','order_id',oid,'separation_id',sep,'observation_id',p_observation);
 END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) TO service_role;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'u03_intake_executor','SET') OR pg_has_role(current_user,'u03_intake_executor','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT u03_intake_executor TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA shopee_engine_private TO u03_intake_executor;
 ALTER FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) OWNER TO u03_intake_executor;
 REVOKE CREATE ON SCHEMA shopee_engine_private FROM u03_intake_executor;
-GRANT EXECUTE ON FUNCTION shopee_engine_private.commit_shopee_d11_intake(uuid,uuid,integer,uuid,jsonb) TO service_role;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR u03_intake_executor FROM %I',current_user);
+  IF pg_has_role(current_user,'u03_intake_executor','SET') OR pg_has_role(current_user,'u03_intake_executor','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION public.commit_shopee_d11_intake(p_account uuid,p_lease uuid,p_revision integer,p_observation uuid,p_projection jsonb)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT shopee_engine_private.commit_shopee_d11_intake($1,$2,$3,$4,$5)
@@ -1948,7 +2049,7 @@ END $$;
 REVOKE ALL ON FUNCTION shopee_engine_private.guard_f12_drain() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER z_engine_f12_drain BEFORE INSERT ON shopee_engine_private.transitions FOR EACH ROW EXECUTE FUNCTION shopee_engine_private.guard_f12_drain();
 
--- ===== admin-reader | 55a69249e27285f3c4fbcc23df64f710d406aac2 =====
+-- ===== admin-reader | efd66242c3858db1464a8faa4fcb3cab90a4a658 =====
 -- U03.4 first administrative projection, disposable only.
 -- Reuse existing restricted policy-author role and capability. No writes,
 -- token data, caller-supplied actor, or client access to private tables.
@@ -1995,9 +2096,22 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION d11_policy_private.read_engine_admin_accounts() FROM PUBLIC,anon,service_role;
 GRANT EXECUTE ON FUNCTION d11_policy_private.read_engine_admin_accounts() TO authenticated;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT d11_policy_author TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA d11_policy_private TO d11_policy_author;
 ALTER FUNCTION d11_policy_private.read_engine_admin_accounts() OWNER TO d11_policy_author;
 REVOKE CREATE ON SCHEMA d11_policy_private FROM d11_policy_author;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR d11_policy_author FROM %I',current_user);
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
 CREATE FUNCTION public.read_shopee_engine_admin_accounts() RETURNS jsonb
  LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT CASE WHEN auth.uid() IS NOT NULL AND auth.uid()=d11_policy_private.request_actor()
