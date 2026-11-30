@@ -75,9 +75,22 @@ EXCEPTION WHEN unique_violation THEN RETURN jsonb_build_object('status','request
 END $$;
 REVOKE ALL ON FUNCTION d11_policy_private.begin_engine_transition(uuid,integer,uuid,text) FROM PUBLIC,anon,service_role;
 GRANT EXECUTE ON FUNCTION d11_policy_private.begin_engine_transition(uuid,integer,uuid,text) TO authenticated;
+-- PG16+ non-superuser migrator: only temporary SET, never INHERIT.
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'unexpected existing executor membership'; END IF;
+  EXECUTE format('GRANT d11_policy_author TO %I WITH INHERIT FALSE, SET TRUE',current_user);
+ END IF;
+END $$;
 GRANT CREATE ON SCHEMA d11_policy_private TO d11_policy_author;
 ALTER FUNCTION d11_policy_private.begin_engine_transition(uuid,integer,uuid,text) OWNER TO d11_policy_author;
 REVOKE CREATE ON SCHEMA d11_policy_private FROM d11_policy_author;
+DO $$ BEGIN
+ IF NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) THEN
+  EXECUTE format('REVOKE SET OPTION FOR d11_policy_author FROM %I',current_user);
+  IF pg_has_role(current_user,'d11_policy_author','SET') OR pg_has_role(current_user,'d11_policy_author','USAGE') THEN RAISE EXCEPTION 'migration membership retained'; END IF;
+ END IF;
+END $$;
 CREATE FUNCTION public.begin_shopee_engine_transition(p_account uuid,p_expected_generation integer,p_request uuid,p_evidence text)
  RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT CASE WHEN auth.uid() IS NOT NULL AND auth.uid()=d11_policy_private.request_actor()
