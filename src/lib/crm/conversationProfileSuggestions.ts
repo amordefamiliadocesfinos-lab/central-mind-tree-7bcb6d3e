@@ -195,10 +195,18 @@ export function proposeCrmConversationProfileFields(
       }
       for (const field of CRM_CONVERSATION_PROFILE_FIELDS) {
         const found = patterns[field].exec(line);
-        if (!found) continue;
-        const rawValue = simplify(found[1]);
+        const rawValue = found ? simplify(found[1]) : '';
         const value = field === 'state' || field === 'billing_state' ? rawValue.toUpperCase() : rawValue;
-        if (!value || !validCandidate(field, value) || /(?:ignore|instrução|sistema|assistente|prompt)/i.test(value)) continue;
+        if (!value || !validCandidate(field, value) || /(?:ignore|instrução|sistema|assistente|prompt)/i.test(value)) {
+          // Uma declaração rotulada, mas inválida ou ambígua, também invalida
+          // a proposta anterior; não escolher silenciosamente o último valor válido.
+          for (const key of RESIDUAL_FIELDS) {
+            if (key !== field || !residualLabel[key].test(line) || !line.includes(':')) continue;
+            const prior = residualDenials.get(key);
+            if (!prior || Date.parse(message.created_at) > Date.parse(prior)) residualDenials.set(key, message.created_at);
+          }
+          continue;
+        }
         const list = candidates.get(field) ?? [];
         list.push({ value, id: message.id, date: message.created_at, excerpt: simplify(line).slice(0, 160) });
         // Dois identificadores na mesma declaração não comprovam qual é o titular.
