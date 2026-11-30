@@ -55,7 +55,7 @@ BEGIN
  SELECT * INTO c FROM public.shopee_oauth_connections
  WHERE channel_account_id=p_account AND environment='live' FOR UPDATE;
  IF NOT FOUND OR c.shop_id IS DISTINCT FROM p_shop OR c.partner_id IS DISTINCT FROM p_partner
- OR c.last_refreshed_at IS DISTINCT FROM p_before OR c.refresh_token_expires_at IS NULL
+ OR coalesce(c.last_refreshed_at,c.last_authenticated_at) IS DISTINCT FROM p_before OR c.refresh_token_expires_at IS NULL
  OR c.refresh_token_expires_at<=clock_timestamp()
  OR c.access_token_expires_at IS NULL OR c.access_token_expires_at>clock_timestamp()+interval '60 seconds'
  THEN RETURN jsonb_build_object('status','engine_connection_refused'); END IF;
@@ -94,7 +94,7 @@ BEGIN
  refresh_token_ciphertext=p_refresh_ciphertext,access_token_expires_at=p_access_expires,
  refresh_token_expires_at=p_refresh_expires,last_refreshed_at=p_refreshed,updated_at=p_refreshed
  WHERE id=a.connection_id AND channel_account_id=p_account AND environment='live'
- AND shop_id=a.shop_id AND partner_id=a.partner_id AND last_refreshed_at=a.before_refreshed_at;
+ AND shop_id=a.shop_id AND partner_id=a.partner_id AND coalesce(last_refreshed_at,last_authenticated_at)=a.before_refreshed_at;
  GET DIAGNOSTICS n=ROW_COUNT;
  IF n<>1 THEN RETURN jsonb_build_object('status','refresh_version_conflict'); END IF;
  UPDATE shopee_engine_private.refresh_attempts SET state='persisted',resolved_at=clock_timestamp(),
