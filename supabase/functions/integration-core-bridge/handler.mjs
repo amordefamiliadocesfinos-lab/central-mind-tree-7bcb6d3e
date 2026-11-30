@@ -438,6 +438,7 @@ async function readBody(request, maxBodyBytes) {
  *   checkCore: () => Promise<boolean>,
  *   executeAction?: (payload: Record<string, unknown>, context: { requestId: string, nowMs: number }) => Promise<{ status: number, body: Record<string, unknown> }>,
  *   now?: () => number,
+ *   getUniversalAdmission?: () => boolean,
  *   logger?: (entry: Record<string, string | number | null>) => void
  * }} dependencies
  */
