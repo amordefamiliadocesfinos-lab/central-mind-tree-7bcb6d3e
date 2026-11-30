@@ -132,6 +132,8 @@ export function useFinancial() {
     status: 'all',
   });
 
+  const latestFilters=useRef(filters);
+  latestFilters.current=filters;
   const fetchCategories = useCallback(async () => {
     const { data, error } = await supabase
       .from('financial_categories')
@@ -160,7 +162,8 @@ export function useFinancial() {
     entryRequest.current?.abort();
     const controller=new AbortController();entryRequest.current=controller;
     setLoading(true);setReadError('');setEntries([]);
-    const activeFilters = customFilters || filters;
+    const activeFilters = customFilters || latestFilters.current;
+    latestFilters.current=activeFilters;
     try {
     const data=await readFinancialPages(async(from,to)=>{
 
@@ -211,7 +214,7 @@ export function useFinancial() {
     setEntries(filteredData);
     }catch(e){if(!controller.signal.aborted)setReadError(e instanceof Error?e.message:'Leitura financeira indisponível.');}
     finally{if(!controller.signal.aborted)setLoading(false);}
-  }, [filters]);
+  }, []);
 
   const createEntry = async (entry: Omit<FinancialEntry, 'id' | 'value_paid' | 'is_conciliated' | 'created_at' | 'updated_at'> & { saveAndPay?: boolean }) => {
     requirePositiveMoney(entry.value);
