@@ -17,3 +17,6 @@ supabase start >"$WORKSPACE/start.private" 2>&1 || { echo 'Local stack startup f
 supabase status -o env > "$WORKSPACE/status.private"
 chmod 600 "$WORKSPACE/status.private"
 python3 "$GITHUB_WORKSPACE/supabase/tests/crm_p2_disposable_http.py"
+if [ "${CRM_P3_LAB_ONLY:-}" = YES ]; then
+  node "$GITHUB_WORKSPACE/supabase/tests/crm_p3_connected.test.mjs"
+fi
