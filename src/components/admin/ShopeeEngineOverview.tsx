@@ -3,12 +3,15 @@ import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { ShopeeEngineMigrationControl } from './ShopeeEngineMigrationControl';
 
 type EngineAccount = {
  id: string; name: string; mode: 'legacy' | 'transitioning' | 'd11' | 'unknown';
  generation: number | null; shop_id: number | null; policy_revision: number | null;
  enabled: boolean | null; paused: boolean | null; expires_at: string | null;
  history_cutoff: number | null; fiscal_mode: string | null; shipping_mode: string | null;
+ cutover_receipt_id: string | null; cutover_receipt_expires_at: string | null;
+ pending_orders: number; open_refresh: number; open_ship: number; open_label: number;
  lease_present: boolean; halted: boolean; access_current: boolean;
  refresh_current: boolean; authorization_current: boolean;
 };
@@ -73,7 +76,7 @@ export function ShopeeEngineOverview() {
      <dt>Autorização</dt><dd>{a.authorization_current?'Vigente':'Não vigente / não confirmada'}</dd>
      <dt>Execução</dt><dd>{a.halted?'Bloqueada':a.lease_present?'Lease presente':'Sem lease registrado'}</dd>
     </dl>
-    {a.mode !== 'd11' && <p className="text-xs text-muted-foreground">Migração indisponível nesta versão. Aguardar comprovação dos gates.</p>}
+    <ShopeeEngineMigrationControl account={a} onRecorded={() => {setRows([]); setChecked(''); setNotice('Transição registrada. Consulte novamente o Core antes de outra ação.');}} />
    </section>)}
   </div>
  </CardContent></Card>;
