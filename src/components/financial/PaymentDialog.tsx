@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,6 +9,7 @@ import { FinancialEntry, FinancialAccount } from '@/hooks/useFinancial';
 import { formatCurrency } from '@/lib/utils';
 import { Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
+import { remainingCents, validateManualPayment } from '@/lib/financial/manualMoney';
 
 interface PaymentDialogProps {
   open: boolean;
@@ -21,8 +22,11 @@ interface PaymentDialogProps {
 }
 
 export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, partial = false, onAdvanced }: PaymentDialogProps) {
-  const remaining = entry.value - entry.value_paid;
-  const [value, setValue] = useState(partial ? '' : remaining.toString());
+  const cents=remainingCents(entry.value,entry.value_paid);
+  const remaining=cents===null?null:cents/100;
+  const submitting=useRef(false);
+  const [needsReview,setNeedsReview]=useState(false);
+  const [value, setValue] = useState(partial||remaining===null ? '' : remaining.toString());
   const [accountId, setAccountId] = useState(entry.account_id || '');
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
@@ -32,26 +36,28 @@ export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const numValue = parseFloat(value);
-    if (loading || !validAccount || !paymentDate || !Number.isFinite(numValue) || numValue <= 0 || numValue > remaining) return;
+    if (submitting.current || needsReview || !validAccount || !paymentDate || remaining===null) return;
     setError('');
-
+    let numValue:number;
+    try{numValue=validateManualPayment(value,entry.value,entry.value_paid).amount;}catch(err){setError(err instanceof Error?err.message:'Valor inválido.');return;}
+    submitting.current=true;
     setLoading(true);
     try {
       await onConfirm(numValue, accountId, notes || undefined, paymentDate);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível confirmar a baixa. Confira o lançamento antes de tentar novamente.');
+      setNeedsReview(true);
+      setError((err instanceof Error ? err.message : 'Não foi possível confirmar a baixa.')+' Confira o lançamento antes de repetir.');
     } finally {
-      setLoading(false);
+      submitting.current=false;setLoading(false);
     }
   };
 
   const handleFullPayment = () => {
-    setValue(remaining.toString());
+    if(remaining!==null)setValue(remaining.toString());
   };
 
   return (
-    <Dialog open={open} onOpenChange={next => { if (!loading) onOpenChange(next); }}>
+    <Dialog open={open} onOpenChange={next => { if (!submitting.current) onOpenChange(next); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Registrar {entry.type === 'pagar' ? 'Pagamento' : 'Recebimento'}</DialogTitle>
@@ -69,15 +75,16 @@ export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, 
           </div>
           <div className="flex justify-between text-sm font-medium">
             <span>Restante:</span>
-            <span className="text-primary">{formatCurrency(remaining)}</span>
+            <span className="text-primary">{remaining===null?'Saldo requer revisão':formatCurrency(remaining)}</span>
           </div>
         </div>
 
+        {remaining===null&&<p role="alert" className="text-sm text-destructive">Saldo histórico fracionado ou inconsistente. Confira a integridade financeira antes de dar baixa.</p>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label>Valor da baixa *</Label>
-              <Button type="button" variant="link" size="sm" onClick={handleFullPayment}>
+              <Button type="button" variant="link" size="sm" onClick={handleFullPayment} disabled={remaining===null||loading||needsReview}>
                 Baixar total
               </Button>
             </div>
@@ -85,7 +92,7 @@ export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, 
               type="number"
               step="0.01"
               min="0.01"
-              max={remaining}
+              max={remaining??undefined}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               required
@@ -129,7 +136,7 @@ export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, 
             <Button type="button" variant="outline" disabled={loading} onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button type="submit" disabled={loading || !validAccount || !paymentDate || !value}>
+            <Button type="submit" disabled={loading || needsReview || remaining===null || !validAccount || !paymentDate || !value}>
               {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Confirmar Baixa
             </Button>
