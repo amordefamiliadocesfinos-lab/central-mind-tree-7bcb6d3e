@@ -229,6 +229,19 @@ jobs:
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$migration"
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -c "NOTIFY pgrst, 'reload schema';"
           node scripts/shopee-d11-local/verify-auth.mjs
+          PGOPTIONS="-c d11.fixture_local=on" psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$root/u03-engine-local-auth-extension.sql"
+          (cd "$tmp" && "$cli" migration new u03_shopee_engine_universal)
+          mapfile -t u03files < <(find "$tmp/supabase/migrations" -maxdepth 1 -name '*_u03_shopee_engine_universal.sql')
+          test "${#u03files[@]}" -eq 1
+          u03migration="${u03files[0]}"
+          { echo 'BEGIN;'; cat "$GITHUB_WORKSPACE/supabase/proposals/U03_SHOPEE_ENGINE_UNIVERSAL_UNAPPLIED.sql"; echo 'COMMIT;'; } > "$u03migration"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$u03migration"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -c "NOTIFY pgrst, 'reload schema';"
+          node scripts/shopee-d11-local/verify-u03-auth.mjs
+          mkdir -p "$GITHUB_WORKSPACE/test-results/u03"
+          cp "$u03migration" "$GITHUB_WORKSPACE/test-results/u03/"
+          sha256sum "$u03migration" | cut -d' ' -f1 > "$GITHUB_WORKSPACE/test-results/u03/sha256.txt"
+          git rev-parse HEAD > "$GITHUB_WORKSPACE/test-results/u03/source-commit.txt"
           mkdir -p "$GITHUB_WORKSPACE/test-results/d11"
           cp "$migration" "$GITHUB_WORKSPACE/test-results/d11/"
           sha256sum "$migration" | cut -d' ' -f1 > "$GITHUB_WORKSPACE/test-results/d11/sha256.txt"
@@ -238,5 +251,12 @@ jobs:
         with:
           name: d11-local-migration-candidate
           path: test-results/d11/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload U03 unapplied local migration and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: u03-local-migration-candidate
+          path: test-results/u03/
           if-no-files-found: error
           retention-days: 7
