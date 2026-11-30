@@ -88,6 +88,16 @@ UPDATE public.shopee_oauth_connections SET access_token_ciphertext='fixture-old-
  access_token_expires_at=clock_timestamp()-interval '1 minute',refresh_token_expires_at=clock_timestamp()+interval '1 day',
  last_refreshed_at=clock_timestamp()-interval '4 hours',updated_at=clock_timestamp()-interval '4 hours'
  WHERE channel_account_id='d26c7a30-aa4a-4441-8012-600d70453689';
+\ir u03-engine-oauth-guard-candidate.sql
+DO $$ BEGIN
+ BEGIN
+ UPDATE public.shopee_oauth_connections SET access_token_ciphertext='fixture-blind' WHERE channel_account_id='d26c7a30-aa4a-4441-8012-600d70453689';
+ SET CONSTRAINTS u03_oauth_receipt IMMEDIATE;
+ RAISE EXCEPTION 'blind refresh accepted';
+ EXCEPTION WHEN check_violation THEN
+ IF SQLERRM<>'direct refresh without matching receipt' THEN RAISE; END IF;
+ END;
+END $$;
 DO $$
 DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; l uuid; b timestamptz; t timestamptz; x jsonb; attempt uuid;
 BEGIN
@@ -115,4 +125,5 @@ BEGIN
  OR (SELECT access_token_ciphertext FROM public.shopee_oauth_connections WHERE channel_account_id=a) IS DISTINCT FROM 'fixture-access'
  THEN RAISE EXCEPTION 'repeat persistence overwrote tokens'; END IF;
 END $$;
+SET CONSTRAINTS u03_oauth_receipt IMMEDIATE;
 \echo U03.2 canonical ship/label claim and OAuth receipt assertions passed
