@@ -321,6 +321,25 @@ async function executeAction(payload: Record<string, unknown>) {
       Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true' && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true' });
   }
 
+  // U03 admission prevents old direct entrypoints from starting new work on
+  // a migrated/transitional account. This read gate is defense in depth;
+  // SQL claims/leases and runtime drain remain mandatory, not replaced by it.
+  if (Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
+      && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true'
+      && typeof payload.action === 'string'
+      && (['shopee.cycle.acquire','shopee.cycle.finish','shopee.order.create',
+           'shopee.shipping_arrangement.claim','shopee.shipping_document.claim',
+           'shopee.oauth_connection.refresh','shopee.logistics_classification.sync'].includes(payload.action)
+           || payload.action.startsWith('shopee.adao_f12.'))) {
+    const { data, error } = await core.rpc('read_shopee_engine_scope', {
+      p_account: String(payload.channel_account_id),
+    });
+    if (error) return { status: 503, body: { error: 'u03_engine_unavailable' } };
+    if (data?.account_id !== payload.channel_account_id || data?.mode !== 'legacy' || data?.generation !== 0) {
+      return { status: 409, body: { error: 'u03_legacy_entry_refused' } };
+    }
+  }
+
   // F12.3: durable read-only discovery staging, not an order/ship writer.
   // The RPCs enforce exact account, service role, generation and lease.
   if (payload.action === 'shopee.adao_f12.acquire'
