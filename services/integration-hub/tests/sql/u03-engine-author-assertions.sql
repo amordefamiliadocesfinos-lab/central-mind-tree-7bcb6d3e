@@ -23,6 +23,8 @@ INSERT INTO public.app_admin_capabilities(auth_user_id,capability) VALUES
  ('dddddddd-dddd-4ddd-8ddd-dddddddddddd','provision_users'),
  ('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','shopee_manage_cycle_policy');
 \ir u03-engine-author-candidate.sql
+-- Adão can lack the generic D11 state row before migration.
+DELETE FROM public.shopee_cycle_state WHERE channel_account_id='b4027369-5abf-4ac1-ab24-862334fae892';
 DO $$ BEGIN
  IF has_function_privilege('anon','public.begin_shopee_engine_transition(uuid,integer,uuid,text)','EXECUTE')
  OR has_function_privilege('service_role','public.begin_shopee_engine_transition(uuid,integer,uuid,text)','EXECUTE')
@@ -51,8 +53,8 @@ SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 DO $$ DECLARE r jsonb; BEGIN
  IF public.begin_shopee_engine_transition('d26c7a30-aa4a-4441-8012-600d70453689',0,'10000000-0000-4000-8000-000000000001','fixture/author')->>'status' IS DISTINCT FROM 'invalid_request'
  THEN RAISE EXCEPTION 'out of migration scope accepted'; END IF;
- IF public.begin_shopee_engine_transition('b4027369-5abf-4ac1-ab24-862334fae892',1,'10000000-0000-4000-8000-000000000001','fixture/author')->>'status' IS DISTINCT FROM 'generation_conflict'
- THEN RAISE EXCEPTION 'stale generation accepted'; END IF;
+ IF public.begin_shopee_engine_transition('b4027369-5abf-4ac1-ab24-862334fae892',1,'10000000-0000-4000-8000-000000000001','fixture/author')->>'status' IS DISTINCT FROM 'account_state_missing'
+ THEN RAISE EXCEPTION 'stale generation accepted on missing state'; END IF;
  r:=public.begin_shopee_engine_transition('b4027369-5abf-4ac1-ab24-862334fae892',0,'10000000-0000-4000-8000-000000000001','fixture/author');
  IF r->>'status' IS DISTINCT FROM 'recorded' OR r->>'generation' IS DISTINCT FROM '1'
  THEN RAISE EXCEPTION 'authoring failed: %',r; END IF;
@@ -65,6 +67,7 @@ RESET ROLE;
 DO $$ BEGIN
  IF (SELECT count(*) FROM shopee_engine_private.transitions WHERE channel_account_id='b4027369-5abf-4ac1-ab24-862334fae892' AND authorized_by='cccccccc-cccc-4ccc-8ccc-cccccccccccc')<>1
  OR public.read_shopee_engine_scope('b4027369-5abf-4ac1-ab24-862334fae892')->>'mode' IS DISTINCT FROM 'transitioning'
+ OR NOT EXISTS(SELECT 1 FROM public.shopee_cycle_state WHERE channel_account_id='b4027369-5abf-4ac1-ab24-862334fae892' AND lease_id IS NULL AND candidate_order_sn IS NULL)
  OR EXISTS(SELECT 1 FROM public.shopee_cycle_policy_revisions WHERE channel_account_id='b4027369-5abf-4ac1-ab24-862334fae892')
  THEN RAISE EXCEPTION 'unexpected side effects'; END IF;
 END $$;
