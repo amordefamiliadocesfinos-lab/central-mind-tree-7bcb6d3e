@@ -75,7 +75,7 @@ REVOKE ALL ON FUNCTION public.fin_e3_import_new_candidate(uuid,text,numeric,date
 -- Existing obligation/movement reconciliation. Keep exact facts; never create a
 -- second movement when attaching statement evidence to an existing one.
 CREATE FUNCTION public.fin_e3_reconcile_candidate(p_mode text,p_entry uuid,p_movement uuid,p_account uuid,p_type text,p_value numeric,p_date date,p_hash text,p_external text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a public.financial_accounts%ROWTYPE; e public.financial_entries%ROWTYPE; m public.financial_movements%ROWTYPE; eid uuid; mid uuid; total numeric; v_expected numeric;
 BEGIN
  IF p_mode IS NULL OR p_mode NOT IN ('entry','movement') OR p_type IS NULL OR p_type NOT IN('pagar','receber') OR p_date IS NULL OR p_account IS NULL OR p_hash IS NULL OR p_hash !~ '^[a-f0-9]{64} p_value IS NULL OR p_value::text IN ('NaN','Infinity','-Infinity') OR p_value<=0 OR p_value<>round(p_value,2)
@@ -116,13 +116,13 @@ BEGIN
   UPDATE public.financial_entries SET is_conciliated=true,conciliated_at=now() WHERE id=e.id;
  END IF;
  RETURN jsonb_build_object('entry_id',e.id,'movement_id',mid,'replayed',false);
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.fin_e3_reconcile_candidate(text,uuid,uuid,uuid,text,numeric,date,text,text) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Payment of selected card obligations: one bank movement per obligation and
 -- payment dates in the same transaction, preserving card liability semantics.
 CREATE FUNCTION public.fin_e3_invoice_candidate(p_request uuid,p_card uuid,p_bank uuid,p_date date,p_start date,p_end date,p_items jsonb)
-RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE card public.financial_accounts%ROWTYPE; bank public.financial_accounts%ROWTYPE; e public.financial_entries%ROWTYPE;
  item record; ids uuid[]; mid uuid; n integer; total numeric:=0; replay_count integer:=0; marker text; amt numeric;
 BEGIN
@@ -160,7 +160,7 @@ BEGIN
  END LOOP;
  IF (SELECT count(*) FROM public.financial_entries WHERE id=ANY(ids) AND value_paid=value AND payment_date=p_date)<>n OR (SELECT current_balance FROM public.financial_accounts WHERE id=p_bank) IS DISTINCT FROM bank.current_balance-total OR (SELECT current_balance FROM public.financial_accounts WHERE id=p_card) IS DISTINCT FROM card.current_balance THEN RAISE EXCEPTION 'invoice readback mismatch'; END IF;
  RETURN jsonb_build_object('count',n,'replayed',false);
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.fin_e3_invoice_candidate(uuid,uuid,uuid,date,date,date,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
 -- No linked-order import, mixed legacy concurrency, final role policy or migration activation.
@@ -203,13 +203,13 @@ COMMIT;
   UPDATE public.financial_entries SET is_conciliated=true,conciliated_at=now() WHERE id=e.id;
  END IF;
  RETURN jsonb_build_object('entry_id',e.id,'movement_id',mid,'replayed',false);
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.fin_e3_reconcile_candidate(text,uuid,uuid,uuid,text,numeric,date,text,text) FROM PUBLIC,anon,authenticated,service_role;
 
 -- Payment of selected card obligations: one bank movement per obligation and
 -- payment dates in the same transaction, preserving card liability semantics.
 CREATE FUNCTION public.fin_e3_invoice_candidate(p_request uuid,p_card uuid,p_bank uuid,p_date date,p_start date,p_end date,p_items jsonb)
-RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE card public.financial_accounts%ROWTYPE; bank public.financial_accounts%ROWTYPE; e public.financial_entries%ROWTYPE;
  item record; ids uuid[]; mid uuid; n integer; total numeric:=0; replay_count integer:=0; marker text; amt numeric;
 BEGIN
@@ -246,7 +246,7 @@ BEGIN
  END LOOP;
  IF (SELECT count(*) FROM public.financial_entries WHERE id=ANY(ids) AND value_paid=value AND payment_date=p_date)<>n OR (SELECT current_balance FROM public.financial_accounts WHERE id=p_bank) IS DISTINCT FROM bank.current_balance-total OR (SELECT current_balance FROM public.financial_accounts WHERE id=p_card) IS DISTINCT FROM card.current_balance THEN RAISE EXCEPTION 'invoice readback mismatch'; END IF;
  RETURN jsonb_build_object('count',n,'replayed',false);
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.fin_e3_invoice_candidate(uuid,uuid,uuid,date,date,date,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
 -- No linked-order import, mixed legacy concurrency, final role policy or migration activation.
