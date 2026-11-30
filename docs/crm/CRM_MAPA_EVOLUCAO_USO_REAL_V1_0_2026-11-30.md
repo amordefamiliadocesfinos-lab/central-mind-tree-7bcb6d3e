@@ -187,3 +187,17 @@ Manter intactos o processo comercial e a arquitetura já implementados; transfor
 **Execução local isolada:** extraído e servido em `127.0.0.1`, com chamadas `fetch` externas bloqueadas no wrapper de teste. `GET /contatos/inbox` retornou HTTP **200** (HTML SSR da aplicação) e a requisição de asset JavaScript retornou HTTP **200**; nenhum dado de cliente, pedido, mensagem ou banco foi acessado por esta rotina. A interface SSR inicial mostrou apenas estado de carregamento. Tentativas de navegação visual em Chromium/Playwright foram bloqueadas pela política do ambiente com `ERR_BLOCKED_BY_ADMINISTRATOR`, inclusive `localhost` e `file://`; portanto **não houve homologação visual/autenticada nem demonstração de que o operador viu o alerta**.
 
 **Parecer:** `BUILD EXATO + CI + SSR/ASSETS OK; UAT FUNCIONAL AUTENTICADA PENDENTE`. Não alegar homologação de uso real, nem alterar A1/A2, os 33 Resultados, ou fechar `CRM-UAT`. A PR continua Draft, sem merge/publicação. Próximo passo do mapa: abrir a PR em ambiente com navegador controlável e backend isolado verificado, conferir contexto de Resposta e Resultado e preservação do consentimento humano, sem envio para cliente real.
+
+## 15. Decisão do proprietário — UAT diferida sem bloqueio de engenharia
+
+**Autoridade:** proprietário / Camada Mestre, decisão expressa de 30/11/2026: **"As contraprovas de uso real deixe para depois, continue sem bloquear ou travar por isso."**
+
+**Efeito operacional (prevalece sobre referências anteriores a gate impeditivo de UAT):**
+- **ADIA** os testes de uso real autenticado/vídeo/interface, incluindo o último gate B1 de áudio, as evidências semânticas A1/A2 e os `CRM-UAT-01…16` na extensão ainda não provada.
+- **NÃO** declara esses testes aprovados, executados ou dispensados permanentemente. Permanecem rastreados e agrupados em **FILA UAT DIFERIDA**, sem data inventada e sem bloqueio transversal de desenvolvimento.
+- **LIBERA a continuidade técnica por diferença:** primeiro finalizar B1 por engenharia (revisão, resolução de conflitos, CI e integração se tecnicamente segura e autorizada), depois **B2 → B3 → C1 → C2 → C3 → C4**. Entregas podem ter **IMPLEMENTADO SEM UAT**; jamais rotular como homologado.
+- **Portões técnicos seguem obrigatórios:** revisão do diff, TypeScript/build/testes, proteção de dados, opt-out, Meta, writers canônicos, Pedido oficial, 33 Resultados, idempotência e isolamento de testes que possam gerar efeitos. Falha técnica real pode bloquear apenas a integração afetada; não outra frente independente.
+- Não realizar envio WhatsApp/Meta de teste a clientes, escrita em Pedido/Contato/Resultado, reclassificação retroativa ou alteração de RLS por essa decisão.
+- Não reconstruir mapa nem duplicar os 18 achados. Ao retomarmos UAT, executar somente o saldo diferencial com referência ao SHA entregue.
+
+**Saldo do início desta decisão:** B1 PR #1310 teve CI e build exato aprovados em `3bee8b9...`, mas está Draft e sua `mergeable=false` precisa de diagnóstico de conflito/atualização com `main`. Não chamar de integrada até confirmação GitHub. Próxima intervenção sequencial técnica é **B2** (fundamento/objetivo/limites da resposta), mantendo B3 e C após ela.
