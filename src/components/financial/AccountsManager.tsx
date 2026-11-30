@@ -17,6 +17,7 @@ import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
 import {balanceAdjustment,requirePositiveMoney} from '@/lib/financial/manualMoney';
 import type {Database} from '@/integrations/supabase/types';
+import {MovementReviewDialog} from './MovementReviewDialog';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency, cn } from '@/lib/utils';
@@ -119,30 +120,12 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const [showFilters, setShowFilters] = useState(false);
   const [showInfo, setShowInfo] = useState(true);
   const [selectedMovements, setSelectedMovements] = useState<string[]>([]);
-  const [editingMovement, setEditingMovement] = useState<MovementWithDetails | null>(null);
-  const [editMovementDialogOpen, setEditMovementDialogOpen] = useState(false);
-  const [deleteMovementDialogOpen, setDeleteMovementDialogOpen] = useState(false);
-  const [movementToDelete, setMovementToDelete] = useState<MovementWithDetails | null>(null);
+  const [reviewMovementId,setReviewMovementId]=useState<string|null>(null);
   const [deleteAccountDialogOpen, setDeleteAccountDialogOpen] = useState(false);
   const [accountToDelete, setAccountToDelete] = useState<FinancialAccount | null>(null);
   const { toast } = useToast();
   const isMobile = useIsMobile();
   const { contacts, createContact } = useContacts();
-
-  // Edit movement form
-  const [editMovementForm, setEditMovementForm] = useState({
-    description: '',
-    value: '',
-    movement_date: '',
-    category_id: '',
-    notes: '',
-    type: 'pagar' as 'pagar' | 'receber',
-    account_id: '',
-    contact_id: '',
-    sales_channel: '',
-    marketplace_account: '',
-  });
-
 
   // Filters
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -671,113 +654,6 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     c.type === entryForm.type || c.type === 'ambos'
   );
 
-  // Handle edit movement
-  const handleEditMovement = (movement: MovementWithDetails) => {
-    setEditingMovement(movement);
-    setEditMovementForm({
-      description: movement.entry?.description || '',
-      value: movement.value.toString(),
-      movement_date: movement.movement_date,
-      category_id: movement.entry?.category_id || '',
-      notes: movement.notes || '',
-      type: (movement.entry?.type === 'receber' ? 'receber' : 'pagar'),
-      account_id: movement.account_id || '',
-      contact_id: movement.entry?.contact_id || '',
-      sales_channel: movement.entry?.sales_channel || '',
-      marketplace_account: movement.entry?.marketplace_account || '',
-    });
-    setEditMovementDialogOpen(true);
-  };
-
-  // Update movement
-  const handleUpdateMovement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingMovement) return;
-
-    const value = parseFloat(editMovementForm.value);
-    if (!editMovementForm.description || !value) {
-      toast({ variant: 'destructive', title: 'Preencha os campos obrigatórios' });
-      return;
-    }
-
-    // Update the entry
-    const { error: entryError } = await supabase
-      .from('financial_entries')
-      .update({
-        description: editMovementForm.description,
-        value,
-        category_id: editMovementForm.category_id || null,
-        contact_id: editMovementForm.contact_id || null,
-        type: editMovementForm.type,
-        due_date: editMovementForm.movement_date,
-        payment_date: editMovementForm.movement_date,
-        sales_channel: editMovementForm.sales_channel || null,
-        marketplace_account: editMovementForm.marketplace_account || null,
-      })
-      .eq('id', editingMovement.entry_id);
-
-    if (entryError) {
-      toast({ variant: 'destructive', title: 'Erro ao atualizar lançamento' });
-      return;
-    }
-
-    // Update the movement
-    const { error: movError } = await supabase
-      .from('financial_movements')
-      .update({
-        value,
-        movement_date: editMovementForm.movement_date,
-        notes: editMovementForm.notes || null,
-        account_id: editMovementForm.account_id || null,
-      })
-      .eq('id', editingMovement.id);
-
-    if (movError) {
-      toast({ variant: 'destructive', title: 'Erro ao atualizar movimentação' });
-      return;
-    }
-
-    toast({ title: 'Movimentação atualizada!' });
-    setEditMovementDialogOpen(false);
-    setEditingMovement(null);
-    refreshAfterChange();
-  };
-
-
-  // Delete movement
-  const handleDeleteMovement = async () => {
-    if (!movementToDelete) return;
-
-    // Delete movement first
-    const { error: movError } = await supabase
-      .from('financial_movements')
-      .delete()
-      .eq('id', movementToDelete.id);
-
-    if (movError) {
-      toast({ variant: 'destructive', title: 'Erro ao excluir movimentação' });
-      return;
-    }
-
-    // Delete entry if no other movements reference it
-    const { data: otherMovements } = await supabase
-      .from('financial_movements')
-      .select('id')
-      .eq('entry_id', movementToDelete.entry_id);
-
-    if (!otherMovements || otherMovements.length === 0) {
-      await supabase
-        .from('financial_entries')
-        .delete()
-        .eq('id', movementToDelete.entry_id);
-    }
-
-    toast({ title: 'Movimentação excluída!' });
-    setDeleteMovementDialogOpen(false);
-    setMovementToDelete(null);
-    refreshAfterChange();
-  };
-
   // Delete account
   const handleDeleteAccount = async () => {
     if (!accountToDelete) return;
@@ -1208,19 +1084,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                <DropdownMenuItem onClick={() => handleEditMovement(mov)}>
-                                  <Edit className="h-4 w-4 mr-2" />
-                                  Editar
-                                </DropdownMenuItem>
-                                <DropdownMenuItem 
-                                  className="text-red-500"
-                                  onClick={() => {
-                                    setMovementToDelete(mov);
-                                    setDeleteMovementDialogOpen(true);
-                                  }}
-                                >
-                                  <Trash2 className="h-4 w-4 mr-2" />
-                                  Excluir
+                                <DropdownMenuItem onClick={()=>setReviewMovementId(mov.id)}>
+                                  <Eye className="h-4 w-4 mr-2" /> Revisar / retificar movimento
                                 </DropdownMenuItem>
                               </DropdownMenuContent>
                             </DropdownMenu>
@@ -1917,172 +1782,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         }}
       />
 
-      {/* Edit Movement Dialog */}
-      <Dialog open={editMovementDialogOpen} onOpenChange={setEditMovementDialogOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Editar Movimentação</DialogTitle>
-            <DialogDescription>Altere os dados da movimentação abaixo.</DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleUpdateMovement} className="space-y-4">
-            <div className="space-y-2">
-              <Label>Descrição *</Label>
-              <Input
-                value={editMovementForm.description}
-                onChange={(e) => setEditMovementForm({ ...editMovementForm, description: e.target.value })}
-                placeholder="Descrição do lançamento"
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Valor *</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  value={editMovementForm.value}
-                  onChange={(e) => setEditMovementForm({ ...editMovementForm, value: e.target.value })}
-                  placeholder="0,00"
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Data</Label>
-                <Input
-                  type="date"
-                  value={editMovementForm.movement_date}
-                  onChange={(e) => setEditMovementForm({ ...editMovementForm, movement_date: e.target.value })}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Tipo</Label>
-                <Select
-                  value={editMovementForm.type}
-                  onValueChange={(v) => setEditMovementForm({ ...editMovementForm, type: v as 'pagar' | 'receber', category_id: '' })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="pagar">Saída</SelectItem>
-                    <SelectItem value="receber">Entrada</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Conta financeira</Label>
-                <Select
-                  value={editMovementForm.account_id}
-                  onValueChange={(v) => setEditMovementForm({ ...editMovementForm, account_id: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecionar conta" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {accounts.map((acc) => (
-                      <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4"><div className="space-y-2"><Label>Canal de venda</Label><Select value={editMovementForm.sales_channel || 'none'} onValueChange={v => setEditMovementForm({ ...editMovementForm, sales_channel: v === 'none' ? '' : v })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">Não se aplica</SelectItem>{SALES_CHANNELS.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label>Conta do canal</Label><Input value={editMovementForm.marketplace_account} onChange={e => setEditMovementForm({ ...editMovementForm, marketplace_account: e.target.value })} /></div></div>
-
-            <div className="space-y-2">
-              <Label>Categoria</Label>
-              <Select 
-                value={editMovementForm.category_id || 'none'} 
-                onValueChange={(v) => setEditMovementForm({ ...editMovementForm, category_id: v === 'none' ? '' : v })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecionar categoria" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Sem categoria</SelectItem>
-                  {categories
-                    .filter((cat) => cat.type === editMovementForm.type || cat.type === 'ambos')
-                    .map((cat) => (
-                      <SelectItem key={cat.id} value={cat.id}>{cat.name}</SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Cliente ou fornecedor</Label>
-              <div className="flex gap-2">
-                <Select
-                  value={editMovementForm.contact_id || 'none'}
-                  onValueChange={(v) => setEditMovementForm({ ...editMovementForm, contact_id: v === 'none' ? '' : v })}
-                >
-                  <SelectTrigger className="flex-1">
-                    <SelectValue placeholder="Selecionar contato" />
-                  </SelectTrigger>
-                  <SelectContent className="max-h-64">
-                    <SelectItem value="none">Sem cliente/fornecedor</SelectItem>
-                    {contacts.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Button type="button" variant="outline" size="icon" onClick={() => setContactDialogOpen(true)}>
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-
-
-            <div className="space-y-2">
-              <Label>Observações</Label>
-              <Textarea
-                value={editMovementForm.notes}
-                onChange={(e) => setEditMovementForm({ ...editMovementForm, notes: e.target.value })}
-                placeholder="Observações adicionais"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setEditMovementDialogOpen(false)}>
-                Cancelar
-              </Button>
-              <Button type="submit">Salvar</Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Movement Dialog */}
-      <AlertDialog open={deleteMovementDialogOpen} onOpenChange={setDeleteMovementDialogOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirmar exclusão</AlertDialogTitle>
-            <AlertDialogDescription>
-              Tem certeza que deseja excluir esta movimentação? Esta ação não pode ser desfeita.
-              {movementToDelete?.entry?.description && (
-                <span className="block mt-2 font-medium">
-                  "{movementToDelete.entry.description}"
-                </span>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setMovementToDelete(null)}>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-red-500 hover:bg-red-600"
-              onClick={handleDeleteMovement}
-            >
-              Excluir
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {reviewMovementId&&<MovementReviewDialog key={reviewMovementId} movementId={reviewMovementId} onClose={()=>setReviewMovementId(null)}/>}
 
       {/* Delete Account Dialog */}
       <AlertDialog open={deleteAccountDialogOpen} onOpenChange={setDeleteAccountDialogOpen}>
