@@ -836,6 +836,7 @@ export function FinancialEntriesList({
         open={formOpen}
         onOpenChange={setFormOpen}
         entry={editingEntry}
+        templateEntries={entries}
         type={type}
         categories={categories}
         accounts={accounts}
