@@ -25,10 +25,12 @@ const server=createServer(async(req,res)=>{
  const path=req.url;const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; style-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"};
  try{
   if(req.method==='POST'&&['/lab/ocr/authorize','/lab/ocr/read'].includes(path)){
+   const ctl=new AbortController();res.once('close',()=>{if(!res.writableEnded)ctl.abort()});
    const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1024){res.writeHead(404,headers);return res.end()}chunks.push(chunk)}
    if(path.endsWith('/read')){readStarted=true;reads++;if(delayRead)await new Promise(r=>setTimeout(r,900))}
-   const response=await reviewGateway(new Request('http://127.0.0.1'+path,{method:'POST',headers:{authorization:req.headers.authorization||''},body:Buffer.concat(chunks)}),ports,conf,path.endsWith('/read')?'read':'authorize');
+   const response=await reviewGateway(new Request('http://127.0.0.1'+path,{method:'POST',headers:{authorization:req.headers.authorization||''},body:Buffer.concat(chunks),signal:ctl.signal}),ports,conf,path.endsWith('/read')?'read':'authorize');
    if(path.endsWith('/read')&&response.ok&&revokeAfterRead){revokeAfterRead=false;revoke()}
+   if(ctl.signal.aborted||res.destroyed){await response.body?.cancel();return}
    const bytes=Buffer.from(await response.arrayBuffer());
    res.writeHead(response.status,{...headers,'Content-Type':response.headers.get('content-type')||'application/octet-stream'});return res.end(bytes);
   }
