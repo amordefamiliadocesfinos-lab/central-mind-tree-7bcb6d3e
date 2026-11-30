@@ -7,6 +7,8 @@ const SN=/^[A-Za-z0-9]{8,100}$/;
 const PKG=/^[A-Za-z0-9_-]{1,100}$/;
 const REQUEST=/^[A-Za-z0-9_.:-]{1,160}$/;
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
+// Candidate cutover gate; Core still must admit the exact account/lease.
+const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
 const fail=code=>({ok:false,code});
 const itemId=v=>(typeof v==='string'||Number.isSafeInteger(v))&&/^[0-9]{1,19}$/.test(String(v));
 const fields=['item_id','model_id','item_sku','model_sku','item_name','model_name','model_quantity_purchased',
@@ -47,7 +49,7 @@ export function createD11OfficialObservation({
 }={}){
  return async function observe({accountId,leaseId,revision,deadline=Infinity}={}){
   if(typeof readScope!=='function'||typeof recordObservation!=='function'
-   ||!UUID.test(accountId??'')||!UUID.test(leaseId??'')||!Number.isSafeInteger(revision)||revision<1||legacy.has(accountId))
+   ||!UUID.test(accountId??'')||!UUID.test(leaseId??'')||!Number.isSafeInteger(revision)||revision<1||(!universalAdmission()&&legacy.has(accountId)))
    return fail('observation_scope_unavailable');
   const args={accountId,leaseId,revision};
   const within=()=>now()<deadline;
