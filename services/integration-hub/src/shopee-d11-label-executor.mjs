@@ -9,6 +9,8 @@ import {getOrderDetail} from './connectors/shopee-protocol.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const id=v=>typeof v==='string'&&UUID.test(v);
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
+// Candidate cutover gate; Core still must admit the exact account/lease.
+const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
 const fail=(code,extra={})=>({ok:false,code,ordersWritten:0,effects:0,reconciliationRequired:false,physicalHandoffConfirmed:false,...extra});
 const validHash=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
 export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCoreBridgeAction,getEnv=k=>process.env[k],
@@ -17,7 +19,7 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
  readDetail=getOrderDetail,fetchImpl=globalThis.fetch,uploadFetch=globalThis.fetch,labelOptions={}}={}){
  return async function run({accountId,leaseId,revision,deadline:outerDeadline=Infinity}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_LABEL_EXECUTOR_ENABLED')!=='true')return fail('d11_label_disabled');
-  if(!id(accountId)||legacy.has(accountId.toLowerCase())||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_label_scope_refused');
+  if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_label_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
   let attempted=false,attemptId=null,resolved=null,commitAttempted=false,documentId=null;
   const result=(code,extra={})=>fail(code,{effects:attemptId?1:attempted?null:0,
