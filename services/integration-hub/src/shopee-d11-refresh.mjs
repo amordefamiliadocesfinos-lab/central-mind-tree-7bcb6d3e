@@ -27,7 +27,7 @@ export function createD11Refresh({enabled=false,now=Date.now,getEnv=k=>process.e
    const read=async p=>{
     if(p?.channel_account_id!==accountId)return {ok:false};
     const r=await readConnection(p,{timeoutMs:timeout()});
-    if(universal&&!sent&&version!==null&&r?.payload?.last_refreshed_at!==version)return {ok:false};
+    if(universal&&!sent&&version!==null&&(r?.payload?.last_refreshed_at??r?.payload?.last_authenticated_at)!==version)return {ok:false};
     return r?.ok===true&&Number(r.payload?.shop_id)===d.shop_id&&Number(r.payload?.partner_id)===2047685?r:{ok:false};
    };
    const connection=await read({channel_account_id:accountId});
@@ -42,7 +42,7 @@ export function createD11Refresh({enabled=false,now=Date.now,getEnv=k=>process.e
    };
    if(!await admitted())return fail('d11_refresh_not_admitted');
    if(universal){
-    version=connection.payload?.last_refreshed_at;
+    version=connection.payload?.last_refreshed_at??connection.payload?.last_authenticated_at;
     pin=await u03.readScope(scope);
     if(!within()||!pin||pin.shopId!==d.shop_id||!Number.isFinite(Date.parse(version)))return fail('d11_refresh_not_admitted');
    }
