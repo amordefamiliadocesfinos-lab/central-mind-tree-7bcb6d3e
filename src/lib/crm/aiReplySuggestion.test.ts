@@ -1,5 +1,6 @@
 import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
+import { formatCrmSaleFeedback } from './saleFeedback';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -40,6 +41,14 @@ async function run() {
   const noMessages = summarizeCrmAssistantReply(context(), null);
   assert(noMessages.basis.includes('Sem mensagens recentes') && noMessages.limitation === null,
     'B2: sem janela de mensagens não inventar origem nem áudio.');
+
+  // CRM C1 — confirmação de venda não equivale a quitação do Pix.
+  const paymentPending = formatCrmSaleFeedback({ paymentStatus: 'pendente', documentsTotal: 2, documentsAttached: 1 });
+  assert(paymentPending.includes('pagamento a receber') && paymentPending.includes('1/2'),
+    'C1: confirmação deve declarar pagamento pendente e anexos efetivos.');
+  const paid = formatCrmSaleFeedback({ paymentStatus: 'pago', documentsTotal: 0, documentsAttached: 0 });
+  assert(paid.includes('marcado como pago') && !paid.includes('documentos'),
+    'C1: não transformar pagamento informado em liquidação externa nem inventar anexos.');
 
   // A. Cliente demonstra interesse → resposta coerente que avança a conversa.
   const a = await suggestCrmReplyFromContext(
