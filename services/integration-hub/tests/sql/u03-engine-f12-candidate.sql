@@ -115,7 +115,7 @@ BEGIN
     RETURN jsonb_build_object('status','account_refused');
   END IF;
   PERFORM 1 FROM public.shopee_cycle_state WHERE channel_account_id=p_channel_account_id FOR UPDATE;
-  IF NOT FOUND OR NOT coalesce(public.read_shopee_engine_scope(p_channel_account_id)->>'mode' IN ('legacy','transitioning'),false)
+  IF NOT FOUND OR NOT coalesce(public.read_shopee_engine_scope(p_channel_account_id)->>'mode' IN ('legacy'),false)
   THEN RETURN jsonb_build_object('status','engine_scope_refused'); END IF;
   SELECT * INTO v FROM public.shopee_adao_f12_discovery_state
     WHERE channel_account_id=p_channel_account_id FOR UPDATE;
