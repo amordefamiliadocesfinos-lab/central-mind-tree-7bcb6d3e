@@ -1,0 +1,41 @@
+name: Operations Production Closing Cents Validation
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261130183000_production_closing_cents_reconciled.sql'
+      - 'supabase/tests/production_closing_cents_disposable.sql'
+      - '.github/workflows/operations-production-closing-cents.yml'
+permissions:
+  contents: read
+jobs:
+  cent-allocation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify complete cent allocation regression
+        run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/production_closing_cents_disposable.sql
+      - name: Verify deployment SQL remains guarded and idempotent
+        run: |
+          grep -q 'CREATE OR REPLACE FUNCTION public.confirm_production_closing' supabase/migrations/20261130183000_production_closing_cents_reconciled.sql
+          grep -q 'production_closing_cent_total_mismatch' supabase/migrations/20261130183000_production_closing_cents_reconciled.sql
+          grep -q 'already_confirmed' supabase/migrations/20261130183000_production_closing_cents_reconciled.sql
