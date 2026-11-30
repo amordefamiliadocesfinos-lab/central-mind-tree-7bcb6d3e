@@ -1,4 +1,4 @@
-import {useState,useEffect} from 'react';
+import {useState,useEffect,useRef} from 'react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
 import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/components/ui/select';
@@ -28,6 +28,7 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOp
  const [loading,setLoading]=useState(false);
  const [checked,setChecked]=useState(false);
  const [error,setError]=useState('');
+ const request=useRef<AbortController|null>(null);
  useEffect(()=>{
   if(!open)return;
   let cancelled=false;
@@ -38,7 +39,7 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOp
    else setShops((data||[]) as Shop[]);
    setLoading(false);
   });
-  return()=>{cancelled=true;};
+  return()=>{cancelled=true;request.current?.abort();};
  },[open]);
  const reset=()=>{setChecked(false);setMatches([]);setDayReceipts([]);setRecordedAccount('');setChosenIds([]);setUnassigned(null);setLinked(null);setError('');};
  const inspect=async(e:React.FormEvent)=>{
@@ -46,23 +47,25 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange}:{open:boolean;onOp
   const selected=shops.find(s=>s.id===shop);
   const value=moneyCents(amount);
   if(!selected||!date||value===null||value<=0){setError('Informe um crédito positivo em centavos exatos.');return;}
+  request.current?.abort();const controller=new AbortController();request.current=controller;
   setLoading(true);
   try{
    const [receipts,unknown,orders]=await Promise.all([
     readFinancialPages<Receipt>(async(from,to)=>{
-     const response=await supabase.from('financial_movements').select('id,value:value::text,movement_date,account_id,account:financial_accounts(name),entry:financial_entries!inner(description,marketplace_account,channel_account_id,lifecycle_status,type)',{count:'exact'}).eq('entry.type','receber').eq('movement_date',date).order('id').range(from,to);
+     const response=await supabase.from('financial_movements').select('id,value:value::text,movement_date,account_id,account:financial_accounts(name),entry:financial_entries!inner(description,marketplace_account,channel_account_id,lifecycle_status,type)',{count:'exact'}).eq('entry.type','receber').eq('movement_date',date).order('id').range(from,to).abortSignal(controller.signal);
      return {...response,data:response.data as unknown as Receipt[]|null};
-    }),
+    },controller.signal),
     supabase.from('financial_entries').select('id,order:orders!financial_entries_order_id_fkey!inner(channel)',{count:'exact',head:true}).eq('lifecycle_status','active').eq('type','receber').in('order.channel',['marketplace','ecommerce','shopee']).is('channel_account_id',null).not('order_id','is',null),
     supabase.from('financial_entries').select('id',{count:'exact',head:true}).eq('lifecycle_status','active').eq('type','receber').eq('channel_account_id',selected.id).not('order_id','is',null)
    ]);
+   if(controller.signal.aborted)return;
    if(unknown.error||orders.error||unknown.count===null||orders.count===null)throw new Error('Consulta incompleta. Não é possível confirmar a ausência de duplicidade.');
    // Include exact same-date movements even if source or store is uncertain.
    setMatches(receiptMovementMatches(receipts,date,amount));
    setDayReceipts(receipts);
    setUnassigned(unknown.count);setLinked(orders.count);setChecked(true);
-  }catch(err){setError(err instanceof Error?err.message:'Falha na consulta.');}
-  finally{setLoading(false);}
+  }catch(err){if(!controller.signal.aborted)setError(err instanceof Error?err.message:'Falha na consulta.');}
+  finally{if(!controller.signal.aborted)setLoading(false);}
  };
  const accountOptions=Array.from(new Map(dayReceipts.filter(r=>r.account_id&&r.account).map(r=>[r.account_id!,r.account!.name])).entries());
  const eligible=dayReceipts.filter(r=>recordedAccount&&r.account_id===recordedAccount);
