@@ -246,9 +246,9 @@ export function ConversationProfileSuggestions({
               disabled={item.state !== 'empty' || scanLimitReached || oversizedMessageCount > 0 || editing || saving}
               onChange={event => setSelectedFields(current => event.target.checked
                 ? [...current, item.field] : current.filter(field => field !== item.field))} />
-            <span className="font-semibold">{labels[item.field]}: {item.value}</span>
+            <span className="font-semibold">{item.documentKind ?? labels[item.field]}: {item.value}</span>
           </label>
-          <p className="text-muted-foreground">{states[item.state]}</p>
+          <p className="text-muted-foreground">{item.field === 'document' && item.state === 'unverified' ? 'Somente conferência — preenchimento bloqueado' : states[item.state]}</p>
           {item.field === 'document' && <p className="text-[11px] text-muted-foreground">{item.documentReviewReason} {item.state === 'empty' && 'Marque apenas se conferiu a titularidade e a finalidade cadastral na conversa original.'}</p>}
           {item.distinctValues > 1 && (
             <p role="status" className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
