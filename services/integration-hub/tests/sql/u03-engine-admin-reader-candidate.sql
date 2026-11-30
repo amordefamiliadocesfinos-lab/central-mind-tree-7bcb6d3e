@@ -16,6 +16,9 @@ BEGIN
  'expires_at',p.expires_at,'history_cutoff',p.history_cutoff,
  'fiscal_mode',p.fiscal_mode,'shipping_mode',p.shipping_mode,
  'lease_present',v.lease_id IS NOT NULL,'halted',v.halted_code IS NOT NULL,
+ 'cutover_receipt_id',q.id,'cutover_receipt_expires_at',q.expires_at,
+ 'pending_orders',coalesce(qs.pending,0),'open_refresh',coalesce(rs.open_count,0),
+ 'open_ship',coalesce(ss.open_count,0),'open_label',coalesce(ls.open_count,0),
  'access_current',coalesce(c.access_token_expires_at>clock_timestamp(),false),
  'refresh_current',coalesce(c.refresh_token_expires_at>clock_timestamp(),false),
  'authorization_current',coalesce(c.authorization_expires_at>clock_timestamp(),false)
@@ -28,6 +31,14 @@ BEGIN
  FROM public.shopee_oauth_connections WHERE channel_account_id=a.id AND environment='live'
  AND s.scope IS NOT NULL LIMIT 1)c ON true
  LEFT JOIN public.shopee_cycle_state v ON v.channel_account_id=a.id
+ LEFT JOIN LATERAL(SELECT id,expires_at FROM shopee_engine_private.cutover_receipts
+ WHERE channel_account_id=a.id AND generation=(s.scope->>'generation')::integer AND policy_revision=p.revision
+ AND history_cutoff=p.history_cutoff AND expires_at>clock_timestamp() AND verified_at<=clock_timestamp()
+ AND s.scope->>'mode'='transitioning')q ON true
+ LEFT JOIN LATERAL(SELECT count(*) AS pending FROM public.shopee_cycle_orders WHERE channel_account_id=a.id AND state='pending')qs ON true
+ LEFT JOIN LATERAL(SELECT count(*) AS open_count FROM shopee_engine_private.refresh_attempts WHERE channel_account_id=a.id AND state IN ('claimed','uncertain'))rs ON true
+ LEFT JOIN LATERAL(SELECT count(*) AS open_count FROM public.shopee_shipping_arrangement_attempts WHERE channel_account_id=a.id AND state='claimed')ss ON true
+ LEFT JOIN LATERAL(SELECT count(*) AS open_count FROM public.shopee_shipping_document_attempts WHERE channel_account_id=a.id AND state='claimed')ls ON true
  WHERE a.is_active AND d.is_active AND d.group_type='marketplace' AND d.parent_id IS NULL AND lower(d.name) LIKE 'shopee%';
  RETURN jsonb_build_object('status','ok','accounts',rows,'checked_at',clock_timestamp());
 END $$;
