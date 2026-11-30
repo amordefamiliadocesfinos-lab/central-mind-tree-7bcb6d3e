@@ -317,7 +317,8 @@ async function executeAction(payload: Record<string, unknown>) {
   // Independent default-off gates; no effect activation through the read gate.
   if (typeof payload.action === 'string' && D11_ACTIONS.includes(payload.action)) {
     const enabled = isD11BridgeActionEnabled(payload.action, (key: string) => Deno.env.get(key));
-    return executeD11BridgeAction(core, payload, { enabled });
+    return executeD11BridgeAction(core, payload, { enabled, universalAdmission:
+      Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true' && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true' });
   }
 
   // F12.3: durable read-only discovery staging, not an order/ship writer.
@@ -745,6 +746,7 @@ async function executeAction(payload: Record<string, unknown>) {
 }
 
 Deno.serve(createBridgeHandler({
+  getUniversalAdmission: () => Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true' && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true',
   getSecret: () => Deno.env.get('INTEGRATION_HUB_CORE_BRIDGE_HMAC_SECRET'),
   checkCore: async () => {
     const core = coreClient();
