@@ -7,7 +7,7 @@ export function entryTemplates(entries:TemplateSource[],categories:Category[],ty
  const active=new Set(categories.filter(c=>c.is_active&&(c.type===type||c.type==='ambos')).map(c=>c.id));
  const seen=new Set<string>();const result:EntryTemplate[]=[];
  for(const e of entries){
-  if(e.type!==type||!e.description.trim()||(e.lifecycle_status&&e.lifecycle_status!=='active')||e.order_id||e.purchase_order_id||e.production_origin||e.marketplace_account||e.sales_channel||e.parent_entry_id||e.recurrence_type||e.recurrence_series_id||/transfer[eê]ncia|ajuste de saldo|FIN-F17/i.test(e.description+' '+(e.notes??'')))continue;
+  if(e.type!==type||!e.description.trim()||(e.lifecycle_status&&e.lifecycle_status!=='active')||e.order_id||e.purchase_order_id||(Array.isArray(e.production_origin)?e.production_origin.length>0:Boolean(e.production_origin))||e.marketplace_account||e.sales_channel||e.parent_entry_id||e.recurrence_type||e.recurrence_series_id||/transfer[eê]ncia|ajuste de saldo|FIN-F17/i.test(e.description+' '+(e.notes??'')))continue;
   const description=e.description.trim(),category_id=e.category_id&&active.has(e.category_id)?e.category_id:'';
   const key=JSON.stringify([description,category_id]);if(seen.has(key))continue;seen.add(key);
   result.push({id:e.id,description,category_id});
