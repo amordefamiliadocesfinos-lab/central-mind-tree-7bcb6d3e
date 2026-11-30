@@ -56,6 +56,8 @@ export default function Financeiro() {
     categories,
     accounts,
     loading,
+    readError,
+    fetchAccounts,
     filters,
     setFilters,
     fetchEntries,
@@ -94,13 +96,14 @@ export default function Financeiro() {
         categories={categories}
         accounts={accounts}
         loading={loading}
+        readError={readError}
         filters={filters}
         onPeriodChange={handleDateRangeChange}
         onCreateEntry={createEntry}
         onUpdateEntry={updateEntry}
         onDeleteEntry={deleteEntry}
         onRegisterPayment={registerPayment}
-        onRefreshEntries={() => fetchEntries()}
+        onRefreshEntries={() => {fetchEntries();fetchAccounts();}}
         onSaveAccount={saveAccount}
         onSaveCategory={saveCategory}
       />
@@ -182,12 +185,13 @@ export default function Financeiro() {
           onOpenChange={setImporterOpen}
           accounts={accounts}
           categories={categories}
-          onImported={() => fetchEntries()}
+          onImported={() => {fetchEntries();fetchAccounts();}}
         />
-        <UncategorizedReviewDialog open={reviewImportedOpen} onOpenChange={setReviewImportedOpen} categories={categories} onChanged={() => fetchEntries()} />
-        <FinancialIntegrityDialog open={integrityOpen} onOpenChange={setIntegrityOpen} onChanged={() => fetchEntries()} />
-        <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => fetchEntries()} />
+        <UncategorizedReviewDialog open={reviewImportedOpen} onOpenChange={setReviewImportedOpen} categories={categories} onChanged={() => {fetchEntries();fetchAccounts();}} />
+        <FinancialIntegrityDialog open={integrityOpen} onOpenChange={setIntegrityOpen} onChanged={() => {fetchEntries();fetchAccounts();}} />
+        <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => {fetchEntries();fetchAccounts();}} />
 
+        {readError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{readError} <Button variant="outline" size="sm" onClick={()=>fetchEntries()}>Consultar novamente</Button></div>}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
           <TabsList className={cn("grid w-full", isMobile ? "grid-cols-3" : "grid-cols-9")}>
             <TabsTrigger value="dashboard" className="gap-2">
@@ -250,12 +254,12 @@ export default function Financeiro() {
           )}
 
           <TabsContent value="dashboard">
-            <FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} />
+            <FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} entriesUnavailable={loading||!!readError} />
           </TabsContent>
 
 
           <TabsContent value="receber">
-            <FinancialEntriesList
+            {loading||readError?<p role="status" className="p-3 text-sm text-muted-foreground">{loading?'Consultando lançamentos…':'Lançamentos indisponíveis.'}</p>:<FinancialEntriesList
               entries={entries}
               type="receber"
               quickCreate={quickAction === "receber"}
@@ -273,11 +277,11 @@ export default function Financeiro() {
               onStatusFilterChange={setReceberStatus}
               searchQuery={receberSearch}
               onSearchChange={setReceberSearch}
-            />
+            />}
           </TabsContent>
 
           <TabsContent value="pagar">
-            <FinancialEntriesList
+            {loading||readError?<p role="status" className="p-3 text-sm text-muted-foreground">{loading?'Consultando lançamentos…':'Lançamentos indisponíveis.'}</p>:<FinancialEntriesList
               entries={entries}
               type="pagar"
               quickCreate={quickAction === "pagar"}
@@ -295,7 +299,7 @@ export default function Financeiro() {
               onStatusFilterChange={setPagarStatus}
               searchQuery={pagarSearch}
               onSearchChange={setPagarSearch}
-            />
+            />}
           </TabsContent>
 
           <TabsContent value="contas">
@@ -303,7 +307,8 @@ export default function Financeiro() {
               quickTransfer={quickAction === 'contas'}
               onQuickTransferConsumed={() => setQuickAction(null)}
               accounts={accounts} 
-              onSave={saveAccount} 
+              onSave={saveAccount}
+              onChanged={()=>{fetchEntries();fetchAccounts();}} 
               startDate={filters.startDate}
               endDate={filters.endDate}
               onPeriodChange={handleDateRangeChange}

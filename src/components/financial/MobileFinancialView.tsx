@@ -44,6 +44,7 @@ interface Props {
   categories: FinancialCategory[];
   accounts: FinancialAccount[];
   loading: boolean;
+  readError?:string;
   filters: any;
   onPeriodChange: (start: Date | undefined, end: Date | undefined) => void;
   onCreateEntry: (data: any) => Promise<any>;
@@ -73,7 +74,7 @@ const STATUS_LABELS: Record<EntryStatus, string> = {
 };
 
 export function MobileFinancialView({
-  entries, categories, accounts, filters,
+  entries, categories, accounts, filters, loading, readError,
   onPeriodChange, onCreateEntry, onUpdateEntry, onDeleteEntry, onRegisterPayment,
   onSaveAccount, onSaveCategory, onRefreshEntries,
 }: Props) {
@@ -251,6 +252,7 @@ export function MobileFinancialView({
               quickTransfer={quickTransfer}
               onQuickTransferConsumed={() => setQuickTransfer(false)}
               onSave={onSaveAccount}
+              onChanged={onRefreshEntries}
               startDate={filters.startDate}
               endDate={filters.endDate}
               onPeriodChange={onPeriodChange}
@@ -301,6 +303,7 @@ export function MobileFinancialView({
       <div className="px-3 pt-3"><Button variant="outline" className="w-full justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button></div>
       {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
+      {(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
       {/* Section content */}
       {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
       {section==='resumo'&&<div className="px-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>}
@@ -315,7 +318,7 @@ export function MobileFinancialView({
           </section>
           <StrategicPositionPanel refreshToken={entries}/>
           <StrategicAnalysisPanel cash={cash}/>
-          <ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />
+          {!loading&&!readError&&<ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />}
         </>
       )}
 
@@ -323,7 +326,7 @@ export function MobileFinancialView({
         <MaisView onOpen={setSubSection} />
       )}
 
-      {(section === 'receber' || section === 'pagar' || section === 'resumo') && (
+      {!loading&&!readError&&(section === 'receber' || section === 'pagar' || section === 'resumo') && (
         <>
           {/* Quick totals strip (always visible on list sections) */}
           {(section === 'receber' || section === 'pagar') && (

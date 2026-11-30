@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
 import { buildRecurrenceDueDates } from '@/lib/financial/recurrence';
+import { readFinancialPages } from '@/lib/financial/readFinancialPages';
 import { requirePositiveMoney, validateManualPayment } from '@/lib/financial/manualMoney';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
 
@@ -123,12 +124,16 @@ export function useFinancial() {
   const [categories, setCategories] = useState<FinancialCategory[]>([]);
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [loading, setLoading] = useState(true);
+  const [readError,setReadError]=useState('');
+  const entryRequest=useRef<AbortController|null>(null);
   const [filters, setFilters] = useState<FinancialFilters>({
     startDate: startOfMonth(new Date()),
     endDate: endOfMonth(new Date()),
     status: 'all',
   });
 
+  const latestFilters=useRef(filters);
+  latestFilters.current=filters;
   const fetchCategories = useCallback(async () => {
     const { data, error } = await supabase
       .from('financial_categories')
@@ -154,8 +159,13 @@ export function useFinancial() {
   }, []);
 
   const fetchEntries = useCallback(async (customFilters?: FinancialFilters) => {
-    setLoading(true);
-    const activeFilters = customFilters || filters;
+    entryRequest.current?.abort();
+    const controller=new AbortController();entryRequest.current=controller;
+    setLoading(true);setReadError('');setEntries([]);
+    const activeFilters = customFilters || latestFilters.current;
+    latestFilters.current=activeFilters;
+    try {
+    const data=await readFinancialPages(async(from,to)=>{
 
     let query = supabase
       .from('financial_entries')
@@ -165,8 +175,9 @@ export function useFinancial() {
         account:financial_accounts(*),
         contact:contacts(id, name),
         production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)
-      `)
-      .order('due_date', { ascending: true });
+      `,{count:'exact'})
+      .eq('lifecycle_status','active')
+      .order('due_date', { ascending: true }).order('id');
 
     if (activeFilters.type) {
       query = query.eq('type', activeFilters.type);
@@ -195,24 +206,15 @@ export function useFinancial() {
       query = query.ilike('description', `%${activeFilters.search}%`);
     }
 
-    const { data, error } = await query;
-
-    if (error) {
-      console.error('Error fetching entries:', error);
-      setLoading(false);
-      return;
-    }
-
-    let filteredData = (data || []) as FinancialEntry[];
-
-    // Filter by status in memory (since it's calculated)
-    if (activeFilters.status && activeFilters.status !== 'all') {
-      filteredData = filteredData.filter(e => getEntryStatus(e) === activeFilters.status);
-    }
-
+    const response=await query.range(from,to).abortSignal(controller.signal);
+    return {...response,data:response.data as unknown as FinancialEntry[]|null};
+    },controller.signal);
+    if(controller.signal.aborted)return;
+    const filteredData=activeFilters.status&&activeFilters.status!=='all'?data.filter(e=>getEntryStatus(e)===activeFilters.status):data;
     setEntries(filteredData);
-    setLoading(false);
-  }, [filters]);
+    }catch(e){if(!controller.signal.aborted)setReadError(e instanceof Error?e.message:'Leitura financeira indisponível.');}
+    finally{if(!controller.signal.aborted)setLoading(false);}
+  }, []);
 
   const createEntry = async (entry: Omit<FinancialEntry, 'id' | 'value_paid' | 'is_conciliated' | 'created_at' | 'updated_at'> & { saveAndPay?: boolean }) => {
     requirePositiveMoney(entry.value);
@@ -535,6 +537,7 @@ export function useFinancial() {
 
   // Export to CSV
   const exportToCSV = useCallback((type?: 'pagar' | 'receber') => {
+    if(loading||readError)return;
     const dataToExport = type ? entries.filter(e => e.type === type) : entries;
     
     const headers = ['Descrição', 'Tipo', 'Valor', 'Valor Pago', 'Vencimento', 'Status', 'Categoria', 'Conta'];
@@ -555,7 +558,7 @@ export function useFinancial() {
     link.href = URL.createObjectURL(blob);
     link.download = `financeiro_${format(new Date(), 'yyyy-MM-dd')}.csv`;
     link.click();
-  }, [entries]);
+  }, [entries,loading,readError]);
 
   // Create/Update Category
   const saveCategory = async (category: Partial<FinancialCategory> & { name: string; type: string }) => {
@@ -581,9 +584,8 @@ export function useFinancial() {
   };
 
   useEffect(() => {
-    Promise.all([fetchCategories(), fetchAccounts()]).then(() => {
-      fetchEntries();
-    });
+    fetchCategories();fetchAccounts();fetchEntries();
+    return()=>entryRequest.current?.abort();
   }, []);
 
   return {
@@ -591,6 +593,7 @@ export function useFinancial() {
     categories,
     accounts,
     loading,
+    readError,
     filters,
     setFilters,
     fetchEntries,
