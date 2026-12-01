@@ -77,13 +77,20 @@ export function collectCrmOcrAssets(): { assets: Asset[]; manifest: unknown } {
   if (!apache.includes("Apache License") || !apache.includes("Version 2.0")) throw Error("CRM OCR Apache license text not verified");
   add(path.join(core, coreLicense!), "licenses/tessdata_best/APACHE-2.0.txt");
 
+  // Preserve the exact pinned upstream license texts already recovered in G4.
+  // Publish textual notices, never the evidence repository's executable source/HTML.
+  add(path.join(root, "scripts/crm-ocr-distribution/UPSTREAM_NOTICES.txt"), "licenses/UPSTREAM_NOTICES.txt");
+  for (const name of ["tesseract.min.js.LICENSE.txt", "worker.min.js.LICENSE.txt"]) {
+    add(path.join(t, "dist", name), "licenses/bundle-adjacent/" + name);
+  }
+
   const index = [
     "OCR third-party attribution index — CRM-UX02 local distribution (same-origin).",
     "Serving these files is not a legal release, acceptance or activation; the feature stays hard-off.",
     "This software is based in part on the work of the Independent JPEG Group.",
     "GlyphLessFont: Tesseract pdf_ttf.h, Zdenko Podobny, Copyright 2020 Google Inc., Apache-2.0.",
     "Tesseract.js and Core, PDF.js: Apache-2.0. Portuguese/English traineddata: npm package MIT metadata; upstream tessdata_best Apache-2.0 (4.0.0_best_int, https://github.com/tesseract-ocr/tessdata_best).",
-    "Pinned upstream source-notice evidence (leptonica, libjpeg, giflib, libpng, libtiff, libwebp, zlib, tesseract, openlibm, Emscripten) is produced by CI workflow crm-g4-ocr-audit and is NOT included here; final attribution review remains open.",
+    "Pinned upstream license and copyright notices for the nine declared source dependencies and Emscripten/LLVM runtime are included in licenses/UPSTREAM_NOTICES.txt; adjacent JavaScript notices are included separately. Source evidence does not establish every linked object or legal clearance.",
     "",
     "Installed package notices:",
     ...assets.filter((a) => a.path.startsWith("licenses/")).map((a) => a.path).sort(),
