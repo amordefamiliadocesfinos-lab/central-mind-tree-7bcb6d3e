@@ -27,6 +27,7 @@ on:
       - 'docs/architecture/proposals/FIN_E3_MOVEMENT_METADATA_CANDIDATE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E3_STATEMENT_AUTH_IDENTITY_CANDIDATE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E3_PROTECTED_PILOT_CANDIDATE_NAO_APLICAR.sql'
+      - 'docs/architecture/proposals/FIN_E3_CARD_PURCHASE_WRITER_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_ANON_CONTAINMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E1_E3_PREFLIGHT_READONLY.sql'
       - 'supabase/tests/fin_e3_atomic_disposable.sql'

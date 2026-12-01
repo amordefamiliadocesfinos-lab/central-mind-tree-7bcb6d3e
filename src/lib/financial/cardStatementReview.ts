@@ -27,3 +27,19 @@ export function reviewCardStatement(lines:readonly (CardLine&{hash:string})[],en
  paidCount:found.filter(r=>r.paid===r.amount).length,conciliatedCount:found.filter(r=>r.conciliated===true).length,
  balanceDifference:header.balanceCents!==null&&header.balanceCents<=0&&debitCents!==null?Math.abs(header.balanceCents)-debitCents:null};
 }
+
+export type CardPurchaseDraft={hash:string;description:string;externalId:string;date:string;cents:number};
+export type CardNearbyEntry={import_hash:string|null;due_date:string;value:string|number};
+export function prepareCardPurchases(review:ReturnType<typeof reviewCardStatement>,nearby:readonly CardNearbyEntry[]){
+ const candidates:CardPurchaseDraft[]=[];const needsReview:string[]=[];
+ for(const r of review.rows){
+  if(r.status!=='not_found')continue;
+  const date=Date.parse(r.date+'T00:00:00Z');
+  if(r.type!=='saida'||r.amount===null||r.amount<=0||!r.externalId?.trim()||!r.description.trim()||!Number.isFinite(date)||
+     nearby.some(e=>e.import_hash!==r.hash&&cents(e.value)===r.amount&&Math.abs(Date.parse(e.due_date+'T00:00:00Z')-date)<=7*86400000)){
+   needsReview.push(r.hash);continue;
+  }
+  candidates.push({hash:r.hash,description:r.description,externalId:r.externalId,date:r.date,cents:r.amount});
+ }
+ return {candidates,needsReview};
+}
