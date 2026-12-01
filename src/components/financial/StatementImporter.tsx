@@ -442,11 +442,16 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [cardDraft,setCardDraft]=useState<ReturnType<typeof prepareCardPurchases>|null>(null);
   const [cardChoices,setCardChoices]=useState<Record<string,{selected:boolean;categoryId:string}>>({});
   const [cardReady,setCardReady]=useState(false);
+  const [cardStatusRefresh,setCardStatusRefresh]=useState(0);
+  const [authorizationRequest,setAuthorizationRequest]=useState<{accountId:string;requestId:string;expiresAt:string}|null>(null);
+  const [requestingAuthorization,setRequestingAuthorization]=useState(false);
+  const requestingAuthorizationRef=useRef(false);
+  useEffect(()=>{setAuthorizationRequest(null);},[open,accountId]);
   useEffect(()=>{
     let active=true;setCardReady(false);
     if(open&&originType==='cartao'&&accountId)void Promise.resolve((supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId})).then(({data,error})=>{if(active)setCardReady(!error&&data?.contract==='fin-e3-card-v1'&&data?.ready===true&&data?.account_id===accountId);},()=>{if(active)setCardReady(false);});
     return()=>{active=false;};
-  },[open,originType,accountId]);
+  },[open,originType,accountId,cardStatusRefresh]);
   const [writerReady,setWriterReady]=useState(false);
   useEffect(()=>{
     let active=true;setWriterReady(false);
@@ -821,6 +826,19 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     );
   }, [rows]);
 
+  const requestCardAuthorization=async()=>{
+    if(!open||originType!=='cartao'||!accountId||cardReady||requestingAuthorizationRef.current)return;
+    requestingAuthorizationRef.current=true;setRequestingAuthorization(true);
+    try{
+      const {data,error}=await (supabase.rpc as any)('fin_e3_request_card_authorization_v1',{p_account:accountId});
+      if(error)throw error;
+      if(data?.contract!=='fin-e3-card-request-v1'||data?.state!=='pending'||data?.account_id!==accountId||typeof data?.request_id!=='string'||typeof data?.expires_at!=='string')throw Error('Solicitação não confirmada.');
+      setAuthorizationRequest({accountId,requestId:data.request_id,expiresAt:data.expires_at});
+      toast({title:'Solicitação registrada',description:'Aguardando aprovação protegida. Nenhuma compra foi gravada.'});
+    }catch(e:any){toast({title:'Solicitação indisponível',description:e?.message||'Não foi possível solicitar autorização.',variant:'destructive'});}
+    finally{requestingAuthorizationRef.current=false;setRequestingAuthorization(false);}
+  };
+
   const selectedCardPurchases=(cardDraft?.candidates||[]).filter(r=>cardChoices[r.hash]?.selected);
   const canImportCard=cardReady&&!reviewRequired&&!importing&&selectedCardPurchases.length>0&&selectedCardPurchases.every(r=>activeCategories.some(c=>c.id===cardChoices[r.hash]?.categoryId&&['pagar','ambos'].includes(c.type)));
   const handleCardImport=async()=>{
@@ -1032,7 +1050,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                     <SelectTrigger className="w-48"><SelectValue placeholder="Escolha a categoria"/></SelectTrigger><SelectContent>{activeCategories.filter(c=>['pagar','ambos'].includes(c.type)).map(c=><SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>)}
-                {!cardReady&&<p role="status" className="text-sm text-muted-foreground">Gravação bloqueada: autorização e escritor de cartão ainda indisponíveis. A preparação não grava dados.</p>}
+                {!cardReady&&<div className="rounded border p-3 space-y-2">
+                  <p role="status" className="text-sm font-medium">Autorização temporária necessária</p>
+                  <p className="text-xs text-muted-foreground">A solicitação é vinculada à sua sessão e a este cartão. Ela não libera acesso nem grava compras. A aprovação é realizada pelo canal protegido do proprietário.</p>
+                  {authorizationRequest?.accountId===accountId&&<div className="text-sm space-y-1"><p>Solicitação pendente</p><p className="font-mono text-xs break-all select-all">{authorizationRequest.requestId}</p><p className="text-xs text-muted-foreground">Válida até {new Date(authorizationRequest.expiresAt).toLocaleString('pt-BR')}. Envie somente o código ao responsável pela aprovação.</p></div>}
+                  <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={requestingAuthorization||importing} onClick={requestCardAuthorization}>{requestingAuthorization?'Solicitando…':'Solicitar autorização'}</Button><Button variant="outline" disabled={requestingAuthorization||importing} onClick={()=>setCardStatusRefresh(n=>n+1)}>Verificar liberação</Button></div>
+                </div>}
                 {reviewRequired&&<p role="alert">Resultado não confirmado. Confira o Financeiro e releia o arquivo.</p>}
                 <div className="flex flex-wrap justify-between items-center gap-2"><span>{selectedCardPurchases.length} selecionada(s) · {moneyCents(selectedCardPurchases.reduce((n,r)=>n+r.cents,0))}</span><Button disabled={!canImportCard} onClick={handleCardImport}>{importing?'Processando…':'Registrar compras selecionadas'}</Button></div>
               </div>
