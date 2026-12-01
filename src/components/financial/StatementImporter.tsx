@@ -436,6 +436,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const readingRef=useRef(false);
   const [blockedPreview,setBlockedPreview]=useState<ReturnType<typeof buildUnverifiedStatementPreview>|null>(null);
   const [importing, setImporting] = useState(false);
+  const [writerReady,setWriterReady]=useState(false);
+  useEffect(()=>{
+    let active=true;setWriterReady(false);
+    if(open) void Promise.resolve((supabase.rpc as any)('fin_e3_statement_writer_status_v1')).then(({data,error})=>{if(active)setWriterReady(!error&&data?.contract==='fin-e3-statement-v1'&&data?.ready===true);},()=>{if(active)setWriterReady(false);});
+    return ()=>{active=false;};
+  },[open]);
   const submitting=useRef(false);
   const [reviewRequired,setReviewRequired]=useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -755,117 +761,43 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   }, [rows]);
 
   const handleImport = async () => {
-    if(submitting.current||readingRef.current||reviewRequired||blockedPreview)return;
-    const errors = rows.filter(r => r.selected && (r.status==='erro'||r.status==='ja_importada'||r.status==='ignorada'||(r.status==='duplicada' && (!r.reconciliationMode||r.reconciliationMode==='new'))));
-    if (errors.length) {
-      toast({ title: 'Corrija as linhas com erro antes de importar', variant: 'destructive' });
-      return;
+    if(submitting.current||readingRef.current||reviewRequired||blockedPreview||!writerReady)return;
+    const selected=rows.filter(r=>r.selected);
+    if(!selected.length||selected.length>300){toast({title:'Selecione de 1 a 300 linhas',variant:'destructive'});return;}
+    if(selected.some(r=>['erro','ja_importada','ignorada'].includes(r.status)||(r.status==='duplicada'&&(!r.reconciliationMode||r.reconciliationMode==='new')))){
+      toast({title:'Revise as correspondências antes de importar',variant:'destructive'});return;
     }
-    const selected = rows.filter(r => r.selected);
-    if (!selected.length) {
-      toast({ title: 'Selecione ao menos um lançamento', variant: 'destructive' });
-      return;
-    }
+    // A linked order is a separate business contract; do not discard the
+    // selection silently or create a second receivable.
+    if(selected.some(r=>!!r.orderId)){toast({title:'Vínculo direto com pedido ainda não autorizado neste escritor. Revise a obrigação existente.',variant:'destructive'});return;}
     submitting.current=true;setImporting(true);
-    const now = new Date().toISOString();
-    const fileName = file?.name || '';
-    const fileType = fileExtension(fileName);
+    let submitted=false;
     try {
-      // Recompute hash from current row values (user may have edited)
-      const enriched = await Promise.all(selected.map(async r => {
-        const hash = await sha256(computeHashKey(accountId, r));
-        return { r, hash };
+      const {data:status,error:statusError}=await (supabase.rpc as any)('fin_e3_statement_writer_status_v1');
+      if(statusError||status?.contract!=='fin-e3-statement-v1'||status?.ready!==true){setWriterReady(false);throw Error('Escritor transacional ainda indisponível.');}
+      const payload=await Promise.all(selected.map(async r=>{
+        const mode=r.reconciliationMode||'new';
+        if(!Number.isFinite(r.value)||r.value<=0||!Number.isSafeInteger(Math.round(r.value*100))||Math.abs(r.value*100-Math.round(r.value*100))>0.000001)throw Error('Valor fora de centavos verificáveis.');
+        if(mode==='entry'&&!r.candidateEntry||mode==='movement'&&!r.candidateMovement)throw Error('Correspondência indisponível. Releia o arquivo.');
+        if(isCreditCard&&(mode!=='new'||r.type!=='saida'))throw Error('Cartão: somente nova obrigação de compra.');
+        return {mode,type:r.type==='entrada'?'receber':'pagar',value:r.value.toFixed(2),movement_date:r.date,hash:await sha256(computeHashKey(accountId,r)),
+          description:r.description||'Importado do extrato',category_id:r.categoryId||null,contact_id:r.contactId||null,external_id:r.externalId||null,
+          entry_id:mode==='entry'?r.candidateEntry!.id:null,movement_id:mode==='movement'?r.candidateMovement!.id:null,order_id:null};
       }));
-
-      if(new Set(enriched.map(x=>x.hash)).size!==enriched.length)throw new Error('Linhas repetidas na seleção.');
-      const linkedRows = enriched.filter(({ r }) => r.reconciliationMode === 'entry' || r.reconciliationMode === 'movement');
-      const targetIds=linkedRows.map(({r})=>r.reconciliationMode==='entry'?r.candidateEntry?.id:r.candidateMovement?.id);
-      if(new Set(targetIds).size!==targetIds.length)throw new Error('Mais de uma linha selecionou a mesma obrigação ou movimento. Revise separadamente.');
-      for (const { r, hash } of linkedRows) {
-        if (r.reconciliationMode === 'entry' && !r.candidateEntry) {
-          throw new Error('O lançamento escolhido para conciliação não está mais disponível. Leia o extrato novamente.');
-        }
-        if (r.reconciliationMode === 'movement' && !r.candidateMovement) {
-          throw new Error('O movimento escolhido para conciliação não está mais disponível. Leia o extrato novamente.');
-        }
-
-        const { error } = await (supabase.rpc as any)('reconcile_imported_financial_line', {
-          p_mode: r.reconciliationMode,
-          p_entry_id: r.candidateEntry?.id || null,
-          p_movement_id: r.candidateMovement?.id || null,
-          p_account_id: accountId,
-          p_type: r.type === 'entrada' ? 'receber' : 'pagar',
-          p_value: r.value,
-          p_movement_date: r.date,
-          p_import_hash: hash,
-          p_import_source: 'extrato_arquivo',
-          p_import_external_id: r.externalId || null,
-        });
-        if (error) throw error;
-      }
-
-      const newRows = enriched.filter(({ r }) => r.reconciliationMode !== 'entry' && r.reconciliationMode !== 'movement');
-      const payload = newRows.map(({ r, hash }) => ({
-        type: isCreditCard ? 'pagar' : (r.type === 'entrada' ? 'receber' : 'pagar'),
-        description: r.description || 'Importado do extrato',
-        value: r.value,
-        due_date: r.date,
-        original_due_date: r.date,
-        // Cartão de crédito: compra fica pendente até o pagamento da fatura
-        payment_date: null,
-        account_id: accountId,
-        category_id: r.categoryId || null,
-        contact_id: r.contactId || null,
-        order_id: r.orderId || null,
-        notes: isCreditCard ? 'Compra no cartão — importada via extrato' : 'Importado via extrato',
-        import_source: isCreditCard ? 'extrato_cartao' : 'extrato_arquivo',
-        import_file_name: fileName,
-        import_file_type: fileType,
-        imported_at: now,
-        imported_by: 'usuario',
-        import_hash: hash,
-        // Hash estável e específico da conta: evita colisões de FITID sem perder a proteção contra reimportação.
-        import_external_id: r.externalId ? hash : null,
-      }));
-
-      let inserted: Array<{ id: string; value: number; account_id: string | null; payment_date: string | null; due_date: string; import_hash: string|null }> = [];
-      if (payload.length) {
-        const { data, error } = await supabase
-          .from('financial_entries')
-          .insert(payload)
-          .select('id, value, account_id, payment_date, due_date,import_hash');
-        if (error) throw error;
-        inserted = data || [];
-      }
-
-      // Para conta bancária, gera movimentação imediata (mesma data). Para cartão,
-      // não gera movimento — as compras ficarão em aberto até o pagamento da fatura.
-      if (!isCreditCard && inserted?.length) {
-        const movements = inserted.map(e => ({
-          entry_id: e.id,
-          account_id: e.account_id,
-          value: e.value,
-          movement_date: e.payment_date || e.due_date,
-          notes: 'Importado via extrato',
-          import_hash: e.import_hash,
-          import_source: 'extrato_arquivo',
-          import_external_id: newRows.find(r=>r.hash===e.import_hash)?.r.externalId || null,
-          imported_at: now,
-        }));
-        const {error: movementError}=await supabase.from('financial_movements').insert(movements);
-        if(movementError)throw movementError;
-        for(const entry of inserted){const {error:dateError}=await supabase.from('financial_entries').update({payment_date:entry.due_date}).eq('id',entry.id);if(dateError)throw dateError;}
-      }
-      toast({ title: `${selected.length} lançamento(s) importado(s)` });
-      onImported?.();
-      submitting.current=false;handleClose();
-    } catch (e: any) {
-      console.error(e);
-      setReviewRequired(true);onImported?.();
-      toast({ title: 'Importação interrompida', description: 'Confira o Financeiro antes de repetir: algumas linhas podem ter sido gravadas. '+(e?.message || String(e)), variant: 'destructive' });
-    } finally {
-      submitting.current=false;setImporting(false);
-    }
+      if(new Set(payload.map(r=>r.hash)).size!==payload.length)throw Error('Linhas repetidas na seleção.');
+      submitted=true;
+      const {data,error}=await (supabase.rpc as any)('fin_e3_import_statement_batch_v1',{p_account:accountId,p_file_name:file?.name||'',p_file_type:fileExtension(file?.name||''),p_rows:payload});
+      if(error)throw error;
+      if(data?.contract!=='fin-e3-statement-v1'||data?.count!==payload.length||!Array.isArray(data.rows)||data.rows.length!==payload.length||
+         new Set(data.rows.map((x:any)=>x.hash)).size!==payload.length||
+         payload.some(row=>!data.rows.some((x:any)=>x.hash===row.hash&&typeof x.entry_id==='string'&&(x.replayed===true||x.replayed===false)&&
+            (isCreditCard?x.movement_id===null:typeof x.movement_id==='string')&&(row.mode!=='entry'||x.entry_id===row.entry_id)&&(row.mode!=='movement'||x.movement_id===row.movement_id))))throw Error('Retorno do lote não confirmado.');
+      toast({title:'Lote confirmado',description:`${payload.length} linha(s) processada(s), incluindo eventuais reprocessamentos idempotentes.`});
+      onImported?.();submitting.current=false;handleClose();
+    }catch(e:any){
+      if(submitted){setReviewRequired(true);onImported?.();}
+      toast({title:submitted?'Resultado do lote não confirmado':'Importação bloqueada',description:(submitted?'Confira o Financeiro antes de reler o arquivo. ':'Nenhuma chamada de gravação iniciada. ')+(e?.message||String(e)),variant:'destructive'});
+    }finally{submitting.current=false;setImporting(false);}
   };
 
   const statusBadge = (r: ParsedRow) => {
@@ -1123,10 +1055,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               </Table>
             </div>
 
-            {reviewRequired && <p role="alert" className="text-sm text-destructive">Importação interrompida. Confira os lançamentos gravados antes de fechar e reler o arquivo.</p>}
+            {!writerReady&&<p role="status" className="text-sm text-muted-foreground">Gravação bloqueada: o escritor transacional precisa estar disponível e autorizado no Core. A conferência continua somente leitura.</p>}
+            <p className="text-xs text-muted-foreground">Seleção de até 300 linhas por lote. Conciliação não reclassifica categoria/contato da obrigação existente. Vínculo direto a pedido permanece em revisão.</p>
+            {reviewRequired && <p role="alert" className="text-sm text-destructive">Resultado não confirmado. Confira o Financeiro antes de fechar e reler o arquivo.</p>}
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={importing} onClick={handleClose}>Cancelar</Button>
-              <Button onClick={handleImport} disabled={importing || reviewRequired}>
+              <Button onClick={handleImport} disabled={importing || reviewRequired || !writerReady}>
                 {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                 Importar Selecionadas
               </Button>
