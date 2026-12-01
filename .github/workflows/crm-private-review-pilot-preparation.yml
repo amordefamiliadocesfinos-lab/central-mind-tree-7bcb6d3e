@@ -7,6 +7,8 @@ on:
       - 'src/components/crm/CrmPrivateDocumentPilot.tsx'
       - 'src/components/crm/ConversationProfileSuggestions.tsx'
       - 'supabase/tests/crm_p3_browser_lab/prepare-pilot.mjs'
+      - 'supabase/tests/crm_p3_browser_lab/collect-upstream-notices.py'
+      - 'supabase/tests/crm_p3_browser_lab/package-lock.json'
       - 'supabase/tests/crm_p3_browser_lab/panel-entry.mjs'
       - '.github/workflows/crm-private-review-pilot-preparation.yml'
 permissions:
@@ -39,6 +41,7 @@ jobs:
         run: |
           npm ci --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
           node prepare.mjs
+          python3 collect-upstream-notices.py
           node prepare-pilot.mjs
       - uses: actions/upload-artifact@v4
         with:

@@ -27,6 +27,26 @@ if(!apache)throw Error('Apache license text missing from core package');
 const license=readFileSync(join(core.path,apache),'utf8');
 if(!license.includes('Apache License')||!license.includes('Version 2.0'))throw Error('Apache license text not verified');
 copy(join(core.path,apache),'licenses/tessdata_best/APACHE-2.0.txt');
-const report={scope:'candidate review only; not authorized for deployment',modelProvenance:{variant:'4.0.0_best_int',upstream:'https://github.com/tesseract-ocr/tessdata_best',distribution:'https://github.com/naptha/tessdata/blob/gh-pages/README.md',transformation:'integerized by upstream distribution',license:'Apache-2.0'},packages:notices,unresolved:['core third_party exact submodule notices','transitive bundle attribution and vulnerability review','production distribution authorization'],assets:files};
+// Bind the exact distributed WASM/JS bytes to the locked npm core and source notices.
+const upstream=JSON.parse(readFileSync('notice-evidence/manifest.json','utf8'));
+if(upstream.core_revision!=='3d12e9b2d4e0e9e64bd0793e2c55b2d8f6404884'||upstream.source_dependencies.length!==9||core.version!=='6.1.2')throw Error('source provenance mismatch');
+const entries=[...upstream.source_dependencies.flatMap(x=>x.files),...upstream.emscripten_notices,...upstream.build_evidence,...upstream.bundle_adjacent];
+const seen=new Set();
+for(const e of entries){
+ if(!/^[A-Za-z0-9_.@+/-]+$/.test(e.path)||e.path.startsWith('/')||e.path.split('/').some(x=>!x||x==='..'||x==='.')||seen.has(e.path))throw Error('unsafe or duplicate notice path');
+ seen.add(e.path);
+ const src=join('notice-evidence',e.path),buf=readFileSync(src);
+ if(buf.length!==e.bytes||createHash('sha256').update(buf).digest('hex')!==e.sha256)throw Error('notice integrity mismatch '+e.path);
+ copy(src,'licenses/upstream-evidence/'+e.path);
+}
+copy('notice-evidence/manifest.json','licenses/upstream-evidence/manifest.json');
+const distributedCore=files.filter(x=>x.path.startsWith('ocr/core/'));
+if(!distributedCore.length||!distributedCore.some(x=>x.path.endsWith('.wasm')))throw Error('missing distributed WASM');
+for(const e of distributedCore){
+ const src=join(core.path,e.path.slice('ocr/core/'.length)),buf=readFileSync(src);
+ if(buf.length!==e.bytes||createHash('sha256').update(buf).digest('hex')!==e.sha256)throw Error('npm core asset mismatch '+e.path);
+}
+const distributionEvidence={scope:'byte equality to lock-integrity-verified npm installation; not a reproducible upstream build or legal clearance',coreVersion:core.version,coreIntegrity:core.integrity,sourceRevision:upstream.core_revision,emscriptenRevision:upstream.emscripten_source_revision,noticeCount:seen.size,distributedCore,sourceNoticeManifest:'licenses/upstream-evidence/manifest.json',releaseAuthorized:false};
+const report={distributionEvidence,scope:'candidate review only; not authorized for deployment',modelProvenance:{variant:'4.0.0_best_int',upstream:'https://github.com/tesseract-ocr/tessdata_best',distribution:'https://github.com/naptha/tessdata/blob/gh-pages/README.md',transformation:'integerized by upstream distribution',license:'Apache-2.0'},packages:notices,unresolved:['upstream release/build equivalence and linked component obligations','final attribution review','production distribution authorization'],assets:files};
 writeFileSync(join(target,'manifest.json'),JSON.stringify(report,null,2));
 console.log('CRM_PRE_P4_CANDIDATE_PACKAGE_READY',files.length,notices.length);
