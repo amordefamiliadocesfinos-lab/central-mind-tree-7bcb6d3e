@@ -3,6 +3,7 @@ import {withDurableUpload,reconcilePrivateUpload} from './upload-recovery.mjs';
 const allowed=config=>(config?.labOnly===true||config?.serverCandidate===true)&&config?.enabled===true;
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function exact(e){
+ if(typeof e?.contactPhoneRaw!=='string'||!/^[0-9]{6,20}$/.test(e.contactPhoneRaw))return false;
  return e?.accepted===true&&e.providerName==='meta_cloud_api'&&e.eventType==='message'&&e.direction==='inbound'&&e.source==='provider'&&['document','image'].includes(e.messageType)&&['application/pdf','text/plain','image/png','image/jpeg'].includes(e.mediaMimeType)&&typeof e.providerInstanceRef==='string'&&/^[0-9]{1,64}$/.test(e.providerInstanceRef)&&typeof e.mediaId==='string'&&/^[0-9]{1,64}$/.test(e.mediaId)&&typeof e.externalMessageId==='string'&&e.externalMessageId.length>0&&e.externalMessageId.length<=256&&e.deduplicationKey==='meta_cloud_api:'+e.providerInstanceRef+':message:'+e.externalMessageId;
 }
 export async function stagePrivatePrelink(e,c,config,ports,outer){
