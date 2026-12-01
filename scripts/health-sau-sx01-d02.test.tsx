@@ -2,6 +2,7 @@ import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {HealthNutritionReviewD02} from "../src/modules/health/components/HealthNutritionReviewD02";
 import {estimateReference,splitReport,suggestFoods} from "../src/modules/health/cch/nutritionReviewD02";
+import {portionsFor,householdWeight} from "../src/modules/health/cch/nutritionHouseholdD02";
 import type {Food} from "../src/modules/health/hooks/useHealthNutritionM5";
 const foods:Food[]=[{id:"rice",canonical_name:"Arroz, tipo 1, cozido",brand:null,basis_amount:100,basis_unit:"g",energy_kcal:128,protein_g:2.5,carbohydrate_g:28.1,fat_g:.2,fiber_g:1.6,source_version:"TACO 4ª ed. 2011",source_food_key:"3"},{id:"chicken",canonical_name:"Frango, sobrecoxa, com pele, assada",brand:null,basis_amount:100,basis_unit:"g",energy_kcal:260,protein_g:28.7,carbohydrate_g:0,fat_g:15.2,fiber_g:null}];
 afterEach(cleanup);
@@ -55,5 +56,40 @@ describe("D02-B confirmation",()=>{
   fireEvent.change(screen.getByLabelText(/Peso comestível/),{target:{value:"200"}});
   expect((screen.getByRole("button",{name:"Confirmar composição nutricional"}) as HTMLButtonElement).disabled).toBe(true);
   expect(onConfirm).not.toHaveBeenCalled();
+ });
+});
+
+describe("D02-C household measures",()=>{
+ it("uses exact food reference and handles fractional measures",()=>{
+  expect(portionsFor(foods[0]).map(p=>p.grams)).toEqual([20,55,85]);
+  expect(portionsFor(foods[1])).toEqual([]);
+  expect(portionsFor({...foods[0],source_version:"other"})).toEqual([]);
+  expect(householdWeight(55,"1,5")).toBe(82.5);
+  expect(householdWeight(20,"0")).toBeNull();
+  expect(householdWeight(20,"1.0001")).toBeNull();
+ });
+ it("sends explicit portion provenance only after confirmation",async()=>{
+  const onConfirm=vi.fn(async()=>{});
+  render(<HealthNutritionReviewD02 description="3 colheres de arroz" foods={foods} onConfirm={onConfirm}/>);
+  fireEvent.change(screen.getByLabelText("Referência (confirme a equivalência)"),{target:{value:"rice"}});
+  fireEvent.change(screen.getByLabelText("Medida caseira (opcional)"),{target:{value:"rice-white-spoon"}});
+  fireEvent.change(screen.getByLabelText("Quantidade de medidas"),{target:{value:"3"}});
+  expect((screen.getByLabelText(/Peso comestível/) as HTMLInputElement).value).toBe("60");
+  expect(screen.getByText("76,8 kcal",{exact:true})).toBeTruthy();
+  expect(onConfirm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox",{name:/Conferi todos os alimentos/}));
+  fireEvent.click(screen.getByRole("button",{name:"Confirmar composição nutricional"}));
+  await waitFor(()=>expect(onConfirm).toHaveBeenCalledWith([{food_id:"rice",grams:60,origin:"visual_estimate",method:"unknown",fat:"unknown",portion:{code:"rice-white-spoon",count:3}}],expect.any(String)));
+ });
+ it("clears portion provenance when the grams are edited",async()=>{
+  const onConfirm=vi.fn(async()=>{});
+  render(<HealthNutritionReviewD02 description="arroz" foods={foods} onConfirm={onConfirm}/>);
+  fireEvent.change(screen.getByLabelText("Referência (confirme a equivalência)"),{target:{value:"rice"}});
+  fireEvent.change(screen.getByLabelText("Medida caseira (opcional)"),{target:{value:"rice-white-serving"}});
+  fireEvent.change(screen.getByLabelText(/Peso comestível/),{target:{value:"70"}});
+  expect((screen.getByLabelText("Medida caseira (opcional)") as HTMLSelectElement).value).toBe("");
+  fireEvent.click(screen.getByRole("checkbox",{name:/Conferi todos os alimentos/}));
+  fireEvent.click(screen.getByRole("button",{name:"Confirmar composição nutricional"}));
+  await waitFor(()=>expect(onConfirm).toHaveBeenCalledWith([{food_id:"rice",grams:70,origin:"visual_estimate",method:"unknown",fat:"unknown"}],expect.any(String)));
  });
 });
