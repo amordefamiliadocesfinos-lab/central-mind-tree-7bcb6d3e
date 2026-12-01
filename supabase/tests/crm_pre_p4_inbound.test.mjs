@@ -57,3 +57,49 @@ for(const x of [f,bad,changed])assert.equal(sql("SELECT count(*) FROM public.ser
 assert.equal(baseline(),before);
 assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_pre_p4_lab_bind_inbound(uuid,uuid,text,text,text,uuid,uuid,uuid,text)','EXECUTE') OR has_function_privilege('anon','public.crm_pre_p4_lab_bind_inbound(uuid,uuid,text,text,text,uuid,uuid,uuid,text)','EXECUTE')"),'f');
 console.log('CRM_PRE_P4_PROTECTED_INBOUND_PASS');
+
+if(process.env.CRM_PRE_P4_UPLOAD_RECOVERY_LAB_ONLY==='YES'){
+ const {withDurableUpload,reconcilePrivateUpload}=await import('../candidates/crm_pre_p4_upload_recovery_LAB_ONLY.mjs');
+ sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_pre_p4_upload_recovery_LAB_ONLY.sql','utf8'));
+ sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
+ const extend=p=>({...p,
+  recordIntent:(id,r,sha,n,mime,s)=>ports.rpc('crm_pre_p4_lab_record_upload_intent',{p_receipt:id,p_asset:r.assetId,p_key:r.objectKey,p_sha:sha,p_bytes:n,p_mime:mime},s),
+  recoveryIntent:(id,s)=>ports.rpc('crm_pre_p4_lab_recovery_intent',{p_receipt:id},s),
+  commitIntent:(id,r,sha,n,mime,recover,s)=>ports.rpc('crm_pre_p4_lab_commit_upload',{p_receipt:id,p_asset:r.assetId,p_key:r.objectKey,p_sha:sha,p_bytes:n,p_mime:mime,p_recovery:recover},s)
+ });
+ const durable=(f,p=extend(bound(f)))=>withDurableUpload(p,f.ctx.receiptId);
+ const good=fixture(),countBefore=downloads;
+ const concurrent=await Promise.all([invoke(good,durable(good)),invoke(good,durable(good))]);
+ assert.equal(concurrent.filter(x=>x.state==='ready').length,1);
+ assert.ok(concurrent.some(x=>['existing','pending'].includes(x.state)));
+ assert.equal(downloads,countBefore+1);
+ assert.equal(sql("SELECT count(*) FROM crm_p2_private.upload_intent WHERE receipt_id="+q(good.ctx.receiptId)),'1');
+ assert.equal(sql("SELECT count(*) FROM crm_p2_private.assets WHERE message_id="+q(good.ctx.messageId)),'1');
+ const lost=fixture(),lp=extend(bound(lost));
+ const uncertain={...lp,commitIntent:async()=>{throw Error('synthetic lost response before finalize')}};
+ assert.equal((await invoke(lost,durable(lost,uncertain))).state,'pending_reconciliation');
+ assert.equal(sql("SELECT state FROM crm_p2_private.reservations WHERE receipt_id="+q(lost.ctx.receiptId)),'reconcile');
+ assert.equal(sql("SELECT count(*) FROM crm_p2_private.upload_intent WHERE receipt_id="+q(lost.ctx.receiptId)),'1');
+ assert.equal(sql("SELECT count(*) FROM crm_p2_private.assets WHERE message_id="+q(lost.ctx.messageId)),'0');
+ const corrupt={...lp,storageDownload:async()=>new Response(new Uint8Array(doc.length).fill(65),{headers:{'Content-Type':'text/plain'}})};
+ assert.equal((await reconcilePrivateUpload(lost.ctx.receiptId,conf,corrupt)).state,'pending_reconciliation');
+ const beforeRecovery=downloads;
+ const recovered=await Promise.all([reconcilePrivateUpload(lost.ctx.receiptId,conf,lp),reconcilePrivateUpload(lost.ctx.receiptId,conf,lp)]);
+ assert.ok(recovered.some(x=>x.state==='ready'));
+ assert.equal(downloads,beforeRecovery);
+ assert.equal(sql("SELECT state FROM crm_p2_private.reservations WHERE receipt_id="+q(lost.ctx.receiptId)),'ready');
+ assert.equal(sql("SELECT count(*) FROM crm_p2_private.assets WHERE message_id="+q(lost.ctx.messageId)),'1');
+ assert.equal((await reconcilePrivateUpload(lost.ctx.receiptId,conf,lp)).state,'not_recoverable');
+ const absent=fixture(),ap=extend(bound(absent));
+ assert.equal((await invoke(absent,durable(absent,{...ap,privateUpload:async()=>{throw Error('upload interrupted before storage')}}))).state,'pending_reconciliation');
+ assert.equal((await reconcilePrivateUpload(absent.ctx.receiptId,conf,ap)).state,'pending_reconciliation');
+ assert.equal(sql("SELECT state FROM crm_p2_private.reservations WHERE receipt_id="+q(absent.ctx.receiptId)),'reconcile');
+ assert.equal(sql("SELECT count(*) FROM crm_p2_private.assets WHERE message_id="+q(absent.ctx.messageId)),'0');
+ const done=fixture(),dp=extend(bound(done));
+ assert.equal((await invoke(done,durable(done,{...dp,commitIntent:async(...args)=>{assert.equal(await dp.commitIntent(...args),'ready');throw Error('response lost after commit')}}))).state,'pending_reconciliation');
+ assert.equal((await invoke(done,durable(done))).state,'existing');
+ assert.equal(sql("SELECT count(*) FROM crm_p2_private.assets WHERE message_id="+q(done.ctx.messageId)),'1');
+ assert.equal(baseline(),before);
+ assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_pre_p4_lab_commit_upload(uuid,uuid,uuid,text,integer,text,boolean)','EXECUTE') OR has_function_privilege('anon','public.crm_pre_p4_lab_commit_upload(uuid,uuid,uuid,text,integer,text,boolean)','EXECUTE')"),'f');
+ console.log('CRM_PRE_P4_DURABLE_UPLOAD_RECOVERY_PASS');
+}
