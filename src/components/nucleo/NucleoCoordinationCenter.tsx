@@ -6,10 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ClipboardList, RefreshCw, Plus, ArrowLeft, Copy } from "lucide-react";
+import NucleoCollaborationCenter from "./NucleoCollaborationCenter";
 
 const db = supabase as unknown as SupabaseClient;
 type Front = {id:string;code:string;title:string;kind:string;parent_id:string|null;status:string};
-type Order = {id:string;module_id:string;workstream_id:string;title:string;instruction:string;expected_result:string;priority:string;status:string;issued_at:string;issued_by:string;result:string;evidence:string;residual:string;cancel_reason:string;terminal_at:string|null;terminal_origin:string|null;terminal_actor:string|null;return_request:string|null};
+type Order = {collaboration_id?:string|null;id:string;module_id:string;workstream_id:string;title:string;instruction:string;expected_result:string;priority:string;status:string;issued_at:string;issued_by:string;result:string;evidence:string;residual:string;cancel_reason:string;terminal_at:string|null;terminal_origin:string|null;terminal_actor:string|null;return_request:string|null};
 type Draft = {id:string;module_id:string;workstream_id:string;title:string;instruction:string;expected_result:string;priority:string};
 type Snapshot = {user:string;fronts:Front[];orders:Order[];pilot:string|null;readAt:string};
 const statusName:Record<string,string> = {disponibilizada:"Aguardando acionamento",entregue:"Entregue",bloqueada:"Retorno bloqueado",cancelada:"Cancelada"};
@@ -29,6 +30,7 @@ export default function NucleoCoordinationCenter(){
  const live=useRef<string|null>(uid);live.current=uid;
  const seq=useRef(0), writing=useRef(false);
  const [snap,setSnap]=useState<Snapshot|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ const [collaborationMode,setCollaborationMode]=useState(false);
  const [module,setModule]=useState(""),[selected,setSelected]=useState(""),[draft,setDraft]=useState<Draft|null>(null),[cancel,setCancel]=useState(""),[notice,setNotice]=useState("");
  const refresh=useCallback(async()=>{
    const turn=++seq.current;setLoading(true);setError("");
@@ -47,7 +49,7 @@ export default function NucleoCoordinationCenter(){
    }catch(e){if(live.current===uid&&seq.current===turn){setSnap(null);setError(e instanceof Error?e.message:"Falha de consulta.");}}
    finally{if(live.current===uid&&seq.current===turn)setLoading(false);}
  },[uid]);
- useEffect(()=>{setSnap(null);setDraft(null);setSelected("");setModule("");setCancel("");setNotice("");void refresh();return()=>{seq.current++;};},[refresh]);
+ useEffect(()=>{setSnap(null);setCollaborationMode(false);setDraft(null);setSelected("");setModule("");setCancel("");setNotice("");void refresh();return()=>{seq.current++;};},[refresh]);
  const data=snap?.user===uid?snap:null;
  const roots=(data?.fronts||[]).filter(f=>f.kind==="modulo"&&!f.parent_id);
  const orders=data?.orders||[];
@@ -72,13 +74,16 @@ export default function NucleoCoordinationCenter(){
   if(q.error||!q.data||q.data.status!=="cancelada"||q.data.cancel_reason!==cancel.trim()||q.data.terminal_actor!==uid)throw new Error("Cancelamento não confirmado; atualize e confira o estado.");
   if(live.current===uid){setCancel("");setNotice("Cancelamento registrado.");await refresh();}
  });
+ const commandCode=detail?.collaboration_id?data?.fronts.find(f=>f.id===detail.workstream_id)?.code:roots.find(f=>f.id===detail?.module_id)?.code;
  const copy=async(code:string)=>{try{await navigator.clipboard.writeText("EXECUTE A PRÓXIMA ORDEM DO NÚCLEO — "+code+".");setNotice("Comando copiado. Envie ao especialista no Chat normal.");}catch{setNotice("Não foi possível copiar. Use o comando exibido.");}};
  return <section aria-label="Central de Coordenação" className="min-w-0 space-y-4 rounded-2xl border border-blue-200 border-t-4 border-t-blue-600 bg-white p-4 sm:p-6">
-  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-xl font-semibold"><ClipboardList className="h-5 w-5 text-blue-600"/>Central de Coordenação</h2><p className="text-sm text-slate-600">Ordens consultivas independentes do desenvolvimento. Acionamento manual pelo Chat normal.</p></div><div className="flex gap-2"><Button variant="outline" onClick={()=>void refresh()} disabled={loading||busy}><RefreshCw className="mr-2 h-4 w-4"/>Atualizar</Button><Button onClick={begin} disabled={!data||loading||busy||!!draft}><Plus className="mr-2 h-4 w-4"/>Nova ordem</Button></div></div>
+  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-xl font-semibold"><ClipboardList className="h-5 w-5 text-blue-600"/>Central de Coordenação</h2><p className="text-sm text-slate-600">Ordens consultivas independentes do desenvolvimento. Acionamento manual pelo Chat normal.</p></div><div className="flex gap-2"><Button variant="outline" onClick={()=>void refresh()} disabled={loading||busy}><RefreshCw className="mr-2 h-4 w-4"/>Atualizar</Button><Button onClick={begin} disabled={!data||loading||busy||!!draft||collaborationMode}><Plus className="mr-2 h-4 w-4"/>Nova ordem</Button></div></div>
   {notice&&<p role="status" className="rounded-lg border bg-slate-50 p-3 text-sm">{notice}</p>}
   {loading&&<p role="status" className="text-sm text-slate-600">Consultando Core…</p>}
   {error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">{error}</p>}
-  {data&&!loading&&<>
+  {data&&!loading&&<div className="flex flex-wrap gap-2"><Button variant={collaborationMode?"outline":"default"} onClick={()=>{setCollaborationMode(false);void refresh();}} disabled={busy}>Ordens</Button><Button variant={collaborationMode?"default":"outline"} onClick={()=>{setCollaborationMode(true);setDraft(null);setSelected("");}} disabled={busy||!!draft}>Colaborações</Button></div>}
+  {data&&!loading&&collaborationMode&&uid&&<NucleoCollaborationCenter key={uid} uid={uid}/>}
+  {data&&!loading&&!collaborationMode&&<>
    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(statusName).map(([k,label])=><div key={k} className={"rounded-xl border p-3 "+statusColor[k]}><p className="text-2xl font-semibold">{orders.filter(o=>o.status===k).length}</p><p className="text-xs">{label}</p></div>)}</div>
    <p className="text-xs text-slate-500">Contadores de ordens V1; piloto anterior separado. Não indicam presença online, execução em andamento ou aceite humano.</p>
    {draft?<form className="space-y-3 rounded-xl border p-4" onSubmit={e=>{e.preventDefault();issue();}}>
@@ -96,8 +101,9 @@ export default function NucleoCoordinationCenter(){
      <Button variant="ghost" onClick={()=>{setSelected("");setCancel("");}}><ArrowLeft className="mr-2 h-4 w-4"/>Voltar às ordens</Button>
      <div className="flex flex-wrap items-center gap-2"><h3 className="text-lg font-semibold">{detail.title}</h3><span className={"rounded-full px-2 py-1 text-xs "+statusColor[detail.status]}>{statusName[detail.status]}</span></div>
      <p className="text-xs text-slate-500 break-all">{detail.id} · {data.fronts.find(f=>f.id===detail.workstream_id)?.code||"Frente não localizada"} · {new Date(detail.issued_at).toLocaleString("pt-BR")} · prioridade {detail.priority}</p>
+     {detail.collaboration_id&&<p className="text-xs text-blue-800">Ordem de colaboração · solicitação {detail.collaboration_id}. Consulte a aba Colaborações para origem e retorno compartilhado.</p>}
      <Field label="Ordem e limites" value={detail.instruction}/><Field label="Resultado esperado da ordem" value={detail.expected_result}/>
-     {detail.status==="disponibilizada"?<div className="space-y-3 rounded-lg bg-blue-50 p-3"><p className="text-sm font-medium">EXECUTE A PRÓXIMA ORDEM DO NÚCLEO — {roots.find(f=>f.id===detail.module_id)?.code}.</p><Button variant="outline" onClick={()=>void copy(roots.find(f=>f.id===detail.module_id)?.code||"")} disabled={!roots.some(f=>f.id===detail.module_id)}><Copy className="mr-2 h-4 w-4"/>Copiar comando</Button><label className="block text-sm">Motivo para cancelar<Input maxLength={2000} value={cancel} disabled={busy} onChange={e=>setCancel(e.target.value)}/></label><Button variant="outline" disabled={busy||!cancel.trim()} onClick={cancelOrder}>Cancelar ordem</Button></div>:<div className="space-y-3 rounded-lg border p-3">{detail.status==="cancelada"?<Field label="Motivo de cancelamento" value={detail.cancel_reason}/>:<><Field label="Retorno do especialista" value={detail.result}/><Field label="Evidências" value={detail.evidence}/><Field label="Diferença residual" value={detail.residual}/></>}<p className="text-xs text-slate-500 break-all">Origem: {detail.terminal_origin} · {detail.terminal_at?new Date(detail.terminal_at).toLocaleString("pt-BR"):""}{detail.return_request?" · request "+detail.return_request:""}. Não equivale ao aceite da frente.</p></div>}
+     {detail.status==="disponibilizada"?<div className="space-y-3 rounded-lg bg-blue-50 p-3"><p className="text-sm font-medium">EXECUTE A PRÓXIMA ORDEM DO NÚCLEO — {commandCode}.</p><Button variant="outline" onClick={()=>void copy(commandCode||"")} disabled={!commandCode}><Copy className="mr-2 h-4 w-4"/>Copiar comando</Button><label className="block text-sm">Motivo para cancelar<Input maxLength={2000} value={cancel} disabled={busy} onChange={e=>setCancel(e.target.value)}/></label><Button variant="outline" disabled={busy||!cancel.trim()} onClick={cancelOrder}>Cancelar ordem</Button></div>:<div className="space-y-3 rounded-lg border p-3">{detail.status==="cancelada"?<Field label="Motivo de cancelamento" value={detail.cancel_reason}/>:<><Field label="Retorno do especialista" value={detail.result}/><Field label="Evidências" value={detail.evidence}/><Field label="Diferença residual" value={detail.residual}/></>}<p className="text-xs text-slate-500 break-all">Origem: {detail.terminal_origin} · {detail.terminal_at?new Date(detail.terminal_at).toLocaleString("pt-BR"):""}{detail.return_request?" · request "+detail.return_request:""}. Não equivale ao aceite da frente.</p></div>}
    </article>:<>
    <div className="grid grid-cols-2 gap-2 md:grid-cols-5">{roots.map(f=><button type="button" key={f.id} aria-pressed={module===f.id} onClick={()=>setModule(module===f.id?"":f.id)} className={"rounded-xl border p-3 text-left text-sm transition-colors "+(module===f.id?"border-blue-500 bg-blue-50":"hover:bg-slate-50")}><p className="text-xs text-blue-700">{f.code}</p><p className="font-medium">{moduleNames[f.code]||f.title}</p><p className="text-xs text-slate-500">{orders.filter(o=>o.module_id===f.id&&o.status==="disponibilizada").length} aguardando</p></button>)}</div>
    <div className="flex items-center justify-between"><h3 className="font-semibold">Ordens registradas</h3>{module&&<Button variant="ghost" onClick={()=>setModule("")}>Todos os módulos</Button>}</div>
