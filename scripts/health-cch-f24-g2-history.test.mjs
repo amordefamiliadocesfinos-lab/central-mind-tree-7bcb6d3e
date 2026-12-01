@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {selectF24ComparableHistory as select} from "../.tmp-cch-f24-g2/f24ComparableHistory.js";
+import {selectF24ComparableHistory as select,selectF24PreparationHistory as prepare} from "../.tmp-cch-f24-g2/f24ComparableHistory.js";
 const row=(x={})=>({sessionId:"prior",sessionStartedAt:"2026-11-20T10:00:00Z",
   workoutExerciseId:"prior-set",exerciseId:"supino",equipmentLabel:"Máquina A",
   loadValue:80,loadUnit:"kg",reps:8,rir:2,completedAt:"2026-11-20T10:30:00Z",...x});
@@ -35,4 +35,13 @@ test("historical RIR preserves zero, decimals and missing values; invalid RIR is
   const reference=select("supino","Máquina A",[row({rir})]);
   assert.equal(reference?.rir,null);assert.equal(reference?.loadValue,80);
  }
+});
+
+test("preparation exposes factual history without promoting unconfirmed equipment",()=>{
+ const rows=[row({equipmentLabel:null}),row({equipmentLabel:null,loadValue:85,reps:7,completedAt:"2026-11-20T10:35:00Z"}),row({exerciseId:"other",loadValue:300})];
+ assert.equal(select("supino",null,rows),null);
+ const h=prepare("supino",rows);
+ assert.equal(h.equipmentLabel,null);
+ assert.deepEqual(h.sets.map(s=>s.loadValue),[80,85]);
+ assert.equal(prepare("missing",rows),null);
 });
