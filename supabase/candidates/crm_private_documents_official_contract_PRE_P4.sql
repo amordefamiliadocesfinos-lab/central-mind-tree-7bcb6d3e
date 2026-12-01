@@ -136,7 +136,7 @@ ALTER TABLE crm_private_documents.prelink_intent ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON crm_private_documents.prelink_intent FROM PUBLIC,anon,authenticated,service_role;
 GRANT SELECT,INSERT ON crm_private_documents.prelink_intent TO service_role;
 CREATE FUNCTION public.crm_private_document_stage_prelink(p_receipt uuid,p_instance text,p_external text,p_media text,p_message uuid,p_conversation uuid,p_contact uuid,p_mime text)
-RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
  IF current_user<>'service_role' OR auth.uid() IS NOT NULL
  OR p_instance IS NULL OR p_instance !~ '^[0-9]{1,64}
@@ -318,7 +318,7 @@ GRANT EXECUTE ON FUNCTION public.crm_private_document_resolve_scope(uuid,uuid,uu
 -- Trusted server, only after upstream verified signed replay. No inference of
 -- contact or media from current conversation; no commercial writer calls.
 CREATE FUNCTION public.crm_private_document_recover_prelink(p_instance text,p_external text,p_media text,p_mime text)
-RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $
+RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE i crm_private_documents.prelink_intent%ROWTYPE;
 BEGIN
  IF current_user<>'service_role' OR auth.uid() IS NOT NULL THEN RETURN NULL; END IF;
@@ -327,7 +327,7 @@ BEGIN
  IF NOT public.crm_private_document_bind_inbound(i.receipt_id,i.receipt_id,i.instance,i.external_message_id,i.media_id,i.message_id,i.conversation_id,i.contact_id,i.mime) THEN RETURN NULL; END IF;
  IF NOT public.crm_private_document_inbound_current(i.receipt_id) THEN RETURN NULL; END IF;
  RETURN i.receipt_id;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.crm_private_document_recover_prelink(text,text,text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.crm_private_document_recover_prelink(text,text,text,text) TO service_role;
 
@@ -518,7 +518,7 @@ COMMIT;
  INSERT INTO crm_private_documents.prelink_intent(receipt_id,instance,external_message_id,media_id,message_id,conversation_id,contact_id,mime)
  VALUES(p_receipt,p_instance,p_external,p_media,p_message,p_conversation,p_contact,p_mime) ON CONFLICT DO NOTHING;
  RETURN EXISTS(SELECT 1 FROM crm_private_documents.prelink_intent i WHERE i.receipt_id=p_receipt AND i.instance=p_instance AND i.external_message_id=p_external AND i.media_id=p_media AND i.message_id=p_message AND i.conversation_id=p_conversation AND i.contact_id=p_contact AND i.mime=p_mime);
-END $;
+END $$;
 REVOKE ALL ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,uuid,uuid,uuid,text) TO service_role;
 
