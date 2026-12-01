@@ -141,12 +141,12 @@ GRANT SELECT ON crm_private_documents.provider_contact_authority TO service_role
 CREATE TABLE crm_private_documents.prelink_intent(
  receipt_id uuid PRIMARY KEY REFERENCES public.integration_webhook_receipts(id),
  instance text NOT NULL, sender_id text NOT NULL, external_message_id text NOT NULL, media_id text NOT NULL,
- FOREIGN KEY(instance,sender_id) REFERENCES crm_private_documents.provider_contact_authority(instance,sender_id),
  message_id uuid NOT NULL UNIQUE, conversation_id uuid NOT NULL REFERENCES public.service_conversations(id),
  contact_id uuid NOT NULL REFERENCES public.contacts(id),
  mime text NOT NULL CHECK(mime IN ('application/pdf','text/plain','image/png','image/jpeg')),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE(instance,external_message_id)
+ UNIQUE(instance,external_message_id),
+ FOREIGN KEY(instance,sender_id) REFERENCES crm_private_documents.provider_contact_authority(instance,sender_id)
 );
 ALTER TABLE crm_private_documents.prelink_intent ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON crm_private_documents.prelink_intent FROM PUBLIC,anon,authenticated,service_role;
@@ -157,7 +157,8 @@ BEGIN
  IF current_user<>'service_role' OR auth.uid() IS NOT NULL
  OR p_instance IS NULL OR p_instance !~ '^[0-9]{1,64}$'
  OR p_media IS NULL OR p_media !~ '^[0-9]{1,64}$'
- OR p_sender IS NULL OR p_sender !~ '^[0-9]{6,20}
+ OR p_sender IS NULL OR p_sender !~ '^[0-9]{6,20}$'
+ OR p_external IS NULL OR length(p_external) NOT BETWEEN 1 AND 256
  OR p_mime IS NULL OR p_mime NOT IN ('application/pdf','text/plain','image/png','image/jpeg') THEN RETURN false; END IF;
  IF NOT EXISTS(SELECT 1 FROM crm_private_documents.inbound_enabled WHERE instance=p_instance)
  OR NOT EXISTS(SELECT 1 FROM public.integration_webhook_receipts w WHERE w.id=p_receipt AND w.provider_name='meta_cloud_api' AND w.provider_instance_ref=p_instance AND w.event_type='message' AND w.processing_status='processing' AND w.deduplication_key='meta_cloud_api:'||p_instance||':message:'||p_external)
@@ -166,19 +167,6 @@ BEGIN
  INSERT INTO crm_private_documents.prelink_intent(receipt_id,instance,sender_id,external_message_id,media_id,message_id,conversation_id,contact_id,mime)
  VALUES(p_receipt,p_instance,p_sender,p_external,p_media,p_message,p_conversation,p_contact,p_mime) ON CONFLICT DO NOTHING;
  RETURN EXISTS(SELECT 1 FROM crm_private_documents.prelink_intent i WHERE i.receipt_id=p_receipt AND i.instance=p_instance AND i.sender_id=p_sender AND i.external_message_id=p_external AND i.media_id=p_media AND i.message_id=p_message AND i.conversation_id=p_conversation AND i.contact_id=p_contact AND i.mime=p_mime);
-END $$;
-REVOKE ALL ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,text,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,text,uuid,uuid,uuid,text) TO service_role;
-
-
- OR p_external IS NULL OR length(p_external) NOT BETWEEN 1 AND 256
- OR p_mime IS NULL OR p_mime NOT IN ('application/pdf','text/plain','image/png','image/jpeg') THEN RETURN false; END IF;
- IF NOT EXISTS(SELECT 1 FROM crm_private_documents.inbound_enabled WHERE instance=p_instance)
- OR NOT EXISTS(SELECT 1 FROM public.integration_webhook_receipts w WHERE w.id=p_receipt AND w.provider_name='meta_cloud_api' AND w.provider_instance_ref=p_instance AND w.event_type='message' AND w.processing_status='processing' AND w.deduplication_key='meta_cloud_api:'||p_instance||':message:'||p_external)
- OR NOT EXISTS(SELECT 1 FROM public.service_conversations c WHERE c.id=p_conversation AND c.contact_id=p_contact AND c.channel='whatsapp') THEN RETURN false; END IF;
- INSERT INTO crm_private_documents.prelink_intent(receipt_id,instance,external_message_id,media_id,message_id,conversation_id,contact_id,mime)
- VALUES(p_receipt,p_instance,p_external,p_media,p_message,p_conversation,p_contact,p_mime) ON CONFLICT DO NOTHING;
- RETURN EXISTS(SELECT 1 FROM crm_private_documents.prelink_intent i WHERE i.receipt_id=p_receipt AND i.instance=p_instance AND i.external_message_id=p_external AND i.media_id=p_media AND i.message_id=p_message AND i.conversation_id=p_conversation AND i.contact_id=p_contact AND i.mime=p_mime);
 END $$;
 REVOKE ALL ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,text,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,text,uuid,uuid,uuid,text) TO service_role;
