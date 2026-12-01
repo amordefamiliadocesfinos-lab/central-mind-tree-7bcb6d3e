@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readCardOfxHeader,reviewCardStatement,type CardEntry,type CardLine} from './cardStatementReview.ts';
+import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,type CardEntry,type CardLine} from './cardStatementReview.ts';
 const header=readCardOfxHeader('<CCSTMTRS><CURDEF>BRL<DTSTART>20260910<DTEND>20261010<LEDGERBAL><BALAMT>-155.11</LEDGERBAL></CCSTMTRS>');
 const line=(id:string,value:number,description:string,externalId:string,type:CardLine['type']='saida')=>({id,hash:id,date:'2026-09-17',description,value,externalId,type});
 const entry=(l:ReturnType<typeof line>,patch:Partial<CardEntry>={}):CardEntry=>({id:l.id,import_hash:l.hash,account_id:'card',type:'pagar',value:l.value,value_paid:l.value,due_date:l.date,payment_date:'2026-10-19',lifecycle_status:'active',import_source:'extrato_cartao',is_conciliated:false,...patch});
@@ -20,4 +20,13 @@ test('repeated exact identity is not counted twice and no balance is invented',(
  const a=line('a',50,'Fuel','1');
  const r=reviewCardStatement([a,a],[entry(a)],'card',readCardOfxHeader('<CCSTMTRS><CURDEF>BRL</CCSTMTRS>'),[]);
  assert.equal(r.found,0);assert.equal(r.balanceDifference,null);assert.ok(r.rows.every(l=>l.status==='review'));
+});
+
+test('prepare only new card expenses, keep distinct identifiers and require review for nearby historical facts',()=>{
+ const lines=[line('a',50,'Fuel','1'),line('b',50,'Fuel','2'),line('c',19,'Other','3'),line('d',21,'Missing FITID',''),line('p',100,'Pagamento recebido','5','entrada')];
+ const review=reviewCardStatement(lines,[],'card',header,[]);
+ const draft=prepareCardPurchases(review,[{import_hash:'old',due_date:'2026-09-18',value:'19.00'}]);
+ assert.deepEqual(draft.candidates.map(r=>r.hash),['a','b']);
+ assert.deepEqual(draft.needsReview,['c','d']);
+ assert.equal(draft.candidates.reduce((sum,r)=>sum+r.cents,0),10000);
 });
