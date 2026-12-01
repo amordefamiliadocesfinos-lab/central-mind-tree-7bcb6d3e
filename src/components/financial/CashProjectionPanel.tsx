@@ -1,4 +1,6 @@
 import {useMemo,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {financialOriginLinks} from '@/lib/financial/originLinks';
 import {CashScenarioPanel} from './CashScenarioPanel';
 import {CashDecisionPanel} from './CashDecisionPanel';
 import {CartesianGrid,Line,LineChart,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
@@ -12,6 +14,12 @@ export function CashProjectionPanel({accounts,entries,today}:{accounts:PositionA
  const [horizon,setHorizon]=useState<30|60|90>(30);
  const result=useMemo(()=>{try{return {report:projectCash(accounts,entries,today,horizon),error:null};}catch(e){return {report:null,error:e instanceof Error?e.message:'Projeção indisponível.'};}},[accounts,entries,today,horizon]);
  const p=result.report;
+ const entriesById=useMemo(()=>new Map(entries.map(e=>[e.id,e])),[entries]);
+ const originLinks=(id:string)=>{
+  const entry=entriesById.get(id);
+  const links=entry?financialOriginLinks(entry):[];
+  return links.length?<div className="flex flex-wrap gap-1 py-1">{links.map(link=><Button key={link.to} size="sm" variant="outline" asChild><Link to={link.to}>{link.label}</Link></Button>)}</div>:<p className="text-xs text-muted-foreground">Sem origem vinculada disponível.</p>;
+ };
  return <section className="border-t pt-3 space-y-3">
   <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Fluxo de caixa futuro e agenda financeira</h3><div className="flex gap-1">{([30,60,90] as const).map(n=><Button key={n} size="sm" variant={horizon===n?'default':'outline'} onClick={()=>setHorizon(n)} aria-pressed={horizon===n}>{n} dias</Button>)}</div></div>
   <p className="text-xs text-muted-foreground">Projeção gerencial por vencimento das obrigações ativas já registradas. Pagamentos vencidos entram hoje; recebíveis vencidos ficam separados, sem data de entrada presumida. Recebimentos futuros pressupõem pagamento pontual, não garantido. Não inclui vendas futuras, obrigações não registradas ou novas recorrências ainda não materializadas.</p>
@@ -23,11 +31,11 @@ export function CashProjectionPanel({accounts,entries,today}:{accounts:PositionA
    <p className="text-sm">{p.firstShortfall?'Primeiro déficit projetado: '+date(p.firstShortfall):'Nenhum déficit no cenário registrado deste horizonte.'}</p>
    <p className="text-xs text-muted-foreground">Cobertura adicional = maior insuficiência de saldo diário, incluindo o inicial. É um indicador parcial da necessidade de caixa para capital de giro, não o cálculo contábil de NCG. Entradas e saídas no mesmo dia são compensadas no fechamento diário, sem presumir ordem intradiária.</p>
    <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={p.days}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="date" tickFormatter={v=>date(v).slice(0,5)} minTickGap={25}/><YAxis tickFormatter={v=>formatCurrency(v,{compact:true})}/><Tooltip labelFormatter={v=>date(String(v))} formatter={(v:number)=>money(v)}/><ReferenceLine y={0} stroke="#ef4444" strokeDasharray="4 4"/><Line type="linear" dataKey="balance" name="Saldo projetado" stroke="#2563eb" dot={false}/></LineChart></ResponsiveContainer></div>
-   <div className="rounded border p-2 text-sm space-y-1"><p>Pagamentos vencidos incluídos hoje: <strong>{money(p.overduePayables)}</strong></p><details><summary>Recebíveis vencidos não projetados: {money(p.overdueReceivables)} ({p.overdueReceiptCount})</summary><div className="max-h-56 overflow-auto">{p.overdueReceiptEvents.map(e=><div key={e.id} className="border-t py-1"><p>{date(e.originalDue)} · {e.description||'Obrigação registrada'} · {money(e.amount)}</p><p className="text-xs break-all text-muted-foreground">{e.id}</p></div>)}</div></details><p>Após o horizonte: a receber {money(p.beyondIncoming)} · a pagar {money(p.beyondOutgoing)}</p></div>
+   <div className="rounded border p-2 text-sm space-y-1"><p>Pagamentos vencidos incluídos hoje: <strong>{money(p.overduePayables)}</strong></p><details><summary>Recebíveis vencidos não projetados: {money(p.overdueReceivables)} ({p.overdueReceiptCount})</summary><div className="max-h-56 overflow-auto">{p.overdueReceiptEvents.map(e=><div key={e.id} className="border-t py-1"><p>{date(e.originalDue)} · {e.description||'Obrigação registrada'} · {money(e.amount)}</p><p className="text-xs break-all text-muted-foreground">{e.id}</p>{originLinks(e.id)}</div>)}</div></details><p>Após o horizonte: a receber {money(p.beyondIncoming)} · a pagar {money(p.beyondOutgoing)}</p></div>
    <CashDecisionPanel report={p}/>
    <CashScenarioPanel accounts={accounts} entries={entries} today={today} horizon={horizon} base={p}/>
    <h4 className="font-medium">Agenda por vencimento</h4>
-   <div className="max-h-80 overflow-auto space-y-1">{p.days.filter(d=>d.events.length).map(d=><details key={d.date} className="rounded border p-2 text-sm"><summary>{date(d.date)} · Entradas {money(d.incoming)} · Saídas {money(d.outgoing)} · Saldo {money(d.balance)}</summary>{d.events.map(e=><div key={e.id} className="border-t py-1"><p>{e.type==='pagar'?'Pagar':'Receber'} · {e.description||'Obrigação registrada'} · {money(e.amount)}</p><p className="text-xs break-all text-muted-foreground">Vencimento original: {date(e.originalDue)} · {e.id}</p></div>)}</details>)}{!p.days.some(d=>d.events.length)&&<p className="text-sm text-muted-foreground">Nenhum compromisso registrado no horizonte selecionado.</p>}</div>
+   <div className="max-h-80 overflow-auto space-y-1">{p.days.filter(d=>d.events.length).map(d=><details key={d.date} className="rounded border p-2 text-sm"><summary>{date(d.date)} · Entradas {money(d.incoming)} · Saídas {money(d.outgoing)} · Saldo {money(d.balance)}</summary>{d.events.map(e=><div key={e.id} className="border-t py-1"><p>{e.type==='pagar'?'Pagar':'Receber'} · {e.description||'Obrigação registrada'} · {money(e.amount)}</p><p className="text-xs break-all text-muted-foreground">Vencimento original: {date(e.originalDue)} · {e.id}</p>{originLinks(e.id)}</div>)}</details>)}{!p.days.some(d=>d.events.length)&&<p className="text-sm text-muted-foreground">Nenhum compromisso registrado no horizonte selecionado.</p>}</div>
   </>}
  </section>;
 }
