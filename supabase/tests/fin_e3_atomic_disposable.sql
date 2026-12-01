@@ -287,3 +287,46 @@ BEGIN
  PERFORM set_config('fin_fixture.actor','',true);
  RAISE NOTICE 'PASS E3 identity fixture: canonical legacy hash, reject invalid identity, admin fixture, replay and no API grants';
 END $identitytest$;
+
+-- Fixture tables for pilot exclusion rules only. Real Core links are not modified.
+CREATE TABLE public.production_closing_financial_entries(financial_entry_id uuid NOT NULL);
+CREATE TABLE public.financial_order_links(financial_entry_id uuid NOT NULL);
+\ir ../../docs/architecture/proposals/FIN_E3_PROTECTED_PILOT_CANDIDATE_NAO_APLICAR.sql
+DO $pilot_test$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; d date:='2027-04-01'; actor uuid; other uuid:=gen_random_uuid();
+ e uuid; m uuid; h text; rows jsonb; result jsonb; balance numeric; nm bigint;
+BEGIN
+ SELECT auth_user_id INTO STRICT actor FROM public.app_users WHERE role='Administrador' AND access_model='legacy' AND is_active AND auth_user_id IN (SELECT id FROM auth.users WHERE NOT is_anonymous);
+ INSERT INTO auth.users VALUES(other,false);
+ INSERT INTO public.app_users(auth_user_id,role,access_model,is_active) VALUES(other,'Administrador','legacy',true);
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('receber','Pilot existing fact',71.21,d,b) RETURNING id INTO e;
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,71.21,d) RETURNING id INTO m;
+ UPDATE public.financial_entries SET payment_date=d WHERE id=e;
+ h:=public.fin_e3_statement_hash_candidate(b,d,71.21,'receber','Pilot existing fact',NULL);
+ rows:=jsonb_build_array(jsonb_build_object('mode','movement','type','receber','value','71.21','movement_date',d,'hash',h,'description','Pilot existing fact','movement_id',m));
+ SELECT current_balance INTO balance FROM public.financial_accounts WHERE id=b;
+ SELECT count(*) INTO nm FROM public.financial_movements;
+ PERFORM set_config('fin_fixture.actor',actor::text,true);
+ BEGIN PERFORM fin_e3_pilot_private.attach_approved_evidence_candidate(b,'fixture.csv','csv',rows);RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected pilot authorization required' THEN RAISE;END IF;END;
+ INSERT INTO fin_e3_pilot_private.authorizations VALUES(actor,b,m,h,'fixture-only',now()+interval '1 hour',true);
+ PERFORM set_config('fin_fixture.actor',other::text,true);
+ BEGIN PERFORM fin_e3_pilot_private.attach_approved_evidence_candidate(b,'fixture.csv','csv',rows);RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected pilot authorization required' THEN RAISE;END IF;END;
+ PERFORM set_config('fin_fixture.actor',actor::text,true);
+ UPDATE fin_e3_pilot_private.authorizations SET expires_at=now()-interval '1 second';
+ BEGIN PERFORM fin_e3_pilot_private.attach_approved_evidence_candidate(b,'fixture.csv','csv',rows);RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected pilot authorization required' THEN RAISE;END IF;END;
+ UPDATE fin_e3_pilot_private.authorizations SET expires_at=now()+interval '1 hour';
+ INSERT INTO public.production_closing_financial_entries VALUES(e);
+ BEGIN PERFORM fin_e3_pilot_private.attach_approved_evidence_candidate(b,'fixture.csv','csv',rows);RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'pilot movement outside safe recorte' THEN RAISE;END IF;END;
+ DELETE FROM public.production_closing_financial_entries WHERE financial_entry_id=e;
+ BEGIN PERFORM fin_e3_pilot_private.attach_approved_evidence_candidate(b,'fixture.csv','csv',jsonb_build_array((rows->0)||jsonb_build_object('mode','new')));RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'pilot expects one existing movement' THEN RAISE;END IF;END;
+ result:=fin_e3_pilot_private.attach_approved_evidence_candidate(b,'fixture.csv','csv',rows);
+ IF (result->>'count')::int<>1 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance OR (SELECT count(*) FROM public.financial_movements)<>nm THEN RAISE EXCEPTION 'pilot cash changed';END IF;
+ result:=fin_e3_pilot_private.attach_approved_evidence_candidate(b,'fixture.csv','csv',rows);
+ IF (result->'rows'->0->>'replayed')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'pilot replay failed';END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_schema_privilege(role_name,'fin_e3_pilot_private','USAGE') OR has_table_privilege(role_name,'fin_e3_pilot_private.authorizations','INSERT') OR has_function_privilege(role_name,'fin_e3_pilot_private.attach_approved_evidence_candidate(uuid,text,text,jsonb)','EXECUTE')) THEN RAISE EXCEPTION 'pilot ACL leak';END IF;
+ -- Remove synthetic second admin to keep the separate concurrency fixture unambiguous.
+ DELETE FROM public.app_users WHERE auth_user_id=other;
+ DELETE FROM auth.users WHERE id=other;
+ PERFORM set_config('fin_fixture.actor','',true);
+ RAISE NOTICE 'PASS protected identity, expired authority, linked production rejection, unchanged cash and replay';
+END $pilot_test$;
