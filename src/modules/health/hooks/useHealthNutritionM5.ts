@@ -46,7 +46,7 @@ export type RecipeVersion = {
   id: string; recipe_id: string; athlete_id: string | null; status: string; title: string; version_number?: number;
   yield_amount: number | null; yield_unit: string | null; servings: number | null;
 };
-export type Food = { id: string; canonical_name: string; brand: string | null; basis_amount: number; basis_unit: string; energy_kcal: number | null; protein_g: number | null; };
+export type Food = { id: string; canonical_name: string; brand: string | null; basis_amount: number; basis_unit: string; energy_kcal: number | null; protein_g: number | null; carbohydrate_g?:number|null; fat_g?:number|null; fiber_g?:number|null; source_version?:string|null; source_food_key?:string; };
 export type FoodLogDay = { id: string; athlete_id: string; log_date: string; completeness_status: string; registration_level: string; confidence: string; };
 export type MealLog = { id: string; food_log_day_id: string; athlete_id: string; meal_type: string; occurred_at: string | null; };
 export type MealItem = {
@@ -119,7 +119,7 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
         .in("status", ["active", "draft", "paused"]).order("created_at", { ascending: false }).limit(1).maybeSingle(),
       db.from("health_recipes").select("*").or(`athlete_id.eq.${athleteId},owner_scope.eq.global`)
         .in("status", ["active", "draft"]).order("created_at", { ascending: false }),
-      db.from("health_foods").select("id,canonical_name,brand,basis_amount,basis_unit,energy_kcal,protein_g")
+      db.from("health_foods").select("id,canonical_name,brand,basis_amount,basis_unit,energy_kcal,protein_g,carbohydrate_g,fat_g,fiber_g,source_version,source_food_key")
         .eq("is_active", true).order("canonical_name", { ascending: true }).limit(200),
       db.from("health_food_log_days").select("*").eq("athlete_id", athleteId).eq("log_date", today).maybeSingle(),
       db.from("health_d01_meal_intentions").select("*",{count:"exact"}).eq("athlete_id",athleteId).eq("planned_date",today).order("created_at"),
