@@ -39,7 +39,7 @@ test('local HTTP composition: repeated delivery is idempotent in fixture',async 
  const h=await harness(t);assert.equal((await h.send()).status,204);assert.equal((await h.send()).status,204);assert.equal(h.events.size,1);assert.equal(h.calls.length,2);
 });
 test('local HTTP composition: duplicate auth and noncanonical path rejected',async t=>{
- const h=await harness(t);assert.equal((await h.send(raw,['Authorization',sign(raw),'Authorization',sign(raw)])).status,401);
+ const h=await harness(t);assert.equal((await h.send(raw,['Host','127.0.0.1','Transfer-Encoding','chunked','Authorization',sign(raw),'Authorization',sign(raw)])).status,401);
  assert.equal((await h.send(raw,{'Authorization':sign(raw)},'/push?extra=1')).status,404);assert.equal(h.calls.length,0);
 });
 test('local HTTP composition: oversized streamed body rejected',async t=>{
