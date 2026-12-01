@@ -51,6 +51,7 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,source=$GITHUB_WORKSPACE/services/integration-hub/tests,target=/workspace/services/integration-hub/tests,readonly" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/supabase/functions/integration-core-bridge,target=/workspace/supabase/functions/integration-core-bridge,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/supabase/functions/shopee-push-persistence,target=/workspace/supabase/functions/shopee-push-persistence,readonly" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/docs/operations/jornada-sku-v13,target=/workspace/docs/operations/jornada-sku-v13,readonly" \
             painel-shopee-hub-ci:${{ github.sha }} \
             sh -c 'node --test tests/*.test.mjs'
@@ -236,6 +237,17 @@ jobs:
           trap 'dropdb --if-exists push_e27_authority_disposable; psql -X -d cycle_test -v ON_ERROR_STOP=1 -c "DROP ROLE IF EXISTS shopee_push_accept_runtime, shopee_push_accept_owner"' EXIT
           export PGDATABASE=push_e27_authority_disposable
           SHOPEE_PUSH_AUTHORITY_TEST=1 node --test services/integration-hub/tests/shopee-push-authority-postgres.test.mjs
+
+      - name: E2.7 Core gateway typecheck and role proof (disposable)
+        run: |
+          set -Eeuo pipefail
+          deno check --no-lock supabase/functions/shopee-push-persistence/index.ts
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e27_gateway_disposable
+          trap 'dropdb --if-exists push_e27_gateway_disposable' EXIT
+          export PGDATABASE=push_e27_gateway_disposable
+          SHOPEE_PUSH_GATEWAY_TEST=1 node --test services/integration-hub/tests/shopee-push-core-gateway-candidate.test.mjs
 
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
