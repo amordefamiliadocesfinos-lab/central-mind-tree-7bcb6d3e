@@ -1,4 +1,5 @@
 // E2.7 Core endpoint verifier: same persistence protocol as Hub E2.3.
+import { Buffer } from 'node:buffer';
 import { createHash, createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 const ACTION='shopee.push.order_status.accept';
 const fields=['schemaVersion','eventKey','partnerId','shopId','code','orderSn','status','updateTime','deliveryTime'];
