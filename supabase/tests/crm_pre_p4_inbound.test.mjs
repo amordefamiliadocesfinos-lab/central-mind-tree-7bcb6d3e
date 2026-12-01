@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {createLabPorts} from './crm_p3_connected_ports_LAB_ONLY.mjs';
 import {receiveProtectedAttachment} from '../candidates/crm_pre_p4_inbound_gateway_LAB_ONLY.mjs';
 const work=process.env.CRM_P2_WORKSPACE;assert.ok(work?.startsWith('/tmp/crm-p2-disposable-'));assert.equal(process.env.CRM_PRE_P4_INBOUND_LAB_ONLY,'YES');
@@ -110,7 +110,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  const {privateReviewCandidate}=await import('../functions/_shared/crm/private-documents/review-gateway.mjs');
  const {withDurableUpload,reconcilePrivateUpload}=await import('../functions/_shared/crm/private-documents/upload-recovery.mjs');
  const {digest}=await import('../functions/_shared/crm/private-documents/meta-download.mjs');
- const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
+ const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,isPrivateInboundProtectedScope,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
  const never=()=>{throw Error('hard-off must not read environment')};
  assert.equal(CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,false);
  assert.equal(isPrivateInboundCandidate(f.e),false);
@@ -232,6 +232,13 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(isPrivateInboundCandidate({...pending.e,providerInstanceRef:'99999'},true,instance2),false);
  assert.equal(isPrivateInboundCandidate(pending.e,true,null),false);
  assert.equal(isPrivateInboundCandidate(pending.e,false,instance2),false);
+ assert.equal(isPrivateInboundProtectedScope(pending.e),false);
+ assert.equal(isPrivateInboundProtectedScope(pending.e,instance2),true);
+ assert.equal(isPrivateInboundProtectedScope({...pending.e,providerInstanceRef:'99999'},instance2),false);
+ assert.equal(isPrivateInboundProtectedScope({...pending.e,messageType:'text'},instance2),false);
+ assert.equal(isPrivateInboundProtectedScope({...pending.e,direction:'outbound'},instance2),false);
+ assert.equal((await receiveOfficialPrivateDocument(pending.e,pending.ctx,never)).state,'disabled');
+ console.log('CRM_G2_SUSPENSION_RETAINS_PRIVATE_SCOPE_PASS');
  const wrong=prelinkFixture();
  assert.equal(await stagePrivatePrelink({...wrong.e,providerInstanceObserved:false},wrong.ctx,conf,op),false);
  assert.equal(await stagePrivatePrelink({...wrong.e,contactPhoneRaw:'550000000002'},wrong.ctx,conf,op),false);
@@ -243,11 +250,34 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal((await recoverSignedPrivateReplay({...wrong.e,contactPhoneRaw:'550000000002'},conf,op)).state,'pending_reconciliation');
  sql("UPDATE crm_private_documents.access_grants SET revoked_at=NULL WHERE auth_user_id="+q(operator.id)+" AND purpose='ocr';");
  assert.equal((await review(operator,'resolve')).status,200);
+
+ // Prove the exact binding lock conflicts with a second transaction changing
+ // the conversation, but does not require any authority-table write grant.
+ const child=spawn('docker',['exec','-i',db,'psql','-X','-A','-t','-v','ON_ERROR_STOP=1','-U','postgres','-d','postgres'],{stdio:['pipe','pipe','pipe']});
+ const exited=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)});
+ let output='',errors='';
+ child.stderr.on('data',x=>{errors+=String(x)});
+ const locked=new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error('lock handshake timeout')),10000);
+  child.stdout.on('data',x=>{output+=String(x);if(output.includes('CRM_BINDING_LOCK_HELD')){clearTimeout(timer);resolve()}});
+  child.once('exit',()=>{clearTimeout(timer);reject(Error('lock process exited '+errors))});
+ });
+ try{
+  child.stdin.write("BEGIN; SET LOCAL ROLE service_role; SELECT crm_private_documents.lock_canonical_binding("+q(a.ctx.receiptId)+");\n\\echo CRM_BINDING_LOCK_HELD\n");
+  await locked;assert.match(output,/(^|\n)t\n/);
+  assert.throws(()=>sql("BEGIN; SET LOCAL lock_timeout='300ms'; UPDATE public.service_conversations SET contact_id="+q(other)+" WHERE id="+q(conv)+"; COMMIT;"),e=>String(e.stderr).includes('lock timeout'));
+ }finally{child.stdin.end("ROLLBACK;\n\\q\n");await exited}
+ assert.equal(sql("SELECT contact_id FROM public.service_conversations WHERE id="+q(conv)),contact);
+ assert.throws(()=>sql("UPDATE crm_private_documents.provider_contact_authority SET contact_id="+q(other)+" WHERE instance="+q(instance2)),e=>String(e.stderr).includes('Authority is immutable'));
+
  sql("UPDATE crm_private_documents.provider_contact_authority SET revoked_at=now() WHERE instance="+q(instance2));
  assert.equal((await recoverSignedPrivateReplay(wrong.e,conf,op)).state,'pending_reconciliation');
  assert.equal((await review(operator,'resolve')).status,404);
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.assets WHERE message_id="+q(wrong.ctx.messageId)),'0');
  assert.equal(sql("SELECT has_table_privilege('service_role','crm_private_documents.provider_contact_authority','INSERT,UPDATE,DELETE') OR has_table_privilege('authenticated','crm_private_documents.provider_contact_authority','INSERT,UPDATE,DELETE')"),'f');
+ assert.throws(()=>sql("UPDATE crm_private_documents.provider_contact_authority SET revoked_at=NULL WHERE instance="+q(instance2)),e=>String(e.stderr).includes('Authority is immutable'));
+ assert.throws(()=>sql("DELETE FROM crm_private_documents.provider_contact_authority WHERE instance="+q(instance2)),e=>String(e.stderr).includes('Authority history must be preserved'));
+ console.log('CRM_G2_CANONICAL_LOCK_AND_TERMINAL_REVOCATION_PASS');
  console.log('CRM_G2_PROTECTED_SENDER_AND_PILOT_PASS');
 
 

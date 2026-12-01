@@ -9,8 +9,12 @@ export const CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED=false;
 // A reviewed pilot must explicitly select one instance. No environment-only activation.
 export const CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE=null;
 const config=Object.freeze({serverCandidate:true,enabled:CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,allowImages:true});
+export function isPrivateInboundProtectedScope(event,pilotInstance=CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE){
+ // A selected pilot remains protected when processing is suspended.
+ return typeof pilotInstance==='string'&&/^[0-9]{1,64}$/.test(pilotInstance)&&event?.providerInstanceRef===pilotInstance&&event?.accepted===true&&event.providerName==='meta_cloud_api'&&event.eventType==='message'&&event.direction==='inbound'&&event.source==='provider'&&['document','image'].includes(event.messageType);
+}
 export function isPrivateInboundCandidate(event,enabled=CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,pilotInstance=CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE){
- return enabled===true&&typeof pilotInstance==='string'&&/^[0-9]{1,64}$/.test(pilotInstance)&&event?.providerInstanceRef===pilotInstance&&event?.accepted===true&&event.providerName==='meta_cloud_api'&&event.eventType==='message'&&event.direction==='inbound'&&event.source==='provider'&&['document','image'].includes(event.messageType);
+ return enabled===true&&isPrivateInboundProtectedScope(event,pilotInstance);
 }
 function serverOptions(env,includeMeta){
  return {...config,projectUrl:env('SUPABASE_URL'),serviceKey:env('SUPABASE_SERVICE_ROLE_KEY'),publicKey:env('SUPABASE_ANON_KEY'),...(includeMeta?{meta:{phoneNumberId:env('META_WHATSAPP_PHONE_NUMBER_ID'),graphVersion:env('META_GRAPH_API_VERSION'),accessToken:env('META_WHATSAPP_ACCESS_TOKEN')}}:{})};
