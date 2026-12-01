@@ -29,6 +29,7 @@ on:
       - 'docs/architecture/proposals/FIN_ANON_CONTAINMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E1_E3_PREFLIGHT_READONLY.sql'
       - 'supabase/tests/fin_e3_atomic_disposable.sql'
+      - 'supabase/tests/fin_e3_legacy_coexistence_disposable.sh'
       - 'supabase/migrations/20260812210000_imported_movement_reconciliation.sql'
       - '.github/workflows/financial-d1-schema-disposable.yml'
 permissions:
@@ -119,6 +120,14 @@ jobs:
         run: |
           createdb -h localhost -U postgres fin_e3_disposable
           psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_e3_atomic_disposable.sql
+
+      - name: Concurrent legacy financial writer and statement gate
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: localtest
+          PGDATABASE: fin_e3_disposable
+        run: bash supabase/tests/fin_e3_legacy_coexistence_disposable.sh
 
       - name: Read-only readiness report after disposable containment
         env:

@@ -37,6 +37,30 @@ BEGIN
  FOR r IN SELECT * FROM jsonb_to_recordset(p_rows) x(movement_date date,value numeric,type text,description text,external_id text,hash text) LOOP
   IF r.hash IS DISTINCT FROM public.fin_e3_statement_hash_candidate(p_account,r.movement_date,r.value,r.type,r.description,r.external_id) THEN RAISE EXCEPTION 'statement identity mismatch'; END IF;
  END LOOP;
+ -- A bounded, conservative laboratory cut: do not wait behind old writers.
+ -- These locks prevent concurrent DML through paths that do not take our hash locks.
+ -- They do not prevent a later legacy writer from posting a duplicate after commit.
+ LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+ IF EXISTS(
+  SELECT 1 FROM jsonb_array_elements(p_rows) WITH ORDINALITY a(item,n)
+  JOIN jsonb_array_elements(p_rows) WITH ORDINALITY b(item,n) ON a.n<b.n
+  WHERE (a.item->>'mode' IN ('new','entry') OR b.item->>'mode' IN ('new','entry'))
+    AND a.item->>'type'=b.item->>'type' AND (a.item->>'value')::numeric=(b.item->>'value')::numeric
+    AND abs((a.item->>'movement_date')::date-(b.item->>'movement_date')::date)<=7
+ ) THEN RAISE EXCEPTION 'statement possible repeated batch fact requires review'; END IF;
+ -- Recheck the ledger on the server; a different format/description must not
+ -- silently create another movement. Same-day equal-value facts may be legitimate,
+ -- but require individual review. Never infer a duplicate or auto-link.
+ FOR r IN SELECT * FROM jsonb_to_recordset(p_rows) x(mode text,type text,movement_date date,value numeric,hash text,entry_id uuid,movement_id uuid) LOOP
+  IF r.mode='new' AND NOT EXISTS(SELECT 1 FROM public.financial_entries e WHERE e.import_hash=r.hash) THEN
+   IF EXISTS(SELECT 1 FROM public.financial_entries e WHERE e.lifecycle_status='active' AND e.type=r.type AND (e.account_id=p_account OR e.account_id IS NULL) AND e.due_date BETWEEN r.movement_date-7 AND r.movement_date+7 AND (e.value=r.value OR e.value-e.value_paid=r.value))
+   OR EXISTS(SELECT 1 FROM public.financial_movements m JOIN public.financial_entries e ON e.id=m.entry_id WHERE e.type=r.type AND (m.account_id=p_account OR m.account_id IS NULL) AND m.movement_date BETWEEN r.movement_date-7 AND r.movement_date+7 AND m.value=r.value)
+   THEN RAISE EXCEPTION 'statement possible existing fact requires review'; END IF;
+  ELSIF r.mode='entry' AND NOT EXISTS(SELECT 1 FROM public.financial_movements m WHERE m.import_hash=r.hash) THEN
+   IF EXISTS(SELECT 1 FROM public.financial_movements m JOIN public.financial_entries e ON e.id=m.entry_id WHERE e.type=r.type AND (m.account_id=p_account OR m.account_id IS NULL) AND m.movement_date BETWEEN r.movement_date-7 AND r.movement_date+7 AND m.value=r.value)
+   THEN RAISE EXCEPTION 'statement possible existing movement requires review'; END IF;
+  END IF;
+ END LOOP;
  RETURN public.fin_e3_import_statement_batch_v1(p_account,p_file_name,p_file_type,p_rows);
 END $batch$;
 REVOKE ALL ON FUNCTION public.fin_e3_statement_authorized_batch_candidate(uuid,text,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
