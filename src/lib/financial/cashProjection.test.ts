@@ -1,3 +1,4 @@
+import {financialOriginLinks} from './originLinks.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {projectCash} from './cashProjection.ts';
@@ -22,4 +23,17 @@ test('duplicate entries, invalid money and impossible dates fail closed',()=>{
  assert.throws(()=>projectCash([account],[e,e],today,30));
  assert.throws(()=>projectCash([account],[{...e,due_date:'2026-02-30'}],today,30));
  assert.throws(()=>projectCash([account],[{...e,value:-1}],today,30));
+});
+
+test('agenda event references recover the exact original obligation even when overdue payment shifts to today',()=>{
+ const rows=[{...entry('p','pagar',100,20,'2026-11-26'),purchase_order_id:'purchase'},
+ {...entry('r','receber',120,0,'2026-11-27'),order_id:'sale'},
+ {...entry('x','pagar',40,0,'2026-11-30')}];
+ const p=projectCash([account],rows,today,30);
+ const byId=new Map(rows.map(row=>[row.id,row]));
+ assert.equal(p.days[0].events[0].originalDue,'2026-11-26');
+ assert.equal(financialOriginLinks(byId.get(p.days[0].events[0].id)??{})[0].to,'/operacoes?tab=purchases&purchaseId=purchase');
+ assert.equal(financialOriginLinks(byId.get(p.overdueReceiptEvents[0].id)??{})[0].to,'/operacoes?tab=orders&orderId=sale');
+ assert.deepEqual(financialOriginLinks(byId.get('x')??{}),[]);
+ assert.equal(p.overduePayables,80);assert.equal(p.overdueReceivables,120);
 });
