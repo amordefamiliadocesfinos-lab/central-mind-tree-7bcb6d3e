@@ -48,7 +48,7 @@ BEGIN
  SELECT * INTO a FROM nucleo_u06f_private.register_co_return(req,oid,'TSTCOL','ca666666-6666-4666-8666-444444444444','entregue','Result','Evidence','Residual');
  SELECT * INTO b FROM nucleo_u06f_private.register_co_return(req,oid,'TSTCOL','ca666666-6666-4666-8666-444444444444','entregue','Result','Evidence','Residual');
  IF a.confirmation<>'confirmado_por_readback' OR b.confirmation<>'confirmado_existente' OR NOT EXISTS(SELECT 1 FROM public.nucleo_collaboration_requests c JOIN public.nucleo_coordination_orders o ON o.collaboration_id=c.id WHERE c.source_front_id='ca666666-6666-4666-8666-333333333333' AND o.id=oid AND o.status='entregue' AND o.result='Result' AND o.return_request=req AND o.terminal_actor IS NULL) THEN RAISE EXCEPTION 'correlated return failed'; END IF;
- IF EXISTS(SELECT 1 FROM co06_before b LEFT JOIN public.nucleo_development_workstreams w ON w.id=b.id WHERE to_jsonb(w) IS DISTINCT FROM b.state) OR EXISTS(SELECT 1 FROM co06_events b LEFT JOIN public.nucleo_development_events e ON e.id=b.id WHERE to_jsonb(e) IS DISTINCT FROM b.state) THEN RAISE EXCEPTION 'M3 changed'; END IF;
+ IF EXISTS(SELECT 1 FROM co06_before prior LEFT JOIN public.nucleo_development_workstreams w ON w.id=prior.id WHERE to_jsonb(w) IS DISTINCT FROM prior.state) OR EXISTS(SELECT 1 FROM co06_events prior LEFT JOIN public.nucleo_development_events e ON e.id=prior.id WHERE to_jsonb(e) IS DISTINCT FROM prior.state) THEN RAISE EXCEPTION 'M3 changed'; END IF;
 END $ret$;
 ROLLBACK;
 SELECT 'PASS CO06 request, exact front, manager authorization, rejection, CO05 return, M3 preserved' AS result;
