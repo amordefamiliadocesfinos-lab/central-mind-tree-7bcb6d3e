@@ -226,6 +226,17 @@ jobs:
           export PGDATABASE=push_e26_disposable
           SHOPEE_PUSH_RESILIENCE_TEST=1 node --test services/integration-hub/tests/shopee-push-resilience-postgres.test.mjs
 
+      - name: E2.7 dedicated Push acceptance authority proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e27_authority_disposable
+          trap 'dropdb --if-exists push_e27_authority_disposable; psql -X -d cycle_test -v ON_ERROR_STOP=1 -c "DROP ROLE IF EXISTS shopee_push_accept_runtime, shopee_push_accept_owner"' EXIT
+          export PGDATABASE=push_e27_authority_disposable
+          SHOPEE_PUSH_AUTHORITY_TEST=1 node --test services/integration-hub/tests/shopee-push-authority-postgres.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 
