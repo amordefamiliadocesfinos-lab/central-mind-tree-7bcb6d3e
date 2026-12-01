@@ -50,7 +50,7 @@ describe("SX01 diary — synthetic existing M5/M6 controllers",()=>{
   fireEvent.change(input,{target:{value:"125,5"}});
   fireEvent.click(button);fireEvent.click(button);
   expect(n.logFoodItem).toHaveBeenCalledTimes(1);
-  expect(n.logFoodItem).toHaveBeenCalledWith("meal-b",n.foods[1],125.5,"ml","declared_quantity");
+  expect(n.logFoodItem).toHaveBeenCalledWith("meal-b",n.foods[1],125.5,"ml","declared_quantity","unknown","unknown");
   resolve();await waitFor(()=>expect(s.refresh).toHaveBeenCalledTimes(1));
  });
  it("confirms completion and reopens explicitly; cancel does not write",async()=>{
@@ -109,14 +109,14 @@ describe("SX01 residual safety",()=>{
   fireEvent.change(screen.getByLabelText("Quantidade (g)"),{target:{value:"100"}});
   fireEvent.change(screen.getByLabelText("Origem da quantidade"),{target:{value:"weighed"}});
   fireEvent.click(screen.getByRole("button",{name:"Registrar alimento"}));
-  await waitFor(()=>expect(n.logFoodItem).toHaveBeenCalledWith("meal-a",n.foods[0],100,"g","weighed"));
+  await waitFor(()=>expect(n.logFoodItem).toHaveBeenCalledWith("meal-a",n.foods[0],100,"g","weighed","unknown","unknown"));
   await waitFor(()=>expect(screen.getByLabelText("Alimento do catálogo").getAttribute("disabled")).toBeNull());
   fireEvent.change(screen.getByLabelText("Alimento do catálogo"),{target:{value:"food-b"}});
   expect(within(screen.getByLabelText("Origem da quantidade")).queryByText("Pesada em balança")).toBeNull();
   fireEvent.change(screen.getByLabelText("Quantidade (ml)"),{target:{value:"80"}});
   fireEvent.change(screen.getByLabelText("Origem da quantidade"),{target:{value:"visual_estimate"}});
   fireEvent.click(screen.getByRole("button",{name:"Registrar alimento"}));
-  await waitFor(()=>expect(n.logFoodItem).toHaveBeenCalledWith("meal-a",n.foods[1],80,"ml","visual_estimate"));
+  await waitFor(()=>expect(n.logFoodItem).toHaveBeenCalledWith("meal-a",n.foods[1],80,"ml","visual_estimate","unknown","unknown"));
  });
  it("blocks ambiguous retry until readback and human review, never replays",async()=>{
   const n=fixture({logFoodItem:vi.fn(async()=>{throw Error("Resposta perdida");})});show(n);
@@ -149,7 +149,7 @@ describe("SX01 residual safety",()=>{
  const n=fixture({day:null,meals:[],items:[],activeItems:[],foods:[],plan:null,version:null,target:null,logQuickMeal:vi.fn(()=>new Promise<void>(r=>{resolve=r;}))});show(n);
  fireEvent.change(screen.getByLabelText("Descreva o que comeu"),{target:{value:"Arroz e frango"}});
  const button=screen.getByRole("button",{name:"Registrar refeição",exact:true});fireEvent.click(button);fireEvent.click(button);
- expect(n.logQuickMeal).toHaveBeenCalledTimes(1);expect(n.logQuickMeal).toHaveBeenCalledWith("other","Arroz e frango");resolve();await waitFor(()=>expect((screen.getByLabelText("Descreva o que comeu") as HTMLTextAreaElement).value).toBe(""));
+ expect(n.logQuickMeal).toHaveBeenCalledTimes(1);expect(n.logQuickMeal).toHaveBeenCalledWith("other","Arroz e frango","unknown","unknown");resolve();await waitFor(()=>expect((screen.getByLabelText("Descreva o que comeu") as HTMLTextAreaElement).value).toBe(""));
  });
  });
 
@@ -159,7 +159,7 @@ describe("D01 CO06 — separate intention",()=>{
   fireEvent.click(screen.getByRole("button",{name:"Vou comer"}));
   fireEvent.change(screen.getByLabelText("Descreva o que pretende comer"),{target:{value:"Frango e arroz"}});
   fireEvent.click(screen.getByRole("button",{name:"Planejar refeição"}));
-  await waitFor(()=>expect(n.planQuickMeal).toHaveBeenCalledWith("other","Frango e arroz"));
+  await waitFor(()=>expect(n.planQuickMeal).toHaveBeenCalledWith("other","Frango e arroz","unknown","unknown"));
   expect(n.logQuickMeal).not.toHaveBeenCalled();
   expect(within(screen.getByTestId("sx01-consumption")).getAllByText("—")).toHaveLength(5);
  });
@@ -177,5 +177,27 @@ describe("D01 CO06 — separate intention",()=>{
   fireEvent.click(screen.getByRole("button",{name:"Registrar refeição",exact:true}));
   await waitFor(()=>expect(screen.getByText(/Resultado da última gravação não confirmado/)).toBeTruthy());
   expect((screen.getByLabelText("Descreva o que comeu") as HTMLTextAreaElement).value).toBe("Arroz");
+ });
+});
+
+describe("D01 preparo opcional",()=>{
+ it("preserva a descrição e grava escolha explícita de preparo e gordura",async()=>{
+  const n=fixture({day:null,meals:[],items:[],activeItems:[],foods:[],plan:null,version:null,target:null});show(n);
+  fireEvent.change(screen.getByLabelText("Descreva o que comeu"),{target:{value:"2 coxas e sobrecoxas"}});
+  fireEvent.click(screen.getByText("Forma de preparo (opcional)"));
+  fireEvent.click(screen.getByRole("button",{name:"Grelhado",exact:true}));
+  fireEvent.change(screen.getByLabelText("Óleo ou gordura no preparo (opcional)"),{target:{value:"none"}});
+  fireEvent.click(screen.getByRole("button",{name:"Registrar refeição",exact:true}));
+  await waitFor(()=>expect(n.logQuickMeal).toHaveBeenCalledWith("other","2 coxas e sobrecoxas","grilled","none"));
+ });
+ it("persiste a escolha na previsão sem registrar consumo",async()=>{
+  const n=fixture();show(n);
+  fireEvent.click(screen.getByRole("button",{name:"Vou comer"}));
+  fireEvent.change(screen.getByLabelText("Descreva o que pretende comer"),{target:{value:"Frango"}});
+  fireEvent.click(screen.getByText("Forma de preparo (opcional)"));
+  fireEvent.click(screen.getByRole("button",{name:"Assado",exact:true}));
+  fireEvent.click(screen.getByRole("button",{name:"Planejar refeição"}));
+  await waitFor(()=>expect(n.planQuickMeal).toHaveBeenCalledWith("other","Frango","roasted","unknown"));
+  expect(n.logQuickMeal).not.toHaveBeenCalled();
  });
 });
