@@ -39,3 +39,5 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d01_atomic_contract.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201161000_health_d01_meal_intentions.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d01_intentions_contract.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201174500_health_d01_preparation.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d01_preparation_contract.sql
