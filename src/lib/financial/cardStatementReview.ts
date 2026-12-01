@@ -1,0 +1,29 @@
+// Read-only OFX credit card review. Purchases are obligations, never cash movements.
+export type CardLine={id:string;date:string;description:string;type:'entrada'|'saida';value:number;externalId?:string};
+export type CardEntry={id:string;import_hash:string|null;account_id:string|null;type:string;value:string|number;value_paid:string|number;due_date:string;payment_date:string|null;lifecycle_status:string;import_source:string|null;is_conciliated:boolean|null};
+export type CardPaymentGroup={date:string;accountName:string;count:number;cents:number};
+const cents=(n:number|string)=>{const s=String(n);if(!/^-?\d+(?:\.\d{1,2})?$/.test(s))return null;const [a,b='']=s.replace(/^-/,'').split('.');const v=Number(a)*100+Number(b.padEnd(2,'0'));return Number.isSafeInteger(v)?(s.startsWith('-')?-v:v):null;};
+export function readCardOfxHeader(text:string){
+ const isCard=/<CCSTMTRS>/i.test(text);
+ const tag=(name:string)=>text.match(new RegExp('<'+name+'>([^<\\r\\n]+)','i'))?.[1]?.trim();
+ const balance=text.match(/<LEDGERBAL>[\s\S]*?<BALAMT>([^<\r\n]+)/i)?.[1]?.trim();
+ const date=(s?:string)=>s&&/^\d{8}/.test(s)?s.slice(0,4)+'-'+s.slice(4,6)+'-'+s.slice(6,8):null;
+ return {isCard,currency:tag('CURDEF')??null,start:date(tag('DTSTART')),end:date(tag('DTEND')),balanceCents:balance==null?null:cents(balance)};
+}
+export function reviewCardStatement(lines:readonly (CardLine&{hash:string})[],entries:readonly CardEntry[],accountId:string,header:ReturnType<typeof readCardOfxHeader>,groups:readonly CardPaymentGroup[]){
+ const freq=new Map<string,number>();for(const l of lines)freq.set(l.hash,(freq.get(l.hash)||0)+1);
+ const rows=lines.map(l=>{
+ const amount=cents(l.value);const matched=entries.filter(e=>e.import_hash===l.hash);
+ const e=matched.length===1?matched[0]:null;
+ const isPayment=l.type==='entrada'&&/pagamento (recebido|de fatura|da fatura)|pagamento fatura/i.test(l.description);
+ const group=isPayment?groups.filter(g=>g.date===l.date):[];
+ const status=amount===null||amount<=0||!l.date?'invalid':l.type==='entrada'?(isPayment?'payment':'credit'):freq.get(l.hash)!>1?'review':!matched.length?'not_found':e&&e.account_id===accountId&&e.type==='pagar'&&e.lifecycle_status==='active'&&e.import_source==='extrato_cartao'&&cents(e.value)===amount&&e.due_date===l.date?'found':'review';
+ return {...l,amount,status,paid:status==='found'&&e?cents(e.value_paid):null,paymentDate:status==='found'?e?.payment_date:null,conciliated:status==='found'?e?.is_conciliated:null,groups:group,delta:group.length===1&&amount!==null?group[0].cents-amount:null};
+ });
+ const debitRows=rows.filter(r=>r.type==='saida');
+ const debitCents=debitRows.every(r=>r.amount!==null)?debitRows.reduce((n,r)=>n+(r.amount??0),0):null;
+ const found=rows.filter(r=>r.status==='found');
+ return {header,rows,debitCents,found:found.length,foundCents:found.reduce((n,r)=>n+(r.amount??0),0),debitCount:debitRows.length,
+ paidCount:found.filter(r=>r.paid===r.amount).length,conciliatedCount:found.filter(r=>r.conciliated===true).length,
+ balanceDifference:header.balanceCents!==null&&header.balanceCents<=0&&debitCents!==null?Math.abs(header.balanceCents)-debitCents:null};
+}
