@@ -224,6 +224,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="break-words text-sm font-medium">{item.item_name_snapshot}</p>
+                  {item.household_measure_text?<p className="text-xs text-muted-foreground break-words">{item.household_measure_text}</p>:null}
                   {preparationSummary(item.preparation_method,item.added_fat)?<p className="text-xs text-muted-foreground">{preparationSummary(item.preparation_method,item.added_fat)}</p>:null}
                   <p className="text-xs text-muted-foreground">{fmt(known(item.quantity),item.unit_code??"")} · {fmt(known(item.energy_kcal_snapshot),"kcal")} · {fmt(known(item.protein_g_snapshot),"g")} proteína</p>
                 </div>
