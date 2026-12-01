@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {selectF24ComparableHistory as select,selectF24PreparationHistory as prepare} from "../.tmp-cch-f24-g2/f24ComparableHistory.js";
+import {selectF24ComparableHistory as select,selectF24PreparationHistory as prepare,selectF24PreviousEquipment as previous,isF24FreeLoadExercise as free} from "../.tmp-cch-f24-g2/f24ComparableHistory.js";
 const row=(x={})=>({sessionId:"prior",sessionStartedAt:"2026-11-20T10:00:00Z",
   workoutExerciseId:"prior-set",exerciseId:"supino",equipmentLabel:"Máquina A",
   loadValue:80,loadUnit:"kg",reps:8,rir:2,completedAt:"2026-11-20T10:30:00Z",...x});
@@ -44,4 +44,19 @@ test("preparation exposes factual history without promoting unconfirmed equipmen
  assert.equal(h.equipmentLabel,null);
  assert.deepEqual(h.sets.map(s=>s.loadValue),[80,85]);
  assert.equal(prepare("missing",rows),null);
+});
+
+test("previous equipment remains a suggestion, exact exercise only",()=>{
+ const rows=[row(),row({sessionId:"new",sessionStartedAt:"2026-11-22T10:00:00Z",equipmentLabel:null}),row({exerciseId:"other",equipmentLabel:"Máquina B"})];
+ assert.equal(previous("supino",rows),"Máquina A");
+ assert.equal(select("supino",null,rows),null);
+ assert.equal(previous("unknown",rows),null);
+});
+test("only explicit unambiguous free load catalogue evidence hides machine prompt",()=>{
+ const e=equipment_type=>({requirement_type:"required",equipmentItem:{equipment_type}});
+ assert.equal(free([e("free_weight"),e("bench")]),true);
+ assert.equal(free([e("bar")]),true);
+ assert.equal(free([e("cable"),e("free_weight")]),false);
+ assert.equal(free([{requirement_type:"required",equipmentItem:null}]),false);
+ assert.equal(free([]),false);
 });
