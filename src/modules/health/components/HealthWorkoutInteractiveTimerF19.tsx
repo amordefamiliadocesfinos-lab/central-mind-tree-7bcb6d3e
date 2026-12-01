@@ -1265,7 +1265,7 @@ export function HealthWorkoutInteractiveTimerF19({
                       </div>
                     </div>
 
-                    <div className="sau-save-result space-y-2">
+                    <div className="sau-save-result space-y-2" data-sau-saved={resultSaved}>
                       <Button
                         className="min-h-12 w-full"
                         variant={resultSaved ? "secondary" : "default"}
