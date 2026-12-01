@@ -85,6 +85,13 @@
       "when": 1796163845832,
       "tag": "0011_fin_e3_card_session_endpoint",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796169229677,
+      "tag": "0012_fin_e3_card_authorization_channel",
+      "breakpoints": true
     }
   ]
 }
