@@ -37,5 +37,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: denoland/setup-deno@v2
         with:
-          deno-version: v2.x
-      - run: deno check supabase/functions/whatsapp-meta-webhook/index.ts supabase/functions/crm-private-document-review/index.ts
+          deno-version: v2.9.8
+      - run: deno check --node-modules-dir=auto supabase/functions/whatsapp-meta-webhook/index.ts supabase/functions/crm-private-document-review/index.ts
