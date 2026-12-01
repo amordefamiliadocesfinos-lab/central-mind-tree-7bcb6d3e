@@ -24,7 +24,9 @@ BEGIN
  OR NOT EXISTS(SELECT 1 FROM public.integration_webhook_receipts w WHERE w.id=p_provider_receipt AND w.provider_name='meta_cloud_api' AND w.provider_instance_ref=p_instance AND w.event_type='message' AND w.processing_status='processing' AND w.deduplication_key='meta_cloud_api:'||p_instance||':message:'||p_external)
  OR NOT EXISTS(SELECT 1 FROM public.service_messages m JOIN public.service_conversations c ON c.id=m.conversation_id WHERE m.id=p_message AND m.sender='customer' AND m.direction='inbound' AND m.provider_name='meta_cloud_api' AND m.provider_instance_ref=p_instance AND m.external_message_id=p_external AND m.media_url IS NULL AND m.media_mime_type=p_mime AND c.id=p_conversation AND c.contact_id=p_contact) THEN RETURN false; END IF;
  INSERT INTO crm_p2_private.receipts VALUES(p_receipt,p_instance,p_external,p_media,p_message,p_conversation,p_contact,p_mime,true) ON CONFLICT DO NOTHING;
- IF NOT FOUND THEN RETURN false; END IF;
+ IF NOT FOUND THEN
+  RETURN EXISTS(SELECT 1 FROM crm_p2_private.receipts r JOIN crm_p2_private.inbound_binding b ON b.receipt_id=r.id WHERE r.id=p_receipt AND b.provider_receipt_id=p_provider_receipt AND r.instance=p_instance AND r.external_message_id=p_external AND r.media_id=p_media AND r.message_id=p_message AND r.conversation_id=p_conversation AND r.contact_id=p_contact AND r.mime=p_mime);
+ END IF;
  INSERT INTO crm_p2_private.inbound_binding VALUES(p_receipt,p_provider_receipt);
  RETURN true;
 END $$;
