@@ -18,7 +18,7 @@ has('const [developmentVisited, setDevelopmentVisited] = useState(true)', "Initi
 has('if (!developmentMode) setDevelopmentVisited(true)', "Load on first visit");
 has('(developmentMode || developmentVisited) &&', "Persist after visit");
 has('<NucleoDevelopmentCenter managerMode={managerMode} />', "Existing functionality preserved");
-has('hidden={!developmentMode}', "Hide Central without unmount");
+has('hidden={!developmentMode||coordinationMode}', "Hide Central without unmount");
 has('hidden={developmentMode}', "Keep local document area mounted");
 has('if (id === activeArea) return;', "Return same area without losing context");
 // Local-only data must not imply global/Core certification.
