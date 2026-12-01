@@ -39,6 +39,7 @@ import NucleoDriveReferences from "@/components/nucleo/NucleoDriveReferences";
 import NucleoOperationalCommands from "@/components/nucleo/NucleoOperationalCommands";
 import NucleoIndexSourceTraceability from "@/components/nucleo/NucleoIndexSourceTraceability";
 import NucleoDevelopmentCenter from "@/components/nucleo/NucleoDevelopmentCenter";
+import NucleoCoordinationCenter from "@/components/nucleo/NucleoCoordinationCenter";
 
 // ---------- Types ----------
 
@@ -4094,6 +4095,7 @@ export default function Nucleo() {
 
   const [developmentMode, setDevelopmentMode] = useState(true);
   const [managerMode, setManagerMode] = useState(false);
+  const [coordinationMode, setCoordinationMode] = useState(false);
   // Acompanhamento abre primeiro. As duas áreas permanecem montadas para preservar
   // filtros, seleção e minutas ao alternar, sem mudar os contratos de acesso.
   const [developmentVisited, setDevelopmentVisited] = useState(true);
@@ -4172,24 +4174,27 @@ export default function Nucleo() {
             )}
           </div>
           <nav className="flex flex-wrap items-center gap-2" aria-label="Ambientes do Núcleo">
-            <Button type="button" size="sm" variant={developmentMode && !managerMode ? "default" : "outline"}
-              aria-pressed={developmentMode && !managerMode}
-              className={cn("min-h-11 rounded-full px-4",developmentMode&&!managerMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{setManagerMode(false);if(!developmentMode) toggleDevelopmentMode();}}>
+            <Button type="button" size="sm" variant={developmentMode && !managerMode && !coordinationMode ? "default" : "outline"}
+              aria-pressed={developmentMode && !managerMode && !coordinationMode}
+              className={cn("min-h-11 rounded-full px-4",developmentMode&&!managerMode&&!coordinationMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setCoordinationMode(false);setManagerMode(false);if(!developmentMode) toggleDevelopmentMode();}}>
               <LayoutDashboard className="mr-2 h-4 w-4" />
               Acompanhar trabalho
             </Button>
             <Button type="button" size="sm" variant={!developmentMode ? "default" : "outline"}
               aria-pressed={!developmentMode}
               className={cn("min-h-11 rounded-full px-4",!developmentMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{setManagerMode(false);if(developmentMode) toggleDevelopmentMode();}}>
+              onClick={()=>{setCoordinationMode(false);setManagerMode(false);if(developmentMode) toggleDevelopmentMode();}}>
               Biblioteca local
             </Button>
             <Button type="button" size="sm" variant={managerMode?"default":"outline"} aria-pressed={managerMode}
               className={cn("min-h-11 rounded-full px-4",managerMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{setManagerMode(true);setDevelopmentVisited(true);setDevelopmentMode(true);}}>
+              onClick={()=>{setCoordinationMode(false);setManagerMode(true);setDevelopmentVisited(true);setDevelopmentMode(true);}}>
               Visão do gestor
             </Button>
+            <Button type="button" size="sm" variant={coordinationMode?"default":"outline"} aria-pressed={coordinationMode}
+              className={cn("min-h-11 rounded-full px-4",coordinationMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setManagerMode(false);setDevelopmentMode(true);setCoordinationMode(true);}}>Coordenação</Button>
             {!developmentMode && <Button type="button" size="sm" variant="outline"
               className="min-h-11 rounded-full border-[#d5dce7] bg-white px-4 text-[#174ea6] hover:bg-[#e8f0fe]"
               disabled={backupInProgress} onClick={handleExportLegacy}
@@ -4239,14 +4244,15 @@ export default function Nucleo() {
         </aside>}
 
         {(developmentMode || developmentVisited) && (
-          <section hidden={!developmentMode} aria-hidden={!developmentMode}
-            className={developmentMode
+          <section hidden={!developmentMode||coordinationMode} aria-hidden={!developmentMode||coordinationMode}
+            className={developmentMode&&!coordinationMode
               ? "nucleo-v22 min-w-0 rounded-[24px] border border-[#d2e3fc] border-t-4 border-t-[#1a73e8] bg-gradient-to-br from-white via-white to-[#f7faff] p-3 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)] sm:p-5"
               : "hidden"}
             aria-label="Central Visual de Desenvolvimento">
             <NucleoDevelopmentCenter managerMode={managerMode} />
           </section>
         )}
+        {coordinationMode && <NucleoCoordinationCenter />}
         <section hidden={developmentMode} aria-hidden={developmentMode}
           className={developmentMode
             ? "hidden"

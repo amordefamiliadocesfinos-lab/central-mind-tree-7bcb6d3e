@@ -27,7 +27,7 @@ const ui=fs.readFileSync("src/components/nucleo/NucleoManagerView.tsx","utf8");
 const center=fs.readFileSync("src/components/nucleo/NucleoDevelopmentCenter.tsx","utf8");
 const page=fs.readFileSync("src/pages/Nucleo.tsx","utf8");
 assert(page.indexOf("Biblioteca local\n            </Button>")<page.indexOf("Visão do gestor\n            </Button>"));
-assert(page.includes("aria-pressed={developmentMode && !managerMode}"));
+assert(page.includes("aria-pressed={developmentMode && !managerMode && !coordinationMode}"));
 assert(page.includes("aria-pressed={!developmentMode}"));
 assert(page.includes("aria-pressed={managerMode}"));
 assert(page.includes("<NucleoDevelopmentCenter managerMode={managerMode} />"));
