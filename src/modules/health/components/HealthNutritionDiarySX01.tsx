@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { useHealthNutritionM5, MealItem, FoodLogOrigin, PreparationMethod, AddedFat } from "../hooks/useHealthNutritionM5";
+import { HealthNutritionReviewD02 } from "./HealthNutritionReviewD02";
 import type { useHealthNutritionStateM6 } from "../hooks/useHealthNutritionStateM6";
 
 type Nutrition = ReturnType<typeof useHealthNutritionM5>;
@@ -50,6 +51,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
   const [mealType,setMealType]=useState("");
   const [quickType,setQuickType]=useState("other");
   const [quickText,setQuickText]=useState("");
+  const [reviewItem,setReviewItem]=useState<string|null>(null);
   const [prep,setPrep]=useState<PreparationMethod>("unknown");
   const [fat,setFat]=useState<AddedFat>("unknown");
   const [quickMode,setQuickMode]=useState<"consumed"|"planned">("consumed");
@@ -75,7 +77,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     document.addEventListener("visibilitychange",sync);
     return ()=>{window.clearInterval(handle);window.removeEventListener("focus",sync);document.removeEventListener("visibilitychange",sync);};
   },[]);
-  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setItemPrep("unknown");setItemFat("unknown");setConfirmation(null);setIntentAction(null);setQuickText("");setPrep("unknown");setFat("unknown");setFeedback("");},[date]);
+  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setItemPrep("unknown");setItemFat("unknown");setConfirmation(null);setIntentAction(null);setQuickText("");setReviewItem(null);setPrep("unknown");setFat("unknown");setFeedback("");},[date]);
   const day=nutrition.day;
   const complete=day?.completeness_status==="complete";
   const currentScope=nutrition.readDate===date&&(!day||(day.athlete_id===athleteId&&day.log_date===date))&&
@@ -226,6 +228,8 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
                 </div>
                 {!complete?<Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" disabled={blocked} aria-label={"Anular "+item.item_name_snapshot} onClick={()=>setConfirmation(item.id)}><Trash2 className="h-4 w-4" aria-hidden="true"/></Button>:null}
               </div>
+              {item.quantity===null&&item.energy_kcal_snapshot===null?<Button variant="outline" className="min-h-11 w-full" onClick={()=>setReviewItem(reviewItem===item.id?null:item.id)} aria-expanded={reviewItem===item.id}>{reviewItem===item.id?"Fechar análise":"Analisar alimentação"}</Button>:null}
+              {reviewItem===item.id&&item.quantity===null&&item.energy_kcal_snapshot===null?<HealthNutritionReviewD02 key={item.id} description={item.item_name_snapshot} foods={nutrition.foods}/>:null}
               {confirmation===item.id&&!complete?<div className="space-y-2"><p className="text-xs">Anular este item preserva o histórico. Confirmar?</p><div className="grid grid-cols-2 gap-2"><Button variant="outline" className="min-h-11" disabled={blocked} onClick={()=>setConfirmation(null)}>Cancelar</Button><Button variant="destructive" className="min-h-11" disabled={blocked} onClick={()=>void run("Anulação enviada.",()=>nutrition.voidItem(item.id))}>Confirmar anulação</Button></div></div>:null}
             </div>)}
           </details>;
