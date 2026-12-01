@@ -5,7 +5,7 @@ const tokens=(s:string)=>norm(s).match(/[a-z]+/g)??[];
 const root=(s:string)=>s.replace(/s$/,"");
 const stop=new Set(["de","do","da","com","sem","e","g","gramas","grama","ml","unidade","unidades","copo","copos","colher","colheres","porcao","porcoes","um","uma","dois","duas","tres"]);
 export function splitReport(text:string):ReviewSegment[]{
- return text.split(/[,;\n]+|\s+e\s+/i).map(t=>t.trim()).filter(Boolean).slice(0,20).map(t=>{
+ return text.split(/;|\n|,(?!\d)|(?<!\d),|\s+e\s+/i).map(t=>t.trim()).filter(Boolean).slice(0,20).map(t=>{
   const m=t.match(/(?:^|\s)(\d+(?:[.,]\d+)?)\s*(?:g|gramas?)\b/i);
   return {text:t,grams:m?m[1].replace(",","."):""};
  });
