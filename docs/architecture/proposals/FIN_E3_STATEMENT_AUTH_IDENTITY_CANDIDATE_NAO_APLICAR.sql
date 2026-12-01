@@ -41,6 +41,13 @@ BEGIN
  -- These locks prevent concurrent DML through paths that do not take our hash locks.
  -- They do not prevent a later legacy writer from posting a duplicate after commit.
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+ IF EXISTS(
+  SELECT 1 FROM jsonb_array_elements(p_rows) WITH ORDINALITY a(item,n)
+  JOIN jsonb_array_elements(p_rows) WITH ORDINALITY b(item,n) ON a.n<b.n
+  WHERE (a.item->>'mode' IN ('new','entry') OR b.item->>'mode' IN ('new','entry'))
+    AND a.item->>'type'=b.item->>'type' AND (a.item->>'value')::numeric=(b.item->>'value')::numeric
+    AND abs((a.item->>'movement_date')::date-(b.item->>'movement_date')::date)<=7
+ ) THEN RAISE EXCEPTION 'statement possible repeated batch fact requires review'; END IF;
  -- Recheck the ledger on the server; a different format/description must not
  -- silently create another movement. Same-day equal-value facts may be legitimate,
  -- but require individual review. Never infer a duplicate or auto-link.
