@@ -15,6 +15,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Upload, FileText, Trash2, Loader2, AlertTriangle, CheckCircle2, XCircle, Sparkles, User, Package, X, Info } from 'lucide-react';
 import { addDays, format, parse as parseDate, isValid, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
+import { buildUnverifiedStatementPreview } from '@/lib/financial/statementPreview';
 
 export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'ignorada' | 'erro';
 
@@ -432,6 +433,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [reading, setReading] = useState(false);
+  const readingRef=useRef(false);
+  const [blockedPreview,setBlockedPreview]=useState<ReturnType<typeof buildUnverifiedStatementPreview>|null>(null);
   const [importing, setImporting] = useState(false);
   const submitting=useRef(false);
   const [reviewRequired,setReviewRequired]=useState(false);
@@ -464,11 +467,11 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     setOriginType('banco');
     setAccountId('');
     setFile(null);
-    setRows([]);setReviewRequired(false);
+    setRows([]);setReviewRequired(false);setBlockedPreview(null);
   };
 
   const handleClose = () => {
-    if(submitting.current)return;
+    if(submitting.current||readingRef.current)return;
     reset();
     onOpenChange(false);
   };
@@ -690,6 +693,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   };
 
   const handleRead = async () => {
+    if(readingRef.current||submitting.current)return;
     if (!accountId) {
       toast({ title: 'Selecione uma conta', variant: 'destructive' });
       return;
@@ -698,9 +702,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       toast({ title: 'Selecione um arquivo', variant: 'destructive' });
       return;
     }
-    setReading(true);
+    readingRef.current=true;setReading(true);setRows([]);setBlockedPreview(null);
+    let parsed:Awaited<ReturnType<typeof parseFile>>=[];
     try {
-      const parsed = await parseFile(file);
+      parsed = await parseFile(file);
       if (!parsed.length) {
         toast({ title: 'Nenhum lançamento encontrado', description: 'Verifique o formato do arquivo.', variant: 'destructive' });
         setReading(false);
@@ -719,9 +724,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       setRows(classified);
     } catch (e: any) {
       console.error(e);
-      toast({ title: 'Erro ao ler arquivo', description: e?.message || String(e), variant: 'destructive' });
+      if(parsed.length){
+        setBlockedPreview(buildUnverifiedStatementPreview(parsed,e?.message||String(e)));
+        toast({title:'Prévia disponível — importação bloqueada',description:'Não foi possível confirmar duplicidades. Nenhum lançamento foi criado.',variant:'destructive'});
+      }else toast({ title: 'Erro ao ler arquivo', description: e?.message || String(e), variant: 'destructive' });
     } finally {
-      setReading(false);
+      readingRef.current=false;setReading(false);
     }
   };
 
@@ -747,7 +755,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   }, [rows]);
 
   const handleImport = async () => {
-    if(submitting.current||reviewRequired)return;
+    if(submitting.current||readingRef.current||reviewRequired||blockedPreview)return;
     const errors = rows.filter(r => r.selected && (r.status==='erro'||r.status==='ja_importada'||r.status==='ignorada'||(r.status==='duplicada' && (!r.reconciliationMode||r.reconciliationMode==='new'))));
     if (errors.length) {
       toast({ title: 'Corrija as linhas com erro antes de importar', variant: 'destructive' });
@@ -887,12 +895,13 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           </DialogDescription>
         </DialogHeader>
 
-        {rows.length === 0 && (
+        {rows.length === 0 && !blockedPreview && (
           <div className="space-y-4">
             <div className="space-y-2">
               <Label>Tipo de origem</Label>
               <Select
                 value={originType}
+                disabled={reading}
                 onValueChange={(v: 'banco' | 'cartao') => {
                   setOriginType(v);
                   setAccountId('');
@@ -914,7 +923,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
             <div className="space-y-2">
               <Label>{isCreditCard ? 'Cartão de Crédito' : 'Conta Financeira'}</Label>
-              <Select value={accountId} onValueChange={setAccountId}>
+              <Select value={accountId} onValueChange={setAccountId} disabled={reading}>
                 <SelectTrigger>
                   <SelectValue placeholder={isCreditCard ? 'Selecione o cartão' : 'Selecione a conta'} />
                 </SelectTrigger>
@@ -937,6 +946,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 ref={fileRef}
                 type="file"
                 accept={ACCEPTED}
+                disabled={reading}
                 onChange={(e) => setFile(e.target.files?.[0] || null)}
               />
               {file && (
@@ -947,7 +957,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={handleClose}>Cancelar</Button>
+              <Button variant="outline" disabled={reading} onClick={handleClose}>Cancelar</Button>
               <Button onClick={handleRead} disabled={reading}>
                 {reading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                 Ler Arquivo
@@ -956,7 +966,23 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           </div>
         )}
 
-        {rows.length > 0 && (
+        {blockedPreview && (
+          <section className="space-y-3">
+            <div role="alert" className="rounded border border-amber-500 p-3 space-y-1">
+              <strong>Prévia do arquivo — importação bloqueada</strong>
+              <p className="text-sm">{blockedPreview.reason}</p>
+              <p className="text-xs text-muted-foreground">Linhas extraídas, sem confirmação de duplicidade, conta de origem ou conciliação. Nenhuma gravação foi iniciada. Confira com o arquivo original; a extração não certifica todas as transações.</p>
+            </div>
+            <p className="text-sm break-words">{file?.name} · Conta selecionada: {filteredAccounts.find(a=>a.id===accountId)?.name||'Não identificada'} · {blockedPreview.count} linhas extraídas</p>
+            {blockedPreview.count>blockedPreview.lines.length&&<p className="text-xs">Exibindo somente as primeiras {blockedPreview.lines.length} linhas.</p>}
+            <div className="border rounded overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Data extraída</TableHead><TableHead>Descrição</TableHead><TableHead>Tipo extraído</TableHead><TableHead>Valor extraído</TableHead></TableRow></TableHeader><TableBody>
+            {blockedPreview.lines.map((line,i)=><TableRow key={line.id+':'+i}><TableCell>{line.date||'Não identificada'}</TableCell><TableCell className="min-w-40 break-words">{line.description||'Sem descrição'}</TableCell><TableCell>{line.type==='entrada'?'Entrada':'Saída'}</TableCell><TableCell>{Number.isFinite(line.value)?line.value.toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:12}):'Inválido'}</TableCell></TableRow>)}
+            </TableBody></Table></div>
+            <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={handleClose}>Fechar</Button><Button onClick={()=>setBlockedPreview(null)}>Voltar à seleção do arquivo</Button></div>
+          </section>
+        )}
+
+        {rows.length > 0 && !blockedPreview && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-muted-foreground">{rows.length} lançamento(s):</span>
