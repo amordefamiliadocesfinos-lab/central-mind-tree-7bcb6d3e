@@ -22,3 +22,7 @@ nucleo_u06f_private.register_co_return(p_request uuid,p_order uuid,p_module text
 Aba independente do Núcleo, cartões de especialidades e contagem de ordens V1; detalhes de ordem, emissão, cancelamento, copiar frase, retorno/evidências. Piloto histórico CO-PILOTO-001 aparece por leitura do evento M3 0f743094-548a-4381-9246-3b10ec3a5f5b, sem importação ou contagem duplicada. Sem status online/em execução presumido. UI não dispara chats. Origem do retorno e aceite separados.
 ## Contraprova
 CI descartável de emissão autenticada, RLS, identidade, alvo, ordem única, imutabilidade, revogação, cancelamento, replay e preservação M3, regressões integradas e TypeScript/build. Produção: migration aditiva, nenhum teste de domínio ou ordem fictícia. Após publicação, proprietário emite ordem legítima pela UI e aciona especialista, que retorna; conferir persistência e visualização. Só então CO05 pode receber avaliação expressa. CO06/07 permanecem condicionadas.
+
+
+## Adendo CO06 — 01/12/2026
+A CO05 foi homologada em #1037/7313537567. O mecanismo de ordens continua vigente. Ordens de colaboração têm vínculo próprio e exigem código exato da frente destinatária; o comando por módulo é reservado às ordens comuns (collaboration_id nulo). Consulte [CO06 V1](NUC_CO_CO06_COLABORACAO_V1_CONTRATO.md), confirme implantação e autorização; não trate proposta como ordem. Demais limites e escritor de retorno preservados.
