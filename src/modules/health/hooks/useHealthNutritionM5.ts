@@ -365,24 +365,11 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     if(check.error||check.data?.id!==id||check.data?.status!==action)throw Error("Atualização da previsão não confirmada.");
   },[athleteId,assertDiaryDate,run,state.intentionsError,state.intentions]);
 
-  const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity") => {
+  const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity",method:PreparationMethod="unknown",fat:AddedFat="unknown") => {
     assertDiaryDate();
     if(!state.meals.some(m=>m.id===mealId&&m.athlete_id===athleteId&&m.food_log_day_id===state.day?.id)||state.day?.completeness_status==="complete")throw new Error("Refeição indisponível para registro.");
     if(!["g","ml","unit"].includes(unitCode)||unitCode!==food.basis_unit||!Number.isFinite(quantity)||quantity<=0||!["declared_quantity","weighed","visual_estimate"].includes(origin)||(origin==="weighed"&&unitCode!=="g"))throw new Error("Confira quantidade, unidade e origem.");
-    await run(() => db.rpc("health_m5_log_meal_item", {
-      p_meal_log_id: mealId,
-      p_client_event_id: clientEventId(),
-      p_item_name: food.canonical_name,
-      p_quantity: quantity,
-      p_unit_code: unitCode,
-      p_food_id: food.id,
-      p_recipe_version_id: null,
-      p_estimation_method: origin,
-      p_data_source: origin==="weighed"?"MEASURED":"USER_REPORTED",
-      p_confidence: origin==="weighed"?"high":origin==="visual_estimate"?"low":"moderate",
-      p_household_measure_text: null,
-      p_preparation_state: "unknown",
-    }));
+    await run(()=>db.rpc("health_d01_log_catalog_preparation",{p_meal:mealId,p_request:clientEventId(),p_food:food.id,p_quantity:quantity,p_unit:unitCode,p_origin:origin,p_method:method,p_fat:fat}));
   }, [run, assertDiaryDate, state.meals, state.day, athleteId]);
 
   const voidItem = useCallback(async (itemId: string) => {
