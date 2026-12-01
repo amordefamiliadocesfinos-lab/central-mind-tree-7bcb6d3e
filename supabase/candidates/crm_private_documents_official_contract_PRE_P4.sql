@@ -200,13 +200,14 @@ BEGIN
  VALUES(p_receipt,p_asset,p_key,p_sha,p_bytes,p_mime) ON CONFLICT(receipt_id) DO NOTHING;
  RETURN EXISTS(SELECT 1 FROM crm_private_documents.upload_intent i WHERE i.receipt_id=p_receipt AND i.asset_id=p_asset AND i.object_key=p_key AND i.sha256_hex=p_sha AND i.bytes=p_bytes AND i.mime=p_mime);
 END $$;
--- Recovery can only inspect a reconciled reservation; never reclaim a live
--- worker, change the expected digest, or delete an uncertain object.
+-- Recovery may inspect an immutable manifest on reserved/reconcile, but never
+-- reclaim a worker, allocate a new key, change a digest or delete an object.
+-- Server verifies the existing complete bytes before finalizing.
 CREATE FUNCTION public.crm_private_document_recovery_intent(p_receipt uuid) RETURNS jsonb
 LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT jsonb_build_object('assetId',i.asset_id,'objectKey',i.object_key,'sha256',i.sha256_hex,'bytes',i.bytes,'mime',i.mime)
  FROM crm_private_documents.upload_intent i JOIN crm_private_documents.reservations r USING(receipt_id)
- WHERE current_user='service_role' AND auth.uid() IS NULL AND i.receipt_id=p_receipt AND r.state='reconcile' AND r.asset_id=i.asset_id AND r.object_key=i.object_key
+ WHERE current_user='service_role' AND auth.uid() IS NULL AND i.receipt_id=p_receipt AND r.state IN ('reconcile','reserved') AND r.asset_id=i.asset_id AND r.object_key=i.object_key
  AND public.crm_private_document_inbound_current(p_receipt)
 $$;
 -- A single transaction locks the reservation and checks the manifest, then
@@ -234,7 +235,7 @@ BEGIN
   END;
   RETURN 'ready';
  END IF;
- IF p_recovery IS DISTINCT FROM false OR r.state<>'reserved' THEN RETURN 'conflict'; END IF;
+ IF p_recovery IS NULL OR r.state<>'reserved' THEN RETURN 'conflict'; END IF;
  RETURN public.crm_private_document_finish_inbound(p_receipt,p_asset,p_key,p_sha,p_bytes,p_mime);
 END $$;
 REVOKE ALL ON FUNCTION public.crm_private_document_record_upload_intent(uuid,uuid,uuid,text,integer,text),public.crm_private_document_recovery_intent(uuid),public.crm_private_document_commit_upload(uuid,uuid,uuid,text,integer,text,boolean) FROM PUBLIC,anon,authenticated;
