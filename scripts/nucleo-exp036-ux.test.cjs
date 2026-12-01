@@ -1,0 +1,31 @@
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const ts=require("typescript");
+const vm=require("node:vm");
+const source=fs.readFileSync("src/lib/nucleo/expectationJourney.ts","utf8");
+const exportsObj={};
+vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports:exportsObj});
+const {expectationJourney}=exportsObj;
+const flags=(...args)=>Array.from(expectationJourney(...args),s=>s.done);
+assert.deepEqual(flags("",null,false,null),[true,false,false,false,false,false,false]);
+for(const status of ["disponibilizada","bloqueada","cancelada"])assert.deepEqual(flags(status,null,false,null),[true,true,false,false,false,false,false]);
+for(const decision of [null,"refinar","recusar"])assert.deepEqual(flags("entregue",decision,false,null),[true,true,true,false,false,false,false]);
+assert.deepEqual(flags("entregue","aprovar",false,null),[true,true,true,true,false,false,false]);
+const planned={status:"planejado",result_assessment:"nao_avaliado"};
+assert.deepEqual(flags("entregue","aprovar",true,planned),[true,true,true,true,true,false,false]);
+assert.deepEqual(flags("entregue","aprovar",true,{...planned,status:"concluido"}),[true,true,true,true,true,false,false]);
+const proved={status:"concluido",evidence_state:"comprovada",achieved_result:"Entrega",result_evidence:"Prova",result_assessment:"nao_avaliado"};
+assert.deepEqual(flags("entregue","aprovar",true,proved),[true,true,true,true,true,true,false]);
+for(const result_assessment of ["atendido","parcialmente_atendido","nao_atendido"]){
+ assert.deepEqual(flags("entregue","aprovar",true,{...proved,result_assessment}),[true,true,true,true,true,true,true]);
+ assert.deepEqual(flags("entregue","aprovar",true,{...proved,status:"em_validacao",result_assessment}),[true,true,true,true,true,false,true]);
+}
+const ui=fs.readFileSync("src/components/nucleo/NucleoExpectationDecision.tsx","utf8");
+assert.equal((ui.match(/\.insert\(row\)/g)||[]).length,1);
+assert.equal((ui.match(/type="checkbox"/g)||[]).length,1);
+assert.ok(ui.includes('aria-expanded={editing||!completeProposal}'));
+assert.ok(ui.includes('Não autoriza código, dados, permissões, produção ou etapas posteriores.'));
+const intake=fs.readFileSync("src/components/nucleo/NucleoManagerExpectations.tsx","utf8");
+assert.ok(intake.includes("Ver parecer, evidências e diferença residual"));
+assert.ok(intake.includes('order?.status==="entregue"&&order.return_request'));
+console.log("PASS EXP03.6: factual checklist, partial/negative assessment, disclosure and confirmation guards");
