@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readCardOfxHeader,reviewCardStatement,type CardEntry,type CardLine} from './cardStatementReview.ts';
+const header=readCardOfxHeader('<CCSTMTRS><CURDEF>BRL<DTSTART>20260910<DTEND>20261010<LEDGERBAL><BALAMT>-155.11</LEDGERBAL></CCSTMTRS>');
+const line=(id:string,value:number,description:string,externalId:string,type:CardLine['type']='saida')=>({id,hash:id,date:'2026-09-17',description,value,externalId,type});
+const entry=(l:ReturnType<typeof line>,patch:Partial<CardEntry>={}):CardEntry=>({id:l.id,import_hash:l.hash,account_id:'card',type:'pagar',value:l.value,value_paid:l.value,due_date:l.date,payment_date:'2026-10-19',lifecycle_status:'active',import_source:'extrato_cartao',is_conciliated:false,...patch});
+test('card purchases and fees, different identifiers and separate previous invoice payment',()=>{
+ const lines=[line('a',50,'Fuel','1'),line('b',50,'Fuel','2'),line('c',50,'Subscription','3'),line('d',5.10,'IOF','3'),line('p',4949.83,'Pagamento recebido','4','entrada')];
+ const result=reviewCardStatement(lines,lines.slice(0,4).map(l=>entry(l)),'card',header,[{date:'2026-09-17',accountName:'Caixa',count:43,cents:494984}]);
+ assert.equal(result.debitCount,4);assert.equal(result.found,4);assert.equal(result.paidCount,4);assert.equal(result.debitCents,15510);assert.equal(result.balanceDifference,1);
+ assert.equal(result.rows[4].status,'payment');assert.equal(result.rows[4].delta,1);assert.equal(result.conciliatedCount,0);
+});
+test('unknown and mismatched purchases are review only; generic credit is not invoice payment',()=>{
+ const a=line('a',50,'Fuel','1'),b=line('b',10,'Store','2'),c=line('c',10,'Estorno','3','entrada');
+ const result=reviewCardStatement([a,b,c],[entry(a,{account_id:'other'})],'card',header,[]);
+ assert.deepEqual(result.rows.map(l=>l.status),['review','not_found','credit']);
+ assert.equal(result.found,0);
+});
+test('repeated exact identity is not counted twice and no balance is invented',()=>{
+ const a=line('a',50,'Fuel','1');
+ const r=reviewCardStatement([a,a],[entry(a)],'card',readCardOfxHeader('<CCSTMTRS><CURDEF>BRL</CCSTMTRS>'),[]);
+ assert.equal(r.found,0);assert.equal(r.balanceDifference,null);assert.ok(r.rows.every(l=>l.status==='review'));
+});

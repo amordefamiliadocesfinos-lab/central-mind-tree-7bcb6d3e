@@ -16,6 +16,7 @@ import { Upload, FileText, Trash2, Loader2, AlertTriangle, CheckCircle2, XCircle
 import { addDays, format, parse as parseDate, isValid, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
 import { buildUnverifiedStatementPreview } from '@/lib/financial/statementPreview';
+import {readCardOfxHeader,reviewCardStatement,type CardEntry,type CardPaymentGroup} from '@/lib/financial/cardStatementReview';
 
 export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'ignorada' | 'erro';
 
@@ -50,6 +51,7 @@ interface StatementImporterProps {
 }
 
 const ACCEPTED = '.csv,.xls,.xlsx,.txt,.ofx,.pdf';
+const moneyCents=(value:number|null)=>value===null?'Não confirmado':(value/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 
 // Keyword → category-name rules for simple auto-categorization
 const KEYWORD_RULES: { pattern: RegExp; category: string; type?: 'entrada' | 'saida' }[] = [
@@ -436,6 +438,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const readingRef=useRef(false);
   const [blockedPreview,setBlockedPreview]=useState<ReturnType<typeof buildUnverifiedStatementPreview>|null>(null);
   const [importing, setImporting] = useState(false);
+  const [cardReview,setCardReview]=useState<ReturnType<typeof reviewCardStatement>|null>(null);
   const [writerReady,setWriterReady]=useState(false);
   useEffect(()=>{
     let active=true;setWriterReady(false);
@@ -473,7 +476,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     setOriginType('banco');
     setAccountId('');
     setFile(null);
-    setRows([]);setReviewRequired(false);setBlockedPreview(null);
+    setRows([]);setReviewRequired(false);setBlockedPreview(null);setCardReview(null);
   };
 
   const handleClose = () => {
@@ -708,7 +711,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       toast({ title: 'Selecione um arquivo', variant: 'destructive' });
       return;
     }
-    readingRef.current=true;setReading(true);setRows([]);setBlockedPreview(null);
+    readingRef.current=true;setReading(true);setRows([]);setBlockedPreview(null);setCardReview(null);
     let parsed:Awaited<ReturnType<typeof parseFile>>=[];
     try {
       parsed = await parseFile(file);
@@ -716,6 +719,43 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         toast({ title: 'Nenhum lançamento encontrado', description: 'Verifique o formato do arquivo.', variant: 'destructive' });
         setReading(false);
         return;
+      }
+      if(fileExtension(file.name)==='ofx'){
+        const header=readCardOfxHeader(await file.text());
+        if(header.isCard&&!isCreditCard)throw Error('OFX de cartão: volte e selecione a conta de cartão correta.');
+        if(isCreditCard){
+          if(!header.isCard||header.currency!=='BRL')throw Error('Origem ou moeda da fatura não confirmada.');
+          if(parsed.length>300)throw Error('Limite de 300 linhas para conferência integral.');
+          const hashed=await Promise.all(parsed.map(async r=>({...r,hash:await sha256(computeHashKey(accountId,r))})));
+          const {data:entries,error,count}=await supabase.from('financial_entries')
+            .select('id,import_hash,account_id,type,value:value::text,value_paid:value_paid::text,due_date,payment_date,lifecycle_status,import_source,is_conciliated',{count:'exact'})
+            .in('import_hash',[...new Set(hashed.map(r=>r.hash))]);
+          if(error||count!==(entries||[]).length)throw Error('Conferência dos identificadores indisponível.');
+          // Payment of a previous invoice is a separate cash event. Look only
+          // at exact-date, invoice-labelled movements of the selected card.
+          const paymentDates=[...new Set(parsed.filter(r=>r.type==='entrada'&&/pagamento (recebido|de fatura|da fatura)|pagamento fatura/i.test(r.description)).map(r=>r.date))];
+          const groups:CardPaymentGroup[]=[];
+          if(paymentDates.length){
+            const {data:movements,error:movementError,count:movementCount}=await supabase.from('financial_movements')
+              .select('id,account_id,value:value::text,movement_date,notes,entry:financial_entries!inner(account_id,type,lifecycle_status)',{count:'exact'})
+              .eq('entry.account_id',accountId).eq('entry.type','pagar').eq('entry.lifecycle_status','active')
+              .in('movement_date',paymentDates).ilike('notes','%fatura%');
+            if(movementError||movementCount!==(movements||[]).length)throw Error('Conferência integral do pagamento da fatura indisponível.');
+            for(const m of (movements||[]) as unknown as {account_id:string|null;movement_date:string;value:string}[]){
+              const a=accounts.find(a=>a.id===m.account_id);
+              if(!a||!['caixa','banco'].includes(a.type))throw Error('Conta de pagamento não identificada.');
+              const v=String(m.value);if(!/^\d+(?:\.\d{1,2})?$/.test(v))throw Error('Pagamento possui valor fora de centavos.');
+              const [integer,fraction='']=v.split('.');const cents=Number(integer)*100+Number(fraction.padEnd(2,'0'));
+              if(!Number.isSafeInteger(cents)||cents<=0)throw Error('Valor de pagamento inválido.');
+              let group=groups.find(g=>g.date===m.movement_date&&g.accountName===a.name);
+              if(!group){group={date:m.movement_date,accountName:a.name,count:0,cents:0};groups.push(group);}
+              group.count++;group.cents+=cents;
+              if(!Number.isSafeInteger(group.cents))throw Error('Total de pagamento fora da precisão segura.');
+            }
+          }
+          setCardReview(reviewCardStatement(hashed,(entries||[]) as unknown as CardEntry[],accountId,header,groups));
+          return;
+        }
       }
       const classified = await classifyRows(parsed);
       // Ja importadas ficam desmarcadas por padrão; duplicadas com aviso mas selecionadas para decisão do usuário
@@ -827,7 +867,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           </DialogDescription>
         </DialogHeader>
 
-        {rows.length === 0 && !blockedPreview && (
+        {rows.length === 0 && !blockedPreview && !cardReview && (
           <div className="space-y-4">
             <div className="space-y-2">
               <Label>Tipo de origem</Label>
@@ -914,7 +954,29 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           </section>
         )}
 
-        {rows.length > 0 && !blockedPreview && (
+        {cardReview&&(
+          <section className="space-y-3">
+            <div className="rounded border p-3 space-y-1">
+              <strong>Conferência de fatura OFX — somente leitura</strong>
+              <p className="text-sm">{accounts.find(a=>a.id===accountId)?.name} · {cardReview.header.start||'Início não informado'} a {cardReview.header.end||'Fim não informado'}</p>
+              <p className="text-xs text-muted-foreground">Correspondência histórica por identificador e conta selecionada; não confirma a quitação bancária. Nenhuma gravação ou conciliação é realizada.</p>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+              <div className="rounded border p-2 text-sm">Despesas extraídas <strong className="block">{cardReview.debitCount}</strong>{moneyCents(cardReview.debitCents)}</div>
+              <div className="rounded border p-2 text-sm">Correspondências exatas <strong className="block">{cardReview.found}/{cardReview.debitCount}</strong>{moneyCents(cardReview.foundCents)}</div>
+              <div className="rounded border p-2 text-sm">Baixa integral registrada <strong className="block">{cardReview.paidCount}</strong>Conciliadas: {cardReview.conciliatedCount}</div>
+              <div className="rounded border p-2 text-sm">Saldo informado no OFX <strong className="block">{moneyCents(cardReview.header.balanceCents)}</strong>{cardReview.balanceDifference!==null&&<>Diferença bruta vs. despesas: {moneyCents(cardReview.balanceDifference)}</>}</div>
+            </div>
+            <p className="text-xs text-muted-foreground">O saldo da fatura pode incluir ajustes ou saldo anterior. Diferença bruta não comprova erro; não arredondar nem compensar automaticamente.</p>
+            <div className="overflow-x-auto border rounded"><Table><TableHeader><TableRow><TableHead>Data</TableHead><TableHead>Descrição</TableHead><TableHead>Valor</TableHead><TableHead>Conferência</TableHead></TableRow></TableHeader><TableBody>
+              {cardReview.rows.map((line,i)=><TableRow key={line.id+':'+i}><TableCell>{line.date}</TableCell><TableCell>{line.description}</TableCell><TableCell>{moneyCents(line.amount)}</TableCell><TableCell>
+                {line.status==='found'?<>Já registrada · baixa {moneyCents(line.paid)}{line.paymentDate&&<> em {line.paymentDate}</>}</>:line.status==='payment'?<>Pagamento de fatura — não é receita. {line.groups.length===0?'Sem grupo correspondente na data.':line.groups.map(g=><p key={g.date+g.accountName}>{g.accountName}: {g.count} movimentos · {moneyCents(g.cents)}</p>)}{line.delta!==null&&<p>Diferença do grupo: {moneyCents(line.delta)}. Conferir comprovante.</p>}</>:line.status==='credit'?'Crédito/estorno — revisar origem':line.status==='not_found'?'Não localizado pelo identificador — revisar antes de importar':line.status==='invalid'?'Linha inválida':'Correspondência inconsistente — revisar'}
+              </TableCell></TableRow>)}
+            </TableBody></Table></div>
+            <div className="flex justify-end gap-2"><Button variant="outline" onClick={handleClose}>Fechar</Button><Button onClick={()=>setCardReview(null)}>Conferir outro arquivo</Button></div>
+          </section>
+        )}
+        {rows.length > 0 && !blockedPreview && !cardReview && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="text-muted-foreground">{rows.length} lançamento(s):</span>
