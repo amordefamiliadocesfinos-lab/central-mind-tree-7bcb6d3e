@@ -6,7 +6,7 @@ import { applyInboundTemporalAuthority } from '../_shared/crm/temporal-authority
 import { applyOutboundOperationalEffects } from '../_shared/crm/outbound-operational.ts';
 import { decideCrmWebhookConversationEffect, guardCrmWebhookConversationMutation } from '../_shared/crm/webhook-event-guard.ts';
 
-import { isPrivateInboundCandidate, receiveOfficialPrivateDocument, stageOfficialPrivatePrelink, recoverOfficialPrivateReplay } from '../_shared/crm/private-documents/official.mjs';
+import { isPrivateInboundProtectedScope, receiveOfficialPrivateDocument, stageOfficialPrivatePrelink, recoverOfficialPrivateReplay } from '../_shared/crm/private-documents/official.mjs';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -81,7 +81,8 @@ Deno.serve(async (req) => {
 
   for (const evt of events) {
     if (!evt.accepted || !evt.deduplicationKey) continue;
-    const privateAttachment = isPrivateInboundCandidate(evt);
+    // Keep selected pilot attachments out of public media even when processing is suspended.
+    const privateAttachment = isPrivateInboundProtectedScope(evt);
     let privateAttachmentPending = false;
     const receiptWrite = supabase.from('integration_webhook_receipts').insert({
       provider_name: evt.providerName, provider_instance_ref: evt.providerInstanceRef,
