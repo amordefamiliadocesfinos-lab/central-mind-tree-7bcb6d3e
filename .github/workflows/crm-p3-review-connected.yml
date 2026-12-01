@@ -17,6 +17,7 @@ jobs:
       CRM_P2_DISPOSABLE_ONLY: "YES"
       CRM_P3_LAB_ONLY: "YES"
       CRM_P35_LAB_ONLY: "YES"
+      CRM_PRE_P4_IMAGE_LAB_ONLY: "YES"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -15,7 +15,7 @@ export function createLabPorts(config){
       const expected=createHmac('sha256',config.fixtureSecret).update(raw).digest('hex');
       if(!/^sha256=[a-f0-9]{64}$/.test(signature)||!timingSafeEqual(Buffer.from(signature.slice(7),'hex'),Buffer.from(expected,'hex')))return false;
       const e=JSON.parse(raw);
-      if(![e.receiptId,e.messageId,e.conversationId,e.contactId].every(uuid)||e.provider!=='meta'||e.direction!=='inbound'||e.sender!=='customer'||!['application/pdf','text/plain'].includes(e.mime)||![e.instance,e.externalMessageId,e.mediaId].every(v=>typeof v==='string'&&v.length>0&&v.length<=256))return false;
+      if(![e.receiptId,e.messageId,e.conversationId,e.contactId].every(uuid)||e.provider!=='meta'||e.direction!=='inbound'||e.sender!=='customer'||!(['application/pdf','text/plain'].includes(e.mime)||(config.allowImages===true&&['image/png','image/jpeg'].includes(e.mime)))||![e.instance,e.externalMessageId,e.mediaId].every(v=>typeof v==='string'&&v.length>0&&v.length<=256))return false;
       const ok=await rpc('crm_p3_lab_record_receipt',{p_id:e.receiptId,p_instance:e.instance,p_external:e.externalMessageId,p_media:e.mediaId,p_message:e.messageId,p_conversation:e.conversationId,p_contact:e.contactId,p_mime:e.mime});
       if(ok)media.set(e.receiptId,{mediaId:e.mediaId,mime:e.mime,bytes:bytes.slice()});
       return ok;

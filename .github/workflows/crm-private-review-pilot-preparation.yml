@@ -1,0 +1,47 @@
+name: CRM Private Review Pilot Preparation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/lib/crm/privateDocumentPilot*'
+      - 'src/components/crm/CrmPrivateDocumentPilot.tsx'
+      - 'src/components/crm/ConversationProfileSuggestions.tsx'
+      - 'supabase/tests/crm_p3_browser_lab/prepare-pilot.mjs'
+      - 'supabase/tests/crm_p3_browser_lab/panel-entry.mjs'
+      - '.github/workflows/crm-private-review-pilot-preparation.yml'
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - name: Contract and default-off regression
+        run: |
+          npx esbuild src/lib/crm/privateDocumentPilot.test.ts --bundle --platform=node --format=esm --outfile=/tmp/crm-private-pilot.mjs
+          node --test /tmp/crm-private-pilot.mjs
+      - run: npm run build
+  candidate-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Build candidate bundle without app deployment
+        working-directory: supabase/tests/crm_p3_browser_lab
+        run: |
+          npm ci --ignore-scripts --registry=https://registry.npmjs.org --no-audit --no-fund
+          node prepare.mjs
+          node prepare-pilot.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crm-private-review-pilot-candidate-not-for-deploy
+          path: supabase/tests/crm_p3_browser_lab/pilot-dist/
+          if-no-files-found: error

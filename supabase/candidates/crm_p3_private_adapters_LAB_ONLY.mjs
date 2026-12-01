@@ -1,7 +1,9 @@
 // P3 candidate only: not imported by the live webhook or an Edge Function.
 // Activation is explicit and laboratory-scoped. No network URL from a caller.
+import {validatePrivateImage} from './crm_p3_private_image_screening_LAB_ONLY.mjs';
 export const MAX_BYTES = 5 * 1024 * 1024;
 const MIME = new Set(['application/pdf','text/plain']);
+const supported=(mime,config)=>MIME.has(mime)||(config?.labOnly===true&&config?.allowImages===true&&['image/png','image/jpeg'].includes(mime));
 const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const id = v => typeof v === 'string' && v.length > 0 && v.length <= 256 && !/[\u0000-\u001f]/.test(v);
 const hash = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
@@ -9,12 +11,14 @@ const denied = () => new Response(null,{status:404,headers:{'Cache-Control':'no-
 const enabled = config => config?.labOnly === true && config?.enabled === true;
 const check = signal => { if(signal?.aborted) throw new Error('cancelled'); };
 const canonicalMime = mime => String(mime??'').split(';')[0].trim().toLowerCase();
-export function validateDocument(bytes,mime) {
-  if(!(bytes instanceof Uint8Array)||bytes.length<1||bytes.length>MAX_BYTES||!MIME.has(mime)) throw new Error('invalid_document');
+export function validateDocument(bytes,mime,config) {
+  if(!(bytes instanceof Uint8Array)||bytes.length<1||bytes.length>MAX_BYTES||!supported(mime,config)) throw new Error('invalid_document');
   if(mime==='application/pdf'){
     if(bytes.length<8||!/^%PDF-[12]\.[0-9]/.test(new TextDecoder().decode(bytes.subarray(0,8)))) throw new Error('invalid_pdf_header');
     // Header/footer screening, not a proof of parser safety or authenticity.
     if(!/%%EOF[\t\r\n ]*$/.test(new TextDecoder().decode(bytes.subarray(Math.max(0,bytes.length-2048))))) throw new Error('invalid_pdf_footer');
+  }else if(mime==='image/png'||mime==='image/jpeg'){
+    validatePrivateImage(bytes,mime);
   }else{
     const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
     if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) throw new Error('invalid_txt');
@@ -41,7 +45,7 @@ function boundSignal(outer,ms=15000){
   return {signal:controller.signal,close:()=>{clearTimeout(timer);outer?.removeEventListener('abort',abort);controller.abort();}};
 }
 const sameAsset=(a,b)=>!!a&&!!b&&a.object_key===b.object_key&&a.sha256_hex===b.sha256_hex&&a.bytes===b.bytes&&a.mime===b.mime;
-const validAsset=a=>a&&uuid(a.object_key)&&/^[a-f0-9]{64}$/.test(a.sha256_hex)&&Number.isSafeInteger(a.bytes)&&a.bytes>0&&a.bytes<=MAX_BYTES&&MIME.has(a.mime);
+const validAsset=(a,config)=>a&&uuid(a.object_key)&&/^[a-f0-9]{64}$/.test(a.sha256_hex)&&Number.isSafeInteger(a.bytes)&&a.bytes>0&&a.bytes<=MAX_BYTES&&supported(a.mime,config);
 /** Port authenticate must verify token via Auth and derive user/session from it.
  * resolve is server-only P2 predicate; storageDownload is fixed private bucket.
  * Neither actor, session, path, URL nor contact are accepted in the request.
@@ -59,11 +63,11 @@ export async function privateRead(request,config,ports){
     if(!actor||!uuid(actor.userId)||!uuid(actor.sessionId))return denied();
     check(scope.signal);
     const first=await ports.resolve(actor,body.asset_id,body.purpose,scope.signal);
-    if(!validAsset(first))return denied();
+    if(!validAsset(first,config))return denied();
     const response=await ports.storageDownload(first.object_key,scope.signal);
     if(canonicalMime(response.headers.get('content-type'))!==first.mime)return denied();
     bytes=await readBounded(response,scope.signal,first.bytes);
-    validateDocument(bytes,first.mime);
+    validateDocument(bytes,first.mime,config);
     if(bytes.length!==first.bytes||await hash(bytes)!==first.sha256_hex)return denied();
     const latest=await ports.resolve(actor,body.asset_id,body.purpose,scope.signal);
     check(scope.signal);
@@ -84,7 +88,7 @@ export async function privateInbound(receiptId,config,ports,signal){
   const scope=boundSignal(signal);let reservation,bytes;
   try{
     const event=await ports.verifiedReceipt(receiptId,scope.signal);check(scope.signal);
-    if(!event||event.receiptId!==receiptId||event.provider!=='meta'||event.direction!=='inbound'||event.sender!=='customer'||!id(event.instance)||!id(event.externalMessageId)||!id(event.mediaId)||!uuid(event.messageId)||!uuid(event.conversationId)||!uuid(event.contactId)||!MIME.has(event.mime))return {state:'ignored'};
+    if(!event||event.receiptId!==receiptId||event.provider!=='meta'||event.direction!=='inbound'||event.sender!=='customer'||!id(event.instance)||!id(event.externalMessageId)||!id(event.mediaId)||!uuid(event.messageId)||!uuid(event.conversationId)||!uuid(event.contactId)||!supported(event.mime,config))return {state:'ignored'};
     reservation=await ports.reserve(event,scope.signal);check(scope.signal);
     if(reservation?.state==='ready')return {state:'existing'};
     if(reservation?.state==='busy')return {state:'pending'};
@@ -93,7 +97,7 @@ export async function privateInbound(receiptId,config,ports,signal){
     const response=await ports.providerDownload(event,scope.signal);
     if(canonicalMime(response.headers.get('content-type'))!==event.mime)throw new Error('mime');
     bytes=await readBounded(response,scope.signal);
-    validateDocument(bytes,event.mime);
+    validateDocument(bytes,event.mime,config);
     const digest=await hash(bytes);check(scope.signal);
     await ports.privateUpload(reservation.objectKey,bytes,event.mime,scope.signal);check(scope.signal);
     // Atomic finish must check receipt, original message/contact/conversation and reservation version.

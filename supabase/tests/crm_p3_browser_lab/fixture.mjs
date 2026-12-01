@@ -31,4 +31,4 @@ window.rejectOversize=async()=>{
 };
 window.labReady=true;
 
-export {scannedPdf};
+export {scannedPdf,image};

@@ -48,3 +48,15 @@ test('idempotent ready/busy receipts do not download; uncertain commit reconcile
   const bad=inboundPorts();let marked=0;bad.finish=async()=>{throw Error('transport uncertain')};bad.markForReconciliation=async()=>{marked++};
   assert.deepEqual(await privateInbound(uid(10),conf,bad),{state:'pending_reconciliation'});assert.equal(marked,1);
 });
+
+test('image formats opt-in and structural screening',()=>{
+ const png=Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=','base64'));
+ const imageConfig={labOnly:true,enabled:true,allowImages:true};
+ assert.throws(()=>validateDocument(png,'image/png',conf));
+ assert.doesNotThrow(()=>validateDocument(png,'image/png',imageConfig));
+ assert.throws(()=>validateDocument(png,'image/jpeg',imageConfig));
+ assert.throws(()=>validateDocument(png.slice(0,-2),'image/png',imageConfig));
+ const oversized=png.slice();new DataView(oversized.buffer).setUint32(16,12000001);
+ assert.throws(()=>validateDocument(oversized,'image/png',imageConfig));
+ assert.throws(()=>validateDocument(new Uint8Array([255,216,255,217]),'image/jpeg',imageConfig));
+});

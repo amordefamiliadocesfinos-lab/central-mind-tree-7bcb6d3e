@@ -33,7 +33,7 @@ export function ocrHints(text,page,confidence){
  * Result is consultive and transient; no writer, fetch, storage, or DOM here.
  */
 export async function reviewPrivateOcr(input,config,ports,outerSignal){
- if(config?.labOnly!==true||config?.enabled!==true||!input?.confirmed||!uuid(input.assetId)||!uuid(input.conversationId)||!uuid(input.contactId))throw cancelError();
+ if((config?.labOnly!==true&&config?.pilotOnly!==true)||config?.enabled!==true||!input?.confirmed||!uuid(input.assetId)||!uuid(input.conversationId)||!uuid(input.contactId))throw cancelError();
  const total=scope(outerSignal,OCR_LIMITS.totalMs);let bytes,worker,raster,closed=false;
  const hints=[];let pages=0,pixels=0,chars=0,partial=false;
  const dispose=()=>{closed=true;worker?.terminate();raster?.close()};

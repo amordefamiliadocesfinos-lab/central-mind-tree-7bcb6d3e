@@ -3,9 +3,10 @@ import {reviewPrivateOcr} from './contract.mjs';
 import {rasterize,createWorker} from './adapter.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function element(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
-export function mountDocumentReview(root,config,initialContext,accessToken){
+export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport){
  let context,active=null,version=0,poll,checked=false,result=null,destroyed=false;
- const enabled=config?.labOnly===true&&config?.enabled===true;
+ const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
+ const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
  const section=element('section');section.setAttribute('aria-label','Interpretação documental OCR');
  const title=element('h2','Análise documental — OCR consultivo');const notice=element('p','Fonte documental, não declaração do cliente. Nenhuma informação será salva no cadastro.');
  const label=element('label'),confirm=element('input');confirm.type='checkbox';confirm.id='ocr-confirm';label.append(confirm,document.createTextNode(' Conferi a finalidade e quero analisar este documento.'));
@@ -20,6 +21,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken){
  function setContext(next){clear('Atendimento alterado. Confirme a finalidade novamente.');context=next?Object.freeze({...next}):null;refresh()}
  async function request(path,ctx,signal){
   if(!usable()||context!==ctx||signal?.aborted)throw Error('context changed');
+  if(pilot)return pilotTransport.request(path.endsWith('/read')?'read':'authorize',ctx,signal);
   const token=accessToken();if(typeof token!=='string'||!token)throw Error('session');
   return fetch(path,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal,headers:{authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({asset_id:ctx.assetId,contact_id:ctx.contactId,conversation_id:ctx.conversationId,message_id:ctx.messageId,purpose:'ocr'})});
  }
@@ -44,7 +46,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken){
   clearInterval(poll);result=null;findings.replaceChildren();
   const ctx=context,id=++version,ctl=new AbortController();active=ctl;status.textContent='Analisando documento…';refresh();
   try{
-   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:true,enabled:true},{authorize:(_,signal)=>authorize(ctx,signal),readPrivate:(_,__,signal)=>readPrivate(ctx,signal),rasterize,createWorker},ctl.signal);
+   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>authorize(ctx,signal),readPrivate:(_,__,signal)=>readPrivate(ctx,signal),rasterize,createWorker},ctl.signal);
    if(id!==version||context!==ctx||ctl.signal.aborted)return;
    result=r;render(r,ctx);status.textContent='Análise concluída — revise as informações.';
    let checking=false;
