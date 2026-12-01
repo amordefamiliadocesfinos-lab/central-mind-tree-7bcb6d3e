@@ -55,6 +55,7 @@ export type MealItem = {
   carbohydrate_g_snapshot: number | null; fat_g_snapshot: number | null; fiber_g_snapshot?: number | null; status: string;
 };
 
+export type MealIntention = { id:string; athlete_id:string; planned_date:string; meal_type:string; description:string; status:"planned"|"consumed"|"cancelled"; created_at:string; consumed_item_id:string|null };
 export type FoodLogOrigin = "declared_quantity" | "weighed" | "visual_estimate";
 
 type State = {
@@ -68,10 +69,12 @@ type State = {
   day: FoodLogDay | null;
   meals: MealLog[];
   items: MealItem[];
+  intentions: MealIntention[];
+  intentionsError: string|null;
 };
 
 const emptyState: State = {
-  readDate: null, plan: null, version: null, target: null, recipes: [], recipeVersions: [], foods: [], day: null, meals: [], items: [],
+  readDate: null, plan: null, version: null, target: null, recipes: [], recipeVersions: [], foods: [], day: null, meals: [], items: [], intentions: [], intentionsError: null,
 };
 
 function clientEventId() {
@@ -108,7 +111,7 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     };
     try {
 
-    const [planResult, recipesResult, foodsResult, dayResult] = await Promise.all([
+    const [planResult, recipesResult, foodsResult, dayResult, intentionsResult] = await Promise.all([
       db.from("health_nutrition_plans").select("*").eq("athlete_id", athleteId)
         .in("status", ["active", "draft", "paused"]).order("created_at", { ascending: false }).limit(1).maybeSingle(),
       db.from("health_recipes").select("*").or(`athlete_id.eq.${athleteId},owner_scope.eq.global`)
@@ -116,6 +119,7 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
       db.from("health_foods").select("id,canonical_name,brand,basis_amount,basis_unit,energy_kcal,protein_g")
         .eq("is_active", true).order("canonical_name", { ascending: true }).limit(200),
       db.from("health_food_log_days").select("*").eq("athlete_id", athleteId).eq("log_date", today).maybeSingle(),
+      db.from("health_d01_meal_intentions").select("*",{count:"exact"}).eq("athlete_id",athleteId).eq("planned_date",today).order("created_at"),
     ]);
 
     const firstError = planResult.error ?? recipesResult.error ?? foodsResult.error ?? dayResult.error;
@@ -201,6 +205,8 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
       day,
       meals,
       items,
+      intentions: !intentionsResult.error&&intentionsResult.count===(intentionsResult.data??[]).length ? (intentionsResult.data??[]) as MealIntention[] : [],
+      intentionsError: intentionsResult.error||intentionsResult.count!==(intentionsResult.data??[]).length ? "Não foi possível conferir refeições previstas." : null,
     });
     setLoading(false);
     } catch(cause) {
@@ -339,6 +345,18 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     }));
   }, [athleteId, assertDiaryDate, run, state.day]);
 
+  const planQuickMeal = useCallback(async (mealType:string,description:string) => {
+    const date=assertDiaryDate();
+    if(!athleteId||state.intentionsError||!description.trim())throw Error("Confira as refeições previstas.");
+    await run(()=>db.rpc("health_d01_plan_meal",{p_athlete_id:athleteId,p_date:date,p_meal_type:mealType,p_description:description.trim(),p_request:clientEventId()}));
+  },[athleteId,assertDiaryDate,run,state.intentionsError]);
+
+  const resolveQuickMeal = useCallback(async (id:string,action:"consumed"|"cancelled") => {
+    const date=assertDiaryDate();
+    if(!athleteId||state.intentionsError||!state.intentions.some(i=>i.id===id&&i.athlete_id===athleteId&&i.planned_date===date&&i.status==="planned"))throw Error("Refeição prevista indisponível.");
+    await run(()=>db.rpc("health_d01_resolve_meal",{p_athlete_id:athleteId,p_intention:id,p_date:date,p_action:action}));
+  },[athleteId,assertDiaryDate,run,state.intentionsError,state.intentions]);
+
   const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity") => {
     assertDiaryDate();
     if(!state.meals.some(m=>m.id===mealId&&m.athlete_id===athleteId&&m.food_log_day_id===state.day?.id)||state.day?.completeness_status==="complete")throw new Error("Refeição indisponível para registro.");
@@ -414,6 +432,8 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     createMeal,
     logFoodItem,
     logQuickMeal,
+    planQuickMeal,
+    resolveQuickMeal,
     voidItem,
     completeToday,
     reopenToday,
