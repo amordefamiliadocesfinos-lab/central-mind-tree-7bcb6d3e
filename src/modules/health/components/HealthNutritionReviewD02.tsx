@@ -20,7 +20,7 @@ export function HealthNutritionReviewD02({description,foods,blocked=false,onConf
  const estimates=rows.map(r=>estimateReference(foods.find(f=>f.id===r.foodId),r.grams));
  const metrics=[["Energia","kcal","kcal"],["Proteínas","g","protein"],["Carboidratos","g","carbs"],["Gorduras","g","fat"],["Fibras","g","fiber"]] as const;
  const allReviewed=rows.length>0&&estimates.every(Boolean);
- const canSave=allReviewed&&rows.every(r=>r.text.trim()&&/^\\d+(?:[.,]\\d{1,3})?$/.test(r.grams.trim()))&&confirmed&&!blocked&&!saving;
+ const canSave=allReviewed&&rows.every(r=>r.text.trim()&&/^\d+(?:[.,]\d{1,3})?$/.test(r.grams.trim()))&&confirmed&&!blocked&&!saving;
  const submit=async()=>{
   if(!onConfirm||!canSave||lock.current)return;
   const parts:CompositionPart[]=rows.map(r=>({food_id:r.foodId,grams:Number(r.grams.replace(",",".")),origin:r.origin,method:r.method,fat:r.fat}));
