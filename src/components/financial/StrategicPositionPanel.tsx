@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {PatrimonialStockEvidence} from './PatrimonialStockEvidence';
 import {CashProjectionPanel} from './CashProjectionPanel';
 import type {ProjectionEntry} from '@/lib/financial/cashProjection';
 import {format} from 'date-fns';
@@ -49,6 +50,7 @@ export function StrategicPositionPanel({refreshToken}:{refreshToken:unknown}){
  <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">{[{label:'Saldos positivos de caixas e bancos',value:report.positiveCash},{label:'Direitos a receber registrados',value:report.receivable},{label:'Recursos financeiros identificados',value:report.identifiedResources},{label:'Saldos negativos em caixas e bancos',value:report.negativeCash},{label:'Obrigações a pagar registradas',value:report.payable},{label:'Diferença financeira parcial',value:report.partialNet}].map(x=><div key={x.label} className="rounded border p-2"><p className="text-xs text-muted-foreground">{x.label}</p><strong>{!report.cashAccountCount&&['Saldos positivos de caixas e bancos','Recursos financeiros identificados','Saldos negativos em caixas e bancos','Diferença financeira parcial'].includes(x.label)?'Indisponível':formatCurrency(x.value)}</strong></div>)}</div>
  <p className="text-xs text-muted-foreground">Diferença = caixa líquido registrado + recebíveis em aberto − obrigações em aberto. Pode haver sobreposição entre saldo negativo bancário e obrigações; não representa patrimônio líquido. Cartões ficam separados para evitar dupla contagem. Recebíveis não comprovam recuperabilidade.</p>
  <div className="rounded border p-2 text-sm"><strong>Ativos não avaliados</strong><p>Estoques, máquinas, equipamentos, bens e investimentos: avaliação não confirmada. Não incluídos no cálculo, nem tratados como zero.</p></div>
+ <PatrimonialStockEvidence refreshToken={revision}/>
  <h3 className="font-semibold">Central de decisões — posição atual</h3>
  <div className="rounded border p-2 text-sm"><p>{report.overduePayable>0?'Priorize a conferência das obrigações vencidas: '+formatCurrency(report.overduePayable):'Sem obrigações vencidas registradas na leitura.'}</p><p>{!report.cashAccountCount?'Disponibilidade de caixa não comprovada. Confira as contas.':report.afterDue<0?'A disponibilidade registrada não cobre os compromissos até hoje. Confira os extratos e vencimentos.':'A disponibilidade registrada cobre os compromissos até hoje; confirme os saldos antes de decidir.'}</p><p>{!report.cashAccountCount?'Saldos negativos não verificáveis sem contas de caixa ou banco.':report.negativeCash>0?'Há saldos negativos em caixas/bancos: '+formatCurrency(report.negativeCash):'Sem saldos negativos registrados em caixas/bancos.'}</p></div>
  <h3 className="font-semibold">Endividamento e comprometimento registrado</h3>
