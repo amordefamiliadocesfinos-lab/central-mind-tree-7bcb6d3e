@@ -37,3 +37,30 @@ export function stockCostEvidence(stock:StockEvidenceRow[],purchases:Acquisition
  }).filter(row=>Number(row.quantity)>0);
  return {rows,positive:rows.length,withAcquisition:rows.filter(r=>r.acquisition!==null).length,withProduction:rows.filter(r=>r.productionCount>0).length,withoutReference:rows.filter(r=>!r.acquisition&&!r.productionCount).length,identityOrInactive:rows.filter(r=>!r.identityValid||!r.active).length,negative:stock.filter(r=>Number(r.quantity)<0).length};
 }
+
+export type ConsumptionCostLine={id:string;component_id:string;variant_id:string|null;quantity_consumed:number|string;quantity_applied:number|string|null;adjustment_status:string;unit_snapshot:string|null;component:{name:string;category:string|null;is_manufactured:boolean;is_intermediate:boolean}|null;variant:{product_id:string;variant_name:string}|null};
+// Consultive reference at the date of manufacture. Never an attribution of purchase lot, COGS or realized margin.
+export function consumptionCostEvidence(fact:{quantity:number|string;status:string;occurred_at:string},consumptions:ConsumptionCostLine[],purchases:Acquisition[]){
+ const cutoff=Date.parse(fact.occurred_at);
+ if(fact.status!=='confirmed'||!Number.isFinite(Number(fact.quantity))||Number(fact.quantity)<=0||!Number.isFinite(cutoff))return null;
+ if(new Set(consumptions.map(c=>c.id)).size!==consumptions.length||consumptions.some(c=>!c.id)||new Set(purchases.map(p=>p.id)).size!==purchases.length)throw Error('Fonte duplicada ou inválida.');
+ const normalized=purchases.map(p=>({...p,order:p.order&&{...p.order,billed_at:p.order.billed_at&&Number.isFinite(Date.parse(p.order.billed_at))?new Date(p.order.billed_at).toISOString():null}}));
+ const lines=consumptions.map(c=>{
+  const category=c.component?.category;
+  const kind=c.component?.is_manufactured||c.component?.is_intermediate?'intermediate':category==='Embalagens'?'packaging':category==='MATÉRIA PRIMA'||category==='Insumos'?'material':'other';
+  const validIdentity=!!c.component&&(!c.variant_id||c.variant?.product_id===c.component_id)&&!!c.unit_snapshot;
+  const applied=Number(c.quantity_applied),expected=Number(c.quantity_consumed);
+  const validApplied=c.adjustment_status==='applied'&&c.quantity_applied!==null&&c.quantity_consumed!=null&&Number.isFinite(applied)&&Number.isFinite(expected)&&applied>0&&applied===expected;
+  const reference=validIdentity&&validApplied&&(kind==='material'||kind==='packaging')?acquisitionReference(normalized,c.component_id,c.variant_id,c.unit_snapshot!,new Date(cutoff).toISOString()):null;
+  const rawEstimate=reference?applied*reference.cost:null;
+  const estimate=rawEstimate!==null&&Number.isFinite(rawEstimate)?rawEstimate:null;
+  const reason=!validIdentity?'identity':!validApplied?'pending_or_inconsistent':kind==='intermediate'?'internal_cost_pending':kind==='other'?'classification_pending':estimate===null?'purchase_reference_missing':null;
+  return {...c,kind,validApplied,reference,estimate,reason};
+ });
+ const summarize=(kind:'material'|'packaging')=>{
+  const group=lines.filter(l=>l.kind===kind),known=group.filter(l=>l.estimate!==null);
+  const sum=known.reduce((s,l)=>s+l.estimate!,0);
+  return {lines:group.length,covered:known.length,referenceAmount:known.length&&Number.isFinite(sum)?sum:null};
+ };
+ return {lines,material:summarize('material'),packaging:summarize('packaging'),pending:lines.filter(l=>!l.validApplied).length,unvalued:lines.filter(l=>l.estimate===null).length};
+}

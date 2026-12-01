@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence} from './industrialEvidence.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence} from './industrialEvidence.ts';
 test('only received invoiced same unit and identity before cutoff',()=>{const r={id:'a',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01'}};assert.equal(acquisitionReference([r],'p',null,'g','2026-11-02')?.cost,.1);assert.equal(acquisitionReference([r],'p',null,'kg','2026-11-02'),null);assert.equal(acquisitionReference([r],'p',null,'g','2026-10-30'),null);});
 test('process cost counted once and pending consumption visible',()=>{const r=productionEvidence({quantity:10,status:'confirmed'},[{id:'c',quantity_consumed:20,quantity_applied:null,adjustment_status:'pending'}],[{id:'p',total_value:3}]);assert.equal(r?.laborPerUnit,.3);assert.equal(r?.pending,1);assert.equal(productionEvidence({quantity:10,status:'reversed'},[],[]),null);});
 test('stock coverage uses exact variant and unit, temporal cutoff and independent sources',()=>{
@@ -26,4 +26,30 @@ test('stock evidence distinguishes inactive and invalid identities and never ass
  assert.equal(r.rows[1].identityValid,false);
  assert.equal('valuation' in r,false);
  assert.throws(()=>stockCostEvidence([a,a],[],[],'2026-11-03T00:00:00Z'));
+});
+
+test('manufacture evidence values applied material and packaging separately without inferring lot costs',()=>{
+ const fact={quantity:10,status:'confirmed',occurred_at:'2026-11-03T10:00:00Z'};
+ const base={id:'m',component_id:'p',variant_id:null,quantity_consumed:20,quantity_applied:20,adjustment_status:'applied',unit_snapshot:'g',component:{name:'Material',category:'MATÉRIA PRIMA',is_manufactured:false,is_intermediate:false},variant:null};
+ const purchase={id:'buy',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01T10:00:00-03:00'}};
+ const packaging={...base,id:'pack',component_id:'e',unit_snapshot:'un',quantity_consumed:10,quantity_applied:10,component:{...base.component,name:'Caixa',category:'Embalagens'}};
+ const internal={...base,id:'internal',component:{...base.component,is_intermediate:true}};
+ const pending={...base,id:'pending',adjustment_status:'pending',quantity_applied:0};
+ const future={...purchase,id:'later',unit_price:200,order:{...purchase.order,billed_at:'2026-11-04T00:00:00Z'}};
+ const r=consumptionCostEvidence(fact,[base,packaging,internal,pending],[purchase,future]);
+ assert.deepEqual(r?.material,{lines:2,covered:1,referenceAmount:2});
+ assert.deepEqual(r?.packaging,{lines:1,covered:0,referenceAmount:null});
+ assert.equal(r?.lines[0].reference?.sourceId,'buy');assert.equal(r?.lines[2].reason,'internal_cost_pending');
+ assert.equal(r?.pending,1);assert.equal(r?.unvalued,3);
+ assert.equal(consumptionCostEvidence({...fact,status:'reversed'},[base],[purchase]),null);
+});
+test('divergence, wrong variant, unmatched unit, conflicting latest references fail closed',()=>{
+ const fact={quantity:10,status:'confirmed',occurred_at:'2026-11-03T00:00:00Z'};
+ const base={id:'m',component_id:'p',variant_id:null,quantity_consumed:20,quantity_applied:20,adjustment_status:'applied',unit_snapshot:'g',component:{name:'Material',category:'MATÉRIA PRIMA',is_manufactured:false,is_intermediate:false},variant:null};
+ const purchase={id:'buy',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01T00:00:00Z'}};
+ const rows=[{...base,id:'d',quantity_applied:19},{...base,id:'v',variant_id:'v',variant:{product_id:'other',variant_name:'wrong'}},{...base,id:'u',unit_snapshot:'kg'},base];
+ const r=consumptionCostEvidence(fact,rows,[purchase,{...purchase,id:'conflict',unit_price:110}]);
+ assert.equal(r?.material.referenceAmount,null);assert.equal(r?.unvalued,4);
+ assert.equal(r?.lines[0].reason,'pending_or_inconsistent');assert.equal(r?.lines[1].reason,'identity');
+ assert.throws(()=>consumptionCostEvidence(fact,[base,base],[purchase]));
 });
