@@ -110,7 +110,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  const {privateReviewCandidate}=await import('../functions/_shared/crm/private-documents/review-gateway.mjs');
  const {withDurableUpload,reconcilePrivateUpload}=await import('../functions/_shared/crm/private-documents/upload-recovery.mjs');
  const {digest}=await import('../functions/_shared/crm/private-documents/meta-download.mjs');
- const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
+ const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,isPrivateInboundProtectedScope,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
  const never=()=>{throw Error('hard-off must not read environment')};
  assert.equal(CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,false);
  assert.equal(isPrivateInboundCandidate(f.e),false);
@@ -232,6 +232,13 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(isPrivateInboundCandidate({...pending.e,providerInstanceRef:'99999'},true,instance2),false);
  assert.equal(isPrivateInboundCandidate(pending.e,true,null),false);
  assert.equal(isPrivateInboundCandidate(pending.e,false,instance2),false);
+ assert.equal(isPrivateInboundProtectedScope(pending.e),false);
+ assert.equal(isPrivateInboundProtectedScope(pending.e,instance2),true);
+ assert.equal(isPrivateInboundProtectedScope({...pending.e,providerInstanceRef:'99999'},instance2),false);
+ assert.equal(isPrivateInboundProtectedScope({...pending.e,messageType:'text'},instance2),false);
+ assert.equal(isPrivateInboundProtectedScope({...pending.e,direction:'outbound'},instance2),false);
+ assert.equal((await receiveOfficialPrivateDocument(pending.e,pending.ctx,never)).state,'disabled');
+ console.log('CRM_G2_SUSPENSION_RETAINS_PRIVATE_SCOPE_PASS');
  const wrong=prelinkFixture();
  assert.equal(await stagePrivatePrelink({...wrong.e,providerInstanceObserved:false},wrong.ctx,conf,op),false);
  assert.equal(await stagePrivatePrelink({...wrong.e,contactPhoneRaw:'550000000002'},wrong.ctx,conf,op),false);
