@@ -208,3 +208,28 @@ BEGIN
  IF (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance OR (SELECT count(*) FROM public.financial_movements)<>before_count THEN RAISE EXCEPTION 'cross-account collision changed facts'; END IF;
  RAISE NOTICE 'PASS isolated metadata, cross-account hash collision and mixed-account review';
 END $$;
+
+DO $batchtest$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; d date:='2026-11-30'; e uuid; m uuid;
+ rows jsonb; result jsonb; ne int; nm int; balance numeric;
+BEGIN
+ IF (public.fin_e3_statement_writer_status_v1()->>'ready')::boolean IS DISTINCT FROM false THEN RAISE EXCEPTION 'candidate must not report readiness'; END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_import_statement_batch_v1(uuid,text,text,jsonb)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_statement_writer_status_v1()','EXECUTE')) THEN RAISE EXCEPTION 'batch API grant leak'; END IF;
+ SELECT count(*) INTO ne FROM public.financial_entries; SELECT count(*) INTO nm FROM public.financial_movements; SELECT current_balance INTO balance FROM public.financial_accounts WHERE id=b;
+ rows:=jsonb_build_array(jsonb_build_object('mode','new','type','receber','value','21.00','movement_date',d,'hash',repeat('31',32),'description','Batch first'),jsonb_build_object('mode','new','type','pagar','value','13.37','movement_date',d,'hash',repeat('32',32),'description','Batch failure'));
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'fixture.csv','csv',rows); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'injected movement failure' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_entries)<>ne OR (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance THEN RAISE EXCEPTION 'batch rollback failed'; END IF;
+ rows:=jsonb_set(rows,'{1,value}','"10.00"');
+ result:=public.fin_e3_import_statement_batch_v1(b,'fixture.csv','csv',rows);
+ IF result->>'contract'<>'fin-e3-statement-v1' OR (result->>'count')::int<>2 OR jsonb_array_length(result->'rows')<>2 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance+11 OR (SELECT count(*) FROM public.financial_entries)<>ne+2 OR (SELECT count(*) FROM public.financial_movements)<>nm+2 THEN RAISE EXCEPTION 'batch readback failed'; END IF;
+ result:=public.fin_e3_import_statement_batch_v1(b,'fixture.csv','csv',rows);
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(result->'rows') x WHERE (x->>'replayed')::boolean IS DISTINCT FROM true) OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance+11 THEN RAISE EXCEPTION 'batch replay failed'; END IF;
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'fixture.csv','csv',jsonb_build_array(rows->0,rows->0)); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'duplicate statement hash' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'fixture.csv','csv',jsonb_build_array((rows->0)||jsonb_build_object('order_id',gen_random_uuid()))); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid statement row' THEN RAISE; END IF; END;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('receber','Mixed modes',100,d,b) RETURNING id INTO e;
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,40,d) RETURNING id INTO m;
+ rows:=jsonb_build_array(jsonb_build_object('mode','entry','type','receber','value',60,'movement_date',d,'hash',repeat('33',32),'entry_id',e),jsonb_build_object('mode','movement','type','receber','value',40,'movement_date',d,'hash',repeat('34',32),'movement_id',m));
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'fixture.csv','csv',rows); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'duplicate or missing statement target' THEN RAISE; END IF; END;
+ IF (SELECT value_paid FROM public.financial_entries WHERE id=e)<>40 THEN RAISE EXCEPTION 'duplicate target changed facts'; END IF;
+ RAISE NOTICE 'PASS E3 batch atomic rollback, replay, duplicate target and private readiness';
+END $batchtest$;
