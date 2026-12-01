@@ -42,3 +42,17 @@ test('only active unpaid unlinked manual obligation is a deletion candidate, bef
  assert.equal(isManualDeletionCandidate(e),true);
  for(const delta of [{value_paid:'0.001'},{value_paid:null},{value_paid:'bad'},{payment_date:'2026-11-30'},{is_conciliated:true},{is_conciliated:null},{lifecycle_status:'cancelled'},{order_id:'o'},{purchase_order_id:'p'},{parent_entry_id:'e'},{recurrence_series_id:'r'}])assert.equal(isManualDeletionCandidate({...e,...delta}),false);
 });
+
+test('material excess remains distinct from precision noise and exposes canceled origin and movement identity',()=>{
+ const rows=[entry('a','1900','3900','o'),entry('b','40','80',null,'pagar'),entry('c','320','320.000000000000040')];
+ const movements=[{...movement('m1','a','2000'),account_id:null,movement_date:'2026-01-14'},{...movement('m2','a','1900'),account_id:null,movement_date:'2026-01-19'}, {...movement('m3','b','40'),notes:'Pagamento fatura'},movement('m4','b','40','card'),movement('m5','c','320.000000000000040')];
+ const r=analyzeFinancialIntegrity(rows,movements,[account('0'),{...account('0'),id:'card',name:'Cartão'}],[{id:'o',order_number:'PED',total_value:'3900',status:'cancelado'}]);
+ const a=r.entryFindings.find(e=>e.id==='a')!,b=r.entryFindings.find(e=>e.id==='b')!,c=r.entryFindings.find(e=>e.id==='c')!;
+ assert.equal(a.materialAbove,true);assert.equal(a.cancelledOrderWithMovement,true);assert.equal(a.missingAccount,2);assert.equal(a.trace[0].movement_date,'2026-01-14');assert.equal(a.trace[1].id,'m2');assert.equal(a.paidMismatch,false);
+ assert.equal(b.materialAbove,true);assert.equal(b.trace[1].accountName,'Cartão');assert.equal(b.trace[0].notes,'Pagamento fatura');assert.equal(b.requiresReview,true);
+ assert.equal(c.materialAbove,false);
+});
+test('canceled order with an otherwise consistent paid active obligation requires review',()=>{
+ const r=analyzeFinancialIntegrity([entry('e','100','100','o')],[movement('m','e','100')],[account('100')],[{id:'o',order_number:'PED',total_value:'100',status:'cancelado'}]);
+ assert.equal(r.entryFindings.length,1);assert.equal(r.entryFindings[0].cancelledOrderWithMovement,true);assert.equal(r.entryFindings[0].requiresReview,true);assert.equal(r.entryFindings[0].materialAbove,false);
+});

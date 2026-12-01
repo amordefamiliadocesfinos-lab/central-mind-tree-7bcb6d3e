@@ -3,10 +3,11 @@ export interface IntegrityEntry {
   id: string; type: string; description: string | null; order_id: string | null;
   value: string; value_paid: string | null; lifecycle_status: string | null;
   is_conciliated: boolean | null;
+  import_source?: string | null;
 }
-export interface IntegrityMovement { id: string; entry_id: string; account_id: string | null; value: string }
+export interface IntegrityMovement { id: string; entry_id: string; account_id: string | null; value: string; movement_date?: string | null; notes?: string | null }
 export interface IntegrityAccount { id: string; name: string; initial_balance: string; current_balance: string }
-export interface IntegrityOrder { id: string; order_number: string | null; total_value: string | null }
+export interface IntegrityOrder { id: string; order_number: string | null; total_value: string | null; status?: string | null; deleted_at?: string | null }
 
 // PostgreSQL numeric::text is read as a string. No conversion through JS Number.
 type Decimal = { units: bigint; scale: number };
@@ -45,6 +46,7 @@ export function analyzeFinancialIntegrity(entries: IntegrityEntry[], movements: 
   const sums = new Map<string, Decimal>();
   const accountSums = new Map<string, Decimal>();
   const counts = new Map<string, number>();
+  const movementRows = new Map<string, IntegrityMovement[]>();
   const fractionalMovements = new Set<string>();
   let unknownMovementLinks = 0;
   for (const m of movements) {
@@ -52,6 +54,7 @@ export function analyzeFinancialIntegrity(entries: IntegrityEntry[], movements: 
     const e = entryMap.get(m.entry_id);
     sums.set(m.entry_id, add(sums.get(m.entry_id) || zero, v));
     counts.set(m.entry_id, (counts.get(m.entry_id) || 0) + 1);
+    const list=movementRows.get(m.entry_id)??[];list.push(m);movementRows.set(m.entry_id,list);
     if (fractional(v)) fractionalMovements.add(m.entry_id);
     if (!e || !m.account_id || !accountMap.has(m.account_id) || !['pagar', 'receber'].includes(e.type)) {
       unknownMovementLinks++;
@@ -70,20 +73,26 @@ export function analyzeFinancialIntegrity(entries: IntegrityEntry[], movements: 
     const subcentOpen = e.lifecycle_status === 'active' && paid.units > 0n && residual.units > 0n && add(residual, decimal('-0.01')).units < 0n;
     const paidMismatch = sub(paid, sum).units !== 0n;
     const above = paid.units >= 0n && residual.units < 0n;
+    const materialAbove = e.lifecycle_status === 'active' && add(residual,decimal('0.01')).units <= 0n;
+    const cancelledOrderWithMovement = !!order && (order.status==='cancelado'||!!order.deleted_at) && (counts.get(e.id)||0)>0;
+    const trace=(movementRows.get(e.id)??[]).map(m=>({...m,accountName:m.account_id?accountMap.get(m.account_id)?.name??null:null}));
+    const missingAccount=trace.filter(m=>!m.accountName).length;
     const cancelledWithMovement = e.lifecycle_status === 'cancelled' && (counts.get(e.id) || 0) > 0;
     const missingOrigin = e.type === 'receber' && !!e.order_id && (!order || order.total_value == null);
-    const economic = !!orderDifference || cents(paid) !== cents(sum) || cents(paid) > cents(due) || cancelledWithMovement || missingOrigin;
+    const economic = !!orderDifference || cents(paid) !== cents(sum) || cents(paid) > cents(due) || cancelledWithMovement || cancelledOrderWithMovement || missingOrigin;
     const flags = [
       fractionalValue && 'Precisão fracionada',
       subcentOpen && 'Saldo residual subcentavo',
       above && 'Pago acima da obrigação',
       paidMismatch && 'Valor pago ≠ soma de movimentos',
       orderDifference && 'Valor do pedido ≠ obrigação',
-      cancelledWithMovement && 'Cancelado com movimento',
+      cancelledWithMovement && 'Obrigação cancelada com movimento',
+      cancelledOrderWithMovement && 'Pedido cancelado/excluído com movimento',
+      missingAccount>0 && 'Movimento sem conta identificada',
       missingOrigin && 'Origem não visível',
       e.is_conciliated && 'Conciliado — revisão protegida',
     ].filter(Boolean) as string[];
-    return { id: e.id, description: e.description, orderNumber: order?.order_number, due: e.value, paid: e.value_paid ?? '0', movementSum: raw(sum), residual: raw(residual), orderTotal: order?.total_value, flags, fractionalValue, subcentOpen, above, paidMismatch, economic, requiresReview: e.is_conciliated || economic || paidMismatch, relevant: fractionalValue || subcentOpen || above || paidMismatch || orderDifference || cancelledWithMovement || missingOrigin };
+    return { id: e.id, description: e.description, orderNumber: order?.order_number, orderStatus:order?.status, importSource:e.import_source, trace, missingAccount, materialAbove, cancelledOrderWithMovement, due: e.value, paid: e.value_paid ?? '0', movementSum: raw(sum), residual: raw(residual), orderTotal: order?.total_value, flags, fractionalValue, subcentOpen, above, paidMismatch, economic, requiresReview: e.is_conciliated || economic || paidMismatch, relevant: fractionalValue || subcentOpen || above || paidMismatch || orderDifference || cancelledWithMovement || cancelledOrderWithMovement || missingOrigin };
   }).filter(e => e.relevant);
   const accountFindings = accounts.map(a => {
     const expected = add(decimal(a.initial_balance), accountSums.get(a.id) || zero);
