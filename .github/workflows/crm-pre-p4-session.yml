@@ -1,0 +1,29 @@
+name: CRM Pre P4 Restricted Session Backend
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/candidates/crm_pre_p4_restricted_session_LAB_ONLY.sql'
+      - 'supabase/candidates/crm_pre_p4_review_gateway_LAB_ONLY.mjs'
+      - 'supabase/tests/crm_p3_connected.test.mjs'
+      - '.github/workflows/crm-pre-p4-session.yml'
+permissions:
+  contents: read
+jobs:
+  restricted-session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CRM_P2_DISPOSABLE_ONLY: "YES"
+      CRM_P3_LAB_ONLY: "YES"
+      CRM_PRE_P4_SESSION_LAB_ONLY: "YES"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.122.0
+      - name: Disposable Auth and Storage with restricted session predicate
+        run: bash supabase/tests/crm_p2_disposable.sh
