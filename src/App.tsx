@@ -6,7 +6,8 @@ import { BrowserRouter, Routes, Route, useLocation, Navigate } from "react-route
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { getCrmRouteBlockReason } from "@/lib/crm/crmRouteNavigationGuards";
-import { Loader2 } from "lucide-react";
+import { Loader2, RefreshCw, CloudOff } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/integrations/supabase/client";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -244,13 +245,29 @@ function ScopedUserApp() {
 }
 
 function RoleAwareAuthenticatedApp() {
-  const { profileLoading, isProductionOperator, appUser } = useAuth();
+  const { profileLoading, profileUnavailable, retryProfile, isProductionOperator, appUser } = useAuth();
 
   if (profileLoading) {
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-background">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-label="Carregando perfil" />
       </div>
+    );
+  }
+
+  if (profileUnavailable) {
+    return (
+      <main className="flex min-h-[100dvh] items-center justify-center bg-background p-4">
+        <section className="w-full max-w-md space-y-4 rounded-xl border bg-card p-6 text-center" aria-labelledby="profile-unavailable-title">
+          <CloudOff className="mx-auto h-9 w-9 text-muted-foreground" aria-hidden="true" />
+          <div className="space-y-2" role="alert">
+            <h1 id="profile-unavailable-title" className="text-lg font-semibold">Não foi possível verificar seu perfil</h1>
+            <p className="text-sm text-muted-foreground">O serviço de verificação de acesso está temporariamente indisponível ou não respondeu corretamente. Isso não significa que suas permissões foram removidas.</p>
+            <p className="text-sm text-muted-foreground">Por segurança, o acesso aos módulos será liberado somente após a confirmação do seu perfil.</p>
+          </div>
+          <Button className="w-full" onClick={retryProfile}><RefreshCw className="mr-2 h-4 w-4" /> Tentar novamente</Button>
+        </section>
+      </main>
     );
   }
 
