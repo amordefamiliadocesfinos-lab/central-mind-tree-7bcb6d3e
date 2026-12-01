@@ -53,3 +53,7 @@ verify_jwt = true
 # CRM P4 candidate; source hard-off, actual user JWT checked again server-side.
 [functions.crm-private-document-review]
 verify_jwt = true
+
+# Push persistence uses dedicated HMAC, rejects requests before any RPC; default OFF.
+[functions.shopee-push-persistence]
+verify_jwt = false
