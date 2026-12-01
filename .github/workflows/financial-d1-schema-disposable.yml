@@ -24,6 +24,7 @@ on:
       - 'docs/architecture/proposals/FIN_D1_RECTIFICATION_WRITER_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_D1_WRITER_CANDIDATE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E3_ATOMIC_WRITERS_CANDIDATE_NAO_APLICAR.sql'
+      - 'docs/architecture/proposals/FIN_E3_MOVEMENT_METADATA_CANDIDATE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_ANON_CONTAINMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E1_E3_PREFLIGHT_READONLY.sql'
       - 'supabase/tests/fin_e3_atomic_disposable.sql'
@@ -124,4 +125,4 @@ jobs:
         run: |
           set -euo pipefail
           report=$(psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -At -f docs/architecture/proposals/FIN_E1_E3_PREFLIGHT_READONLY.sql)
-          REPORT="$report" node -e 'const a=require("node:assert/strict"), r=JSON.parse(process.env.REPORT); a.equal(r.containment_required,false); a.equal(r.table_acl.length,3); a.ok(r.table_acl.every(t=>t.present&&!t.anon_access&&t.auth_crud&&t.service_crud)); a.equal(r.movement_metadata_columns,4); a.equal(r.named_unique_index_present,true); a.equal(r.legacy_reconciliation_rpc_present,true); a.equal(r.production_writer_approved,false); console.log("PASS readiness report: containment not mistaken for production writer approval");'
+          REPORT="$report" node -e 'const a=require("node:assert/strict"), r=JSON.parse(process.env.REPORT); a.equal(r.containment_required,false); a.equal(r.table_acl.length,3); a.ok(r.table_acl.every(t=>t.present&&!t.anon_access&&t.auth_crud&&t.service_crud)); a.equal(r.movement_metadata_columns,4); a.equal(r.named_unique_index_present,true); a.equal(r.legacy_reconciliation_rpc_present,false); a.equal(r.production_writer_approved,false); console.log("PASS readiness report: containment not mistaken for production writer approval");'

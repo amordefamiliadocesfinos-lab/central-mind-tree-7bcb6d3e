@@ -32,8 +32,8 @@ INSERT INTO public.channel_accounts VALUES
  ('00000000-0000-0000-0000-000000000023','Inativa','00000000-0000-0000-0000-000000000020',false),
  ('00000000-0000-0000-0000-000000000026','Outro','00000000-0000-0000-0000-000000000025',true);
 INSERT INTO public.financial_categories VALUES ('00000000-0000-0000-0000-000000000024','Vendas','receber',true);
--- Reproduce the known missing version strictly in the lab, not the Cloud.
-\ir ../migrations/20260812210000_imported_movement_reconciliation.sql
+-- Isolate metadata from the obsolete, unsafe reconciliation RPC.
+\ir ../../docs/architecture/proposals/FIN_E3_MOVEMENT_METADATA_CANDIDATE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_E3_ATOMIC_WRITERS_CANDIDATE_NAO_APLICAR.sql
 INSERT INTO public.financial_accounts VALUES
  ('00000000-0000-0000-0000-000000000011','Caixa','caixa',true,100.005),
@@ -189,3 +189,22 @@ END
 $test$;
 ROLLBACK;
 DO $test$ BEGIN RAISE NOTICE 'PASS anonymous containment: denied direct access and RPC execution; existing authenticated/service ACL preserved (synthetic lab only)'; END $test$;
+
+DO $$
+DECLARE a uuid:='00000000-0000-0000-0000-000000000011'; b uuid:='00000000-0000-0000-0000-000000000012'; d date:='2026-11-30';
+ e uuid; m uuid; res jsonb; before_balance numeric; before_count int; h text:=repeat('19',32); h2 text:=repeat('29',32);
+BEGIN
+ IF to_regprocedure('public.reconcile_imported_financial_line(text,uuid,uuid,uuid,text,numeric,date,text,text,text)') IS NOT NULL THEN RAISE EXCEPTION 'obsolete RPC installed'; END IF;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('receber','Mixed accounts',100,d,NULL) RETURNING id INTO e;
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date,notes) VALUES(e,a,40,d,'legacy') RETURNING id INTO m;
+ PERFORM public.fin_e3_reconcile_candidate('movement',NULL,m,a,'receber',40,d,h,NULL);
+ PERFORM public.fin_e3_reconcile_candidate('entry',e,NULL,b,'receber',60,d,h2,NULL);
+ IF (SELECT value_paid FROM public.financial_entries WHERE id=e)<>100 OR (SELECT is_conciliated FROM public.financial_entries WHERE id=e) THEN RAISE EXCEPTION 'mixed account must remain under review'; END IF;
+ SELECT current_balance INTO before_balance FROM public.financial_accounts WHERE id=b;
+ SELECT count(*) INTO before_count FROM public.financial_movements;
+ BEGIN PERFORM public.fin_e3_import_new_candidate(b,'receber',40,d,h,'Collision',NULL,NULL,NULL,'fixture.csv','csv'); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'import already observed on movement' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_reconcile_candidate('movement',NULL,m,b,'receber',40,d,h,NULL); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'reconciliation replay conflict' THEN RAISE; END IF; END;
+ BEGIN UPDATE public.financial_movements SET import_hash=h,import_source='extrato_arquivo',imported_at=now() WHERE entry_id=e AND account_id=b; RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ IF (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>before_balance OR (SELECT count(*) FROM public.financial_movements)<>before_count THEN RAISE EXCEPTION 'cross-account collision changed facts'; END IF;
+ RAISE NOTICE 'PASS isolated metadata, cross-account hash collision and mixed-account review';
+END $$;

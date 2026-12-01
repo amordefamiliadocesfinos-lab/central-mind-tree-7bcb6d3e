@@ -1,5 +1,6 @@
 -- FIN E3.5/E3.8: engineering candidates only. NEVER apply to official Cloud.
--- Prerequisite for import: migration 20260812210000 (absent on inspected Cloud).
+-- Prerequisite for import: isolated metadata candidate FIN_E3_MOVEMENT_METADATA_CANDIDATE_NAO_APLICAR.sql.
+-- Never activate the historical reconciliation RPC.
 -- Owner-only INVOKER laboratory; no API grant, UID, or production authorization.
 BEGIN;
 CREATE FUNCTION public.fin_e3_transfer_candidate(p_request uuid,p_from uuid,p_to uuid,p_value numeric,p_date date,p_note text)
@@ -57,7 +58,7 @@ BEGIN
   ELSIF n<>0 OR e.value_paid<>0 OR e.payment_date IS NOT NULL THEN RAISE EXCEPTION 'import replay conflict'; END IF;
   RETURN jsonb_build_object('entry_id',e.id,'movement_id',mid,'replayed',true);
  END IF;
- IF EXISTS(SELECT 1 FROM public.financial_movements WHERE account_id=p_account AND import_source=src AND import_hash=p_hash) THEN RAISE EXCEPTION 'import already observed on movement'; END IF;
+ IF EXISTS(SELECT 1 FROM public.financial_movements WHERE import_hash=p_hash) THEN RAISE EXCEPTION 'import already observed on movement'; END IF;
  INSERT INTO public.financial_entries(type,description,value,due_date,original_due_date,account_id,category_id,contact_id,notes,import_source,import_file_name,import_file_type,imported_at,import_hash,import_external_id)
  VALUES(p_type,p_description,p_value,p_date,p_date,p_account,p_category,p_contact,CASE WHEN cash THEN 'Importado via extrato' ELSE 'Compra no cartão — importada via extrato' END,src,p_file_name,p_file_type,now(),p_hash,ext) RETURNING id INTO eid;
  IF cash THEN
@@ -84,8 +85,9 @@ BEGIN
  SELECT * INTO a FROM public.financial_accounts WHERE id=p_account FOR UPDATE;
  IF a.id IS NULL OR NOT a.is_active OR a.type NOT IN ('caixa','banco') THEN RAISE EXCEPTION 'invalid reconciliation account'; END IF;
  IF EXISTS(SELECT 1 FROM public.financial_entries WHERE import_hash=p_hash) THEN RAISE EXCEPTION 'statement hash already on entry'; END IF;
- SELECT * INTO m FROM public.financial_movements WHERE account_id=p_account AND import_source='extrato_arquivo' AND import_hash=p_hash;
+ SELECT * INTO m FROM public.financial_movements WHERE import_hash=p_hash;
  IF m.id IS NOT NULL THEN
+  IF m.account_id IS DISTINCT FROM p_account OR m.import_source IS DISTINCT FROM 'extrato_arquivo' THEN RAISE EXCEPTION 'reconciliation replay conflict'; END IF;
   SELECT * INTO e FROM public.financial_entries WHERE id=m.entry_id;
   IF e.id IS NULL OR e.type<>p_type OR e.lifecycle_status<>'active' OR m.value<>p_value OR m.movement_date<>p_date OR m.import_external_id IS DISTINCT FROM nullif(p_external,'') OR (p_mode='entry' AND m.entry_id<>p_entry) OR (p_mode='movement' AND m.id<>p_movement) THEN RAISE EXCEPTION 'reconciliation replay conflict'; END IF;
   RETURN jsonb_build_object('entry_id',e.id,'movement_id',m.id,'replayed',true);
@@ -112,7 +114,7 @@ BEGIN
  END IF;
  IF (SELECT value_paid FROM public.financial_entries WHERE id=e.id) IS DISTINCT FROM v_expected THEN RAISE EXCEPTION 'reconciliation readback mismatch'; END IF;
  -- Full payment alone is not reconciliation. Every movement needs bank evidence.
- IF v_expected=e.value AND NOT EXISTS(SELECT 1 FROM public.financial_movements WHERE entry_id=e.id AND (import_hash IS NULL OR import_source IS DISTINCT FROM 'extrato_arquivo')) THEN
+ IF v_expected=e.value AND NOT EXISTS(SELECT 1 FROM public.financial_movements WHERE entry_id=e.id AND (import_hash IS NULL OR import_source IS DISTINCT FROM 'extrato_arquivo' OR account_id IS DISTINCT FROM p_account OR imported_at IS NULL OR value<=0 OR value<>round(value,2))) THEN
   UPDATE public.financial_entries SET is_conciliated=true,conciliated_at=now() WHERE id=e.id;
  END IF;
  RETURN jsonb_build_object('entry_id',e.id,'movement_id',mid,'replayed',false);
