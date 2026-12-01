@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix="crm-ocr-notices-") as tmp:
     em = fetch(tmp, "emscripten", "https://github.com/emscripten-core/emscripten.git", EMSDK)
     # Record compiler/runtime source evidence separately, not a claim that all files were linked.
     em_files = notices(em, EMSDK, "emscripten")
-    build_files = [save("core-build", path, git(core, "show", CORE+":"+path))
+    build_files = [save("core-build", "gitmodules.txt" if path == ".gitmodules" else path, git(core, "show", CORE+":"+path))
                    for path in (".gitmodules", "build.sh", "build-with-docker.sh", "build-scripts/build-tesseract.sh")]
     # Capture neighboring bundled-JS attribution files, if any, using the installed locked package.
     bundled = []
