@@ -74,16 +74,16 @@ export const operationalCommands: readonly OperationalCommand[] = [
   {
     "id": "C06",
     "catalogState": "active",
-    "evidence": "Piloto CO-PILOTO-001 V0.2 com retorno comprovado #1037/7296377878; central V1 candidata, UAT pendente.",
+    "evidence": "Central V1 homologada #1037/7313537567; extensão CO06 autorizada #1037/7314925205, contraprova pendente.",
     "code": "ORD1",
     "authority": "model",
     "name": "Executar próxima ordem do Núcleo",
     "category": "Continuidade",
     "purpose": "Recuperar uma ordem consultiva independente da próxima ação M3 e devolver resultado.",
-    "when": "Quando o proprietário acionar um módulo com ordem registrada.",
-    "version": "Modelo V1.0 — NUC-CO, não homologado",
+    "when": "Quando o proprietário acionar um módulo com ordem comum ou a frente exata de uma colaboração autorizada.",
+    "version": "Modelo V1.1 — NUC-CO/CO06, não homologado",
     "source": "docs/architecture/NUC_CO_CENTRAL_COORDENACAO_V1_CONTRATO.md; decisão #1037/7296489456",
-    "body": "EXECUTE A PRÓXIMA ORDEM DO NÚCLEO — [CÓDIGO DO MÓDULO].\n\nRecupere o contrato oficial em docs/architecture/NUC_CO_CENTRAL_COORDENACAO_V1_CONTRATO.md na main e confirme implantação, projeto/owner, módulo e ordem disponibilizada em public.nucleo_coordination_orders. Se não houver ordem, informe e pare. Não repita o piloto histórico. Verifique a capacidade vigente do emissor, frente e escopo consultivo; nenhuma ordem concede autorização para operações de domínio, código ou produção. Não simule identidade individual. Execute somente investigação autorizada e registre resultado, evidências e diferença residual pelo escritor privado nucleo_u06f_private.register_co_return conforme o contrato, com request estável e readback. Não altere M3, expectativa, avaliação ou permissões. Em caso de conflito ou revogação, pare; retorno entregue não equivale a aceite da frente."
+    "body": "EXECUTE A PRÓXIMA ORDEM DO NÚCLEO — [CÓDIGO DO MÓDULO OU FRENTE DESTINATÁRIA].\n\nRecupere o contrato oficial em docs/architecture/NUC_CO_CENTRAL_COORDENACAO_V1_CONTRATO.md na main e confirme implantação, projeto/owner, módulo e ordem disponibilizada em public.nucleo_coordination_orders. Ordem comum: collaboration_id nulo, código do módulo. Colaboração: exigir código exato da frente destinatária e consultar docs/architecture/NUC_CO_CO06_COLABORACAO_V1_CONTRATO.md; conferir solicitação vinculada, autorização autenticada e origem/destino. Não selecionar colaboração por módulo. Para solicitar colaboração ou recuperar o retorno pela frente de origem, seguir exclusivamente o contrato CO06, sem confundir proposta com ordem. Se não houver ordem, informe e pare. Não repita o piloto histórico. Verifique a capacidade vigente do emissor, frente e escopo consultivo; nenhuma ordem concede autorização para operações de domínio, código ou produção. Não simule identidade individual. Execute somente investigação autorizada e registre resultado, evidências e diferença residual pelo escritor privado nucleo_u06f_private.register_co_return conforme o contrato, com request estável e readback. Não altere M3, expectativa, avaliação ou permissões. Em caso de conflito ou revogação, pare; retorno entregue não equivale a aceite da frente."
   }
 ];
 
