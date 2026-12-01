@@ -1,0 +1,87 @@
+// E2.1 isolated candidate. Not imported by any runtime route.
+import { createHmac, createHash, timingSafeEqual } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+
+const reply = (status) => ({ status, body: '' });
+const positiveInt = n => Number.isSafeInteger(n) && n > 0;
+const boundedText = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// The URL is provisioned, never derived from untrusted request headers.
+// The report documents hex HMAC of URL + literal "|" + original bytes.
+export function makeOrderStatusReceiver({
+  enabled = false, callbackUrl, partnerId, partnerKey, persist,
+  maxBodyBytes = 65536, budgetMs = 2000,
+  now = () => performance.now(),
+} = {}) {
+  let configValid = false;
+  try {
+    const url = new URL(callbackUrl);
+    configValid = url.protocol === 'https:' && !url.username && !url.password &&
+      !url.hash && positiveInt(partnerId) &&
+      (typeof partnerKey === 'string' || Buffer.isBuffer(partnerKey)) &&
+      partnerKey.length > 0 && typeof persist === 'function' &&
+      positiveInt(maxBodyBytes) && maxBodyBytes <= 1048576 &&
+      positiveInt(budgetMs) && budgetMs <= 2500 && typeof now === 'function';
+  } catch { /* refuse unconfigured receiver */ }
+
+  return async function receive({ method, authorization, rawBody } = {}) {
+    if (enabled !== true || !configValid) return reply(503);
+    if (method !== 'POST') return reply(405);
+    if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) return reply(400);
+    if (rawBody.length > maxBodyBytes) return reply(413);
+    const start = now();
+    if (typeof authorization !== 'string' || !/^[0-9a-fA-F]{64}$/.test(authorization)) return reply(401);
+    const expected = createHmac('sha256', partnerKey).update(callbackUrl + '|', 'utf8').update(rawBody).digest();
+    if (!timingSafeEqual(expected, Buffer.from(authorization, 'hex'))) return reply(401);
+
+    let envelope;
+    try {
+      envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody));
+    } catch { return reply(400); }
+    if (!isObject(envelope) || envelope.code !== 3 || !positiveInt(envelope.shop_id) ||
+        !positiveInt(envelope.timestamp) || !isObject(envelope.data) ||
+        (Object.hasOwn(envelope, 'partner_id') && envelope.partner_id !== partnerId)) return reply(422);
+    const data = envelope.data;
+    // Initial schema candidate from E1 examples. No status-based commercial authorization.
+    if (!boundedText(data.ordersn, 100) || !/^[A-Za-z0-9]+$/.test(data.ordersn) ||
+        !boundedText(data.status, 64) || !/^[A-Z][A-Z0-9_]*$/.test(data.status) ||
+        !positiveInt(data.update_time)) return reply(422);
+
+    // Exclude delivery timestamp from dedupe: retries may have another delivery time.
+    // Retain conflicting states and older versions as observations; no overwrite.
+    const eventKey = createHash('sha256').update(JSON.stringify([
+      'shopee-order-status-v1', partnerId, envelope.shop_id, data.ordersn,
+      data.status, data.update_time,
+    ])).digest('hex');
+    const event = Object.freeze({
+      schemaVersion: 1, eventKey, partnerId, shopId: envelope.shop_id,
+      code: 3, orderSn: data.ordersn, status: data.status,
+      updateTime: data.update_time, deliveryTime: envelope.timestamp,
+    });
+    const elapsed = () => now() - start;
+    const remaining = budgetMs - elapsed();
+    if (!Number.isFinite(remaining) || remaining <= 0) return reply(503);
+    const controller = new AbortController();
+    let timer;
+    try {
+      // Adapter contract: verify shop/partner binding and persist atomically.
+      // "stored"/"duplicate" mean committed, not merely queued in memory.
+      const result = await Promise.race([
+        Promise.resolve().then(() => persist(event, { signal: controller.signal })),
+        new Promise(resolve => { timer = setTimeout(() => {
+          controller.abort(); resolve(null);
+        }, remaining); }),
+      ]);
+      if (controller.signal.aborted || elapsed() >= budgetMs ||
+          !result || result.eventKey !== eventKey ||
+          !['stored', 'duplicate'].includes(result.status)) return reply(503);
+      return reply(204);
+    } catch {
+      return reply(503);
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  };
+}
