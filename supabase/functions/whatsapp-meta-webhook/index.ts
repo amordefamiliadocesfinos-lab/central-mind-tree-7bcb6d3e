@@ -6,7 +6,7 @@ import { applyInboundTemporalAuthority } from '../_shared/crm/temporal-authority
 import { applyOutboundOperationalEffects } from '../_shared/crm/outbound-operational.ts';
 import { decideCrmWebhookConversationEffect, guardCrmWebhookConversationMutation } from '../_shared/crm/webhook-event-guard.ts';
 
-import { isPrivateInboundCandidate, receiveOfficialPrivateDocument } from '../_shared/crm/private-documents/official.mjs';
+import { isPrivateInboundCandidate, receiveOfficialPrivateDocument, stageOfficialPrivatePrelink, recoverOfficialPrivateReplay } from '../_shared/crm/private-documents/official.mjs';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -90,7 +90,12 @@ Deno.serve(async (req) => {
     const { data: privateReceipt, error: receiptError } = privateAttachment
       ? await receiptWrite.select('id').single()
       : await receiptWrite;
-    if (receiptError?.code === '23505') continue;
+    if (receiptError?.code === '23505') {
+      // Signed duplicate: recover only the exact previously staged attachment.
+      // Never replay message/contact/conversation effects.
+      if (privateAttachment) await recoverOfficialPrivateReplay(evt, (name: string) => Deno.env.get(name), req.signal);
+      continue;
+    }
     if (receiptError) { console.error('receipt failed', receiptError.message); continue; }
 
     const finish = async (status: string, error?: string) => {
@@ -264,7 +269,22 @@ Deno.serve(async (req) => {
           console.error('meta media persistence failed', (mediaError as Error).message);
         }
       }
+      const privateMessageId = privateAttachment ? crypto.randomUUID() : undefined;
+      const privateContext = {
+        receiptId: privateReceipt?.id,
+        providerReceiptId: privateReceipt?.id,
+        messageId: privateMessageId,
+        conversationId: conversation!.id,
+        contactId: conversation!.contact_id,
+      };
+      const prelinked = privateAttachment
+        ? await stageOfficialPrivatePrelink(evt, privateContext, (name: string) => Deno.env.get(name), req.signal)
+        : false;
+      // Journal failure must not erase the message; the private attachment
+      // stays pending and never falls back to public media.
+      if (privateAttachment && !prelinked) privateAttachmentPending = true;
       const messageWrite = supabase.from('service_messages').insert({
+        ...(privateAttachment ? { id: privateMessageId } : {}),
         conversation_id: conversation!.id, sender: inbound ? 'customer' : 'agent', content: evt.content ?? 'Mensagem não suportada',
         is_ai_suggested: false, external_message_id: evt.externalMessageId, direction: evt.direction ?? 'inbound',
         message_type: evt.messageType ?? 'text', delivery_status: inbound ? 'received' : 'sent', provider_timestamp: now,
@@ -284,7 +304,7 @@ Deno.serve(async (req) => {
 
       // Private candidate: existing signature/receipt and canonical message first.
       // No public fallback even on failure. Preserve existing commercial effects.
-      if (privateAttachment) {
+      if (privateAttachment && prelinked && privateMessage?.id === privateMessageId) {
         const outcome = await receiveOfficialPrivateDocument(evt, {
           receiptId: privateReceipt?.id,
           providerReceiptId: privateReceipt?.id,

@@ -12,7 +12,7 @@ export function createPrivateDocumentPorts(config,fetcher=fetch){
  const json=async(res,signal)=>{let bytes;try{if(res.status===204)return null;bytes=await readBounded(res,signal,32768);return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}finally{bytes?.fill(0);if(res.body&&!res.body.locked)await res.body.cancel().catch(()=>{})}};
  const rpc=async(name,body,signal)=>{
   const actual=mappings[name]??name;
-  if(!/^crm_private_document_(resolve_scope|resolve|bind_inbound|inbound_current|receipt|reserve|record_upload_intent|commit_upload|recovery_intent|reconcile)$/.test(actual))throw Error('invalid_rpc');
+  if(!/^crm_private_document_(resolve_scope|resolve|bind_inbound|inbound_current|receipt|reserve|record_upload_intent|commit_upload|recovery_intent|reconcile|stage_prelink|recover_prelink)$/.test(actual))throw Error('invalid_rpc');
   return json(await request('/rest/v1/rpc/'+actual,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal);
  };
  const keyPath=key=>{if(!uuid(key))throw Error('invalid_object_key');return '/storage/v1/object/crm-documents-private/'+key};
@@ -37,6 +37,8 @@ export function createPrivateDocumentPorts(config,fetcher=fetch){
   },
   async resolve(actor,asset,purpose,signal){const a=await rpc('crm_private_document_resolve',{p_actor:actor.userId,p_session:actor.sessionId,p_asset:asset,p_purpose:purpose},signal);return Array.isArray(a)&&a.length===1?a[0]:null},
   storageDownload(key,signal){return request(keyPath(key).replace('/object/','/object/authenticated/'),{signal})},
+  stagePrelink(e,c,s){return rpc('crm_private_document_stage_prelink',{p_receipt:c.receiptId,p_instance:e.providerInstanceRef,p_external:e.externalMessageId,p_media:e.mediaId,p_message:c.messageId,p_conversation:c.conversationId,p_contact:c.contactId,p_mime:e.mediaMimeType},s)},
+  recoverPrelink(e,s){return rpc('crm_private_document_recover_prelink',{p_instance:e.providerInstanceRef,p_external:e.externalMessageId,p_media:e.mediaId,p_mime:e.mediaMimeType},s)},
   bindVerifiedInbound(e,c,s){return rpc('crm_private_document_bind_inbound',{p_receipt:c.receiptId,p_provider_receipt:c.providerReceiptId,p_instance:e.providerInstanceRef,p_external:e.externalMessageId,p_media:e.mediaId,p_message:c.messageId,p_conversation:c.conversationId,p_contact:c.contactId,p_mime:e.mediaMimeType},s)},
   async verifiedReceipt(id,s){return await current(id,s)?rpc('crm_private_document_receipt',{p_receipt:id},s):null},
   async reserve(e,s){return await current(e.receiptId,s)?rpc('crm_private_document_reserve',{p_receipt:e.receiptId},s):null},

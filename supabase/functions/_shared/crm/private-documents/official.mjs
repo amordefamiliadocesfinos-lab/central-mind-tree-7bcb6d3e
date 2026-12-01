@@ -1,6 +1,7 @@
 import {createPrivateDocumentPorts} from './server-ports.mjs';
 import {receiveProtectedAttachment} from './inbound-gateway.mjs';
 import {privateReviewCandidate} from './review-gateway.mjs';
+import {stagePrivatePrelink,recoverSignedPrivateReplay} from './prelink-recovery.mjs';
 import {withDurableUpload} from './upload-recovery.mjs';
 // A separate reviewed P4 change must alter this source constant.
 // Environment variables, requests and UI cannot activate it.
@@ -11,6 +12,15 @@ export function isPrivateInboundCandidate(event,enabled=CRM_PRIVATE_DOCUMENTS_SE
 }
 function serverOptions(env,includeMeta){
  return {...config,projectUrl:env('SUPABASE_URL'),serviceKey:env('SUPABASE_SERVICE_ROLE_KEY'),publicKey:env('SUPABASE_ANON_KEY'),...(includeMeta?{meta:{phoneNumberId:env('META_WHATSAPP_PHONE_NUMBER_ID'),graphVersion:env('META_GRAPH_API_VERSION'),accessToken:env('META_WHATSAPP_ACCESS_TOKEN')}}:{})};
+}
+export async function stageOfficialPrivatePrelink(event,context,env,signal){
+ if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED||!isPrivateInboundCandidate(event))return false;
+ try{return await stagePrivatePrelink(event,context,config,createPrivateDocumentPorts(serverOptions(env,false)),signal)}catch{return false}
+}
+export async function recoverOfficialPrivateReplay(event,env,signal){
+ if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED)return {state:'disabled'};
+ if(!isPrivateInboundCandidate(event))return {state:'ignored'};
+ try{return await recoverSignedPrivateReplay(event,config,createPrivateDocumentPorts(serverOptions(env,true)),signal)}catch{return {state:'pending_reconciliation'}}
 }
 export async function receiveOfficialPrivateDocument(event,context,env,signal){
  if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED)return {state:'disabled'};
