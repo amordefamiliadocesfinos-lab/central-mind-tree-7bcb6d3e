@@ -51,9 +51,19 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,source=$GITHUB_WORKSPACE/services/integration-hub/tests,target=/workspace/services/integration-hub/tests,readonly" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/supabase/functions/integration-core-bridge,target=/workspace/supabase/functions/integration-core-bridge,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/supabase/functions/shopee-push-persistence,target=/workspace/supabase/functions/shopee-push-persistence,readonly" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/docs/operations/jornada-sku-v13,target=/workspace/docs/operations/jornada-sku-v13,readonly" \
             painel-shopee-hub-ci:${{ github.sha }} \
             sh -c 'node --test tests/*.test.mjs'
+      - name: Build dedicated public receiver and verify default-off isolation
+        run: |
+          set -Eeuo pipefail
+          docker build --file services/integration-hub/Dockerfile.push-receiver --tag painel-shopee-push-ci:${{ github.sha }} .
+          docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c 'test ! -e /app/app.mjs && test "$(id -u)" != 0 && node --check shopee-push-public-server-candidate.mjs'
+          docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c '
+            node shopee-push-public-server-candidate.mjs & pid=$!
+            trap "kill $pid" EXIT
+            node --input-type=module -e "for(let i=0;i<30;i++){try{const r=await fetch(\"http://127.0.0.1:8080/healthz\");if(r.status===204)break;}catch{}await new Promise(r=>setTimeout(r,100));}const base=\"http://127.0.0.1:8080\";for(const [p,s] of [[\"/healthz\",204],[\"/callbacks/shopee/order-status\",503],[\"/internal/shopee/d11/cycle/run\",404]]){const r=await fetch(base+p,{method:p===\"/healthz\"?\"GET\":\"POST\"});if(r.status!==s)process.exit(1);}"'
       - name: Runtime default-off protection in the built image
         run: |
           docker run --rm --network none painel-shopee-hub-ci:${{ github.sha }} \
@@ -151,6 +161,94 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261026210000_shopee_logistics_read_state.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261026211418_shopee_logistics_read_state_authorization.sql
           psql -X -v ON_ERROR_STOP=1 -f services/integration-hub/tests/sql/logistics-read-assertions.sql
+      - name: E2.3 Push inbox/outbox transaction proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e23_disposable
+          trap 'dropdb --if-exists push_e23_disposable' EXIT
+          export PGDATABASE=push_e23_disposable
+          SHOPEE_PUSH_DISPOSABLE_TEST=1 node --test services/integration-hub/tests/shopee-push-inbox-postgres.test.mjs
+
+      - name: E2.3 scoped Push transport and commit receipt proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e23_transport_disposable
+          trap 'dropdb --if-exists push_e23_transport_disposable' EXIT
+          export PGDATABASE=push_e23_transport_disposable
+          SHOPEE_PUSH_TRANSPORT_TEST=1 node --test services/integration-hub/tests/shopee-push-persistence-transport.test.mjs
+
+      - name: E2.4 Push dispatch concurrency proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e24_disposable
+          trap 'dropdb --if-exists push_e24_disposable' EXIT
+          export PGDATABASE=push_e24_disposable
+          SHOPEE_PUSH_DISPATCH_TEST=1 node --test services/integration-hub/tests/shopee-push-dispatch-postgres.test.mjs
+
+      - name: E2.4 integrated Push reception and dispatch proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e24_integrated_disposable
+          trap 'dropdb --if-exists push_e24_integrated_disposable' EXIT
+          export PGDATABASE=push_e24_integrated_disposable
+          SHOPEE_PUSH_INTEGRATED_TEST=1 node --test services/integration-hub/tests/shopee-push-integrated-postgres.test.mjs
+
+      - name: E2.5 integrated Push shadow canonical admission proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e25_integrated_disposable
+          trap 'dropdb --if-exists push_e25_integrated_disposable' EXIT
+          export PGDATABASE=push_e25_integrated_disposable
+          SHOPEE_PUSH_SHADOW_INTEGRATED_TEST=1 node --test services/integration-hub/tests/shopee-push-shadow-integrated-postgres.test.mjs
+
+      - name: E2.6 persistent Push resilience proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e26_disposable
+          trap 'dropdb --if-exists push_e26_disposable' EXIT
+          export PGDATABASE=push_e26_disposable
+          SHOPEE_PUSH_RESILIENCE_TEST=1 node --test services/integration-hub/tests/shopee-push-resilience-postgres.test.mjs
+
+      - name: E2.7 dedicated Push acceptance authority proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e27_authority_disposable
+          trap 'dropdb --if-exists push_e27_authority_disposable; psql -X -d cycle_test -v ON_ERROR_STOP=1 -c "DROP ROLE IF EXISTS shopee_push_accept_runtime, shopee_push_accept_owner"' EXIT
+          export PGDATABASE=push_e27_authority_disposable
+          SHOPEE_PUSH_AUTHORITY_TEST=1 node --test services/integration-hub/tests/shopee-push-authority-postgres.test.mjs
+
+      - name: E2.7 Core gateway typecheck and role proof (disposable)
+        run: |
+          set -Eeuo pipefail
+          deno check --no-lock supabase/functions/shopee-push-persistence/index.ts
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e27_gateway_disposable
+          trap 'dropdb --if-exists push_e27_gateway_disposable' EXIT
+          export PGDATABASE=push_e27_gateway_disposable
+          SHOPEE_PUSH_GATEWAY_TEST=1 node --test services/integration-hub/tests/shopee-push-core-gateway-candidate.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 

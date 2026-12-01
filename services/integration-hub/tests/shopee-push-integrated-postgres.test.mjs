@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {makeScopedPushPersistence,makeScopedPushClient} from '../src/shopee-push-persistence-transport-candidate.mjs';
+import {makeOrderStatusReceiver} from '../src/shopee-push-order-status-candidate.mjs';
+import {makePushDispatcher,pushTaskIdentity,assessDispatchRecovery} from '../src/shopee-push-dispatch-candidate.mjs';
+
+test('E2.4 integrated receiver, durable outbox, dispatch and lost queue receipt (disposable)',{skip:process.env.SHOPEE_PUSH_INTEGRATED_TEST!=='1',timeout:60000},async()=>{
+ assert.equal(process.env.PGHOST,'127.0.0.1');assert.equal(process.env.PGDATABASE,'push_e24_integrated_disposable');assert.equal(process.env.PGUSER,'postgres');
+ for(const k of ['PGSERVICE','PGSERVICEFILE','PGHOSTADDR'])assert.ok(!process.env[k]);
+ const args=['-X','-v','ON_ERROR_STOP=1','-Atq'];
+ function q(sql){const r=spawnSync('psql',args,{input:sql,encoding:'utf8',timeout:5000});assert.equal(r.error,undefined);assert.equal(r.status,0,r.stderr);return r.stdout.trim();}
+ q("DO $$ BEGIN IF to_regclass('public.channel_accounts') IS NOT NULL OR EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='shopee_push_private') THEN RAISE EXCEPTION 'not fresh'; END IF; END $$;");
+ q("DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $$;");
+ q("CREATE TABLE public.channel_accounts(id uuid PRIMARY KEY,is_active boolean NOT NULL); CREATE TABLE public.shopee_oauth_connections(channel_account_id uuid,environment text,partner_id bigint,shop_id bigint); INSERT INTO public.channel_accounts VALUES('00000000-0000-4000-8000-000000000101',true); INSERT INTO public.shopee_oauth_connections VALUES('00000000-0000-4000-8000-000000000101','live',99,101);");
+ for(const f of ['E2_3_SHOPEE_PUSH_INBOX_OUTBOX_UNAPPLIED.sql','E2_4_SHOPEE_PUSH_DISPATCH_UNAPPLIED.sql'])q(readFileSync(new URL('../../../supabase/proposals/'+f,import.meta.url),'utf8'));
+ const counts=()=>q("SELECT (SELECT count(*) FROM shopee_push_private.inbox)||':'||(SELECT count(*) FROM shopee_push_private.outbox);");
+ const secret='fixture-scoped',partnerKey='fixture-shopee',url='https://example.invalid/push';
+ const receipts=[];let eventKey;
+ const commit=async e=>{
+  assert.equal(e.partnerId,99);assert.equal(e.shopId,101);assert.equal(e.orderSn,'FIXTURE1');assert.equal(e.status,'READY_TO_SHIP');assert.equal(e.updateTime,100);assert.equal(e.deliveryTime,101);assert.match(e.eventKey,/^[0-9a-f]{64}$/);
+  eventKey=e.eventKey;
+  const result=JSON.parse(q("BEGIN; SELECT shopee_push_private.accept_order_status('"+eventKey+"',99,101,'FIXTURE1','READY_TO_SHIP',100,101); COMMIT;"));
+  receipts.push(result.status);return result;
+ };
+ const handler=makeScopedPushPersistence({enabled:true,secret,partnerId:99,commit});
+ let loseCommit=true;
+ const client=makeScopedPushClient({enabled:true,secret,send:async req=>{const r=await handler(req);if(loseCommit){loseCommit=false;throw Error('lost persistence receipt');}return r;}});
+ const receive=makeOrderStatusReceiver({enabled:true,callbackUrl:url,partnerId:99,partnerKey,persist:client});
+ const rawBody=Buffer.from(JSON.stringify({code:3,shop_id:101,timestamp:101,data:{ordersn:'FIXTURE1',status:'READY_TO_SHIP',update_time:100}}));
+ const request={method:'POST',rawBody,authorization:createHmac('sha256',partnerKey).update(url+'|').update(rawBody).digest('hex')};
+ assert.equal(counts(),'0:0');
+ assert.equal((await receive(request)).status,503);assert.equal(counts(),'1:1');
+ assert.equal((await receive(request)).status,204);assert.deepEqual(receipts,['stored','duplicate']);
+ assert.equal(counts(),'1:1');
+ const claim=async()=>JSON.parse(q("SELECT coalesce(shopee_push_private.claim_dispatch(),'null'::jsonb);"));
+ const finish=async(k,g,o)=>{assert.match(k,/^[0-9a-f]{64}$/);assert.ok(Number.isSafeInteger(g));assert.ok(['accepted','retry'].includes(o));return q("SELECT shopee_push_private.finish_dispatch('"+k+"',"+g+",'"+o+"');")==='t';};
+ const tasks=new Map(),metrics=[],names=[];let loseQueue=true,loseFinish=true;
+ const enqueue=async task=>{names.push(task.taskId);assert.deepEqual(Object.keys(task).sort(),['eventKey','taskId']);if(!tasks.has(task.taskId))tasks.set(task.taskId,{...task,status:'accepted'});if(loseQueue){loseQueue=false;throw Error('lost queue receipt');}return tasks.get(task.taskId);};
+ const dispatch=makePushDispatcher({enabled:true,claim,enqueue,lookup:async id=>tasks.get(id),finish:async(k,g,o)=>{if(loseFinish){loseFinish=false;throw Error('finish transport interrupted before commit');}return finish(k,g,o);},observe:x=>metrics.push(x.result)});
+ assert.equal((await dispatch()).result,'finish_unconfirmed');assert.equal(tasks.size,1);
+ assert.equal(q("SELECT dispatch_state FROM shopee_push_private.outbox;"),'leased');
+ assert.equal((await dispatch()).result,'idle');
+ // Test-only expiry, no sleeping and no production clock manipulation.
+ q("UPDATE shopee_push_private.outbox SET lease_until=clock_timestamp()-interval '1 second'; UPDATE shopee_push_private.dispatch_account SET next_dispatch_at=clock_timestamp()-interval '1 second';");
+ assert.equal((await dispatch()).result,'dispatched');assert.equal(tasks.size,1);
+ assert.deepEqual(names,[pushTaskIdentity(eventKey),pushTaskIdentity(eventKey)]);
+ assert.equal(q("SELECT dispatch_state||':'||generation||':'||attempt_count FROM shopee_push_private.outbox;"),'dispatched:2:2');
+ assert.equal(await finish(eventKey,1,'accepted'),false);
+ assert.equal((await dispatch()).result,'idle');
+ assert.equal((await receive(request)).status,204);assert.equal(counts(),'1:1');
+ assert.equal(q("SELECT dispatch_state FROM shopee_push_private.outbox;"),'dispatched');
+ assert.equal(assessDispatchRecovery({eventKey,queueReceipt:tasks.get(pushTaskIdentity(eventKey))}),'await_worker');
+ tasks.clear();assert.equal(assessDispatchRecovery({eventKey}),'review_missing_execution');
+ assert.equal(q("SELECT dispatch_state FROM shopee_push_private.outbox;"),'dispatched');
+ assert.deepEqual(metrics,['finish_unconfirmed','idle','dispatched','idle']);
+ console.log('E2.4 integrated durable reception, lost receipts and deterministic dispatch proof complete');
+});
