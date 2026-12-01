@@ -123,8 +123,9 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.inbound_enabled"),'0');
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants"),'0');
  assert.equal(sql("SELECT has_any_column_privilege('service_role','auth.sessions','SELECT')"),'f');
- const instance2='12345';
+ const instance2='12345',senderId='550000000001';
  sql("INSERT INTO crm_private_documents.inbound_enabled VALUES ("+q(instance2)+");");
+ sql("INSERT INTO crm_private_documents.provider_contact_authority(instance,sender_id,conversation_id,contact_id) VALUES ("+[instance2,senderId,conv,contact].map(q).join(',')+");");
  const pdfBytes=new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
  const sha=await digest(pdfBytes);
  const metaFetch=async(url,opts)=>{
@@ -137,13 +138,14 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
   assert.equal(url.hostname,'lookaside.fbsbx.com');return new Response(pdfBytes,{headers:{'Content-Type':'application/pdf'}});
  };
  const op=createPrivateDocumentPorts({...conf,allowImages:true,projectUrl:env.API_URL,serviceKey:env.SERVICE_ROLE_KEY,publicKey:env.ANON_KEY,meta:{phoneNumberId:instance2,graphVersion:'v27.0',accessToken:'synthetic-only'},providerFetch:metaFetch});
- const context=()=>{
+ const context=async()=>{
   const messageId=randomUUID(),receiptId=randomUUID(),external=randomUUID(),mediaId='67890',dedup='meta_cloud_api:'+instance2+':message:'+external;
   sql("INSERT INTO public.integration_webhook_receipts VALUES ("+[receiptId,'meta_cloud_api',instance2,'message',dedup,'processing'].map(q).join(',')+");");
   sql("INSERT INTO public.service_messages(id,conversation_id,sender,provider_name,provider_instance_ref,external_message_id,direction,media_mime_type,source) VALUES ("+[messageId,conv,'customer','meta_cloud_api',instance2,external,'inbound','application/pdf','provider'].map(q).join(',')+");");
-  return {ctx:{receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact},e:{accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup}};
+  const entry={ctx:{receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact},e:{accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,contactPhoneRaw:senderId,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup}};
+  assert.equal(await op.stagePrelink(entry.e,entry.ctx),true);return entry;
  };
- const a=context(),p=withDurableUpload(op,a.ctx.receiptId);
+ const a=await context(),p=withDurableUpload(op,a.ctx.receiptId);
  assert.equal((await receiveProtectedAttachment(a.e,a.ctx,conf,p)).state,'ready');
  sql("UPDATE public.integration_webhook_receipts SET processing_status='processed' WHERE id="+q(a.ctx.receiptId));
  const asset=sql("SELECT asset_id FROM crm_private_documents.reservations WHERE receipt_id="+q(a.ctx.receiptId));
@@ -166,7 +168,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  const got=await review(operator,'read');assert.equal(got.status,200);assert.deepEqual(new Uint8Array(await got.arrayBuffer()),pdfBytes);
  sql("UPDATE crm_private_documents.access_grants SET revoked_at=now() WHERE auth_user_id="+q(operator.id)+" AND purpose='ocr';");
  assert.equal((await review(operator,'authorize')).status,404);
- const interrupted=context(),broken={...op,commitIntent:async()=>{throw Error('synthetic response loss')}};
+ const interrupted=await context(),broken={...op,commitIntent:async()=>{throw Error('synthetic response loss')}};
  assert.equal((await receiveProtectedAttachment(interrupted.e,interrupted.ctx,conf,withDurableUpload(broken,interrupted.ctx.receiptId))).state,'pending_reconciliation');
  sql("UPDATE public.integration_webhook_receipts SET processing_status='processed' WHERE id="+q(interrupted.ctx.receiptId));
  assert.equal((await reconcilePrivateUpload(interrupted.ctx.receiptId,conf,op)).state,'ready');
@@ -183,7 +185,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
   const messageId=randomUUID(),receiptId=randomUUID(),external=randomUUID(),mediaId='67890',dedup='meta_cloud_api:'+instance2+':message:'+external;
   sql("INSERT INTO public.integration_webhook_receipts VALUES ("+[receiptId,'meta_cloud_api',instance2,'message',dedup,'processing'].map(q).join(',')+");");
   const ctx={receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact};
-  const e={accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup};
+  const e={accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,contactPhoneRaw:senderId,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup};
   const persist=()=>sql("INSERT INTO public.service_messages(id,conversation_id,sender,provider_name,provider_instance_ref,external_message_id,direction,media_mime_type,source) VALUES ("+[messageId,conv,'customer','meta_cloud_api',instance2,external,'inbound','application/pdf','provider'].map(q).join(',')+");");
   return {ctx,e,persist};
  }
@@ -222,7 +224,28 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal((await recoverSignedPrivateReplay(empty.e,conf,op)).state,'pending_reconciliation');
  assert.equal(sql("SELECT state FROM crm_private_documents.reservations WHERE receipt_id="+q(emptyId)),'reserved');
  assert.equal(baseline(),before);
- assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_recover_prelink(text,text,text,text)','EXECUTE') OR has_function_privilege('anon','public.crm_private_document_stage_prelink(uuid,text,text,text,uuid,uuid,uuid,text)','EXECUTE')"),'f');
+ assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_recover_prelink(text,text,text,text,text)','EXECUTE') OR has_function_privilege('anon','public.crm_private_document_stage_prelink(uuid,text,text,text,text,uuid,uuid,uuid,text)','EXECUTE')"),'f');
  console.log('CRM_PRE_P4_PRELINK_EXACT_RECOVERY_PASS');
+
+ // Independent authority is provisioned only by the lab administrator.
+ assert.equal(isPrivateInboundCandidate(pending.e,true,instance2),true);
+ assert.equal(isPrivateInboundCandidate({...pending.e,providerInstanceRef:'99999'},true,instance2),false);
+ assert.equal(isPrivateInboundCandidate(pending.e,true,null),false);
+ assert.equal(isPrivateInboundCandidate(pending.e,false,instance2),false);
+ const wrong=prelinkFixture();
+ assert.equal(await stagePrivatePrelink({...wrong.e,contactPhoneRaw:'550000000002'},wrong.ctx,conf,op),false);
+ sql("UPDATE public.service_conversations SET contact_id="+q(other)+" WHERE id="+q(conv));
+ assert.equal(await stagePrivatePrelink(wrong.e,{...wrong.ctx,contactId:other},conf,op),false);
+ sql("UPDATE public.service_conversations SET contact_id="+q(contact)+" WHERE id="+q(conv));
+ assert.equal(await stagePrivatePrelink(wrong.e,wrong.ctx,conf,op),true);
+ wrong.persist();
+ assert.equal((await recoverSignedPrivateReplay({...wrong.e,contactPhoneRaw:'550000000002'},conf,op)).state,'pending_reconciliation');
+ sql("UPDATE crm_private_documents.provider_contact_authority SET revoked_at=now() WHERE instance="+q(instance2));
+ assert.equal((await recoverSignedPrivateReplay(wrong.e,conf,op)).state,'pending_reconciliation');
+ assert.equal((await review(operator,'resolve')).status,404);
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.assets WHERE message_id="+q(wrong.ctx.messageId)),'0');
+ assert.equal(sql("SELECT has_table_privilege('service_role','crm_private_documents.provider_contact_authority','INSERT,UPDATE,DELETE') OR has_table_privilege('authenticated','crm_private_documents.provider_contact_authority','INSERT,UPDATE,DELETE')"),'f');
+ console.log('CRM_G2_PROTECTED_SENDER_AND_PILOT_PASS');
+
 
 }
