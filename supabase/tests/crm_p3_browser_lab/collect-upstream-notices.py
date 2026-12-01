@@ -83,12 +83,38 @@ with tempfile.TemporaryDirectory(prefix="crm-ocr-notices-") as tmp:
     for name, url in REPOS.items():
         sha = links[name]
         repo = fetch(tmp, name, url, sha)
-        result.append({"name": name, "source": url, "revision": sha, "files": notices(repo, sha, name)})
+        found = notices(repo, sha, name)
+        extra = {"leptonica": ("src/allheaders.h",), "zlib": ("zlib.h",),
+                 "tesseract": ("src/api/pdf_ttf.h", "src/api/pdfrenderer.cpp", "CMakeLists.txt")}.get(name, ())
+        for path in extra:
+            data = git(repo, "show", sha+":"+path)
+            # Retain the complete notice preamble, not the source or embedded font bytes.
+            if name == "leptonica":
+                data = data.split(b"#ifndef", 1)[0]
+            elif name == "zlib":
+                data = data.split(b"#ifndef", 1)[0]
+            elif path.endswith("pdf_ttf.h"):
+                font = git(repo, "show", sha+":tessdata/pdf.ttf")
+                array = data.split(b"static const uint8_t pdf_ttf[] = {", 1)[1].split(b"};", 1)[0]
+                decoded = bytes(int(x, 16) for x in re.findall(rb"0x([0-9a-fA-F]+)", array))
+                if decoded != font + b"\x00":
+                    raise ValueError("GlyphLessFont source relation changed")
+                font_info = {"source": "tessdata/pdf.ttf", "bytes": len(font), "sha256": hashlib.sha256(font).hexdigest(),
+                             "header": path, "header_array_bytes": len(decoded), "relation": "exact font bytes plus terminal zero",
+                             "license_evidence": "Apache-2.0 header, Google Inc. 2020; not independent legal clearance"}
+                found.append(save(name, "font-provenance.json", (json.dumps(font_info, indent=2)+"\n").encode()))
+                data = data.split(b"#ifndef", 1)[0]
+            elif path.endswith("pdfrenderer.cpp"):
+                data = data.split(b"#include", 1)[0]
+            if not data:
+                raise ValueError("missing supplementary notice")
+            found.append(save(name, path.replace("/", "_") + ".txt", data))
+        result.append({"name": name, "source": url, "revision": sha, "files": found})
     em = fetch(tmp, "emscripten", "https://github.com/emscripten-core/emscripten.git", EMSDK)
     # Record compiler/runtime source evidence separately, not a claim that all files were linked.
     em_files = notices(em, EMSDK, "emscripten")
     build_files = [save("core-build", "gitmodules.txt" if path == ".gitmodules" else path, git(core, "show", CORE+":"+path))
-                   for path in (".gitmodules", "build.sh", "build-with-docker.sh", "build-scripts/build-tesseract.sh")]
+                   for path in (".gitmodules", "build.sh", "build-with-docker.sh", "build-scripts/build-tesseract.sh", "build-scripts/build-leptonica.sh", "build-scripts/build-openlibm.sh")]
     # Capture neighboring bundled-JS attribution files, if any, using the installed locked package.
     bundled = []
     for name in ("tesseract.js", "tesseract.js-core", "pdfjs-dist"):

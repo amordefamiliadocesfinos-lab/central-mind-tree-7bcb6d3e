@@ -5,6 +5,7 @@ on:
     paths:
       - 'supabase/tests/crm_p3_browser_lab/package*.json'
       - 'supabase/tests/crm_p3_browser_lab/prepare-pilot.mjs'
+      - 'supabase/tests/crm_p3_browser_lab/collect-upstream-notices.py'
       - '.github/workflows/crm-g4-ocr-audit.yml'
 permissions:
   contents: read
