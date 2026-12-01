@@ -672,13 +672,14 @@ export function HealthWorkoutInteractiveTimerF19({
     setRir("");
   };
 
+  const changingExercise = Boolean(nextWorkDestination && activeExercise && nextWorkDestination.id !== activeExercise.id);
   const startPlannedExercise = async () => {
     const destination = nextWorkDestination;
     if (!destination || !canAdvanceRest) return;
 
     await finishRestAfterSaved({
-      startNextWork: true,
-      nextWorkoutExerciseId: destination.id,
+      startNextWork: !changingExercise,
+      nextWorkoutExerciseId: changingExercise ? null : destination.id,
     });
     setSelectedExerciseId(destination.id);
     setViewedExerciseId(destination.id);
@@ -1326,9 +1327,9 @@ export function HealthWorkoutInteractiveTimerF19({
                       {nextWorkDestination ? (
                         <Button className="min-h-12 w-full whitespace-normal text-base"
                           disabled={!canAdvanceRest}
-                          onClick={()=>void run("Série iniciada.",startPlannedExercise)}>
+                          onClick={()=>void run(changingExercise?"Exercício preparado. Inicie quando estiver pronto.":"Série iniciada.",startPlannedExercise)}>
                           <Play className="mr-2 h-5 w-5 shrink-0"/>
-                          {plannedNextExercise ? `Iniciar ${exerciseNameById.get(nextWorkDestination.exercise_id)??"exercício escolhido"}` : "Iniciar próxima série"}
+                          {plannedNextExercise ? `${changingExercise?"Preparar":"Iniciar"} ${exerciseNameById.get(nextWorkDestination.exercise_id)??"exercício escolhido"}` : "Iniciar próxima série"}
                         </Button>
                       ):recommendedNextExercise ? (
                         <p className="text-xs text-muted-foreground">Escolha como deseja continuar. Nenhuma série será iniciada automaticamente.</p>
@@ -1364,11 +1365,10 @@ export function HealthWorkoutInteractiveTimerF19({
                       <div className="flex items-center justify-between gap-3">
                         <div>
                           <p className="text-sm font-medium">
-                            Pronto para a série
+                            Pronto para a série · preparação
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            Faça a série primeiro. Carga, reps e RIR serão
-                            registrados depois que você tocar em concluir.
+                            Ajuste o aparelho e a carga. O cronômetro começa somente ao iniciar a série.
                           </p>
                         </div>
                         <Clock3 className="h-5 w-5 shrink-0 text-muted-foreground" />
@@ -1383,6 +1383,13 @@ export function HealthWorkoutInteractiveTimerF19({
                       </p>
                     </div>
 
+                    {!historyLoading && historyStatus?.preparation && historyStatus.reason!=="unavailable" ? (
+                      <details className="rounded-lg border px-2 py-1" data-testid="cch-preparation-history">
+                        <summary className="min-h-11 cursor-pointer text-sm font-semibold">Último treino · {new Date(historyStatus.preparation.occurredAt).toLocaleDateString("pt-BR")}<span className="block text-xs font-normal text-muted-foreground">{historyStatus.preparation.sets.at(-1)?.loadValue} {historyStatus.preparation.sets.at(-1)?.loadUnit} · {historyStatus.preparation.sets.at(-1)?.reps} reps · RIR {historyStatus.preparation.sets.at(-1)?.rir??"—"} · referência não confirmada como comparável</span></summary>
+                        <p className="text-xs text-muted-foreground">{historyStatus.preparation.equipmentLabel ? `Aparelho registrado: ${historyStatus.preparation.equipmentLabel}.` : "Aparelho anterior não identificado."} Referência informativa; não confirma equivalência de cargas.</p>
+                        <div className="mt-1 space-y-1">{historyStatus.preparation.sets.map((s,i)=><p key={i} className="text-sm tabular-nums">{s.loadValue} {s.loadUnit} · {s.reps} reps · RIR {s.rir??"—"}</p>)}</div>
+                      </details>
+                    ):null}
                     {activeSets.filter((item) => item.status === "completed").length ? (
                       <div className="space-y-2">
                         <p className="text-xs font-medium text-muted-foreground">
@@ -1399,7 +1406,7 @@ export function HealthWorkoutInteractiveTimerF19({
 
                     <Button
                       className="min-h-12 w-full text-base"
-                      disabled={disabled || !activeExercise}
+                      disabled={disabled || timer.loading || !!timer.error || !activeExercise}
                       onClick={() =>
                         activeExercise &&
                         void run(

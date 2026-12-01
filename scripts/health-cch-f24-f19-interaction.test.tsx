@@ -30,10 +30,11 @@ function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),histor
  initialCount?:number;onStart?:(target:string)=>void;history?:Map<string,F24ExerciseHistoryStatus>;historyLoading?:boolean;scope?:string;paused?:boolean;ready?:boolean;working?:boolean;onFinishWork?:()=>void;onEnd?:()=>void
 }){
  const [count,setCount]=useState(initialCount);
+ const [prepared,setPrepared]=useState(false);
  const rest=useMemo(()=>makeRest(count),[count]);
  const sets=useMemo(()=>Array.from({length:count},(_,i)=>completed(i+1)),[count]);
  const timer={
-  available:true,loading:false,saving:false,activeInterval:ready?null:working?{...rest,interval_type:"work",workout_set_id:null}:rest,intervals:ready?[]:[rest],
+  available:true,loading:false,saving:false,activeInterval:ready||prepared?null:working?{...rest,interval_type:"work",workout_set_id:null}:rest,intervals:ready?[]:[rest],
   sessionTiming:{id:"synthetic-session-timer",status:paused?"paused":"active",
    started_at:"2026-11-23T20:00:00Z",pause_accumulated_seconds:0,
    timer_paused_at:null,ended_at:null},
@@ -41,7 +42,7 @@ function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),histor
    if(options?.startNextWork){
     onStart(options.nextWorkoutExerciseId??"none");
     setCount(n=>n+1); // synthetic response: next work then next completed rest
-   }
+   }else setPrepared(true);
   },
   startWorkInterval:async(id:string)=>onStart(id),finishWorkStartRest:async()=>{onFinishWork();},
   updateSetExecution:async()=>{},pauseWorkout:async()=>{},
@@ -226,6 +227,25 @@ describe("SAU focused work phase",()=>{
   fireEvent.click(screen.getByLabelText("Exercício anterior"));
   fireEvent.click(screen.getByRole("button",{name:"Concluir série"}));
   await waitFor(()=>expect(finished).toBe(1));
+  cleanup();
+ });
+});
+
+describe("F24 exercise preparation transition",()=>{
+ it("opens selected exercise with historical context and plan before starting work",async()=>{
+  const starts:string[]=[];
+  const history=new Map<string,F24ExerciseHistoryStatus>([["ex2",{reference:null,equipmentLabel:null,reason:"equipment_unconfirmed",preparation:{occurredAt:base,sessionId:"previous",equipmentLabel:null,sets:[{loadValue:45,loadUnit:"kg",reps:10,rir:2}]}}]]);
+  render(<ExerciseHarness history={history} onStart={id=>starts.push(id)}/>);
+  fireEvent.click(nextButton());
+  fireEvent.click(screen.getByRole("button",{name:"Preparar Remada"}));
+  await waitFor(()=>expect(screen.getByTestId("cch-r07-exercise-state").textContent).toBe("PRONTO"));
+  expect(starts).toEqual([]);
+  expect(screen.queryByTestId("cch-work-clock")).toBeNull();
+  expect(screen.getByTestId("cch-preparation-history").textContent).toContain("45 kg");
+  expect(screen.getByTestId("cch-preparation-history").textContent).toContain("não confirma equivalência");
+  expect(screen.getByText(/Plano: 6–10 reps · RIR 2 · descanso 90s/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Iniciar série",exact:true}));
+  await waitFor(()=>expect(starts).toEqual(["ex2"]));
   cleanup();
  });
 });

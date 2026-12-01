@@ -51,3 +51,26 @@ export function selectF24ComparableHistory(
     loadUnit:chosen.loadUnit as "kg"|"lb",reps:chosen.reps!,
     rir:chosen.rir!==null && Number.isFinite(chosen.rir) && chosen.rir>=0 ? chosen.rir : null};
 }
+
+/** Informational history only: exact catalogue identity, most recent completed
+ * session with valid factual sets. Never used by the comparable selector. */
+export type F24PreparationHistory = {
+  occurredAt:string; sessionId:string; equipmentLabel:string|null;
+  sets:Array<{loadValue:number;loadUnit:"kg"|"lb";reps:number;rir:number|null}>;
+};
+export function selectF24PreparationHistory(exerciseId:string, rows:F24HistoryRow[]):F24PreparationHistory|null {
+  const valid=rows.filter(row=>row.exerciseId===exerciseId &&
+    row.loadValue!==null && Number.isFinite(row.loadValue) && row.loadValue>=0 &&
+    (row.loadUnit==="kg"||row.loadUnit==="lb") &&
+    row.reps!==null && Number.isInteger(row.reps) && row.reps>0 &&
+    Number.isFinite(Date.parse(row.sessionStartedAt)) && Number.isFinite(Date.parse(row.completedAt??"")))
+    .sort((a,b)=>Date.parse(b.sessionStartedAt)-Date.parse(a.sessionStartedAt)||
+      Date.parse(b.completedAt!)-Date.parse(a.completedAt!)||a.workoutExerciseId.localeCompare(b.workoutExerciseId));
+  const first=valid[0];
+  if(!first)return null;
+  const same=valid.filter(row=>row.sessionId===first.sessionId&&row.workoutExerciseId===first.workoutExerciseId)
+    .sort((a,b)=>Date.parse(a.completedAt!)-Date.parse(b.completedAt!));
+  return {occurredAt:first.sessionStartedAt,sessionId:first.sessionId,equipmentLabel:first.equipmentLabel,
+    sets:same.map(row=>({loadValue:row.loadValue!,loadUnit:row.loadUnit as "kg"|"lb",reps:row.reps!,
+      rir:row.rir!==null&&Number.isFinite(row.rir)&&row.rir>=0?row.rir:null}))};
+}

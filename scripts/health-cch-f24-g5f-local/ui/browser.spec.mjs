@@ -177,12 +177,19 @@ test("F19 genuine local Auth: 3→4→5 with new choice after reload",async({pag
  expect(Math.abs(extraRect.width-nextRect.width)).toBeLessThanOrEqual(1);
  expect(Math.abs(extraRect.height-nextRect.height)).toBeLessThanOrEqual(1);
  await next.click();
- await expect(page.getByRole("button",{name:"Iniciar Remada",exact:true})).toBeDisabled();
+ await expect(page.getByRole("button",{name:"Preparar Remada",exact:true})).toBeDisabled();
  await page.getByPlaceholder("kg").fill("80");
  await page.getByPlaceholder(/plano 6/).fill("8");
  await page.getByRole("button",{name:"Salvar resultado"}).click();
- await expect(page.getByRole("button",{name:"Iniciar Remada",exact:true})).toBeEnabled();
- await page.getByRole("button",{name:"Iniciar Remada",exact:true}).click();
+ await expect(page.getByRole("button",{name:"Preparar Remada",exact:true})).toBeEnabled();
+ await page.getByRole("button",{name:"Preparar Remada",exact:true}).click();
+ await expect(page.getByTestId("cch-r07-exercise-state")).toHaveText("PRONTO");
+ await expect(page.getByTestId("cch-work-clock")).toHaveCount(0);
+ await expect(page.getByTestId("cch-rest-clock")).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Concluir série"})).toHaveCount(0);
+ await expect(page.getByText(/Plano: 8/)).toBeVisible();
+ await page.getByRole("button",{name:"Iniciar série",exact:true}).click();
+ await expect(page.getByTestId("cch-work-clock")).toBeVisible();
  await expect(page.getByRole("button",{name:"Concluir série"})).toBeEnabled();
  await page.getByRole("button",{name:"Concluir série"}).click();
  // First of three Remada sets: result save followed by a single explicit
