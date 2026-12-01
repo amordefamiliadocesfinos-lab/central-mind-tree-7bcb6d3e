@@ -1,0 +1,66 @@
+import { useCallback,useEffect,useRef,useState } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+const db=supabase as unknown as SupabaseClient;
+type Front={id:string;code:string;title:string;kind:string;parent_id:string|null;status:string};
+type Exp={id:string;module_id:string;original_text:string;priority:string;created_at:string;created_by:string};
+type Order={id:string;expectation_id:string;workstream_id:string;status:string;result:string;evidence:string;residual:string;cancel_reason:string};
+type Snapshot={uid:string;expectations:Exp[];orders:Order[]};
+const instruction=(text:string)=>"Investigue exclusivamente a expectativa original abaixo, reconcilie patrimônio e mapa, indique frente existente ou proposta de nova, evidências, diferença residual e menor evolução. Não altere código, dados, permissões ou produção. Não autoriza desenvolvimento.\n\n"+text;
+const expected="Parecer fundamentado com necessidade original preservada, diagnóstico, proposta de frente e mapa incremental, critérios de aceite e próxima decisão do gestor.";
+const priorities=[["baixa","Baixa"],["normal","Normal"],["alta","Alta"],["critica","Crítica"]];
+export default function NucleoManagerExpectations({uid,fronts}:{uid:string;fronts:Front[]}){
+ const [snap,setSnap]=useState<Snapshot|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[error,setError]=useState(""),[module,setModule]=useState(""),[original,setOriginal]=useState(""),[priority,setPriority]=useState("normal"),[selected,setSelected]=useState(""),[front,setFront]=useState(""),[draftId,setDraftId]=useState(()=>crypto.randomUUID());
+ const live=useRef<string|null>(uid),seq=useRef(0),writing=useRef(false);
+ const refresh=useCallback(async()=>{const n=++seq.current;setLoading(true);setError("");try{
+ const cap=await db.from("app_admin_capabilities").select("id").eq("auth_user_id",uid).eq("capability","nucleo_manage").eq("active",true).is("revoked_at",null).limit(1);
+ if(cap.error||!cap.data?.length)throw Error("Acesso não autorizado.");
+ const [e,o]=await Promise.all([db.from("nucleo_manager_expectations").select("*").order("created_at",{ascending:false}).limit(500),db.from("nucleo_coordination_orders").select("*").not("expectation_id","is",null).limit(500)]);
+ if(e.error||o.error||e.data?.length===500||o.data?.length===500)throw Error("Consulta incompleta ou funcionalidade ainda não implantada.");
+ if(live.current===uid&&seq.current===n)setSnap({uid,expectations:(e.data||[]) as Exp[],orders:(o.data||[]) as Order[]});
+ }catch(e){if(live.current===uid&&seq.current===n){setSnap(null);setError(e instanceof Error?e.message:"Falha de consulta.");}}finally{if(live.current===uid&&seq.current===n)setLoading(false);}},[uid]);
+ useEffect(()=>{live.current=uid;void refresh();return()=>{live.current=null;seq.current++;};},[refresh,uid]);
+ const data=snap?.uid===uid?snap:null,roots=fronts.filter(f=>f.kind==="modulo"&&!f.parent_id),item=data?.expectations.find(e=>e.id===selected),order=data?.orders.find(o=>o.expectation_id===selected);
+ const candidates=fronts.filter(f=>f.kind==="frente"&&f.parent_id===item?.module_id&&f.status!=="concluido");
+ const write=async(fn:()=>Promise<void>)=>{if(writing.current||loading||!data)return;writing.current=true;setBusy(true);setMessage("");try{await fn();}catch(e){if(live.current===uid)setMessage(e instanceof Error?e.message:"Operação não confirmada.");}finally{writing.current=false;if(live.current===uid)setBusy(false);}};
+ const save=()=>void write(async()=>{
+ const row={id:draftId,module_id:module,original_text:original,priority};
+ if(!roots.some(f=>f.id===module)||original.trim().length<10||original.trim().length>4000||original.length>4000)return;
+ const old=await db.from("nucleo_manager_expectations").select("*").eq("id",row.id).maybeSingle();
+ if(old.error||live.current!==uid)throw Error("Não foi possível verificar registro anterior.");
+ if(!old.data){const q=await db.from("nucleo_manager_expectations").insert(row);if(q.error&&q.error.code!=="23505")throw Error("Registro não confirmado: "+q.error.message);}
+ const chk=await db.from("nucleo_manager_expectations").select("*").eq("id",row.id).maybeSingle();
+ if(chk.error||!chk.data||chk.data.created_by!==uid||Object.entries(row).some(([k,v])=>chk.data[k]!==v))throw Error("Persistência não confirmada. Atualize antes de repetir.");
+ if(live.current===uid){setSelected(row.id);setFront("");setOriginal("");setDraftId(crypto.randomUUID());setMessage("Expectativa registrada. Nenhuma ordem ou autorização de desenvolvimento criada.");await refresh();}
+ });
+ const route=()=>void write(async()=>{
+ if(!item||order||!candidates.some(f=>f.id===front))return;
+ const row={id:item.id,expectation_id:item.id,module_id:item.module_id,workstream_id:front,title:"Diagnóstico de expectativa do gestor",instruction:instruction(item.original_text),expected_result:expected,priority:item.priority};
+ const old=await db.from("nucleo_coordination_orders").select("*").eq("id",row.id).maybeSingle();
+ if(old.error||live.current!==uid)throw Error("Não foi possível verificar emissão anterior.");
+ if(!old.data){const q=await db.from("nucleo_coordination_orders").insert(row);if(q.error&&q.error.code!=="23505")throw Error("Encaminhamento não confirmado: "+q.error.message);}
+ const chk=await db.from("nucleo_coordination_orders").select("*").eq("id",row.id).maybeSingle();
+ if(chk.error||!chk.data||chk.data.issued_by!==uid||Object.entries(row).some(([k,v])=>chk.data[k]!==v))throw Error("Encaminhamento não confirmado. Confira se existe ordem aberta no módulo.");
+ if(live.current===uid){setMessage("Diagnóstico encaminhado. Acione o especialista na aba Ordens; não autoriza desenvolvimento.");await refresh();}
+ });
+ const field=(label:string,value:string)=><div><p className="text-xs font-medium text-slate-500">{label}</p><p className="whitespace-pre-wrap break-words text-sm">{value||"Não registrado"}</p></div>;
+ return <section className="space-y-4 rounded-xl border p-4" aria-label="Expectativas do gestor">
+ <div className="flex flex-wrap justify-between gap-2"><div><h3 className="text-lg font-semibold">Expectativas do gestor</h3><p className="text-sm text-slate-600">Descreva o resultado desejado sem precisar conhecer a frente técnica.</p></div><Button variant="outline" onClick={()=>void refresh()} disabled={busy||loading}>Atualizar expectativas</Button></div>
+ {message&&<p role="status" className="rounded-lg border p-2 text-sm">{message}</p>}{error&&<p role="alert" className="text-red-800">{error}</p>}{loading&&<p role="status">Consultando Core…</p>}
+ {data&&!loading&&(item?<article className="space-y-3">
+ <Button variant="ghost" onClick={()=>{setSelected("");setFront("");}} disabled={busy}>Voltar às expectativas</Button>
+ <h4 className="font-semibold">{roots.find(f=>f.id===item.module_id)?.code} — Expectativa registrada</h4>
+ {field("Intenção original (preservada)",item.original_text)}<p className="text-xs text-slate-500 break-all">{item.id} · {new Date(item.created_at).toLocaleString("pt-BR")} · prioridade {item.priority}</p>
+ {order?<div className="rounded-lg border p-3 space-y-2"><p className="font-medium">Diagnóstico vinculado · {order.status}</p>{field("Frente",fronts.find(f=>f.id===order.workstream_id)?.code||"Não localizada")}{order.status==="entregue"||order.status==="bloqueada"?<>{field("Parecer",order.result)}{field("Evidências",order.evidence)}{field("Diferença residual",order.residual)}</>:order.status==="cancelada"?field("Cancelamento",order.cancel_reason):<p className="text-sm">Aguardando acionamento na aba Ordens.</p>}<p className="text-xs text-slate-500">Não equivale à autorização de desenvolvimento ou ao aceite da expectativa.</p></div>:<div className="space-y-2 rounded-lg border p-3"><p className="font-medium">Aguardando triagem</p><p className="text-sm">O Núcleo pode indicar uma frente para investigação. Você confirma o encaminhamento consultivo, não a implementação.</p>
+ {candidates.length===1&&<p className="text-sm">Candidata existente: {candidates[0].code} — {candidates[0].title}. Confirme se é adequada ao diagnóstico.</p>}
+ {candidates.length>0?<><label className="block text-sm">Frente para diagnóstico<select className="mt-1 w-full rounded-md border p-2" value={front} onChange={e=>setFront(e.target.value)} disabled={busy}><option value="">Selecione após conferir</option>{candidates.map(f=><option key={f.id} value={f.id}>{f.code} · {f.title}</option>)}</select></label><Button disabled={busy||!candidates.some(f=>f.id===front)} onClick={route}>Autorizar diagnóstico</Button></>:<p className="text-sm">Nenhuma frente ativa encontrada. A expectativa fica preservada para triagem pelo Núcleo.</p>}</div>}
+ </article>:<><form className="space-y-3 rounded-lg border p-3" onSubmit={e=>{e.preventDefault();save();}}><h4 className="font-semibold">Nova expectativa</h4>
+ <label className="block text-sm">Área que deseja melhorar<select required className="mt-1 w-full rounded-md border p-2" value={module} onChange={e=>setModule(e.target.value)} disabled={busy}><option value="">Selecione</option>{roots.map(f=><option key={f.id} value={f.id}>{f.code} · {f.title}</option>)}</select></label>
+ <label className="block text-sm">O que você gostaria que acontecesse?<Textarea required minLength={10} maxLength={4000} value={original} onChange={e=>setOriginal(e.target.value)} placeholder="Descreva com suas palavras…" disabled={busy}/></label>
+ <label className="block text-sm">Prioridade<select className="mt-1 w-full rounded-md border p-2" value={priority} onChange={e=>setPriority(e.target.value)} disabled={busy}>{priorities.map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+ <Button type="submit" disabled={busy||!module||original.trim().length<10}>Registrar expectativa</Button><p className="text-xs text-slate-500">O registro não cria uma ordem nem autoriza desenvolvimento.</p></form>
+ <h4 className="font-semibold">Expectativas registradas</h4>{!data.expectations.length&&<p className="text-sm text-slate-500">Nenhuma expectativa registrada.</p>}{data.expectations.map(e=><button key={e.id} type="button" className="w-full rounded-lg border p-3 text-left hover:bg-slate-50" onClick={()=>{setSelected(e.id);setFront("");}}><p className="font-medium">{roots.find(f=>f.id===e.module_id)?.code||"Área não localizada"} · {data.orders.find(o=>o.expectation_id===e.id)?.status||"Aguardando triagem"}</p><p className="line-clamp-2 text-sm">{e.original_text}</p></button>)}</>)}
+ </section>;
+}
