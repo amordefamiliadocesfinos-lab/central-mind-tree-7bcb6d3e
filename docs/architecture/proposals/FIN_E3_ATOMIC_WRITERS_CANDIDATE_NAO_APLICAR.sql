@@ -197,3 +197,53 @@ END $$;
 REVOKE ALL ON FUNCTION public.fin_e3_manual_shopee_receipt_candidate(uuid,uuid,date,numeric,boolean) FROM PUBLIC,anon,authenticated,service_role;
 
 COMMIT;
+
+-- Single selected statement batch: disposable owner-only candidate.
+-- No API permission, no production readiness, no fallback to the legacy writer.
+CREATE FUNCTION public.fin_e3_import_statement_batch_v1(p_account uuid,p_file_name text,p_file_type text,p_rows jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $batch$
+DECLARE r record; a public.financial_accounts%ROWTYPE; n integer; result jsonb:='[]'::jsonb; item jsonb;
+BEGIN
+ IF p_account IS NULL OR p_rows IS NULL OR jsonb_typeof(p_rows)<>'array' THEN RAISE EXCEPTION 'invalid statement batch'; END IF;
+ n:=jsonb_array_length(p_rows);
+ IF n NOT BETWEEN 1 AND 300 THEN RAISE EXCEPTION 'invalid statement batch size'; END IF;
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(p_rows) x WHERE jsonb_typeof(x)<>'object') THEN RAISE EXCEPTION 'invalid statement row'; END IF;
+ IF EXISTS(SELECT 1 FROM jsonb_to_recordset(p_rows) x(mode text, type text, value numeric, movement_date date, hash text, description text, category_id uuid, contact_id uuid, external_id text, entry_id uuid, movement_id uuid, order_id uuid)
+ WHERE mode IS NULL OR mode NOT IN ('new','entry','movement') OR type IS NULL OR type NOT IN ('pagar','receber') OR value IS NULL OR value::text IN ('NaN','Infinity','-Infinity') OR value<=0 OR value<>round(value,2) OR movement_date IS NULL OR hash IS NULL OR hash !~ '^[a-f0-9]{64}$' OR order_id IS NOT NULL
+ OR (mode='new' AND (entry_id IS NOT NULL OR movement_id IS NOT NULL OR description IS NULL OR btrim(description)=''))
+ OR (mode='entry' AND (entry_id IS NULL OR movement_id IS NOT NULL))
+ OR (mode='movement' AND (entry_id IS NOT NULL OR movement_id IS NULL))) THEN RAISE EXCEPTION 'invalid statement row'; END IF;
+ IF (SELECT count(DISTINCT hash) FROM jsonb_to_recordset(p_rows) x(hash text))<>n THEN RAISE EXCEPTION 'duplicate statement hash'; END IF;
+ -- Reject multiple selected rows touching the same existing obligation, even
+ -- when one row selects a movement and another selects the parent entry.
+ IF EXISTS(SELECT 1 FROM (
+  SELECT CASE WHEN x.mode='entry' THEN x.entry_id ELSE m.entry_id END AS target
+  FROM jsonb_to_recordset(p_rows) x(mode text,entry_id uuid,movement_id uuid)
+  LEFT JOIN public.financial_movements m ON m.id=x.movement_id WHERE x.mode<>'new'
+ ) q GROUP BY target HAVING target IS NULL OR count(*)>1) THEN RAISE EXCEPTION 'duplicate or missing statement target'; END IF;
+ -- Take all hash locks in stable order before account lock; underlying
+ -- candidate writers acquire the same locks. Mixed legacy writers are not certified.
+ FOR r IN SELECT hash FROM jsonb_to_recordset(p_rows) x(hash text) ORDER BY hash LOOP
+  PERFORM pg_advisory_xact_lock(hashtextextended('FIN-E3:import:'||r.hash,0));
+ END LOOP;
+ SELECT * INTO a FROM public.financial_accounts WHERE id=p_account FOR UPDATE;
+ IF a.id IS NULL OR NOT a.is_active OR a.type NOT IN ('caixa','banco','cartao') THEN RAISE EXCEPTION 'invalid statement account'; END IF;
+ FOR r IN SELECT * FROM jsonb_to_recordset(p_rows) x(mode text,type text,value numeric,movement_date date,hash text,description text,category_id uuid,contact_id uuid,external_id text,entry_id uuid,movement_id uuid,order_id uuid) ORDER BY hash LOOP
+  IF a.type='cartao' AND (r.mode<>'new' OR r.type<>'pagar') THEN RAISE EXCEPTION 'invalid card statement row'; END IF;
+  IF r.mode='new' THEN
+   IF r.category_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.financial_categories c WHERE c.id=r.category_id AND c.is_active AND c.type IN (r.type,'ambos')) THEN RAISE EXCEPTION 'invalid statement category'; END IF;
+   item:=public.fin_e3_import_new_candidate(p_account,r.type,r.value,r.movement_date,r.hash,r.description,r.category_id,r.contact_id,r.external_id,p_file_name,p_file_type);
+  ELSE
+   item:=public.fin_e3_reconcile_candidate(r.mode,r.entry_id,r.movement_id,p_account,r.type,r.value,r.movement_date,r.hash,r.external_id);
+  END IF;
+  IF item->>'entry_id' IS NULL THEN RAISE EXCEPTION 'statement batch readback missing'; END IF;
+  result:=result||jsonb_build_array(item||jsonb_build_object('hash',r.hash));
+ END LOOP;
+ RETURN jsonb_build_object('contract','fin-e3-statement-v1','count',n,'rows',result);
+END $batch$;
+REVOKE ALL ON FUNCTION public.fin_e3_import_statement_batch_v1(uuid,text,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+CREATE FUNCTION public.fin_e3_statement_writer_status_v1()
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp
+AS $status$ SELECT jsonb_build_object('contract','fin-e3-statement-v1','ready',false) $status$;
+REVOKE ALL ON FUNCTION public.fin_e3_statement_writer_status_v1() FROM PUBLIC,anon,authenticated,service_role;
+-- Future production authorization and server-derived canonical identity are separate gates.
