@@ -18,6 +18,24 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' AS $$
   AND EXISTS(SELECT 1 FROM public.nucleo_development_workstreams root WHERE root.id::text=parent AND root.kind='modulo' AND root.parent_id IS NULL AND starts_with(p->>'code',root.code||'-')),false);
 $$;
 REVOKE ALL ON FUNCTION nucleo_u06f_private.m3_create_fields(jsonb),nucleo_u06f_private.m3_create_snapshot_ok(jsonb,jsonb,text,text) FROM PUBLIC,anon,authenticated,service_role;
+ALTER TABLE public.nucleo_development_events DROP CONSTRAINT nucleo_m3_registration_origin_check;
+ALTER TABLE public.nucleo_development_events ADD CONSTRAINT nucleo_m3_registration_origin_check CHECK (
+ (registration_origin='legado_nao_classificado' AND registration_reference IS NULL AND registration_request_id IS NULL)
+ OR (registration_origin='auth_app' AND actor_auth_uid IS NOT NULL AND registration_reference IS NULL AND registration_request_id IS NULL)
+ OR (registration_origin='administrativo_lovable' AND actor_auth_uid IS NULL AND registration_reference IS NOT NULL AND registration_request_id IS NOT NULL AND
+ ((event_type='alterado' AND before_state IS NOT NULL)
+ OR (event_type='criado' AND before_state IS NULL AND coalesce(
+  after_state->>'id'=workstream_id::text AND after_state->>'kind'='frente'
+  AND after_state->>'status'='planejado' AND after_state->>'result_assessment'='nao_avaliado'
+  AND after_state->>'evidence_state'='sem_evidencia'
+  AND after_state->>'result_source'=registration_reference
+  AND registration_reference ~ '^https://github[.]com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*'43bc9a9b-2ee9-4a9c-972e-49e29fd2711a'::uuid AND registration_request_id='6eaa0e4c-1c69-4c69-86ef-31c5ab2e61f1'::uuid AND registration_reference='https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7242890707')))
+);
+
+  AND after_state->>'created_by_auth_uid' IS NULL AND after_state->>'updated_by_auth_uid' IS NULL
+  AND after_state->>'achieved_result'='' AND after_state->>'result_evidence'='',false))
+ OR (event_type='criado' AND before_state IS NULL AND workstream_id='43bc9a9b-2ee9-4a9c-972e-49e29fd2711a'::uuid AND registration_request_id='6eaa0e4c-1c69-4c69-86ef-31c5ab2e61f1'::uuid AND registration_reference='https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7242890707')))
+);
 CREATE OR REPLACE FUNCTION nucleo_u06f_private.m3_event_origin_guard()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -35,7 +53,7 @@ BEGIN
       OR NEW.registration_request_id::text IS DISTINCT FROM ctx->>'request'
       OR NEW.workstream_id::text IS DISTINCT FROM ctx->>'workstream'
       OR NEW.registration_reference IS DISTINCT FROM ctx->>'decision'
-      OR NEW.actor_auth_uid IS NOT NULL
+      OR NEW.actor_auth_uid IS NOT NULL OR NEW.after_state->>'id' IS DISTINCT FROM NEW.workstream_id::text
       OR NOT nucleo_u06f_private.m3_create_snapshot_ok(NEW.after_state,ctx->'payload',ctx->>'parent',ctx->>'decision')
     THEN RAISE EXCEPTION 'U06-F criação: contexto ou delta inválido' USING ERRCODE='42501'; END IF;
     RETURN NEW;
