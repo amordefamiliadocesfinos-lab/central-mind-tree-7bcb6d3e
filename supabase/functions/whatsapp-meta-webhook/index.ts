@@ -6,6 +6,8 @@ import { applyInboundTemporalAuthority } from '../_shared/crm/temporal-authority
 import { applyOutboundOperationalEffects } from '../_shared/crm/outbound-operational.ts';
 import { decideCrmWebhookConversationEffect, guardCrmWebhookConversationMutation } from '../_shared/crm/webhook-event-guard.ts';
 
+import { isPrivateInboundCandidate, receiveOfficialPrivateDocument } from '../_shared/crm/private-documents/official.mjs';
+
 const MAX_BODY_BYTES = 256 * 1024;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json' },
@@ -79,16 +81,21 @@ Deno.serve(async (req) => {
 
   for (const evt of events) {
     if (!evt.accepted || !evt.deduplicationKey) continue;
-    const { error: receiptError } = await supabase.from('integration_webhook_receipts').insert({
+    const privateAttachment = isPrivateInboundCandidate(evt);
+    let privateAttachmentPending = false;
+    const receiptWrite = supabase.from('integration_webhook_receipts').insert({
       provider_name: evt.providerName, provider_instance_ref: evt.providerInstanceRef,
       event_type: evt.eventType, deduplication_key: evt.deduplicationKey, processing_status: 'processing',
     });
+    const { data: privateReceipt, error: receiptError } = privateAttachment
+      ? await receiptWrite.select('id').single()
+      : await receiptWrite;
     if (receiptError?.code === '23505') continue;
     if (receiptError) { console.error('receipt failed', receiptError.message); continue; }
 
     const finish = async (status: string, error?: string) => {
       await supabase.from('integration_webhook_receipts').update({
-        processing_status: status, error_message: error ?? null, processed_at: new Date().toISOString(),
+        processing_status: status, error_message: privateAttachmentPending ? (error ? error + '; private_document_pending' : 'private_document_pending') : (error ?? null), processed_at: new Date().toISOString(),
       }).eq('deduplication_key', evt.deduplicationKey!);
     };
 
@@ -241,7 +248,7 @@ Deno.serve(async (req) => {
 
       let mediaUrl: string | null = null;
       let mediaMimeType: string | null = evt.mediaMimeType ?? null;
-      if (evt.mediaId && connector.downloadMedia) {
+      if (!privateAttachment && evt.mediaId && connector.downloadMedia) {
         try {
           const media = await connector.downloadMedia(evt.mediaId);
           mediaMimeType = media.mimeType || mediaMimeType;
@@ -257,7 +264,7 @@ Deno.serve(async (req) => {
           console.error('meta media persistence failed', (mediaError as Error).message);
         }
       }
-      const { error: messageError } = await supabase.from('service_messages').insert({
+      const messageWrite = supabase.from('service_messages').insert({
         conversation_id: conversation!.id, sender: inbound ? 'customer' : 'agent', content: evt.content ?? 'Mensagem não suportada',
         is_ai_suggested: false, external_message_id: evt.externalMessageId, direction: evt.direction ?? 'inbound',
         message_type: evt.messageType ?? 'text', delivery_status: inbound ? 'received' : 'sent', provider_timestamp: now,
@@ -265,11 +272,27 @@ Deno.serve(async (req) => {
         media_url: mediaUrl, media_mime_type: mediaMimeType, media_filename: evt.mediaFilename ?? null,
         media_caption: evt.mediaCaption ?? null,
       });
+      const { data: privateMessage, error: messageError } = privateAttachment
+        ? await messageWrite.select('id,conversation_id').single()
+        : await messageWrite;
       if (messageError && messageError.code !== '23505') throw messageError;
       if (messageError?.code === '23505') {
         await finish('ignored', 'duplicate_message');
         processed++;
         continue;
+      }
+
+      // Private candidate: existing signature/receipt and canonical message first.
+      // No public fallback even on failure. Preserve existing commercial effects.
+      if (privateAttachment) {
+        const outcome = await receiveOfficialPrivateDocument(evt, {
+          receiptId: privateReceipt?.id,
+          providerReceiptId: privateReceipt?.id,
+          messageId: privateMessage?.id,
+          conversationId: privateMessage?.conversation_id,
+          contactId: conversation!.contact_id,
+        }, (name: string) => Deno.env.get(name), req.signal);
+        privateAttachmentPending = !['ready', 'existing'].includes(outcome.state);
       }
 
       // A inserção histórica não é permissão para reabrir a conversa. Releitura
