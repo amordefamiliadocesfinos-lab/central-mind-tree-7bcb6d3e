@@ -53,6 +53,7 @@ export type CompositionPart={food_id:string;grams:number;origin:FoodLogOrigin;me
 export type MealItem = {
   supersedes_item_id?:string|null;
   household_measure_text?:string|null;
+  estimation_method?:string;
   preparation_method?:PreparationMethod; added_fat?:AddedFat;
   id: string; meal_log_id: string; athlete_id: string; item_name_snapshot: string; quantity: number | null;
   unit_code: string | null; energy_kcal_snapshot: number | null; protein_g_snapshot: number | null;
