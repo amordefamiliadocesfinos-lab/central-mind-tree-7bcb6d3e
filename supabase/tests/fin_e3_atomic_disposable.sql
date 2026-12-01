@@ -233,3 +233,50 @@ BEGIN
  IF (SELECT value_paid FROM public.financial_entries WHERE id=e)<>40 THEN RAISE EXCEPTION 'duplicate target changed facts'; END IF;
  RAISE NOTICE 'PASS E3 batch atomic rollback, replay, duplicate target and private readiness';
 END $batchtest$;
+
+-- Disposable identity fixture, never install in the official Core.
+CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boolean NOT NULL);
+CREATE TABLE public.app_users(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),auth_user_id uuid,role text,access_model text,is_active boolean NOT NULL);
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('fin_fixture.actor',true),'')::uuid$$;
+\ir ../../docs/architecture/proposals/FIN_E3_STATEMENT_AUTH_IDENTITY_CANDIDATE_NAO_APLICAR.sql
+DO $identitytest$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; d date:='2026-11-30';
+ admin uuid:=gen_random_uuid(); operator_id uuid:=gen_random_uuid(); anon_id uuid:=gen_random_uuid(); scoped_id uuid:=gen_random_uuid();
+ h text; h2 text; rows jsonb; result jsonb; balance numeric; ne int; nm int;
+BEGIN
+ INSERT INTO auth.users VALUES(admin,false),(operator_id,false),(anon_id,true),(scoped_id,false);
+ INSERT INTO public.app_users(auth_user_id,role,access_model,is_active) VALUES(admin,'Administrador','legacy',true),(operator_id,'PRODUÇÃO','legacy',true),(anon_id,'Administrador','legacy',true),(scoped_id,'Administrador','scoped',true);
+ h:=public.fin_e3_statement_hash_candidate(b,d,21,'receber','Crédito confirmado',NULL);
+ IF h<>'0d0dab072313e74e47199524949c1694cfbb421e7921ccd09e532875bbeeb1cd' THEN RAISE EXCEPTION 'historical hash mismatch'; END IF;
+ IF h<>public.fin_e3_statement_hash_candidate(b,d,21.00,'receber',' CRÉDITO confirmado! ',NULL) THEN RAISE EXCEPTION 'normalized identity mismatch'; END IF;
+ h2:=public.fin_e3_statement_hash_candidate(b,d,21,'receber','Crédito confirmado','FITID-1');
+ IF h2=h OR h2=public.fin_e3_statement_hash_candidate(b,d,22,'receber','Crédito confirmado','FITID-1') THEN RAISE EXCEPTION 'FITID identity collision'; END IF;
+ rows:=jsonb_build_array(jsonb_build_object('mode','new','type','receber','value','21.00','movement_date',d,'hash',h,'description','Crédito confirmado'));
+ SELECT current_balance INTO balance FROM public.financial_accounts WHERE id=b;
+ SELECT count(*) INTO ne FROM public.financial_entries;SELECT count(*) INTO nm FROM public.financial_movements;
+ PERFORM set_config('fin_fixture.actor','',true);
+ BEGIN PERFORM public.fin_e3_statement_authorized_batch_candidate(b,'fixture.csv','csv',rows);RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement administrator required' THEN RAISE;END IF;END;
+ PERFORM set_config('fin_fixture.actor',operator_id::text,true);
+ IF public.fin_e3_statement_admin_candidate() THEN RAISE EXCEPTION 'operator accepted'; END IF;
+ PERFORM set_config('fin_fixture.actor',anon_id::text,true);
+ IF public.fin_e3_statement_admin_candidate() THEN RAISE EXCEPTION 'anonymous user accepted'; END IF;
+ PERFORM set_config('fin_fixture.actor',scoped_id::text,true);
+ IF public.fin_e3_statement_admin_candidate() THEN RAISE EXCEPTION 'scoped profile accepted'; END IF;
+ PERFORM set_config('fin_fixture.actor',admin::text,true);
+ IF NOT public.fin_e3_statement_admin_candidate() THEN RAISE EXCEPTION 'admin rejected'; END IF;
+ INSERT INTO public.app_users(auth_user_id,role,access_model,is_active) VALUES(admin,'Administrador','legacy',true);
+ IF public.fin_e3_statement_admin_candidate() THEN RAISE EXCEPTION 'ambiguous identity accepted'; END IF;
+ DELETE FROM public.app_users WHERE id=(SELECT id FROM public.app_users WHERE auth_user_id=admin ORDER BY id LIMIT 1);
+ UPDATE public.app_users SET is_active=false WHERE auth_user_id=admin;
+ IF public.fin_e3_statement_admin_candidate() THEN RAISE EXCEPTION 'inactive admin accepted'; END IF;
+ UPDATE public.app_users SET is_active=true WHERE auth_user_id=admin;
+ BEGIN PERFORM public.fin_e3_statement_authorized_batch_candidate(b,'fixture.csv','csv',jsonb_build_array((rows->0)||jsonb_build_object('hash',repeat('71',32))));RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement identity mismatch' THEN RAISE;END IF;END;
+ IF (SELECT count(*) FROM public.financial_entries)<>ne OR (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance THEN RAISE EXCEPTION 'rejected identity changed facts'; END IF;
+ result:=public.fin_e3_statement_authorized_batch_candidate(b,'fixture.csv','csv',rows);
+ IF (result->>'count')::int<>1 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance+21 THEN RAISE EXCEPTION 'authorized fixture result mismatch'; END IF;
+ result:=public.fin_e3_statement_authorized_batch_candidate(b,'fixture.csv','csv',rows);
+ IF (result->'rows'->0->>'replayed')::boolean IS DISTINCT FROM true OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance+21 THEN RAISE EXCEPTION 'canonical replay mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_statement_authorized_batch_candidate(uuid,text,text,jsonb)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_statement_admin_candidate()','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_statement_hash_candidate(uuid,date,numeric,text,text,text)','EXECUTE')) THEN RAISE EXCEPTION 'candidate ACL leaked'; END IF;
+ PERFORM set_config('fin_fixture.actor','',true);
+ RAISE NOTICE 'PASS E3 identity fixture: canonical legacy hash, reject invalid identity, admin fixture, replay and no API grants';
+END $identitytest$;
