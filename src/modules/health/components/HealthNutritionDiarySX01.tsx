@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { useHealthNutritionM5, MealItem, FoodLogOrigin, PreparationMethod, AddedFat } from "../hooks/useHealthNutritionM5";
+import { assessDailyCoverage,compareCompletedIntake } from "../cch/nutritionDailyGuidanceD02";
 import { HealthNutritionReviewD02 } from "./HealthNutritionReviewD02";
 import type { useHealthNutritionStateM6 } from "../hooks/useHealthNutritionStateM6";
 
@@ -100,6 +101,8 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     daily.observed_meal_count===nutrition.meals.length&&nutrition.version?.status==="published"&&
     nutrition.plan?.current_version_id===nutrition.version.id&&daily.plan_version_id===nutrition.version.id&&
     nutrition.target&&nutrition.target.athlete_id===athleteId&&daily.target_id===nutrition.target.id&&nutrition.target.plan_version_id===nutrition.version.id);
+  const coverage=!unavailable&&!nutrition.loading&&!nutrition.saving&&!busy?assessDailyCoverage(nutrition.activeItems,complete):null;
+  const guidance=coverage?.guidance==="no_records"?(complete?"Dia encerrado sem itens ativos; confira se faltou registrar algo.":"Registre o que consumiu quando puder. Não é necessário ter plano ou pesar alimentos."):coverage?.guidance==="review_reports"?"Há relatos sem composição. Se desejar detalhar a análise, abra a refeição e selecione Analisar alimentação.":coverage?.guidance==="review_coverage"?"Alguns nutrientes não têm referência disponível. Confira os alimentos e porções; a ausência de dados não indica ingestão zero.":coverage?.guidance==="continue_logging"?"Continue registrando suas refeições. O dia está em andamento; ainda não é possível avaliar a ingestão diária.":"Revise os registros de hoje. Para avaliar a execução ao longo de vários dias, consulte Evolução.";
   const values=metricKeys.map(key=>unavailable||nutrition.loading?null:sumKnown(nutrition.activeItems,key,complete));
   const metrics=[
     {label:"Energia",unit:"kcal",value:values[0],m6:daily?.energy_kcal_consumed,min:daily?.energy_kcal_min_target,max:daily?.energy_kcal_max_target},
@@ -193,15 +196,27 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
           {metrics.map((metric,index)=>{
             const sameValue=metric.value!==null&&known(metric.m6)!==null&&Math.abs(metric.value-metric.m6!)<0.01;
             const target=aligned&&sameValue?range(metric.min,metric.max,metric.unit):null;
+            const measured=coverage?.metrics[index];
+            const comparison=compareCompletedIntake(metric.value,metric.min,metric.max,Boolean(aligned&&sameValue&&complete&&coverage&&coverage.activeCount>0&&measured?.total!==null&&daily?.state_status==="sufficient"&&nutrition.plan?.status==="active"));
             return <div key={metric.label} className={"min-w-0 rounded-lg bg-muted/25 p-2.5 "+(index===0?"col-span-2 sm:col-span-4":"")}>
               <p className="text-xs text-muted-foreground">{metric.label}</p>
               <p className={(index===0?"text-2xl":"text-lg")+" break-words font-semibold tabular-nums"}>{fmt(metric.value,metric.unit)}</p>
+              {measured&&measured.knownCount<measured.totalCount?<p className="text-xs text-muted-foreground">{measured.subtotal!==null?"Subtotal conhecido: "+fmt(measured.subtotal,metric.unit)+" · ":""}{measured.knownCount}/{measured.totalCount} itens com informação</p>:null}
               {target?<p className="text-xs text-muted-foreground">Meta: {target}</p>:null}
+              {comparison?<p className="text-xs font-medium">{comparison==="below"?"Registrado abaixo da faixa":comparison==="above"?"Registrado acima da faixa":"Registrado dentro da faixa"}</p>:null}
             </div>;
           })}
         </div>
         <p className="text-xs text-muted-foreground">{unavailable?"Dados indisponíveis.":!day?"Nenhum diário observado.":complete&&!nutrition.activeItems.length?"Dia concluído sem itens ativos; zero de registros, não inferência de jejum.":complete?"Dia concluído explicitamente.":"Dia parcial: valores referentes aos itens ativos registrados."} — significa informação não disponível.</p>
         <p className="text-xs text-muted-foreground">{aligned?"Metas de referência: versão publicada v"+nutrition.version?.version_number+", origem M6 da data. Só exibidas para nutrientes com valores alinhados.":"Sem metas comparáveis no momento. Você pode registrar normalmente."}</p>
+        {coverage?<section aria-label="Orientação do dia" className="space-y-2 rounded-lg border p-3" data-testid="d02-daily-guidance">
+          <p className="font-semibold text-sm">Orientação do dia</p>
+          <p className="text-sm">{guidance}</p>
+          {coverage.activeCount>0?<p className="text-xs text-muted-foreground">{coverage.activeCount} itens ativos · {coverage.estimatedCount} com porção estimada identificada · {coverage.unresolvedCount} sem quantidade e energia informadas.</p>:null}
+          {coverage.estimatedCount>0?<p className="text-xs text-muted-foreground">Valores estimados não são medições exatas. Confira porções, preparo e gordura adicionada.</p>:null}
+          {coverage.unresolvedCount>0?<a className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline" href="#d02-registered-meals">Ver refeições registradas</a>:null}
+          <p className="text-xs text-muted-foreground">Orientação baseada nos registros, não diagnóstico ou prescrição de dieta. Não altera metas.</p>
+        </section>:null}
         {nutritionState.error?<p role="status" className="text-xs text-muted-foreground">O estado nutricional M6 não foi atualizado. Consulte Evolução para revisar.</p>:null}
       </CardContent>
     </Card>
@@ -211,7 +226,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
       <Button variant="outline" className="min-h-11 w-full" disabled={pending||unavailable||!reviewLoaded} onClick={()=>{setReviewRequired(false);setReviewLoaded(false);setActionError("");setFoodId("");setQuantity("");setMealType("");setConfirmation(null);}}>Conferi os registros; liberar nova ação</Button>
     </div>:null}
     {!unavailable?<Card>
-      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-base">Refeições registradas</CardTitle></CardHeader>
+      <CardHeader id="d02-registered-meals" className="px-3 pb-2 pt-3"><CardTitle className="text-base">Refeições registradas</CardTitle></CardHeader>
       <CardContent className="space-y-2 px-3 pb-3">
         {nutrition.meals.length===0?<p className="text-sm text-muted-foreground">Nenhuma refeição registrada hoje.</p>:null}
         {nutrition.meals.map((meal,index)=>{
