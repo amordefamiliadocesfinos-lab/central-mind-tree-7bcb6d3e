@@ -63,7 +63,7 @@ export class MetaWhatsAppConnector implements WhatsAppConnector {
         if (!id || !phone) continue;
         const rendered = renderMessage(message); const contact = contacts.get(phone);
         events.push({
-          accepted: true, providerName: PROVIDER, providerInstanceRef: phoneNumberId, eventType: 'message',
+          accepted: true, providerName: PROVIDER, providerInstanceRef: phoneNumberId, providerInstanceObserved: typeof value.metadata?.phone_number_id === 'string' && /^[0-9]{1,64}$/.test(value.metadata.phone_number_id), eventType: 'message',
           externalMessageId: id, direction: isMobileEcho ? 'outbound' : 'inbound',
           source: isMobileEcho ? 'mobile' : 'provider', contactPhoneRaw: phone,
           contactName: contact?.profile?.name, messageType: rendered.type, content: rendered.content,
