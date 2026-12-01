@@ -50,12 +50,15 @@ export type Food = { id: string; canonical_name: string; brand: string | null; b
 export type FoodLogDay = { id: string; athlete_id: string; log_date: string; completeness_status: string; registration_level: string; confidence: string; };
 export type MealLog = { id: string; food_log_day_id: string; athlete_id: string; meal_type: string; occurred_at: string | null; };
 export type MealItem = {
+  preparation_method?:PreparationMethod; added_fat?:AddedFat;
   id: string; meal_log_id: string; athlete_id: string; item_name_snapshot: string; quantity: number | null;
   unit_code: string | null; energy_kcal_snapshot: number | null; protein_g_snapshot: number | null;
   carbohydrate_g_snapshot: number | null; fat_g_snapshot: number | null; fiber_g_snapshot?: number | null; status: string;
 };
 
-export type MealIntention = { id:string; athlete_id:string; planned_date:string; meal_type:string; description:string; status:"planned"|"consumed"|"cancelled"; created_at:string; consumed_item_id:string|null };
+export type PreparationMethod = "unknown"|"grilled"|"boiled"|"fried"|"roasted"|"air_fryer"|"raw"|"sauteed"|"steamed"|"mixed"|"other";
+export type AddedFat = "unknown"|"none"|"added";
+export type MealIntention = { preparation_method?:PreparationMethod; added_fat?:AddedFat; id:string; athlete_id:string; planned_date:string; meal_type:string; description:string; status:"planned"|"consumed"|"cancelled"; created_at:string; consumed_item_id:string|null };
 export type FoodLogOrigin = "declared_quantity" | "weighed" | "visual_estimate";
 
 type State = {
@@ -333,25 +336,25 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
   }, [athleteId, ensureToday, reload, assertDiaryDate]);
 
   // D01: preserve the original report; no catalog or invented nutrient values.
-  const logQuickMeal = useCallback(async (mealType: string, description: string) => {
+  const logQuickMeal = useCallback(async (mealType: string, description: string, method:PreparationMethod="unknown", fat:AddedFat="unknown") => {
     assertDiaryDate();
     const name = description.trim();
     if (!athleteId || !name || name.length > 2000 || !["breakfast","lunch","dinner","snack","other"].includes(mealType) || state.day?.completeness_status==="complete") throw new Error("Confira a refeição e o diário.");
     const eventId = clientEventId();
     const date = assertDiaryDate();
-    await run(() => db.rpc("health_m5_log_quick_meal", {
+    await run(() => db.rpc("health_d01_log_quick_meal_preparation", {
       p_athlete_id:athleteId, p_log_date:date, p_meal_type:mealType,
-      p_description:name, p_client_event_id:eventId,
+      p_description:name, p_client_event_id:eventId, p_method:method, p_fat:fat,
     }));
   }, [athleteId, assertDiaryDate, run, state.day]);
 
-  const planQuickMeal = useCallback(async (mealType:string,description:string) => {
+  const planQuickMeal = useCallback(async (mealType:string,description:string,method:PreparationMethod="unknown",fat:AddedFat="unknown") => {
     const date=assertDiaryDate();
     if(!athleteId||state.intentionsError||!description.trim())throw Error("Confira as refeições previstas.");
     const id=clientEventId();
-    await run(()=>db.rpc("health_d01_plan_meal",{p_athlete_id:athleteId,p_date:date,p_meal_type:mealType,p_description:description.trim(),p_request:id}));
-    const check=await db.from("health_d01_meal_intentions").select("id,description,status").eq("id",id).eq("athlete_id",athleteId).eq("planned_date",date).maybeSingle();
-    if(check.error||check.data?.id!==id||check.data?.description!==description.trim()||check.data?.status!=="planned")throw Error("Previsão não confirmada.");
+    await run(()=>db.rpc("health_d01_plan_meal_preparation",{p_athlete_id:athleteId,p_date:date,p_meal_type:mealType,p_description:description.trim(),p_request:id,p_method:method,p_fat:fat}));
+    const check=await db.from("health_d01_meal_intentions").select("id,description,status,preparation_method,added_fat").eq("id",id).eq("athlete_id",athleteId).eq("planned_date",date).maybeSingle();
+    if(check.error||check.data?.id!==id||check.data?.description!==description.trim()||check.data?.status!=="planned"||check.data?.preparation_method!==method||check.data?.added_fat!==fat)throw Error("Previsão não confirmada.");
   },[athleteId,assertDiaryDate,run,state.intentionsError]);
 
   const resolveQuickMeal = useCallback(async (id:string,action:"consumed"|"cancelled") => {
@@ -362,24 +365,11 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     if(check.error||check.data?.id!==id||check.data?.status!==action)throw Error("Atualização da previsão não confirmada.");
   },[athleteId,assertDiaryDate,run,state.intentionsError,state.intentions]);
 
-  const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity") => {
+  const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity",method:PreparationMethod="unknown",fat:AddedFat="unknown") => {
     assertDiaryDate();
     if(!state.meals.some(m=>m.id===mealId&&m.athlete_id===athleteId&&m.food_log_day_id===state.day?.id)||state.day?.completeness_status==="complete")throw new Error("Refeição indisponível para registro.");
     if(!["g","ml","unit"].includes(unitCode)||unitCode!==food.basis_unit||!Number.isFinite(quantity)||quantity<=0||!["declared_quantity","weighed","visual_estimate"].includes(origin)||(origin==="weighed"&&unitCode!=="g"))throw new Error("Confira quantidade, unidade e origem.");
-    await run(() => db.rpc("health_m5_log_meal_item", {
-      p_meal_log_id: mealId,
-      p_client_event_id: clientEventId(),
-      p_item_name: food.canonical_name,
-      p_quantity: quantity,
-      p_unit_code: unitCode,
-      p_food_id: food.id,
-      p_recipe_version_id: null,
-      p_estimation_method: origin,
-      p_data_source: origin==="weighed"?"MEASURED":"USER_REPORTED",
-      p_confidence: origin==="weighed"?"high":origin==="visual_estimate"?"low":"moderate",
-      p_household_measure_text: null,
-      p_preparation_state: "unknown",
-    }));
+    await run(()=>db.rpc("health_d01_log_catalog_preparation",{p_meal:mealId,p_request:clientEventId(),p_food:food.id,p_quantity:quantity,p_unit:unitCode,p_origin:origin,p_method:method,p_fat:fat}));
   }, [run, assertDiaryDate, state.meals, state.day, athleteId]);
 
   const voidItem = useCallback(async (itemId: string) => {

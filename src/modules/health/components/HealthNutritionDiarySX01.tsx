@@ -5,12 +5,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import type { useHealthNutritionM5, MealItem, FoodLogOrigin } from "../hooks/useHealthNutritionM5";
+import type { useHealthNutritionM5, MealItem, FoodLogOrigin, PreparationMethod, AddedFat } from "../hooks/useHealthNutritionM5";
 import type { useHealthNutritionStateM6 } from "../hooks/useHealthNutritionStateM6";
 
 type Nutrition = ReturnType<typeof useHealthNutritionM5>;
 type NutritionState = ReturnType<typeof useHealthNutritionStateM6>;
 const mealLabels: Record<string,string> = {breakfast:"Café da manhã",lunch:"Almoço",dinner:"Jantar",snack:"Lanche",other:"Outra refeição"};
+const preparationLabels:Record<PreparationMethod,string>={unknown:"Não informado",grilled:"Grelhado",boiled:"Cozido",fried:"Frito",roasted:"Assado",air_fryer:"Air fryer",raw:"Cru",sauteed:"Refogado",steamed:"Ao vapor",mixed:"Preparos variados",other:"Outro"};
+const fatLabels:Record<AddedFat,string>={unknown:"Não informado",none:"Sem adição",added:"Com adição"};
+const preparationSummary=(method?:PreparationMethod,fat?:AddedFat)=>[method&&method!=="unknown"?"Preparo: "+preparationLabels[method]:null,fat&&fat!=="unknown"?"Gordura adicionada: "+fatLabels[fat]:null].filter(Boolean).join(" · ");
 const mealLabel = (value:string) => mealLabels[value] ?? value;
 const selectClass = "min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50";
 const numberFormat = new Intl.NumberFormat("pt-BR",{maximumFractionDigits:1});
@@ -47,12 +50,16 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
   const [mealType,setMealType]=useState("");
   const [quickType,setQuickType]=useState("other");
   const [quickText,setQuickText]=useState("");
+  const [prep,setPrep]=useState<PreparationMethod>("unknown");
+  const [fat,setFat]=useState<AddedFat>("unknown");
   const [quickMode,setQuickMode]=useState<"consumed"|"planned">("consumed");
   const [intentAction,setIntentAction]=useState<{id:string;action:"consumed"|"cancelled"}|null>(null);
   const [mealId,setMealId]=useState("");
   const [foodId,setFoodId]=useState("");
   const [quantity,setQuantity]=useState("");
   const [origin,setOrigin]=useState<FoodLogOrigin>("declared_quantity");
+  const [itemPrep,setItemPrep]=useState<PreparationMethod>("unknown");
+  const [itemFat,setItemFat]=useState<AddedFat>("unknown");
   const [reviewRequired,setReviewRequired]=useState(false);
   const [reviewLoaded,setReviewLoaded]=useState(false);
   const [date,setDate]=useState(localDate);
@@ -68,7 +75,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     document.addEventListener("visibilitychange",sync);
     return ()=>{window.clearInterval(handle);window.removeEventListener("focus",sync);document.removeEventListener("visibilitychange",sync);};
   },[]);
-  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setConfirmation(null);setIntentAction(null);setQuickText("");setFeedback("");},[date]);
+  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setItemPrep("unknown");setItemFat("unknown");setConfirmation(null);setIntentAction(null);setQuickText("");setPrep("unknown");setFat("unknown");setFeedback("");},[date]);
   const day=nutrition.day;
   const complete=day?.completeness_status==="complete";
   const currentScope=nutrition.readDate===date&&(!day||(day.athlete_id===athleteId&&day.log_date===date))&&
@@ -136,7 +143,18 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
             {Object.entries(mealLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
           </select></div>
         </details>
-        <Button className="min-h-12 w-full" disabled={blocked||!quickText.trim()||(quickMode==="consumed"?complete:!!nutrition.intentionsError)} onClick={()=>void run(quickMode==="consumed"?"Refeição registrada.":"Refeição prevista registrada.",async()=>{if(quickMode==="consumed")await nutrition.logQuickMeal(quickType,quickText);else await nutrition.planQuickMeal(quickType,quickText);setQuickText("");})}>{quickMode==="consumed"?"Registrar refeição":"Planejar refeição"}</Button>
+        <details className="rounded-md border px-3">
+          <summary className="cursor-pointer min-h-11 py-3 text-sm font-medium">Forma de preparo (opcional){prep!=="unknown"?" · "+preparationLabels[prep]:""}</summary>
+          <div className="space-y-3 pb-3">
+            <div role="group" aria-label="Forma de preparo" className="grid grid-cols-2 gap-2 min-[400px]:grid-cols-3">
+              {Object.entries(preparationLabels).map(([value,label])=><Button key={value} variant={prep===value?"default":"outline"} className="h-auto min-h-11 whitespace-normal px-2 text-xs" aria-pressed={prep===value} disabled={blocked} onClick={()=>setPrep(value as PreparationMethod)}>{label}</Button>)}
+            </div>
+            <Label htmlFor="d01-added-fat">Óleo ou gordura no preparo (opcional)</Label>
+            <select id="d01-added-fat" className={selectClass} value={fat} disabled={blocked} onChange={e=>setFat(e.target.value as AddedFat)}>{Object.entries(fatLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+            <p className="text-xs text-muted-foreground">Se a refeição tiver vários preparos, selecione Preparos variados ou descreva cada alimento no texto. A seleção não calcula calorias automaticamente.</p>
+          </div>
+        </details>
+        <Button className="min-h-12 w-full" disabled={blocked||!quickText.trim()||(quickMode==="consumed"?complete:!!nutrition.intentionsError)} onClick={()=>void run(quickMode==="consumed"?"Refeição registrada.":"Refeição prevista registrada.",async()=>{if(quickMode==="consumed")await nutrition.logQuickMeal(quickType,quickText,prep,fat);else await nutrition.planQuickMeal(quickType,quickText,prep,fat);setQuickText("");setPrep("unknown");setFat("unknown");})}>{quickMode==="consumed"?"Registrar refeição":"Planejar refeição"}</Button>
         <p className="text-xs text-muted-foreground">{quickMode==="planned"?"O planejamento não conta como consumo. Confirme depois, se realmente comer.":"Não precisa pesar nem cadastrar os alimentos. Nutrientes desconhecidos ficam em branco."}</p>
         {complete&&quickMode==="consumed"?<p role="status" className="text-sm">Dia concluído. Reabra o diário para registrar consumo.</p>:null}
         {nutrition.intentionsError&&quickMode==="planned"?<p role="alert" className="text-sm text-destructive">{nutrition.intentionsError}</p>:null}
@@ -149,6 +167,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
       <CardContent className="space-y-2 px-3 pb-3">
         {nutrition.intentions.filter(i=>i.athlete_id===athleteId&&i.planned_date===date).map(i=><div key={i.id} className="rounded-lg border p-3 space-y-2">
           <p className="text-sm font-medium break-words whitespace-pre-wrap">{i.description}</p>
+          {preparationSummary(i.preparation_method,i.added_fat)?<p className="text-xs text-muted-foreground">{preparationSummary(i.preparation_method,i.added_fat)}</p>:null}
           <p className="text-xs text-muted-foreground">{mealLabel(i.meal_type)} · {i.status==="planned"?"Prevista":i.status==="consumed"?"Confirmada como consumo":"Cancelada"}</p>
           {i.status==="planned"?<div className="flex flex-wrap gap-2">
             <Button variant="outline" className="min-h-11" disabled={blocked||complete} onClick={()=>setIntentAction({id:i.id,action:"consumed"})}>Já comi esta refeição</Button>
@@ -202,6 +221,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="break-words text-sm font-medium">{item.item_name_snapshot}</p>
+                  {preparationSummary(item.preparation_method,item.added_fat)?<p className="text-xs text-muted-foreground">{preparationSummary(item.preparation_method,item.added_fat)}</p>:null}
                   <p className="text-xs text-muted-foreground">{fmt(known(item.quantity),item.unit_code??"")} · {fmt(known(item.energy_kcal_snapshot),"kcal")} · {fmt(known(item.protein_g_snapshot),"g")} proteína</p>
                 </div>
                 {!complete?<Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" disabled={blocked} aria-label={"Anular "+item.item_name_snapshot} onClick={()=>setConfirmation(item.id)}><Trash2 className="h-4 w-4" aria-hidden="true"/></Button>:null}
@@ -229,7 +249,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
           </select>
           {selectedMeal?<div className="space-y-2">
             <Label htmlFor="sx01-food">Alimento do catálogo</Label>
-            <select id="sx01-food" className={selectClass} value={selectedFood?.id??""} disabled={blocked} onChange={e=>{setFoodId(e.target.value);setQuantity("");setOrigin("declared_quantity");}}>
+            <select id="sx01-food" className={selectClass} value={selectedFood?.id??""} disabled={blocked} onChange={e=>{setFoodId(e.target.value);setQuantity("");setOrigin("declared_quantity");setItemPrep("unknown");setItemFat("unknown");}}>
               <option value="">Escolha o alimento</option>
               {nutrition.foods.map(f=><option key={f.id} value={f.id}>{f.canonical_name}{f.brand?" · "+f.brand:""} ({f.basis_unit})</option>)}
             </select>
@@ -243,7 +263,12 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
               <option value="visual_estimate">Estimativa visual</option>
             </select>
             <p className="text-xs text-muted-foreground">Use a unidade e a referência do alimento no catálogo. Quantidade informada ou estimada não é pesagem. Preparo não verificado.</p>
-            <Button className="min-h-12 w-full" disabled={!canRegister} onClick={()=>{if(!canRegister||!selectedMeal||!selectedFood)return;void run("Registro enviado.",async()=>{await nutrition.logFoodItem(selectedMeal.id,selectedFood,amount,selectedFood.basis_unit,origin);setFoodId("");setQuantity("");});}}>Registrar alimento</Button>
+            <details className="rounded-lg border px-3"><summary className="cursor-pointer min-h-11 py-3 text-sm">Preparo deste alimento (opcional)</summary><div className="space-y-2 pb-3">
+              <Label htmlFor="sx01-item-prep">Forma de preparo do alimento</Label><select id="sx01-item-prep" className={selectClass} value={itemPrep} disabled={blocked} onChange={e=>setItemPrep(e.target.value as PreparationMethod)}>{Object.entries(preparationLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+              <Label htmlFor="sx01-item-fat">Gordura adicionada ao alimento</Label><select id="sx01-item-fat" className={selectClass} value={itemFat} disabled={blocked} onChange={e=>setItemFat(e.target.value as AddedFat)}>{Object.entries(fatLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+              <p className="text-xs text-muted-foreground">O valor nutricional do catálogo não é ajustado pelo preparo informado.</p>
+            </div></details>
+            <Button className="min-h-12 w-full" disabled={!canRegister} onClick={()=>{if(!canRegister||!selectedMeal||!selectedFood)return;void run("Registro enviado.",async()=>{await nutrition.logFoodItem(selectedMeal.id,selectedFood,amount,selectedFood.basis_unit,origin,itemPrep,itemFat);setFoodId("");setQuantity("");setItemPrep("unknown");setItemFat("unknown");});}}>Registrar alimento</Button>
           </div>:null}
         </div>:null}
         <details open={nutrition.meals.length===0?true:undefined} className="rounded-lg border px-2">
