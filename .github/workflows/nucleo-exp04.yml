@@ -1,0 +1,75 @@
+name: Núcleo EXP04 — stage gates and regressions
+on:
+  pull_request:
+    paths:
+      - 'scripts/nucleo-exp04-*'
+      - 'src/components/nucleo/NucleoExpectationStages.tsx'
+      - '.github/workflows/nucleo-exp04.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres-result:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: test-only
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply existing contracts and result writer to disposable PostgreSQL
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-m1-db-test-bootstrap.sql
+          psql -X -v ON_ERROR_STOP=1 -c "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;"
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS nucleo_u06f_private; REVOKE ALL ON SCHEMA nucleo_u06f_private FROM PUBLIC,anon,authenticated,service_role;"
+          sed -n '/^CREATE FUNCTION nucleo_u06f_private.reject_history_truncate()/,/^REVOKE ALL ON FUNCTION nucleo_u06f_private.reject_history_truncate()/p' supabase/migrations/20261127192500_nucleo_u06f_a072_fm_writer.sql | psql -X -v ON_ERROR_STOP=1
+          for f in 20261111193600_nucleo_m1_schema_capability 20261111193601_nucleo_m1_harden_service_role 20261111210000_nucleo_m2_source_references 20261111222000_nucleo_m3_development_center 20261111232500_nucleo_m3_ignore_noop_updates 20261127194500_nucleo_u06f_a073_m3_checkpoint 20261128170000_nucleo_resultado_esperado 20261130230000_nucleo_u06f_m3_result_writer 20261201003500_nucleo_coordination_orders 20261201141220_nucleo_u06f_m3_create_workstream 20261201150000_nucleo_co06_collaboration; do
+            psql -X -v ON_ERROR_STOP=1 -f "supabase/migrations/$f.sql"
+          done
+      - name: Verify existing checkpoint and NUC-RE contracts
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-u06f-a073-m3-disposable.test.sql
+          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-re-disposable.test.sql
+      - name: Verify restricted result writer
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-u06f-m3-result-disposable.test.sql
+
+      - name: Verify existing coordination contract
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-co-disposable.test.sql
+      - name: Verify scoped creation writer
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-u06f-m3-create-disposable.test.sql
+
+      - name: Verify collaboration and authority
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-co06-disposable.test.sql
+      - name: Verify collaboration UI routing
+        run: node scripts/nucleo-co06-ui.test.cjs
+
+      - name: Apply candidate after existing contracts
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp-schema-candidate.sql
+      - name: Verify manager expectations
+        run: psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp-disposable.test.sql
+
+      - name: Apply EXP03 candidate and verify decision
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp03-schema-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp03-disposable.test.sql
+
+      - name: Apply EXP04 candidate and prove stage gates
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp04-schema-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp04-disposable.test.sql
