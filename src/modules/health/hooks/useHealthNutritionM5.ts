@@ -348,13 +348,18 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
   const planQuickMeal = useCallback(async (mealType:string,description:string) => {
     const date=assertDiaryDate();
     if(!athleteId||state.intentionsError||!description.trim())throw Error("Confira as refeições previstas.");
-    await run(()=>db.rpc("health_d01_plan_meal",{p_athlete_id:athleteId,p_date:date,p_meal_type:mealType,p_description:description.trim(),p_request:clientEventId()}));
+    const id=clientEventId();
+    await run(()=>db.rpc("health_d01_plan_meal",{p_athlete_id:athleteId,p_date:date,p_meal_type:mealType,p_description:description.trim(),p_request:id}));
+    const check=await db.from("health_d01_meal_intentions").select("id,description,status").eq("id",id).eq("athlete_id",athleteId).eq("planned_date",date).maybeSingle();
+    if(check.error||check.data?.id!==id||check.data?.description!==description.trim()||check.data?.status!=="planned")throw Error("Previsão não confirmada.");
   },[athleteId,assertDiaryDate,run,state.intentionsError]);
 
   const resolveQuickMeal = useCallback(async (id:string,action:"consumed"|"cancelled") => {
     const date=assertDiaryDate();
     if(!athleteId||state.intentionsError||!state.intentions.some(i=>i.id===id&&i.athlete_id===athleteId&&i.planned_date===date&&i.status==="planned"))throw Error("Refeição prevista indisponível.");
     await run(()=>db.rpc("health_d01_resolve_meal",{p_athlete_id:athleteId,p_intention:id,p_date:date,p_action:action}));
+    const check=await db.from("health_d01_meal_intentions").select("id,status").eq("id",id).eq("athlete_id",athleteId).eq("planned_date",date).maybeSingle();
+    if(check.error||check.data?.id!==id||check.data?.status!==action)throw Error("Atualização da previsão não confirmada.");
   },[athleteId,assertDiaryDate,run,state.intentionsError,state.intentions]);
 
   const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity") => {
