@@ -54,6 +54,15 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/docs/operations/jornada-sku-v13,target=/workspace/docs/operations/jornada-sku-v13,readonly" \
             painel-shopee-hub-ci:${{ github.sha }} \
             sh -c 'node --test tests/*.test.mjs'
+      - name: Build dedicated public receiver and verify default-off isolation
+        run: |
+          set -Eeuo pipefail
+          docker build --file services/integration-hub/Dockerfile.push-receiver --tag painel-shopee-push-ci:${{ github.sha }} .
+          docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c 'test ! -e /app/app.mjs && test "$(id -u)" != 0 && node --check shopee-push-public-server-candidate.mjs'
+          docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c '
+            node shopee-push-public-server-candidate.mjs & pid=$!
+            trap "kill $pid" EXIT
+            node --input-type=module -e "for(let i=0;i<30;i++){try{const r=await fetch(\"http://127.0.0.1:8080/healthz\");if(r.status===204)break;}catch{}await new Promise(r=>setTimeout(r,100));}const base=\"http://127.0.0.1:8080\";for(const [p,s] of [[\"/healthz\",204],[\"/callbacks/shopee/order-status\",503],[\"/internal/shopee/d11/cycle/run\",404]]){const r=await fetch(base+p,{method:p===\"/healthz\"?\"GET\":\"POST\"});if(r.status!==s)process.exit(1);}"'
       - name: Runtime default-off protection in the built image
         run: |
           docker run --rm --network none painel-shopee-hub-ci:${{ github.sha }} \
