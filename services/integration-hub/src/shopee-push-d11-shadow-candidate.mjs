@@ -6,7 +6,7 @@ const pos=n=>Number.isSafeInteger(n)&&n>0;
 const gen=n=>Number.isSafeInteger(n)&&n>=0;
 const exact=(o,fields)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===fields.length&&fields.every(k=>Object.hasOwn(o,k));
 const result=(code)=>Object.freeze({code,ordersWritten:0,effects:0,shadow:true});
-export function makeD11PushShadow({enabled=false,readEvent,readAdmission,observe=()=>{}}={}){
+export function makeD11PushShadow({enabled=false,readEvent,readAdmission,now=Date.now,observe=()=>{}}={}){
  return async task=>{
   const finish=code=>{try{observe({code});}catch{}return result(code);};
   if(enabled!==true||typeof readEvent!=='function'||typeof readAdmission!=='function')return finish('shadow_disabled');
@@ -18,6 +18,16 @@ export function makeD11PushShadow({enabled=false,readEvent,readAdmission,observe
   if(!a||a.accountId!==e.accountId||a.partnerId!==e.partnerId||a.shopId!==e.shopId||!gen(a.generation))return finish('shadow_scope_mismatch');
   if(a.mode!=='d11'||a.active!==true||a.enabled!==true||a.paused!==false||a.halted!==false||!pos(a.policyRevision))return finish('shadow_not_admitted');
   if(a.leaseActive!==false)return finish('shadow_busy');
+  const checked=now();
+  if(!Number.isFinite(checked)||!Number.isSafeInteger(a.checkedAt)||a.checkedAt>checked||checked-a.checkedAt>5000||
+    a.intakeAdmitted!==true||a.discoverAdmitted!==true||!Number.isSafeInteger(a.discoverExpiresAt)||a.discoverExpiresAt<=checked+90000)
+    return finish('shadow_policy_unconfirmed');
+  // Second snapshot detects observed generation/policy change or scheduler acquisition.
+  let b;try{b=await readAdmission(e.accountId);}catch{return finish('shadow_admission_unavailable');}
+  const end=now();
+  if(!b||!Number.isFinite(end)||!Number.isSafeInteger(b.checkedAt)||b.checkedAt<a.checkedAt||b.checkedAt>end||end-b.checkedAt>5000||
+    ['accountId','partnerId','shopId','generation','mode','active','enabled','paused','halted','policyRevision','leaseActive','intakeAdmitted','discoverAdmitted','discoverExpiresAt'].some(k=>b[k]!==a[k])||
+    b.discoverExpiresAt<=end+90000)return finish('shadow_scope_changed');
   // Event status never grants intake/ship/label or selects the D11 candidate.
   return finish('shadow_would_request_core_selection');
  };
