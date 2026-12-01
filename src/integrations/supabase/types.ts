@@ -16169,6 +16169,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      accept_shopee_push_shadow_event: {
+        Args: {
+          p_delivery: number
+          p_key: string
+          p_order: string
+          p_partner: number
+          p_shop: number
+          p_status: string
+          p_update: number
+        }
+        Returns: Json
+      }
       ack_shopee_adao_f12_discovery: {
         Args: {
           p_channel_account_id: string

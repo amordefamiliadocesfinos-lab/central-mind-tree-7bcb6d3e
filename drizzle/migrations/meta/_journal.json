@@ -64,6 +64,13 @@
       "when": 1796155906906,
       "tag": "0008_crm_private_documents_protected_sender_scope",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796161329941,
+      "tag": "0009_e2_7_shopee_push_persistence",
+      "breakpoints": true
     }
   ]
 }
