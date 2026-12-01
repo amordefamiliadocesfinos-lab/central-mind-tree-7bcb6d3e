@@ -15,7 +15,7 @@ test('public Live shadow surface excludes all commercial and scheduler routes',a
  let calls=0;
  const handler=makeLivePushPublicHandler({enabled:true,callbackUrl,partnerId:2047685,partnerKey,persistenceSecret,send:async()=>{calls++;throw Error('not used');}});
  for(const route of ['/internal/shopee/d11/cycle/run','/','/orders','/callbacks/shopee/order-status?foo=1'])assert.equal((await handler(request(route))).status,404);
- assert.equal((await handler(request('/healthz','GET'))).status,204);
+ assert.equal((await handler(request('/health','GET'))).status,204);
  assert.equal((await handler(request(path,'GET'))).status,405);
  assert.equal((await handler(request(path,'POST',true))).status,401);
  assert.equal(calls,0);
