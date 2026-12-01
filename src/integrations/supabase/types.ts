@@ -9965,6 +9965,7 @@ export type Database = {
           cancel_reason: string
           collaboration_id: string | null
           evidence: string
+          expectation_id: string | null
           expected_result: string
           id: string
           instruction: string
@@ -9987,6 +9988,7 @@ export type Database = {
           cancel_reason?: string
           collaboration_id?: string | null
           evidence?: string
+          expectation_id?: string | null
           expected_result: string
           id?: string
           instruction: string
@@ -10008,6 +10010,7 @@ export type Database = {
           cancel_reason?: string
           collaboration_id?: string | null
           evidence?: string
+          expectation_id?: string | null
           expected_result?: string
           id?: string
           instruction?: string
@@ -10031,6 +10034,13 @@ export type Database = {
             columns: ["collaboration_id"]
             isOneToOne: false
             referencedRelation: "nucleo_collaboration_requests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "nucleo_coordination_orders_expectation_id_fkey"
+            columns: ["expectation_id"]
+            isOneToOne: false
+            referencedRelation: "nucleo_manager_expectations"
             referencedColumns: ["id"]
           },
           {
@@ -10455,6 +10465,42 @@ export type Database = {
           state?: string
         }
         Relationships: []
+      }
+      nucleo_manager_expectations: {
+        Row: {
+          created_at: string
+          created_by: string
+          id: string
+          module_id: string
+          original_text: string
+          priority: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string
+          id: string
+          module_id: string
+          original_text: string
+          priority?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          id?: string
+          module_id?: string
+          original_text?: string
+          priority?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "nucleo_manager_expectations_module_id_fkey"
+            columns: ["module_id"]
+            isOneToOne: false
+            referencedRelation: "nucleo_development_workstreams"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       nucleo_module_knowledge_revisions: {
         Row: {
