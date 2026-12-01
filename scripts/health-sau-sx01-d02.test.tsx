@@ -1,7 +1,7 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {HealthNutritionReviewD02} from "../src/modules/health/components/HealthNutritionReviewD02";
-import {estimateReference,splitReport,suggestFoods} from "../src/modules/health/cch/nutritionReviewD02";
+import {estimateReference,splitReport,suggestFoods,expandChickenPair,explicitCount,inferPreparation,referenceMismatch} from "../src/modules/health/cch/nutritionReviewD02";
 import {portionsFor,householdWeight} from "../src/modules/health/cch/nutritionHouseholdD02";
 import type {Food} from "../src/modules/health/hooks/useHealthNutritionM5";
 const foods:Food[]=[{id:"rice",canonical_name:"Arroz, tipo 1, cozido",brand:null,basis_amount:100,basis_unit:"g",energy_kcal:128,protein_g:2.5,carbohydrate_g:28.1,fat_g:.2,fiber_g:1.6,source_version:"TACO 4ª ed. 2011",source_food_key:"3"},{id:"chicken",canonical_name:"Frango, sobrecoxa, com pele, assada",brand:null,basis_amount:100,basis_unit:"g",energy_kcal:260,protein_g:28.7,carbohydrate_g:0,fat_g:15.2,fiber_g:null}];
@@ -91,5 +91,56 @@ describe("D02-C household measures",()=>{
   fireEvent.click(screen.getByRole("checkbox",{name:/Conferi todos os alimentos/}));
   fireEvent.click(screen.getByRole("button",{name:"Confirmar composição nutricional"}));
   await waitFor(()=>expect(onConfirm).toHaveBeenCalledWith([{food_id:"rice",grams:70,origin:"visual_estimate",method:"unknown",fat:"unknown"}],expect.any(String)));
+ });
+});
+
+describe("D02-R01 contextual review",()=>{
+ it("protects compound cuts and does not invent the second count",()=>{
+  expect(splitReport("2 coxas e sobrecoxa grelhadas e 150,5 g de arroz")).toEqual([{text:"2 coxas e sobrecoxa grelhadas",grams:""},{text:"150,5 g de arroz",grams:"150.5"}]);
+  expect(expandChickenPair("2 coxas e sobrecoxa grelhadas","whole").map(r=>explicitCount(r.text))).toEqual(["2","2"]);
+  expect(expandChickenPair("2 coxas e sobrecoxa grelhadas","separate").map(r=>explicitCount(r.text))).toEqual(["2",""]);
+  expect(inferPreparation("2 sobrecoxas grelhadas")).toBe("grilled");
+ });
+ it("does not suggest unrelated foods merely by preparation",()=>{
+  expect(suggestFoods("alimento inexistente cozido",foods)).toEqual([]);
+  expect(suggestFoods("coxa grelhada",foods)).toEqual([]);
+  expect(referenceMismatch(foods[1],"grilled","unknown")).toBe(true);
+ });
+ it("clarifies compound cut before requesting quantities",()=>{
+  render(<HealthNutritionReviewD02 description="2 coxas e sobrecoxa grelhadas" foods={foods} onConfirm={vi.fn(async()=>{})}/>);
+  expect(screen.getByText(/Você comeu coxa e sobrecoxa juntas/)).toBeTruthy();
+  expect(screen.queryByLabelText(/Peso comestível/)).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"2 peças de coxa com sobrecoxa juntas"}));
+  expect(screen.getAllByText("Quantidade no relato: 2")).toHaveLength(2);
+  expect(screen.getAllByText("Preparo identificado: Grelhado")).toHaveLength(2);
+  expect(screen.getAllByLabelText(/Peso comestível/).every(e=>(e as HTMLInputElement).value==="")).toBe(true);
+ });
+ it("requires explicit acceptance of approximate preparation and reuses declared context",async()=>{
+  const onConfirm=vi.fn(async()=>{});
+  render(<HealthNutritionReviewD02 description="150 g de sobrecoxa" initialMethod="grilled" initialFat="none" foods={foods} onConfirm={onConfirm}/>);
+  fireEvent.click(screen.getByRole("button",{name:/Frango, sobrecoxa, com pele, assada · referência aproximada/}));
+  expect((screen.getByRole("checkbox",{name:/Conferi todos os alimentos/}) as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox",{name:/Aceito usar esta referência aproximada/}));
+  fireEvent.click(screen.getByRole("checkbox",{name:/Conferi todos os alimentos/}));
+  fireEvent.click(screen.getByRole("button",{name:"Confirmar composição nutricional"}));
+  await waitFor(()=>expect(onConfirm).toHaveBeenCalledWith([{food_id:"chicken",grams:150,origin:"visual_estimate",method:"grilled",fat:"none"}],expect.any(String)));
+ });
+ it("prefills compatible household count without guessing grams for chicken",()=>{
+  render(<HealthNutritionReviewD02 description="3 colheres de arroz" foods={foods}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Arroz, tipo 1, cozido"}));
+  fireEvent.change(screen.getByLabelText("Medida caseira (opcional)"),{target:{value:"rice-white-spoon"}});
+  expect((screen.getByLabelText("Quantidade de medidas") as HTMLInputElement).value).toBe("3");
+  expect((screen.getByLabelText(/Peso comestível/) as HTMLInputElement).value).toBe("60");
+ });
+});
+
+describe("D02-R01 catalog ranking",()=>{
+ it("prefers matching cooking method and skin without excluding explicit approximate choices",()=>{
+  const roasted=foods[1];
+  const grilled={...roasted,id:"grilled",canonical_name:"Frango, sobrecoxa, sem pele, grelhada"};
+  const otherCut={...roasted,id:"other",canonical_name:"Frango, coxa, sem pele, grelhada"};
+  expect(suggestFoods("2 sobrecoxas grelhadas sem pele",[roasted,grilled,otherCut]).map(f=>f.id)).toEqual(["grilled","chicken"]);
+  expect(referenceMismatch(grilled,"grilled","without")).toBe(false);
+  expect(referenceMismatch(roasted,"grilled","without")).toBe(true);
  });
 });
