@@ -672,13 +672,14 @@ export function HealthWorkoutInteractiveTimerF19({
     setRir("");
   };
 
+  const changingExercise = Boolean(nextWorkDestination && activeExercise && nextWorkDestination.id !== activeExercise.id);
   const startPlannedExercise = async () => {
     const destination = nextWorkDestination;
     if (!destination || !canAdvanceRest) return;
 
     await finishRestAfterSaved({
-      startNextWork: true,
-      nextWorkoutExerciseId: destination.id,
+      startNextWork: !changingExercise,
+      nextWorkoutExerciseId: changingExercise ? null : destination.id,
     });
     setSelectedExerciseId(destination.id);
     setViewedExerciseId(destination.id);
@@ -707,7 +708,7 @@ export function HealthWorkoutInteractiveTimerF19({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="sau-execution-stack space-y-3" data-sau-phase={sessionPaused?"paused":activeRest?"rest":activeWork?"work":"ready"}>
       <div data-cch-session-bar data-sau-paused={sessionPaused} className="sau-session-bar sticky top-[calc(49px+env(safe-area-inset-top))] z-20 rounded-xl border bg-background/95 px-2 py-2 shadow-sm backdrop-blur">
         <div className="flex items-center gap-1.5 sm:gap-3">
           <div className="min-w-0 flex-1">
@@ -747,7 +748,7 @@ export function HealthWorkoutInteractiveTimerF19({
 
         <div className="flex items-center justify-between gap-1">
           {onToggleFocus?<Button type="button" variant="ghost" size="icon" className="h-11 w-11 shrink-0" aria-label={focusMode?"Sair do modo focado":"Ativar modo focado"} onClick={onToggleFocus}>{focusMode?<Minimize2 className="h-4 w-4"/>:<Maximize2 className="h-4 w-4"/>}</Button>:null}
-          <p role="status" className="min-w-0 flex-1 text-xs text-muted-foreground">{feedback}</p>
+          <p role="status" className="sau-session-feedback min-w-0 flex-1 text-xs text-muted-foreground">{feedback}</p>
           <Button
             type="button"
             variant="ghost"
@@ -927,11 +928,10 @@ export function HealthWorkoutInteractiveTimerF19({
         </Card>
       ) : viewedExercise ? (
         <Card
-          className={
-            viewingActiveExercise ? "ring-1 ring-primary/25" : undefined
-          }
+          className={`sau-current-exercise ${viewingActiveExercise ? "ring-1 ring-primary/25" : ""}`}
+          data-sau-active-work={Boolean(viewingActiveExercise && activeWork)}
         >
-          <CardHeader className="px-3 pt-3 pb-2">
+          <CardHeader className="sau-exercise-heading px-3 pt-3 pb-2">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-muted-foreground">
@@ -968,7 +968,7 @@ export function HealthWorkoutInteractiveTimerF19({
             </div>
           </CardHeader>
 
-          <CardContent className="space-y-3 px-3 pb-3">
+          <CardContent className="sau-exercise-content space-y-3 px-3 pb-3">
             <aside data-testid="cch-history-reference" aria-label="Referência histórica, não é o resultado atual"
               className="rounded-lg bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
@@ -1116,7 +1116,7 @@ export function HealthWorkoutInteractiveTimerF19({
                     </div>
 
                     <Button
-                      className="min-h-12 w-full text-base"
+                      className="sau-primary-work-action min-h-12 w-full text-base"
                       disabled={disabled}
                       onClick={() =>
                         void run(
@@ -1169,8 +1169,8 @@ export function HealthWorkoutInteractiveTimerF19({
                       </p>
                     </div>
 
-                    <div className="rounded-xl border bg-muted/20 p-3">
-                      <div className="flex items-start justify-between gap-3">
+                    <div className="sau-set-result rounded-xl border bg-muted/20 p-3">
+                      <div className="sau-result-heading flex items-start justify-between gap-3">
                         <div>
                           <p className="text-xs uppercase tracking-wide text-muted-foreground">
                             Resultado da série
@@ -1193,7 +1193,7 @@ export function HealthWorkoutInteractiveTimerF19({
                         </div>
                       </div>
 
-                      <div className="mt-2 grid grid-cols-2 gap-1.5 min-[400px]:grid-cols-4 sm:gap-3">
+                      <div className="sau-result-fields mt-2 grid grid-cols-2 gap-1.5 min-[400px]:grid-cols-4 sm:gap-3">
                         <div className="min-w-0 space-y-1">
                           <Label className="text-xs">Carga</Label>
                           <Input
@@ -1266,7 +1266,7 @@ export function HealthWorkoutInteractiveTimerF19({
                       </div>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="sau-save-result space-y-2" data-sau-saved={resultSaved}>
                       <Button
                         className="min-h-12 w-full"
                         variant={resultSaved ? "secondary" : "default"}
@@ -1292,7 +1292,7 @@ export function HealthWorkoutInteractiveTimerF19({
                         {resultSaved ? "Resultado salvo" : "Salvar resultado"}
                       </Button>
 
-                      <p className="text-xs text-muted-foreground">
+                      <p className="sau-result-explanation text-xs text-muted-foreground">
                         {resultSaved
                           ? "Resultado salvo. Continue quando estiver pronto."
                           : "Salve para liberar o próximo passo."}
@@ -1327,9 +1327,9 @@ export function HealthWorkoutInteractiveTimerF19({
                       {nextWorkDestination ? (
                         <Button className="min-h-12 w-full whitespace-normal text-base"
                           disabled={!canAdvanceRest}
-                          onClick={()=>void run("Série iniciada.",startPlannedExercise)}>
+                          onClick={()=>void run(changingExercise?"Exercício preparado. Inicie quando estiver pronto.":"Série iniciada.",startPlannedExercise)}>
                           <Play className="mr-2 h-5 w-5 shrink-0"/>
-                          {plannedNextExercise ? `Iniciar ${exerciseNameById.get(nextWorkDestination.exercise_id)??"exercício escolhido"}` : "Iniciar próxima série"}
+                          {plannedNextExercise ? `${changingExercise?"Preparar":"Iniciar"} ${exerciseNameById.get(nextWorkDestination.exercise_id)??"exercício escolhido"}` : "Iniciar próxima série"}
                         </Button>
                       ):recommendedNextExercise ? (
                         <p className="text-xs text-muted-foreground">Escolha como deseja continuar. Nenhuma série será iniciada automaticamente.</p>
@@ -1365,11 +1365,10 @@ export function HealthWorkoutInteractiveTimerF19({
                       <div className="flex items-center justify-between gap-3">
                         <div>
                           <p className="text-sm font-medium">
-                            Pronto para a série
+                            Pronto para a série · preparação
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            Faça a série primeiro. Carga, reps e RIR serão
-                            registrados depois que você tocar em concluir.
+                            Ajuste o aparelho e a carga. O cronômetro começa somente ao iniciar a série.
                           </p>
                         </div>
                         <Clock3 className="h-5 w-5 shrink-0 text-muted-foreground" />
@@ -1384,6 +1383,13 @@ export function HealthWorkoutInteractiveTimerF19({
                       </p>
                     </div>
 
+                    {!historyLoading && historyStatus?.preparation && historyStatus.reason!=="unavailable" ? (
+                      <details className="rounded-lg border px-2 py-1" data-testid="cch-preparation-history">
+                        <summary className="min-h-11 cursor-pointer text-sm font-semibold">Último treino · {new Date(historyStatus.preparation.occurredAt).toLocaleDateString("pt-BR")}<span className="block text-xs font-normal text-muted-foreground">{historyStatus.preparation.sets.at(-1)?.loadValue} {historyStatus.preparation.sets.at(-1)?.loadUnit} · {historyStatus.preparation.sets.at(-1)?.reps} reps · RIR {historyStatus.preparation.sets.at(-1)?.rir??"—"} · referência não confirmada como comparável</span></summary>
+                        <p className="text-xs text-muted-foreground">{historyStatus.preparation.equipmentLabel ? `Aparelho registrado: ${historyStatus.preparation.equipmentLabel}.` : "Aparelho anterior não identificado."} Referência informativa; não confirma equivalência de cargas.</p>
+                        <div className="mt-1 space-y-1">{historyStatus.preparation.sets.map((s,i)=><p key={i} className="text-sm tabular-nums">{s.loadValue} {s.loadUnit} · {s.reps} reps · RIR {s.rir??"—"}</p>)}</div>
+                      </details>
+                    ):null}
                     {activeSets.filter((item) => item.status === "completed").length ? (
                       <div className="space-y-2">
                         <p className="text-xs font-medium text-muted-foreground">
@@ -1400,7 +1406,7 @@ export function HealthWorkoutInteractiveTimerF19({
 
                     <Button
                       className="min-h-12 w-full text-base"
-                      disabled={disabled || !activeExercise}
+                      disabled={disabled || timer.loading || !!timer.error || !activeExercise}
                       onClick={() =>
                         activeExercise &&
                         void run(
