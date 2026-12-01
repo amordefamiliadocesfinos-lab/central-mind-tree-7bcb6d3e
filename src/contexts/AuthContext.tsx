@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, useCallback, useRef, Re
 import type { Session, User, SupabaseClient } from '@supabase/supabase-js';
 import type { AdminAccessDatabase } from '@/lib/admin/module-grants.types';
 import { supabase } from '@/integrations/supabase/client';
+import { loadOperationalProfile } from '@/lib/admin/operational-profile-recovery';
 
 export type AuthAppUser = {
   id: string;
@@ -20,6 +21,8 @@ interface AuthContextValue {
   appUser: AuthAppUser | null;
   loading: boolean;
   profileLoading: boolean;
+  profileUnavailable: boolean;
+  retryProfile: () => void;
   isProductionOperator: boolean;
   signIn: (email: string, password: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
@@ -36,6 +39,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [appUser, setAppUser] = useState<AuthAppUser | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [profileUnavailable, setProfileUnavailable] = useState(false);
+  const [profileAttempt, setProfileAttempt] = useState(0);
+  const retryProfile = useCallback(() => {
+    setAppUser(null);
+    setProfileUnavailable(false);
+    setProfileLoading(true);
+    setProfileAttempt(n => n + 1);
+  }, []);
   const currentUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -50,9 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (userChanged) {
         setAppUser(null);
         setProfileLoading(!!nextUserId);
+        setProfileUnavailable(false);
       } else if (!nextUserId) {
         setAppUser(null);
         setProfileLoading(false);
+        setProfileUnavailable(false);
       }
 
       setSession(nextSession);
@@ -70,40 +83,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => sub.subscription.unsubscribe();
   }, []);
 
+  const profileUserId = session?.user?.id;
   useEffect(() => {
-    let mounted = true;
-
-    if (!session?.user?.id) {
+    const controller = new AbortController();
+    if (!profileUserId) {
       setAppUser(null);
       setProfileLoading(false);
-      return () => { mounted = false; };
+      setProfileUnavailable(false);
+      return () => controller.abort();
     }
 
+    setAppUser(null);
     setProfileLoading(true);
-    (async () => {
-      try {
-        const scoped = supabase as unknown as SupabaseClient<AdminAccessDatabase>;
-        const { data, error } = await scoped
-          .from('app_users')
-          .select('id,name,role,email,avatar_url,is_active,auth_user_id,access_model')
-          .eq('auth_user_id', session.user.id)
-          .eq('is_active', true)
-          .maybeSingle();
-
-        if (!mounted) return;
-        if (error) console.error('Erro ao carregar perfil operacional:', error);
-        setAppUser((data || null) as AuthAppUser | null);
-      } catch (error) {
-        if (!mounted) return;
-        console.error('Erro inesperado ao carregar perfil operacional:', error);
-        setAppUser(null);
-      } finally {
-        if (mounted) setProfileLoading(false);
-      }
-    })();
-
-    return () => { mounted = false; };
-  }, [session?.user?.id]);
+    setProfileUnavailable(false);
+    const scoped = supabase as unknown as SupabaseClient<AdminAccessDatabase>;
+    void loadOperationalProfile<AuthAppUser>(
+      signal => scoped.from('app_users')
+        .select('id,name,role,email,avatar_url,is_active,auth_user_id,access_model')
+        .eq('auth_user_id', profileUserId)
+        .eq('is_active', true)
+        .abortSignal(signal)
+        .maybeSingle(),
+      profileUserId,
+      controller.signal,
+    ).then(result => {
+      if (controller.signal.aborted || currentUserIdRef.current !== profileUserId) return;
+      setAppUser(result.profile);
+      setProfileUnavailable(result.state === 'unavailable');
+      setProfileLoading(false);
+    }).catch(() => {
+      if (controller.signal.aborted || currentUserIdRef.current !== profileUserId) return;
+      setAppUser(null);
+      setProfileUnavailable(true);
+      setProfileLoading(false);
+    });
+    return () => controller.abort();
+  }, [profileUserId, profileAttempt]);
 
   const signIn = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -116,6 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
     setAppUser(null);
     setProfileLoading(false);
+    setProfileUnavailable(false);
   }, []);
 
   const isProductionOperator = normalizeRole(appUser?.role) === 'PRODUÇÃO';
@@ -127,6 +143,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       appUser,
       loading,
       profileLoading,
+      profileUnavailable,
+      retryProfile,
       isProductionOperator,
       signIn,
       signOut,
