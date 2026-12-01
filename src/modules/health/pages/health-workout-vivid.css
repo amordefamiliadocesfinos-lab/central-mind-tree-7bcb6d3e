@@ -304,3 +304,22 @@ body:has(.sau-workout-vivid[data-cch-focus="true"]) [data-cch-health-main] {
   flex: 1 0 auto;
   justify-content: center;
 }
+
+/* Android rest screen: retain all operations, remove redundant vertical chrome.
+   Confirmed result is a status, not an available action. */
+@media (max-width: 639px) {
+  .sau-workout-vivid[data-cch-focus="true"] .sau-session-bar { position: relative; top: auto; }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-heading :is(h3, h2) { margin-top: 0; line-height: 1.15; }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-heading [class*="items-center"] { min-height: 44px; }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-result-fields > div > * + * { margin-top: 2px; }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-save-result[data-sau-saved="true"] > button {
+    min-height: 0; height: auto; padding-block: 3px; font-size: 12px; line-height: 1.25;
+  }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-save-result[data-sau-saved="true"] .sau-result-explanation {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap;
+  }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-nav p { line-height: 1.1; }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-nav [data-testid="cch-r07-exercise-state"] { line-height: 1.1; }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-nav [data-testid="cch-r07-exercise-state"] { margin-block: 0; }
+  .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-content [data-testid="cch-rest-clock"] .font-mono { font-size: clamp(28px, 8vw, 40px); }
+}
