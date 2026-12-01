@@ -22,3 +22,18 @@ test('no findings is not an assertion of bank conciliation',()=>{
  const r=reviewPeriodEntries([{...e,category_id:'c',value_paid:0}],'2026-11-01','2026-11-30');
  assert.equal(r.findings.length,0);assert.equal(r.payable,100);
 });
+
+test('FIN-F17 review includes marked active rows in the consulted period even without findings',()=>{
+ const marker='FIN-F17:order-logistics · custo logístico real vinculado ao Pedido';
+ const r=reviewPeriodEntries([
+ {...e,id:'a',notes:marker,order_id:'order-a',category_id:'c',is_conciliated:true,value_paid:100},
+ {...e,id:'b',notes:marker.toLowerCase(),order_id:'order-b'},
+ {...e,id:'c',description:'Frete Pedido sem marcador'},
+ {...e,id:'d',notes:marker,due_date:'2026-12-01'}
+ ],'2026-11-01','2026-11-30');
+ assert.deepEqual(r.logistics.map(f=>f.entry.id),['a','b']);
+ assert.equal(r.logistics[0].issues.length,0);
+ assert.equal(r.logistics[0].entry.order_id,'order-a');
+ assert.equal(r.findings.length,2);
+ assert.equal(r.unconfirmed,2);
+});
