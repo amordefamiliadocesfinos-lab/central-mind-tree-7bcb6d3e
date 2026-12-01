@@ -62,7 +62,10 @@ if(process.env.CRM_PRE_P4_SESSION_LAB_ONLY==='YES'){
  sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_pre_p4_restricted_session_LAB_ONLY.sql','utf8'));
  sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
  assert.equal(sql("SELECT has_table_privilege('service_role','auth.sessions','SELECT') OR has_any_column_privilege('service_role','auth.sessions','SELECT');"),'f');
- assert.equal(sql("SELECT rolcanlogin OR rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='crm_lab_session_reader';"),'f');
+ assert.equal(sql("SELECT pg_get_userbyid(p.proowner) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='crm_p2_private' AND p.proname='session_is_live';"),'postgres');
+ assert.equal(sql("SELECT has_any_column_privilege('authenticated','auth.sessions','SELECT') OR has_any_column_privilege('anon','auth.sessions','SELECT');"),'f');
+ assert.equal(sql("SELECT has_schema_privilege('authenticated','crm_p2_private','USAGE') OR has_schema_privilege('anon','crm_p2_private','USAGE');"),'f');
+ assert.equal(sql("SELECT crm_p2_private.session_is_live(NULL,NULL);"),'f');
  assert.equal(sql("SELECT has_function_privilege('authenticated','crm_p2_private.session_is_live(uuid,uuid)','EXECUTE') OR has_function_privilege('anon','crm_p2_private.session_is_live(uuid,uuid)','EXECUTE');"),'f');
  sql("UPDATE crm_p2_private.access_grants SET revoked_at=NULL WHERE auth_user_id='"+a.id+"' AND purpose='read';");
  // Minimal valid PDF with one empty page; gateway bytes proof only, no repeat OCR.
