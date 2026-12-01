@@ -19,9 +19,9 @@ test('shadow default off, invalid task and extra commercial input fail closed',a
  const h=harness();for(const t of [{...task,action:'ship'},{...task,taskId:'wrong'},null])await check(h.run,t,'shadow_invalid_task');
  assert.equal(h.calls.length,0);
 });
-test('shadow only reads durable dispatched event and same account twice',async()=>{
+test('shadow only reads durable dispatched event and same event twice',async()=>{
  const h=harness();await check(h.run,task,'shadow_would_request_core_selection');
- assert.deepEqual(h.calls,[['event',key],['admission',account],['admission',account]]);
+ assert.deepEqual(h.calls,[['event',key],['admission',key],['admission',key]]);
  assert.deepEqual(h.metrics,[{code:'shadow_would_request_core_selection'}]);
 });
 test('shadow refuses inconsistent event and unavailable event',async()=>{
