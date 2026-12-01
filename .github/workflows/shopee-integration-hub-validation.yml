@@ -195,6 +195,17 @@ jobs:
           export PGDATABASE=push_e24_integrated_disposable
           SHOPEE_PUSH_INTEGRATED_TEST=1 node --test services/integration-hub/tests/shopee-push-integrated-postgres.test.mjs
 
+      - name: E2.5 integrated Push shadow canonical admission proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e25_integrated_disposable
+          trap 'dropdb --if-exists push_e25_integrated_disposable' EXIT
+          export PGDATABASE=push_e25_integrated_disposable
+          SHOPEE_PUSH_SHADOW_INTEGRATED_TEST=1 node --test services/integration-hub/tests/shopee-push-shadow-integrated-postgres.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 
