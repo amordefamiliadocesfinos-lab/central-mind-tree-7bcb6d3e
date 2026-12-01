@@ -70,3 +70,13 @@ export function projectCash(accounts:PositionAccount[],entries:ProjectionEntry[]
   }
   return {today,end,opening:amount(opening),closing:amount(balance),incoming:amount(totalIn),outgoing:amount(totalOut),minimum:amount(min),peakFundingGap:amount(min<0n?-min:0n),firstShortfall,overdueReceivables:amount(overdueReceivables),overdueReceiptCount,overdueReceiptEvents,overduePayables:amount(overduePayables),beyondIncoming:amount(beyondIncoming),beyondOutgoing:amount(beyondOutgoing),cashAccountCount:active.filter(a=>a.type==='caixa'||a.type==='banco').length,days};
 }
+
+// Stress test: no future receipts collected in the selected horizon.
+// Keep every registered payable; no obligation is changed or rescheduled.
+export function projectCashResilience(accounts:PositionAccount[],entries:ProjectionEntry[],today:string){
+ return ([30,60,90] as const).map(horizon=>{
+  const base=projectCash(accounts,entries,today,horizon);
+  const stress=projectCash(accounts,entries.filter(e=>e.type==='pagar'),today,horizon);
+  return {horizon,base,stress};
+ });
+}
