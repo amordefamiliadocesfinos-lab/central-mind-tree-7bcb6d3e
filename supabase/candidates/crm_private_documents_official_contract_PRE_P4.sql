@@ -121,36 +121,55 @@ ALTER TABLE crm_private_documents.inbound_binding ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON crm_private_documents.inbound_enabled,crm_private_documents.inbound_binding FROM PUBLIC,anon,authenticated;
 GRANT SELECT ON crm_private_documents.inbound_enabled,crm_private_documents.inbound_binding TO service_role;
 GRANT INSERT ON crm_private_documents.inbound_binding TO service_role;
+-- Explicit administrator-reviewed provider identity; never inferred from editable CRM fields.
+-- No rows installed by the candidate; no write privilege to service_role or app roles.
+CREATE TABLE crm_private_documents.provider_contact_authority(
+ instance text NOT NULL REFERENCES crm_private_documents.inbound_enabled(instance),
+ sender_id text NOT NULL CHECK(sender_id ~ '^[0-9]{6,20}$'),
+ conversation_id uuid NOT NULL REFERENCES public.service_conversations(id),
+ contact_id uuid NOT NULL REFERENCES public.contacts(id),
+ approved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ revoked_at timestamptz,
+ PRIMARY KEY(instance,sender_id),
+ UNIQUE(instance,conversation_id)
+);
+ALTER TABLE crm_private_documents.provider_contact_authority ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON crm_private_documents.provider_contact_authority FROM PUBLIC,anon,authenticated,service_role;
+GRANT SELECT ON crm_private_documents.provider_contact_authority TO service_role;
+
 -- Durable exact intention before the canonical message insert. No content, URL or token.
 CREATE TABLE crm_private_documents.prelink_intent(
  receipt_id uuid PRIMARY KEY REFERENCES public.integration_webhook_receipts(id),
- instance text NOT NULL, external_message_id text NOT NULL, media_id text NOT NULL,
+ instance text NOT NULL, sender_id text NOT NULL, external_message_id text NOT NULL, media_id text NOT NULL,
  message_id uuid NOT NULL UNIQUE, conversation_id uuid NOT NULL REFERENCES public.service_conversations(id),
  contact_id uuid NOT NULL REFERENCES public.contacts(id),
  mime text NOT NULL CHECK(mime IN ('application/pdf','text/plain','image/png','image/jpeg')),
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE(instance,external_message_id)
+ UNIQUE(instance,external_message_id),
+ FOREIGN KEY(instance,sender_id) REFERENCES crm_private_documents.provider_contact_authority(instance,sender_id)
 );
 ALTER TABLE crm_private_documents.prelink_intent ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON crm_private_documents.prelink_intent FROM PUBLIC,anon,authenticated,service_role;
 GRANT SELECT,INSERT ON crm_private_documents.prelink_intent TO service_role;
-CREATE FUNCTION public.crm_private_document_stage_prelink(p_receipt uuid,p_instance text,p_external text,p_media text,p_message uuid,p_conversation uuid,p_contact uuid,p_mime text)
+CREATE FUNCTION public.crm_private_document_stage_prelink(p_receipt uuid,p_instance text,p_sender text,p_external text,p_media text,p_message uuid,p_conversation uuid,p_contact uuid,p_mime text)
 RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
  IF current_user<>'service_role' OR auth.uid() IS NOT NULL
  OR p_instance IS NULL OR p_instance !~ '^[0-9]{1,64}$'
  OR p_media IS NULL OR p_media !~ '^[0-9]{1,64}$'
+ OR p_sender IS NULL OR p_sender !~ '^[0-9]{6,20}$'
  OR p_external IS NULL OR length(p_external) NOT BETWEEN 1 AND 256
  OR p_mime IS NULL OR p_mime NOT IN ('application/pdf','text/plain','image/png','image/jpeg') THEN RETURN false; END IF;
  IF NOT EXISTS(SELECT 1 FROM crm_private_documents.inbound_enabled WHERE instance=p_instance)
  OR NOT EXISTS(SELECT 1 FROM public.integration_webhook_receipts w WHERE w.id=p_receipt AND w.provider_name='meta_cloud_api' AND w.provider_instance_ref=p_instance AND w.event_type='message' AND w.processing_status='processing' AND w.deduplication_key='meta_cloud_api:'||p_instance||':message:'||p_external)
+ OR NOT EXISTS(SELECT 1 FROM crm_private_documents.provider_contact_authority a WHERE a.instance=p_instance AND a.sender_id=p_sender AND a.contact_id=p_contact AND a.conversation_id=p_conversation AND a.revoked_at IS NULL)
  OR NOT EXISTS(SELECT 1 FROM public.service_conversations c WHERE c.id=p_conversation AND c.contact_id=p_contact AND c.channel='whatsapp') THEN RETURN false; END IF;
- INSERT INTO crm_private_documents.prelink_intent(receipt_id,instance,external_message_id,media_id,message_id,conversation_id,contact_id,mime)
- VALUES(p_receipt,p_instance,p_external,p_media,p_message,p_conversation,p_contact,p_mime) ON CONFLICT DO NOTHING;
- RETURN EXISTS(SELECT 1 FROM crm_private_documents.prelink_intent i WHERE i.receipt_id=p_receipt AND i.instance=p_instance AND i.external_message_id=p_external AND i.media_id=p_media AND i.message_id=p_message AND i.conversation_id=p_conversation AND i.contact_id=p_contact AND i.mime=p_mime);
+ INSERT INTO crm_private_documents.prelink_intent(receipt_id,instance,sender_id,external_message_id,media_id,message_id,conversation_id,contact_id,mime)
+ VALUES(p_receipt,p_instance,p_sender,p_external,p_media,p_message,p_conversation,p_contact,p_mime) ON CONFLICT DO NOTHING;
+ RETURN EXISTS(SELECT 1 FROM crm_private_documents.prelink_intent i WHERE i.receipt_id=p_receipt AND i.instance=p_instance AND i.sender_id=p_sender AND i.external_message_id=p_external AND i.media_id=p_media AND i.message_id=p_message AND i.conversation_id=p_conversation AND i.contact_id=p_contact AND i.mime=p_mime);
 END $$;
-REVOKE ALL ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,uuid,uuid,uuid,text) TO service_role;
+REVOKE ALL ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,text,uuid,uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.crm_private_document_stage_prelink(uuid,text,text,text,text,uuid,uuid,uuid,text) TO service_role;
 
 -- Only server-verified event admitted AFTER canonical message insertion.
 -- Production needs a trusted writer and full immutable provenance, not this fixture.
@@ -158,7 +177,9 @@ CREATE FUNCTION public.crm_private_document_bind_inbound(p_receipt uuid,p_provid
 RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
  IF current_user<>'service_role' OR auth.uid() IS NOT NULL THEN RETURN false; END IF;
- IF NOT EXISTS(SELECT 1 FROM crm_private_documents.inbound_enabled e WHERE e.instance=p_instance)
+ IF p_receipt IS DISTINCT FROM p_provider_receipt
+ OR NOT EXISTS(SELECT 1 FROM crm_private_documents.prelink_intent i JOIN crm_private_documents.provider_contact_authority a ON a.instance=i.instance AND a.sender_id=i.sender_id AND a.contact_id=i.contact_id AND a.conversation_id=i.conversation_id AND a.revoked_at IS NULL WHERE i.receipt_id=p_provider_receipt AND i.instance=p_instance AND i.external_message_id=p_external AND i.media_id=p_media AND i.message_id=p_message AND i.conversation_id=p_conversation AND i.contact_id=p_contact AND i.mime=p_mime)
+ OR NOT EXISTS(SELECT 1 FROM crm_private_documents.inbound_enabled e WHERE e.instance=p_instance)
  OR NOT EXISTS(SELECT 1 FROM public.integration_webhook_receipts w WHERE w.id=p_provider_receipt AND w.provider_name='meta_cloud_api' AND w.provider_instance_ref=p_instance AND w.event_type='message' AND (w.processing_status='processing' OR (w.processing_status IN ('processed','ignored','error') AND EXISTS(SELECT 1 FROM crm_private_documents.prelink_intent i WHERE i.receipt_id=p_provider_receipt AND i.instance=p_instance AND i.external_message_id=p_external AND i.media_id=p_media AND i.message_id=p_message AND i.conversation_id=p_conversation AND i.contact_id=p_contact AND i.mime=p_mime))) AND w.deduplication_key='meta_cloud_api:'||p_instance||':message:'||p_external)
  OR NOT EXISTS(SELECT 1 FROM public.service_messages m JOIN public.service_conversations c ON c.id=m.conversation_id WHERE m.id=p_message AND m.sender='customer' AND m.direction='inbound' AND m.source='provider' AND c.channel='whatsapp' AND m.provider_name='meta_cloud_api' AND m.provider_instance_ref=p_instance AND m.external_message_id=p_external AND m.media_url IS NULL AND m.media_mime_type=p_mime AND c.id=p_conversation AND c.contact_id=p_contact) THEN RETURN false; END IF;
  INSERT INTO crm_private_documents.receipts VALUES(p_receipt,p_instance,p_external,p_media,p_message,p_conversation,p_contact,p_mime,true) ON CONFLICT DO NOTHING;
@@ -173,6 +194,8 @@ LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  SELECT current_user='service_role' AND EXISTS(
  SELECT 1 FROM crm_private_documents.inbound_binding b JOIN crm_private_documents.receipts r ON r.id=b.receipt_id
  JOIN crm_private_documents.inbound_enabled e ON e.instance=r.instance
+ JOIN crm_private_documents.prelink_intent i ON i.receipt_id=b.provider_receipt_id AND i.instance=r.instance AND i.external_message_id=r.external_message_id AND i.media_id=r.media_id AND i.message_id=r.message_id AND i.conversation_id=r.conversation_id AND i.contact_id=r.contact_id AND i.mime=r.mime
+ JOIN crm_private_documents.provider_contact_authority a ON a.instance=i.instance AND a.sender_id=i.sender_id AND a.contact_id=i.contact_id AND a.conversation_id=i.conversation_id AND a.revoked_at IS NULL
  JOIN public.integration_webhook_receipts w ON w.id=b.provider_receipt_id
  JOIN public.service_messages m ON m.id=r.message_id JOIN public.service_conversations c ON c.id=m.conversation_id
  WHERE r.id=p_receipt AND w.provider_name='meta_cloud_api' AND w.provider_instance_ref=r.instance AND w.event_type='message' AND w.processing_status IN ('processing','processed','ignored','error')
@@ -330,18 +353,18 @@ GRANT EXECUTE ON FUNCTION public.crm_private_document_resolve_scope(uuid,uuid,uu
 
 -- Trusted server, only after upstream verified signed replay. No inference of
 -- contact or media from current conversation; no commercial writer calls.
-CREATE FUNCTION public.crm_private_document_recover_prelink(p_instance text,p_external text,p_media text,p_mime text)
+CREATE FUNCTION public.crm_private_document_recover_prelink(p_instance text,p_sender text,p_external text,p_media text,p_mime text)
 RETURNS uuid LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE i crm_private_documents.prelink_intent%ROWTYPE;
 BEGIN
  IF current_user<>'service_role' OR auth.uid() IS NOT NULL THEN RETURN NULL; END IF;
- SELECT * INTO i FROM crm_private_documents.prelink_intent x WHERE x.instance=p_instance AND x.external_message_id=p_external AND x.media_id=p_media AND x.mime=p_mime;
+ SELECT * INTO i FROM crm_private_documents.prelink_intent x WHERE x.instance=p_instance AND x.sender_id=p_sender AND x.external_message_id=p_external AND x.media_id=p_media AND x.mime=p_mime;
  IF NOT FOUND THEN RETURN NULL; END IF;
  IF NOT public.crm_private_document_bind_inbound(i.receipt_id,i.receipt_id,i.instance,i.external_message_id,i.media_id,i.message_id,i.conversation_id,i.contact_id,i.mime) THEN RETURN NULL; END IF;
  IF NOT public.crm_private_document_inbound_current(i.receipt_id) THEN RETURN NULL; END IF;
  RETURN i.receipt_id;
 END $$;
-REVOKE ALL ON FUNCTION public.crm_private_document_recover_prelink(text,text,text,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.crm_private_document_recover_prelink(text,text,text,text) TO service_role;
+REVOKE ALL ON FUNCTION public.crm_private_document_recover_prelink(text,text,text,text,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.crm_private_document_recover_prelink(text,text,text,text,text) TO service_role;
 
 COMMIT;

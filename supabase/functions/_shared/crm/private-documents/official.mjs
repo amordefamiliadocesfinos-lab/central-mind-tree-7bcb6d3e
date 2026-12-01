@@ -6,15 +6,18 @@ import {withDurableUpload} from './upload-recovery.mjs';
 // A separate reviewed P4 change must alter this source constant.
 // Environment variables, requests and UI cannot activate it.
 export const CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED=false;
+// A reviewed pilot must explicitly select one instance. No environment-only activation.
+export const CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE=null;
 const config=Object.freeze({serverCandidate:true,enabled:CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,allowImages:true});
-export function isPrivateInboundCandidate(event,enabled=CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED){
- return enabled===true&&event?.accepted===true&&event.providerName==='meta_cloud_api'&&event.eventType==='message'&&event.direction==='inbound'&&event.source==='provider'&&['document','image'].includes(event.messageType);
+export function isPrivateInboundCandidate(event,enabled=CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,pilotInstance=CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE){
+ return enabled===true&&typeof pilotInstance==='string'&&/^[0-9]{1,64}$/.test(pilotInstance)&&event?.providerInstanceRef===pilotInstance&&event?.accepted===true&&event.providerName==='meta_cloud_api'&&event.eventType==='message'&&event.direction==='inbound'&&event.source==='provider'&&['document','image'].includes(event.messageType);
 }
 function serverOptions(env,includeMeta){
  return {...config,projectUrl:env('SUPABASE_URL'),serviceKey:env('SUPABASE_SERVICE_ROLE_KEY'),publicKey:env('SUPABASE_ANON_KEY'),...(includeMeta?{meta:{phoneNumberId:env('META_WHATSAPP_PHONE_NUMBER_ID'),graphVersion:env('META_GRAPH_API_VERSION'),accessToken:env('META_WHATSAPP_ACCESS_TOKEN')}}:{})};
 }
 export async function stageOfficialPrivatePrelink(event,context,env,signal){
  if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED||!isPrivateInboundCandidate(event))return false;
+ if(env('META_WHATSAPP_PHONE_NUMBER_ID')!==CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE)return false;
  try{return await stagePrivatePrelink(event,context,config,createPrivateDocumentPorts(serverOptions(env,false)),signal)}catch{return false}
 }
 export async function recoverOfficialPrivateReplay(event,env,signal){
