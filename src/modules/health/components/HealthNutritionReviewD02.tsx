@@ -31,14 +31,16 @@ export function HealthNutritionReviewD02({description,foods}:{description:string
     {selected?<p className="text-xs text-muted-foreground">Fonte: {selected.source_version??"versão não informada"}{selected.source_food_key?" · item "+selected.source_food_key:""} · por {selected.basis_amount} {selected.basis_unit}</p>:null}
     <Label htmlFor={"d02-grams-"+i}>Peso comestível (g), informado ou estimado por você</Label><Input id={"d02-grams-"+i} inputMode="decimal" value={r.grams} onChange={e=>update(i,{grams:e.target.value})} placeholder="Não informado"/>
     {estimates[i]?<p className="text-xs">Estimativa: {fmt(estimates[i]!.kcal,"kcal")} · {fmt(estimates[i]!.protein,"g proteína")}</p>:<p className="text-xs text-muted-foreground">Estimativa indisponível até confirmar referência e peso.</p>}
+    <Button size="sm" variant="ghost" disabled={rows.length<=1} onClick={()=>{setRows(prev=>prev.filter((_,j)=>i!==j));setSearch({});}}>Remover este item da prévia</Button>
    </div>;
   })}
   <Button variant="outline" className="min-h-11 w-full" disabled={rows.length>=20} onClick={()=>setRows(r=>[...r,{text:"",grams:"",foodId:""}])}>Adicionar alimento à análise</Button>
+  <p className="text-sm font-medium">Prévia dos itens analisados</p>
   <div className="grid grid-cols-2 gap-2">{metrics.map(([label,unit,key])=>{
    const values=estimates.map(e=>e?.[key]??null);
    const total=allReviewed&&values.every(v=>v!==null)?values.reduce<number>((sum,v)=>sum+(v??0),0):null;
    return <div key={key} className="rounded-md bg-muted/40 p-2"><p className="text-xs text-muted-foreground">{label}</p><p className="font-semibold tabular-nums">{fmt(total,unit)}</p></div>;
   })}</div>
-  <p className="text-xs text-muted-foreground">Prévia calculada com a tabela selecionada, não uma medição. Não ajusta óleo adicional, ossos ou diferenças de preparo. Não altera o diário nem os totais de consumo nesta etapa.</p>
+  <p className="text-xs text-muted-foreground">Prévia calculada com a tabela selecionada, não uma medição. Não ajusta óleo adicional, ossos ou diferenças de preparo. Confira se todos os componentes do relato foram considerados. A prévia não é o total confirmado da refeição e não altera o diário nem os totais de consumo nesta etapa.</p>
  </div>;
 }
