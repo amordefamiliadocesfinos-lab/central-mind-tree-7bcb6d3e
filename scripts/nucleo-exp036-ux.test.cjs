@@ -29,3 +29,25 @@ const intake=fs.readFileSync("src/components/nucleo/NucleoManagerExpectations.ts
 assert.ok(intake.includes("Ver parecer, evidências e diferença residual"));
 assert.ok(intake.includes('order?.status==="entregue"&&order.return_request'));
 console.log("PASS EXP03.6: factual checklist, partial/negative assessment, disclosure and confirmation guards");
+
+
+const React=require("react");
+const {renderToStaticMarkup}=require("react-dom/server");
+const progressSource=fs.readFileSync("src/components/nucleo/NucleoExpectationProgress.tsx","utf8");
+const progressExports={};
+vm.runInNewContext(ts.transpileModule(progressSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports:progressExports,require:id=>id==="@/lib/nucleo/expectationJourney"?exportsObj:require(id)});
+const renderProgress=(props)=>renderToStaticMarkup(React.createElement(progressExports.default,props));
+const real=renderProgress({orderStatus:"entregue",decision:"aprovar",verified:true,front:planned});
+assert.ok(real.includes('aria-valuenow="5"')&&real.includes('aria-valuemax="7"')&&real.includes("5/7 confirmados"));
+assert.ok(real.includes("Próximo marco não confirmado")&&real.includes("não percentual de desenvolvimento"));
+assert.ok(real.includes("bg-[#34a853]")&&real.includes("ring-[#1a73e8]")&&real.includes("bg-[#edf4ff]"));
+const empty=renderProgress({});
+assert.ok(empty.includes('aria-valuenow="1"'));
+for(const [props,label] of [[{orderStatus:"bloqueada"},"Jornada bloqueada"],[{orderStatus:"cancelada"},"Diagnóstico cancelado"],[{orderStatus:"entregue",decision:"recusar"},"Proposta recusada"],[{orderStatus:"entregue",decision:"refinar"},"Ajuste solicitado"],[{orderStatus:"entregue",decision:"aprovar",verified:true,front:{...planned,status:"bloqueado"}},"Jornada bloqueada"]]){
+ const html=renderProgress(props);
+ assert.ok(html.includes(label)&&!html.includes("Próximo marco não confirmado"));
+}
+const evaluated=renderProgress({orderStatus:"entregue",decision:"aprovar",verified:true,front:{...proved,result_assessment:"nao_atendido"}});
+assert.ok(evaluated.includes('aria-valuenow="7"')&&evaluated.includes("nem aceite da expectativa"));
+assert.ok(ui.includes("border-l-[#1a73e8]")&&ui.includes("o acionamento é manual"));
+console.log("PASS EXP03.6 palette: actual SSR milestone count, accessible progress and halted states");
