@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import {MovementReviewDialog} from './MovementReviewDialog';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -27,6 +28,8 @@ async function readAll<T extends {id: string}>(table: string, columns: string, s
 type Report = ReturnType<typeof analyzeFinancialIntegrity>;
 export function MonetaryIntegrityPanel() {
   const [revision, setRevision] = useState(0);
+  const [materialOnly,setMaterialOnly]=useState(false);
+  const [movementId,setMovementId]=useState<string|null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -35,10 +38,10 @@ export function MonetaryIntegrityPanel() {
     const controller = new AbortController();
     setLoading(true); setReport(null); setError('');
     Promise.all([
-      readAll<IntegrityEntry>('financial_entries','id,type,description,order_id,value:value::text,value_paid:value_paid::text,lifecycle_status,is_conciliated',controller.signal),
-      readAll<IntegrityMovement>('financial_movements','id,entry_id,account_id,value:value::text',controller.signal),
+      readAll<IntegrityEntry>('financial_entries','id,type,description,order_id,value:value::text,value_paid:value_paid::text,lifecycle_status,is_conciliated,import_source',controller.signal),
+      readAll<IntegrityMovement>('financial_movements','id,entry_id,account_id,value:value::text,movement_date,notes',controller.signal),
       readAll<IntegrityAccount>('financial_accounts','id,name,initial_balance:initial_balance::text,current_balance:current_balance::text',controller.signal),
-      readAll<IntegrityOrder>('orders','id,order_number,total_value:total_value::text',controller.signal),
+      readAll<IntegrityOrder>('orders','id,order_number,total_value:total_value::text,status,deleted_at',controller.signal),
     ]).then(([entries,movements,accounts,orders]) => {
       if (controller.signal.aborted) return;
       setReport(analyzeFinancialIntegrity(entries,movements,accounts,orders)); setCheckedAt(new Date().toLocaleString('pt-BR'));
@@ -59,7 +62,7 @@ export function MonetaryIntegrityPanel() {
       <div className="grid grid-cols-2 gap-2 my-3">
         <div className="rounded border p-2">Precisão fracionada <strong>{report.entryFindings.filter(e=>e.fractionalValue).length}</strong></div>
         <div className="rounded border p-2">Resíduos subcentavo <strong>{report.entryFindings.filter(e=>e.subcentOpen).length}</strong></div>
-        <div className="rounded border p-2">Pago acima da obrigação <strong>{report.entryFindings.filter(e=>e.above).length}</strong></div>
+        <div className="rounded border p-2">Pago acima da obrigação <strong>{report.entryFindings.filter(e=>e.above).length}</strong><p className="text-xs">{report.entryFindings.filter(e=>e.materialAbove).length} ativos com diferença de pelo menos R$ 0,01</p></div>
         <div className="rounded border p-2">Pago ≠ movimentos <strong>{report.entryFindings.filter(e=>e.paidMismatch).length}</strong></div>
       </div>
       <h3 className="font-semibold text-sm mt-3">Saldos — reconstrução pelos movimentos visíveis</h3>
@@ -71,15 +74,19 @@ export function MonetaryIntegrityPanel() {
       </div>)}
       <p className="text-xs text-muted-foreground my-2">Diferença não comprova erro de caixa: pode decorrer de ajustes históricos ou visibilidade. Não recalcular saldo automaticamente.</p>
       <h3 className="font-semibold text-sm mt-3">Ocorrências por obrigação ({report.entryFindings.length})</h3>
-      {report.entryFindings.map(e=><div key={e.id} className="border-b py-3 text-sm">
+      <Button size="sm" variant={materialOnly?'default':'outline'} aria-pressed={materialOnly} onClick={()=>setMaterialOnly(v=>!v)}>{materialOnly?'Mostrar todas as ocorrências':'Somente diferenças materiais de baixa'}</Button>
+      {report.entryFindings.filter(e=>!materialOnly||e.materialAbove).map(e=><div key={e.id} className="border-b py-3 text-sm">
         <div className="font-medium">{e.orderNumber || e.description || e.id}</div>
         <div className="text-xs break-all text-muted-foreground">{e.id}</div>
         <div className="flex flex-wrap gap-1 my-1">{e.flags.map(flag=><Badge key={flag} variant="outline">{flag}</Badge>)}</div>
         <div className="text-xs break-all">Obrigação: {e.due} · Pago: {e.paid} · Movimentos: {e.movementSum} · Resíduo: {e.residual}</div>
-        {e.orderTotal != null && <div className="text-xs">Total do pedido: {e.orderTotal}</div>}
+        {e.orderTotal != null && <div className="text-xs">Total do pedido: {e.orderTotal} · Estado: {e.orderStatus||'Não informado'}</div>}
+        {e.importSource&&<p className="text-xs">Origem de importação: {e.importSource}</p>}
+        {e.trace.length>0&&<details className="border rounded p-2 mt-2"><summary className="cursor-pointer">{e.trace.length} movimento(s) registrado(s) · {e.missingAccount} sem conta identificada</summary>{e.trace.map(m=><div key={m.id} className="border-t py-2 text-xs"><p>{m.movement_date||'Data não informada'} · R$ {m.value} · {m.accountName||'Conta não identificada'}</p>{m.notes&&<p>{m.notes}</p>}<Button size="sm" variant="outline" onClick={()=>setMovementId(m.id)}>Revisar movimento</Button></div>)}<p className="text-xs text-muted-foreground">Vínculos ou valores repetidos não comprovam duplicidade nem dinheiro recebido. Confira comprovantes antes de retificar.</p></details>}
         <p className="text-xs text-muted-foreground">{e.requiresReview ? 'Revisão individual obrigatória; não normalizar automaticamente.' : 'Candidato à revisão de precisão; confirmar origem e evidência antes de corrigir.'}</p>
       </div>)}
-      {!report.entryFindings.length && <p className="text-sm">Nenhuma ocorrência entre os registros consultados.</p>}
+      {!report.entryFindings.some(e=>!materialOnly||e.materialAbove) && <p className="text-sm">Nenhuma ocorrência no filtro consultado.</p>}
     </ScrollArea>}
+    {movementId&&<MovementReviewDialog movementId={movementId} onClose={()=>setMovementId(null)}/>}
   </div>;
 }
