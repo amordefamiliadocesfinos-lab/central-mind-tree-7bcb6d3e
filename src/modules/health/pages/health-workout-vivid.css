@@ -116,7 +116,7 @@ body:has(.sau-workout-vivid[data-cch-focus="true"]) [data-cch-health-main] {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  flex: 1 0 auto;
+  flex: 0 0 auto;
 }
 .sau-workout-vivid[data-cch-focus="true"] .sau-execution-stack > * + * {
   margin-top: 0;
@@ -278,4 +278,29 @@ body:has(.sau-workout-vivid[data-cch-focus="true"]) [data-cch-health-main] {
 }
 .sau-workout-vivid[data-cch-focus="true"] .sau-workout-tools {
   flex: 0 0 auto;
+}
+
+/* Allocate spare height inside the clock, never between guidance and tools.
+   Browsing, expanded operations and short/zoomed viewports retain natural flow. */
+.sau-workout-vivid[data-cch-focus="true"] .sau-execution-stack:has(> .sau-current-exercise [data-testid="cch-rest-clock"]),
+.sau-workout-vivid[data-cch-focus="true"] .sau-execution-stack:has(> .sau-current-exercise[data-sau-active-work="true"]) {
+  flex: 1 0 auto;
+}
+.sau-workout-vivid[data-cch-focus="true"] .sau-execution-stack[data-sau-phase="rest"] > .sau-current-exercise:has([data-testid="cch-rest-clock"]) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+.sau-workout-vivid[data-cch-focus="true"] .sau-current-exercise:has([data-testid="cch-rest-clock"]) .sau-exercise-content {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sau-workout-vivid[data-cch-focus="true"] .sau-current-exercise:has([data-testid="cch-rest-clock"]) .sau-exercise-content > * + * {
+  margin-top: 0;
+}
+.sau-workout-vivid[data-cch-focus="true"] .sau-current-exercise [data-testid="cch-rest-clock"] {
+  flex: 1 0 auto;
+  justify-content: center;
 }
