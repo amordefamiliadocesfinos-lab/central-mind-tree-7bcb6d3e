@@ -137,6 +137,23 @@ ALTER TABLE crm_private_documents.provider_contact_authority ENABLE ROW LEVEL SE
 REVOKE ALL ON crm_private_documents.provider_contact_authority FROM PUBLIC,anon,authenticated,service_role;
 GRANT SELECT ON crm_private_documents.provider_contact_authority TO service_role;
 
+-- Approved associations are immutable. Revocation is terminal in this pilot;
+-- a new association requires an explicitly reviewed later contract.
+CREATE FUNCTION crm_private_documents.guard_provider_authority()
+RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Authority history must be preserved' USING ERRCODE='42501'; END IF;
+ IF NEW.instance IS DISTINCT FROM OLD.instance OR NEW.sender_id IS DISTINCT FROM OLD.sender_id
+ OR NEW.contact_id IS DISTINCT FROM OLD.contact_id OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id
+ OR NEW.approved_at IS DISTINCT FROM OLD.approved_at OR OLD.revoked_at IS NOT NULL
+ OR NEW.revoked_at IS NULL OR NEW.revoked_at<OLD.approved_at
+ THEN RAISE EXCEPTION 'Authority is immutable; only terminal revocation is allowed' USING ERRCODE='42501'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION crm_private_documents.guard_provider_authority() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER crm_private_authority_terminal BEFORE UPDATE OR DELETE ON crm_private_documents.provider_contact_authority
+FOR EACH ROW EXECUTE FUNCTION crm_private_documents.guard_provider_authority();
+
 -- Durable exact intention before the canonical message insert. No content, URL or token.
 CREATE TABLE crm_private_documents.prelink_intent(
  receipt_id uuid PRIMARY KEY REFERENCES public.integration_webhook_receipts(id),
@@ -202,11 +219,31 @@ LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
  AND w.deduplication_key='meta_cloud_api:'||r.instance||':message:'||r.external_message_id
  AND m.provider_name='meta_cloud_api' AND m.provider_instance_ref=r.instance AND m.external_message_id=r.external_message_id AND m.sender='customer' AND m.direction='inbound' AND m.source='provider' AND c.channel='whatsapp' AND m.media_url IS NULL AND m.media_mime_type=r.mime AND c.id=r.conversation_id AND c.contact_id=r.contact_id)
 $$;
+-- The official service_role already has UPDATE privileges on these three CRM
+-- tables; FOR SHARE prevents concurrent row changes until commit, without writing.
+-- Failure to acquire/validate a row must abort; never hold these locks over HTTP.
+CREATE FUNCTION crm_private_documents.lock_canonical_binding(p_receipt uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ IF current_user<>'service_role' OR auth.uid() IS NOT NULL THEN RETURN false; END IF;
+ PERFORM 1 FROM crm_private_documents.receipts r
+ JOIN crm_private_documents.inbound_binding b ON b.receipt_id=r.id
+ JOIN public.integration_webhook_receipts w ON w.id=b.provider_receipt_id
+ JOIN public.service_messages m ON m.id=r.message_id
+ JOIN public.service_conversations c ON c.id=m.conversation_id
+ WHERE r.id=p_receipt AND c.id=r.conversation_id AND c.contact_id=r.contact_id
+ FOR SHARE OF w,m,c;
+ IF NOT FOUND THEN RETURN false; END IF;
+ RETURN public.crm_private_document_inbound_current(p_receipt);
+END $$;
+REVOKE ALL ON FUNCTION crm_private_documents.lock_canonical_binding(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION crm_private_documents.lock_canonical_binding(uuid) TO service_role;
+
 -- Atomic finish with authoritative binding recheck, same transaction as P3 finish.
 CREATE FUNCTION public.crm_private_document_finish_inbound(p_receipt uuid,p_asset uuid,p_key uuid,p_sha text,p_bytes integer,p_mime text) RETURNS text
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
- IF NOT public.crm_private_document_inbound_current(p_receipt) THEN RETURN 'conflict'; END IF;
+ IF NOT crm_private_documents.lock_canonical_binding(p_receipt) THEN RETURN 'conflict'; END IF;
  RETURN public.crm_private_document_finish(p_receipt,p_asset,p_key,p_sha,p_bytes,p_mime);
 END $$;
 REVOKE ALL ON FUNCTION public.crm_private_document_bind_inbound(uuid,uuid,text,text,text,uuid,uuid,uuid,text),public.crm_private_document_inbound_current(uuid),public.crm_private_document_finish_inbound(uuid,uuid,uuid,text,integer,text) FROM PUBLIC,anon,authenticated;
