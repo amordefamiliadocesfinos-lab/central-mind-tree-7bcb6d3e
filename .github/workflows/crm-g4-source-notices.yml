@@ -1,0 +1,29 @@
+name: CRM G4 Pinned Source Notices
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/tests/crm_p3_browser_lab/collect-upstream-notices.py'
+      - '.github/workflows/crm-g4-source-notices.yml'
+permissions:
+  contents: read
+jobs:
+  source-notices:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: supabase/tests/crm_p3_browser_lab
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - run: npm ci --ignore-scripts --no-audit
+      - run: python3 collect-upstream-notices.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crm-g4-pinned-source-notice-evidence
+          path: supabase/tests/crm_p3_browser_lab/notice-evidence
