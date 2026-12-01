@@ -218,6 +218,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
           const items=nutrition.activeItems.filter(i=>i.meal_log_id===meal.id);
           return <details key={meal.id} className="rounded-lg border px-2.5">
             <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">{mealLabel(meal.meal_type)} {index+1} · {items.length} itens · {fmt(sumKnown(items,"energy_kcal_snapshot",false),"kcal")}{items.length===1&&items[0].quantity===null?<span className="block whitespace-pre-wrap break-words font-normal text-muted-foreground">{items[0].item_name_snapshot}</span>:null}</summary>
+            {nutrition.items.filter(i=>i.meal_log_id===meal.id&&i.status==="superseded"&&items.some(active=>active.supersedes_item_id===i.id)).map(original=><p key={original.id} className="mb-2 rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap break-words">Relato original preservado: {original.item_name_snapshot}</p>)}
             {items.length===0?<p className="pb-3 text-xs text-muted-foreground">Sem alimentos ativos.</p>:null}
             {items.map(item=><div key={item.id} className="space-y-1 border-t py-2">
               <div className="flex items-center gap-2">
@@ -229,7 +230,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
                 {!complete?<Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" disabled={blocked} aria-label={"Anular "+item.item_name_snapshot} onClick={()=>setConfirmation(item.id)}><Trash2 className="h-4 w-4" aria-hidden="true"/></Button>:null}
               </div>
               {item.quantity===null&&item.energy_kcal_snapshot===null?<Button variant="outline" className="min-h-11 w-full" onClick={()=>setReviewItem(reviewItem===item.id?null:item.id)} aria-expanded={reviewItem===item.id}>{reviewItem===item.id?"Fechar análise":"Analisar alimentação"}</Button>:null}
-              {reviewItem===item.id&&item.quantity===null&&item.energy_kcal_snapshot===null?<HealthNutritionReviewD02 key={item.id} description={item.item_name_snapshot} foods={nutrition.foods}/>:null}
+              {reviewItem===item.id&&item.quantity===null&&item.energy_kcal_snapshot===null?<HealthNutritionReviewD02 key={item.id} description={item.item_name_snapshot} foods={nutrition.foods} blocked={blocked||complete} onConfirm={async(parts,request)=>{await run("Composição nutricional confirmada.",async()=>{await nutrition.confirmComposition(item.id,parts,request);setReviewItem(null);});}}/>:null}
               {confirmation===item.id&&!complete?<div className="space-y-2"><p className="text-xs">Anular este item preserva o histórico. Confirmar?</p><div className="grid grid-cols-2 gap-2"><Button variant="outline" className="min-h-11" disabled={blocked} onClick={()=>setConfirmation(null)}>Cancelar</Button><Button variant="destructive" className="min-h-11" disabled={blocked} onClick={()=>void run("Anulação enviada.",()=>nutrition.voidItem(item.id))}>Confirmar anulação</Button></div></div>:null}
             </div>)}
           </details>;
