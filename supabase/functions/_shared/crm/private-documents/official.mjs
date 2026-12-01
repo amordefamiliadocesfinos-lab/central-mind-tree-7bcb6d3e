@@ -17,6 +17,7 @@ function serverOptions(env,includeMeta){
 }
 export async function stageOfficialPrivatePrelink(event,context,env,signal){
  if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED||!isPrivateInboundCandidate(event))return false;
+ if(env('META_WHATSAPP_PHONE_NUMBER_ID')!==CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE)return false;
  try{return await stagePrivatePrelink(event,context,config,createPrivateDocumentPorts(serverOptions(env,false)),signal)}catch{return false}
 }
 export async function recoverOfficialPrivateReplay(event,env,signal){
