@@ -12,7 +12,7 @@ export function makeLivePushPublicHandler({enabled=false,callbackUrl,partnerId,p
  const receive=makeOrderStatusReceiver({enabled:admitted,callbackUrl,partnerId,partnerKey,persist});
  const boundary=makePushHttpBoundary({enabled:admitted,receive,path});
  return async req=>{
-  if(req?.url==='/healthz'&&req.method==='GET')return reply(204);
+  if(req?.url==='/health'&&req.method==='GET')return reply(204);
   if(req?.url!==path)return reply(404);
   return boundary(req);
  };
