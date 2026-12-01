@@ -47,6 +47,8 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
   const [mealType,setMealType]=useState("");
   const [quickType,setQuickType]=useState("other");
   const [quickText,setQuickText]=useState("");
+  const [quickMode,setQuickMode]=useState<"consumed"|"planned">("consumed");
+  const [intentAction,setIntentAction]=useState<{id:string;action:"consumed"|"cancelled"}|null>(null);
   const [mealId,setMealId]=useState("");
   const [foodId,setFoodId]=useState("");
   const [quantity,setQuantity]=useState("");
@@ -66,7 +68,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     document.addEventListener("visibilitychange",sync);
     return ()=>{window.clearInterval(handle);window.removeEventListener("focus",sync);document.removeEventListener("visibilitychange",sync);};
   },[]);
-  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setConfirmation(null);setFeedback("");},[date]);
+  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setConfirmation(null);setIntentAction(null);setQuickText("");setFeedback("");},[date]);
   const day=nutrition.day;
   const complete=day?.completeness_status==="complete";
   const currentScope=nutrition.readDate===date&&(!day||(day.athlete_id===athleteId&&day.log_date===date))&&
@@ -118,17 +120,42 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     finally{lock.current=false;setBusy(false);}
   };
   return <div className="space-y-3" data-testid="sau-sx01-diary">
-    {!unavailable&&!complete?<Card>
-      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-lg">O que você comeu?</CardTitle></CardHeader>
+    {!unavailable?<Card className="border-primary/30">
+      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-lg">Registre sua refeição</CardTitle></CardHeader>
       <CardContent className="space-y-3 px-3 pb-3">
-        <Label htmlFor="d01-type">Tipo de refeição (opcional)</Label>
-        <select id="d01-type" className={selectClass} value={quickType} disabled={blocked} onChange={e=>setQuickType(e.target.value)}>
-          {Object.entries(mealLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-        </select>
-        <Label htmlFor="d01-description">Descreva o que comeu</Label>
+        <div role="group" aria-label="Situação da refeição" className="grid grid-cols-2 gap-2">
+          <Button variant={quickMode==="consumed"?"default":"outline"} aria-pressed={quickMode==="consumed"} disabled={blocked} className="min-h-11" onClick={()=>setQuickMode("consumed")}>Já comi</Button>
+          <Button variant={quickMode==="planned"?"default":"outline"} aria-pressed={quickMode==="planned"} disabled={blocked} className="min-h-11" onClick={()=>setQuickMode("planned")}>Vou comer</Button>
+        </div>
+        <Label htmlFor="d01-description">{quickMode==="consumed"?"Descreva o que comeu":"Descreva o que pretende comer"}</Label>
         <textarea id="d01-description" rows={3} maxLength={2000} className={selectClass} value={quickText} disabled={blocked} onChange={e=>setQuickText(e.target.value)} placeholder="Ex.: arroz, feijão, frango e um copo de suco"/>
-        <p className="text-xs text-muted-foreground">Sem dieta, receita ou peso obrigatório. Nutrientes ainda desconhecidos não serão inventados. Registre apenas o que já consumiu.</p>
-        <Button className="min-h-12 w-full" disabled={blocked||!quickText.trim()} onClick={()=>void run("Refeição registrada.",async()=>{await nutrition.logQuickMeal(quickType,quickText);setQuickText("");})}>Registrar refeição</Button>
+        <details className="rounded-md border px-3">
+          <summary className="cursor-pointer min-h-11 py-3 text-sm">Detalhes opcionais</summary>
+          <div className="pb-3 space-y-2"><Label htmlFor="d01-type">Tipo de refeição (opcional)</Label>
+          <select id="d01-type" className={selectClass} value={quickType} disabled={blocked} onChange={e=>setQuickType(e.target.value)}>
+            {Object.entries(mealLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+          </select></div>
+        </details>
+        <Button className="min-h-12 w-full" disabled={blocked||!quickText.trim()||(quickMode==="consumed"?complete:!!nutrition.intentionsError)} onClick={()=>void run(quickMode==="consumed"?"Refeição registrada.":"Refeição prevista registrada.",async()=>{if(quickMode==="consumed")await nutrition.logQuickMeal(quickType,quickText);else await nutrition.planQuickMeal(quickType,quickText);setQuickText("");})}>{quickMode==="consumed"?"Registrar refeição":"Planejar refeição"}</Button>
+        <p className="text-xs text-muted-foreground">{quickMode==="planned"?"O planejamento não conta como consumo. Confirme depois, se realmente comer.":"Não precisa pesar nem cadastrar os alimentos. Nutrientes desconhecidos ficam em branco."}</p>
+        {complete&&quickMode==="consumed"?<p role="status" className="text-sm">Dia concluído. Reabra o diário para registrar consumo.</p>:null}
+        {nutrition.intentionsError&&quickMode==="planned"?<p role="alert" className="text-sm text-destructive">{nutrition.intentionsError}</p>:null}
+      </CardContent>
+    </Card>:null}
+    {feedback&&!unavailable?<p role="status" className="text-sm text-muted-foreground">{feedback}</p>:null}
+    {actionError?<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{actionError}</p>:null}
+    {!unavailable&&!nutrition.intentionsError&&nutrition.intentions.length>0?<Card>
+      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-base">Refeições previstas</CardTitle></CardHeader>
+      <CardContent className="space-y-2 px-3 pb-3">
+        {nutrition.intentions.filter(i=>i.athlete_id===athleteId&&i.planned_date===date).map(i=><div key={i.id} className="rounded-lg border p-3 space-y-2">
+          <p className="text-sm font-medium break-words whitespace-pre-wrap">{i.description}</p>
+          <p className="text-xs text-muted-foreground">{mealLabel(i.meal_type)} · {i.status==="planned"?"Prevista":i.status==="consumed"?"Confirmada como consumo":"Cancelada"}</p>
+          {i.status==="planned"?<div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="min-h-11" disabled={blocked||complete} onClick={()=>setIntentAction({id:i.id,action:"consumed"})}>Já comi esta refeição</Button>
+            <Button variant="ghost" className="min-h-11" disabled={blocked} onClick={()=>setIntentAction({id:i.id,action:"cancelled"})}>Cancelar previsão</Button>
+          </div>:null}
+          {intentAction?.id===i.id?<div className="space-y-2"><p className="text-xs">{intentAction.action==="consumed"?"Confirma que consumiu exatamente esta descrição?":"Confirma cancelar a previsão?"}</p><div className="flex gap-2"><Button variant="outline" disabled={blocked} onClick={()=>setIntentAction(null)}>Voltar</Button><Button disabled={blocked||(intentAction.action==="consumed"&&complete)} onClick={()=>void run("Previsão atualizada.",async()=>{await nutrition.resolveQuickMeal(i.id,intentAction.action);setIntentAction(null);})}>Confirmar</Button></div></div>:null}
+        </div>)}
       </CardContent>
     </Card>:null}
     <Card>
@@ -162,8 +189,37 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
       <p role="alert" className="text-sm">Resultado da última gravação não confirmado. Atualize e confira as refeições abaixo. Não repetiremos a gravação automaticamente.</p>
       <Button variant="outline" className="min-h-11 w-full" disabled={pending||unavailable||!reviewLoaded} onClick={()=>{setReviewRequired(false);setReviewLoaded(false);setActionError("");setFoodId("");setQuantity("");setMealType("");setConfirmation(null);}}>Conferi os registros; liberar nova ação</Button>
     </div>:null}
-    {!unavailable&&!complete?<Card>
-      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-base">Registro detalhado (opcional)</CardTitle></CardHeader>
+    {!unavailable?<Card>
+      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-base">Refeições registradas</CardTitle></CardHeader>
+      <CardContent className="space-y-2 px-3 pb-3">
+        {nutrition.meals.length===0?<p className="text-sm text-muted-foreground">Nenhuma refeição registrada hoje.</p>:null}
+        {nutrition.meals.map((meal,index)=>{
+          const items=nutrition.activeItems.filter(i=>i.meal_log_id===meal.id);
+          return <details key={meal.id} className="rounded-lg border px-2.5">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">{mealLabel(meal.meal_type)} {index+1} · {items.length} itens · {fmt(sumKnown(items,"energy_kcal_snapshot",false),"kcal")}{items.length===1&&items[0].quantity===null?<span className="block whitespace-pre-wrap break-words font-normal text-muted-foreground">{items[0].item_name_snapshot}</span>:null}</summary>
+            {items.length===0?<p className="pb-3 text-xs text-muted-foreground">Sem alimentos ativos.</p>:null}
+            {items.map(item=><div key={item.id} className="space-y-1 border-t py-2">
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-medium">{item.item_name_snapshot}</p>
+                  <p className="text-xs text-muted-foreground">{fmt(known(item.quantity),item.unit_code??"")} · {fmt(known(item.energy_kcal_snapshot),"kcal")} · {fmt(known(item.protein_g_snapshot),"g")} proteína</p>
+                </div>
+                {!complete?<Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" disabled={blocked} aria-label={"Anular "+item.item_name_snapshot} onClick={()=>setConfirmation(item.id)}><Trash2 className="h-4 w-4" aria-hidden="true"/></Button>:null}
+              </div>
+              {confirmation===item.id&&!complete?<div className="space-y-2"><p className="text-xs">Anular este item preserva o histórico. Confirmar?</p><div className="grid grid-cols-2 gap-2"><Button variant="outline" className="min-h-11" disabled={blocked} onClick={()=>setConfirmation(null)}>Cancelar</Button><Button variant="destructive" className="min-h-11" disabled={blocked} onClick={()=>void run("Anulação enviada.",()=>nutrition.voidItem(item.id))}>Confirmar anulação</Button></div></div>:null}
+            </div>)}
+          </details>;
+        })}
+        {complete?<p className="text-xs text-muted-foreground">Reabra o dia antes de alterar refeições ou itens.</p>:null}
+        <Button variant="outline" className="min-h-11 w-full" disabled={blocked} onClick={()=>setConfirmation(complete?"reopen":"complete")}>{complete?"Reabrir dia":"Concluir dia"}</Button>
+        {confirmation==="complete"||confirmation==="reopen"?<div className="space-y-2 rounded-lg border p-2">
+          <p className="text-sm">{complete?"Reabrir para correções?":"Confirmar que terminou o registro de hoje?"+(!nutrition.activeItems.length?" Não há alimentos ativos registrados.":"")}</p>
+          <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="min-h-11" disabled={blocked} onClick={()=>setConfirmation(null)}>Cancelar</Button><Button className="min-h-11" disabled={blocked} onClick={()=>void run(complete?"Reabertura enviada.":"Conclusão enviada.",complete?nutrition.reopenToday:nutrition.completeToday)}>{complete?"Confirmar reabertura":"Confirmar conclusão"}</Button></div>
+        </div>:null}
+      </CardContent>
+    </Card>:null}
+    {!unavailable&&!complete?<Card><details>
+      <summary className="cursor-pointer min-h-11 px-3 py-3 text-sm font-medium">Registro detalhado (opcional)</summary>
       <CardContent className="space-y-3 px-3 pb-3">
         {nutrition.meals.length>0?<div className="space-y-2">
           <Label htmlFor="sx01-meal">Refeição</Label>
@@ -202,37 +258,6 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
           </div>
         </details>
       </CardContent>
-    </Card>:null}
-    {feedback&&!unavailable?<p role="status" className="text-xs text-muted-foreground">{feedback}</p>:null}
-    {actionError?<p role="alert" className="rounded-lg border border-destructive/40 p-3 text-sm text-destructive">{actionError}</p>:null}
-    {!unavailable?<Card>
-      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-base">Refeições registradas</CardTitle></CardHeader>
-      <CardContent className="space-y-2 px-3 pb-3">
-        {nutrition.meals.length===0?<p className="text-sm text-muted-foreground">Nenhuma refeição registrada hoje.</p>:null}
-        {nutrition.meals.map((meal,index)=>{
-          const items=nutrition.activeItems.filter(i=>i.meal_log_id===meal.id);
-          return <details key={meal.id} className="rounded-lg border px-2.5">
-            <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">{mealLabel(meal.meal_type)} {index+1} · {items.length} itens · {fmt(sumKnown(items,"energy_kcal_snapshot",false),"kcal")}</summary>
-            {items.length===0?<p className="pb-3 text-xs text-muted-foreground">Sem alimentos ativos.</p>:null}
-            {items.map(item=><div key={item.id} className="space-y-1 border-t py-2">
-              <div className="flex items-center gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="break-words text-sm font-medium">{item.item_name_snapshot}</p>
-                  <p className="text-xs text-muted-foreground">{fmt(known(item.quantity),item.unit_code??"")} · {fmt(known(item.energy_kcal_snapshot),"kcal")} · {fmt(known(item.protein_g_snapshot),"g")} proteína</p>
-                </div>
-                {!complete?<Button variant="ghost" size="icon" className="h-11 w-11 shrink-0" disabled={blocked} aria-label={"Anular "+item.item_name_snapshot} onClick={()=>setConfirmation(item.id)}><Trash2 className="h-4 w-4" aria-hidden="true"/></Button>:null}
-              </div>
-              {confirmation===item.id&&!complete?<div className="space-y-2"><p className="text-xs">Anular este item preserva o histórico. Confirmar?</p><div className="grid grid-cols-2 gap-2"><Button variant="outline" className="min-h-11" disabled={blocked} onClick={()=>setConfirmation(null)}>Cancelar</Button><Button variant="destructive" className="min-h-11" disabled={blocked} onClick={()=>void run("Anulação enviada.",()=>nutrition.voidItem(item.id))}>Confirmar anulação</Button></div></div>:null}
-            </div>)}
-          </details>;
-        })}
-        {complete?<p className="text-xs text-muted-foreground">Reabra o dia antes de alterar refeições ou itens.</p>:null}
-        <Button variant="outline" className="min-h-11 w-full" disabled={blocked} onClick={()=>setConfirmation(complete?"reopen":"complete")}>{complete?"Reabrir dia":"Concluir dia"}</Button>
-        {confirmation==="complete"||confirmation==="reopen"?<div className="space-y-2 rounded-lg border p-2">
-          <p className="text-sm">{complete?"Reabrir para correções?":"Confirmar que terminou o registro de hoje?"+(!nutrition.activeItems.length?" Não há alimentos ativos registrados.":"")}</p>
-          <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="min-h-11" disabled={blocked} onClick={()=>setConfirmation(null)}>Cancelar</Button><Button className="min-h-11" disabled={blocked} onClick={()=>void run(complete?"Reabertura enviada.":"Conclusão enviada.",complete?nutrition.reopenToday:nutrition.completeToday)}>{complete?"Confirmar reabertura":"Confirmar conclusão"}</Button></div>
-        </div>:null}
-      </CardContent>
-    </Card>:null}
+    </details></Card>:null}
   </div>;
 }
