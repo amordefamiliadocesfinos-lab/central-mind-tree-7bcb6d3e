@@ -7,6 +7,7 @@ import { mcpPlugin } from "@lovable.dev/mcp-js/stacks/supabase/vite";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { crmOcrDistribution } from "./scripts/crm-ocr-distribution/vite-plugin";
 
 // A source-build fingerprint for authenticated WORK read-only deployment checks.
 // Do not invent a SHA when building from an exported tree without .git.
@@ -60,7 +61,7 @@ export default defineConfig(({ mode, command }) => ({
     host: "::",
     port: 8080,
   },
-  plugins: [tanstackStart(), react(), mcpPlugin(), mode === "development" && componentTagger()].filter(Boolean),
+  plugins: [tanstackStart(), react(), mcpPlugin(), crmOcrDistribution(), mode === "development" && componentTagger()].filter(Boolean),
   environments: {
     ssr: {
       build: {
