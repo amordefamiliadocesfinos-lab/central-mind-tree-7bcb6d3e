@@ -58,6 +58,8 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
   const [foodId,setFoodId]=useState("");
   const [quantity,setQuantity]=useState("");
   const [origin,setOrigin]=useState<FoodLogOrigin>("declared_quantity");
+  const [itemPrep,setItemPrep]=useState<PreparationMethod>("unknown");
+  const [itemFat,setItemFat]=useState<AddedFat>("unknown");
   const [reviewRequired,setReviewRequired]=useState(false);
   const [reviewLoaded,setReviewLoaded]=useState(false);
   const [date,setDate]=useState(localDate);
@@ -73,7 +75,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     document.addEventListener("visibilitychange",sync);
     return ()=>{window.clearInterval(handle);window.removeEventListener("focus",sync);document.removeEventListener("visibilitychange",sync);};
   },[]);
-  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setConfirmation(null);setIntentAction(null);setQuickText("");setPrep("unknown");setFat("unknown");setFeedback("");},[date]);
+  useEffect(()=>{setMealId("");setMealType("");setFoodId("");setQuantity("");setItemPrep("unknown");setItemFat("unknown");setConfirmation(null);setIntentAction(null);setQuickText("");setPrep("unknown");setFat("unknown");setFeedback("");},[date]);
   const day=nutrition.day;
   const complete=day?.completeness_status==="complete";
   const currentScope=nutrition.readDate===date&&(!day||(day.athlete_id===athleteId&&day.log_date===date))&&
@@ -247,7 +249,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
           </select>
           {selectedMeal?<div className="space-y-2">
             <Label htmlFor="sx01-food">Alimento do catálogo</Label>
-            <select id="sx01-food" className={selectClass} value={selectedFood?.id??""} disabled={blocked} onChange={e=>{setFoodId(e.target.value);setQuantity("");setOrigin("declared_quantity");}}>
+            <select id="sx01-food" className={selectClass} value={selectedFood?.id??""} disabled={blocked} onChange={e=>{setFoodId(e.target.value);setQuantity("");setOrigin("declared_quantity");setItemPrep("unknown");setItemFat("unknown");}}>
               <option value="">Escolha o alimento</option>
               {nutrition.foods.map(f=><option key={f.id} value={f.id}>{f.canonical_name}{f.brand?" · "+f.brand:""} ({f.basis_unit})</option>)}
             </select>
@@ -261,7 +263,12 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
               <option value="visual_estimate">Estimativa visual</option>
             </select>
             <p className="text-xs text-muted-foreground">Use a unidade e a referência do alimento no catálogo. Quantidade informada ou estimada não é pesagem. Preparo não verificado.</p>
-            <Button className="min-h-12 w-full" disabled={!canRegister} onClick={()=>{if(!canRegister||!selectedMeal||!selectedFood)return;void run("Registro enviado.",async()=>{await nutrition.logFoodItem(selectedMeal.id,selectedFood,amount,selectedFood.basis_unit,origin);setFoodId("");setQuantity("");});}}>Registrar alimento</Button>
+            <details className="rounded-lg border px-3"><summary className="cursor-pointer min-h-11 py-3 text-sm">Preparo deste alimento (opcional)</summary><div className="space-y-2 pb-3">
+              <Label htmlFor="sx01-item-prep">Forma de preparo do alimento</Label><select id="sx01-item-prep" className={selectClass} value={itemPrep} disabled={blocked} onChange={e=>setItemPrep(e.target.value as PreparationMethod)}>{Object.entries(preparationLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+              <Label htmlFor="sx01-item-fat">Gordura adicionada ao alimento</Label><select id="sx01-item-fat" className={selectClass} value={itemFat} disabled={blocked} onChange={e=>setItemFat(e.target.value as AddedFat)}>{Object.entries(fatLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
+              <p className="text-xs text-muted-foreground">O valor nutricional do catálogo não é ajustado pelo preparo informado.</p>
+            </div></details>
+            <Button className="min-h-12 w-full" disabled={!canRegister} onClick={()=>{if(!canRegister||!selectedMeal||!selectedFood)return;void run("Registro enviado.",async()=>{await nutrition.logFoodItem(selectedMeal.id,selectedFood,amount,selectedFood.basis_unit,origin,itemPrep,itemFat);setFoodId("");setQuantity("");setItemPrep("unknown");setItemFat("unknown");});}}>Registrar alimento</Button>
           </div>:null}
         </div>:null}
         <details open={nutrition.meals.length===0?true:undefined} className="rounded-lg border px-2">
