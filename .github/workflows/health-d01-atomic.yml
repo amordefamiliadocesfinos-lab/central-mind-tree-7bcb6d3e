@@ -1,0 +1,39 @@
+name: Health D01 Atomic Diary
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*health_d01*'
+      - 'supabase/tests/health_d01*'
+      - '.github/workflows/health-d01-atomic.yml'
+permissions:
+  contents: read
+jobs:
+  atomic:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres-ci-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres-ci-only
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply actual M5 and D01 SQL in disposable database
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_m9_disposable_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.health_goals(id uuid,athlete_id uuid,PRIMARY KEY(id,athlete_id));
+          CREATE TABLE public.health_goal_phases(id uuid,athlete_id uuid,PRIMARY KEY(id,athlete_id));
+          CREATE TABLE public.health_foods(id uuid PRIMARY KEY);
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261107170000_health_m5a_core.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261107170220_health_m5b_meal_log_rpc.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201142000_health_d01_atomic_quick_meal.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d01_atomic_contract.sql

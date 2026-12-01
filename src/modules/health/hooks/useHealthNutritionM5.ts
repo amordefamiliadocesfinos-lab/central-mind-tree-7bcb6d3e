@@ -326,6 +326,19 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     }
   }, [athleteId, ensureToday, reload, assertDiaryDate]);
 
+  // D01: preserve the original report; no catalog or invented nutrient values.
+  const logQuickMeal = useCallback(async (mealType: string, description: string) => {
+    assertDiaryDate();
+    const name = description.trim();
+    if (!athleteId || !name || name.length > 2000 || !["breakfast","lunch","dinner","snack","other"].includes(mealType) || state.day?.completeness_status==="complete") throw new Error("Confira a refeição e o diário.");
+    const eventId = clientEventId();
+    const date = assertDiaryDate();
+    await run(() => db.rpc("health_m5_log_quick_meal", {
+      p_athlete_id:athleteId, p_log_date:date, p_meal_type:mealType,
+      p_description:name, p_client_event_id:eventId,
+    }));
+  }, [athleteId, assertDiaryDate, run, state.day]);
+
   const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity") => {
     assertDiaryDate();
     if(!state.meals.some(m=>m.id===mealId&&m.athlete_id===athleteId&&m.food_log_day_id===state.day?.id)||state.day?.completeness_status==="complete")throw new Error("Refeição indisponível para registro.");
@@ -400,6 +413,7 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     publishRecipe,
     createMeal,
     logFoodItem,
+    logQuickMeal,
     voidItem,
     completeToday,
     reopenToday,

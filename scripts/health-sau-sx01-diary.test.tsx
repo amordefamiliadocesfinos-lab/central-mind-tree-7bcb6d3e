@@ -17,7 +17,7 @@ function fixture(overrides:Partial<Nutrition>={}):Nutrition{
   foods:[{id:"food-a",canonical_name:"Alimento A",brand:null,basis_amount:100,basis_unit:"g",energy_kcal:200,protein_g:15},{id:"food-b",canonical_name:"Bebida B",brand:null,basis_amount:100,basis_unit:"ml",energy_kcal:30,protein_g:null}],
   recipes:[],recipeVersions:[],items:[item],activeItems:[item],totals:{kcal:200,protein:15,carbs:20,fat:6},loading:false,saving:false,error:null,
   reload:vi.fn(async()=>{}),createPlan:vi.fn(async()=>{}),saveTargets:vi.fn(async()=>{}),publishPlan:vi.fn(async()=>{}),createRecipe:vi.fn(async()=>{}),updateRecipeVersion:vi.fn(async()=>{}),addRecipeIngredient:vi.fn(async()=>{}),publishRecipe:vi.fn(async()=>{}),
-  createMeal:vi.fn(async()=>{}),logFoodItem:vi.fn(async()=>{}),voidItem:vi.fn(async()=>{}),completeToday:vi.fn(async()=>{}),reopenToday:vi.fn(async()=>{}),...overrides};
+  createMeal:vi.fn(async()=>{}),logQuickMeal:vi.fn(async()=>{}),logFoodItem:vi.fn(async()=>{}),voidItem:vi.fn(async()=>{}),completeToday:vi.fn(async()=>{}),reopenToday:vi.fn(async()=>{}),...overrides};
 }
 function state(overrides:Partial<State>={}):State{
  return {daily:null,rolling7:null,loading:false,refreshing:false,error:null,refresh:vi.fn(async()=>{}),reload:vi.fn(async()=>{}),...overrides};
@@ -139,3 +139,13 @@ describe("SX01 residual safety",()=>{
   expect(n.completeToday).not.toHaveBeenCalled();
  });
 });
+
+ describe("D01 registro livre",()=>{
+ it("registra sem diário, catálogo, plano ou receita e bloqueia toque duplicado",async()=>{
+ let resolve!:()=>void;
+ const n=fixture({day:null,meals:[],items:[],activeItems:[],foods:[],plan:null,version:null,target:null,logQuickMeal:vi.fn(()=>new Promise<void>(r=>{resolve=r;}))});show(n);
+ fireEvent.change(screen.getByLabelText("Descreva o que comeu"),{target:{value:"Arroz e frango"}});
+ const button=screen.getByRole("button",{name:"Registrar refeição",exact:true});fireEvent.click(button);fireEvent.click(button);
+ expect(n.logQuickMeal).toHaveBeenCalledTimes(1);expect(n.logQuickMeal).toHaveBeenCalledWith("other","Arroz e frango");resolve();await waitFor(()=>expect((screen.getByLabelText("Descreva o que comeu") as HTMLTextAreaElement).value).toBe(""));
+ });
+ });

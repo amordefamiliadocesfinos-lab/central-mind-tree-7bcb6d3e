@@ -45,6 +45,8 @@ function range(min:number|null|undefined,max:number|null|undefined,unit:string) 
 /** Presentation over existing M5 facts and M6 readback. No calculation writes on mount. */
 export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{nutrition:Nutrition;nutritionState:NutritionState;athleteId:string}) {
   const [mealType,setMealType]=useState("");
+  const [quickType,setQuickType]=useState("other");
+  const [quickText,setQuickText]=useState("");
   const [mealId,setMealId]=useState("");
   const [foodId,setFoodId]=useState("");
   const [quantity,setQuantity]=useState("");
@@ -71,7 +73,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     nutrition.meals.every(m=>m.athlete_id===athleteId&&m.food_log_day_id===day?.id)&&
     nutrition.activeItems.every(i=>i.athlete_id===athleteId&&nutrition.meals.some(m=>m.id===i.meal_log_id));
   const unavailable=Boolean(nutrition.error||!currentScope);
-  const pending=busy||nutrition.saving||nutrition.loading||nutritionState.refreshing;
+  const pending=busy||nutrition.saving||nutrition.loading;
   const blocked=pending||unavailable||reviewRequired;
   const selectedMeal=nutrition.meals.find(m=>m.id===mealId);
   const selectedFood=nutrition.foods.find(f=>f.id===foodId);
@@ -116,6 +118,19 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
     finally{lock.current=false;setBusy(false);}
   };
   return <div className="space-y-3" data-testid="sau-sx01-diary">
+    {!unavailable&&!complete?<Card>
+      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-lg">O que você comeu?</CardTitle></CardHeader>
+      <CardContent className="space-y-3 px-3 pb-3">
+        <Label htmlFor="d01-type">Tipo de refeição (opcional)</Label>
+        <select id="d01-type" className={selectClass} value={quickType} disabled={blocked} onChange={e=>setQuickType(e.target.value)}>
+          {Object.entries(mealLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+        </select>
+        <Label htmlFor="d01-description">Descreva o que comeu</Label>
+        <textarea id="d01-description" rows={3} maxLength={2000} className={selectClass} value={quickText} disabled={blocked} onChange={e=>setQuickText(e.target.value)} placeholder="Ex.: arroz, feijão, frango e um copo de suco"/>
+        <p className="text-xs text-muted-foreground">Sem dieta, receita ou peso obrigatório. Nutrientes ainda desconhecidos não serão inventados. Registre apenas o que já consumiu.</p>
+        <Button className="min-h-12 w-full" disabled={blocked||!quickText.trim()} onClick={()=>void run("Refeição registrada.",async()=>{await nutrition.logQuickMeal(quickType,quickText);setQuickText("");})}>Registrar refeição</Button>
+      </CardContent>
+    </Card>:null}
     <Card>
       <CardHeader className="px-3 pb-2 pt-3 sm:px-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -138,7 +153,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
           })}
         </div>
         <p className="text-xs text-muted-foreground">{unavailable?"Dados indisponíveis.":!day?"Nenhum diário observado.":complete&&!nutrition.activeItems.length?"Dia concluído sem itens ativos; zero de registros, não inferência de jejum.":complete?"Dia concluído explicitamente.":"Dia parcial: valores referentes aos itens ativos registrados."} — significa informação não disponível.</p>
-        <p className="text-xs text-muted-foreground">{aligned?"Metas de referência: versão publicada v"+nutrition.version?.version_number+", origem M6 da data. Só exibidas para nutrientes com valores alinhados.":"Comparação com metas indisponível: plano aplicável e estado M6 precisam estar alinhados."}</p>
+        <p className="text-xs text-muted-foreground">{aligned?"Metas de referência: versão publicada v"+nutrition.version?.version_number+", origem M6 da data. Só exibidas para nutrientes com valores alinhados.":"Sem metas comparáveis no momento. Você pode registrar normalmente."}</p>
         {nutritionState.error?<p role="status" className="text-xs text-muted-foreground">O estado nutricional M6 não foi atualizado. Consulte Evolução para revisar.</p>:null}
       </CardContent>
     </Card>
@@ -148,7 +163,7 @@ export function HealthNutritionDiarySX01({nutrition,nutritionState,athleteId}:{n
       <Button variant="outline" className="min-h-11 w-full" disabled={pending||unavailable||!reviewLoaded} onClick={()=>{setReviewRequired(false);setReviewLoaded(false);setActionError("");setFoodId("");setQuantity("");setMealType("");setConfirmation(null);}}>Conferi os registros; liberar nova ação</Button>
     </div>:null}
     {!unavailable&&!complete?<Card>
-      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-base">Registrar alimentação</CardTitle></CardHeader>
+      <CardHeader className="px-3 pb-2 pt-3"><CardTitle className="text-base">Registro detalhado (opcional)</CardTitle></CardHeader>
       <CardContent className="space-y-3 px-3 pb-3">
         {nutrition.meals.length>0?<div className="space-y-2">
           <Label htmlFor="sx01-meal">Refeição</Label>
