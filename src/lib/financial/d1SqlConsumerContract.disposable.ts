@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import {attributedNetCash} from './economicCashEvidence.ts';
 import {reconcileEconomicPrediction} from '../economic-engine/reconciliation.ts';
 import {compareReceiptGroup} from './settlementPreview.ts';
