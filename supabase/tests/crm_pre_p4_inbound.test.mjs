@@ -117,8 +117,9 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal((await receiveOfficialPrivateDocument(f.e,f.ctx,never)).state,'disabled');
  assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST'}),never)).status,404);
  // Reproduce the real fields and absence of direct session grants, exclusively in fixture.
- sql("ALTER TABLE public.service_messages ADD COLUMN source text; ALTER TABLE public.service_conversations ADD COLUMN channel text NOT NULL DEFAULT 'whatsapp'; REVOKE SELECT ON auth.sessions FROM service_role;");
+ sql("ALTER TABLE public.service_messages ADD COLUMN source text; ALTER TABLE public.service_conversations ADD COLUMN channel text NOT NULL DEFAULT 'whatsapp'; ALTER TABLE public.app_users ADD COLUMN access_model text NOT NULL DEFAULT 'legacy'; REVOKE SELECT ON auth.sessions FROM service_role;");
  sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_official_contract_PRE_P4.sql','utf8'));
+ sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_legacy_admin_compatibility.sql','utf8'));
  sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.inbound_enabled"),'0');
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants"),'0');
@@ -158,13 +159,25 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
   return {id:user.id,token:auth.access_token};
  }
  const operator=await identity(),outsider=await identity();
- for(const u of [operator,outsider])sql("INSERT INTO public.app_users VALUES ("+[randomUUID(),u.id].map(q).join(',')+",true,'Administrador'); INSERT INTO public.app_user_module_grants VALUES ("+[u.id,'crm'].map(q).join(',')+");");
+ for(const u of [operator,outsider])sql("INSERT INTO public.app_users(id,auth_user_id,is_active,role) VALUES ("+[randomUUID(),u.id].map(q).join(',')+",true,'Administrador'); INSERT INTO public.app_user_module_grants VALUES ("+[u.id,'crm'].map(q).join(',')+");");
  for(const purpose of ['read','ocr'])sql("INSERT INTO crm_private_documents.access_grants VALUES ("+[operator.id,contact,purpose].map(q).join(',')+",now()+interval '1 hour',NULL);");
  const scope={contact_id:contact,conversation_id:conv,message_id:a.ctx.messageId,purpose:'ocr'};
  const review=(u,action,extra={})=>privateReviewCandidate(new Request('http://127.0.0.1/review',{method:'POST',headers:{authorization:'Bearer '+u.token},body:JSON.stringify({...scope,action,...(action==='resolve'?{}:{asset_id:asset}),...extra})}),{...conf,allowImages:true},op);
  const resolved=await review(operator,'resolve');assert.equal(resolved.status,200);assert.deepEqual(await resolved.json(),{asset_id:asset});
  assert.equal((await review(outsider,'resolve')).status,404);
  assert.equal((await review(operator,'resolve',{contact_id:other})).status,404);
+ // Existing administrator has no duplicate CRM module grant; individual document access still required.
+ sql("DELETE FROM public.app_user_module_grants WHERE auth_user_id="+q(operator.id));
+ assert.equal((await review(operator,'resolve')).status,200);
+ sql("UPDATE public.app_users SET role='PRODUÇÃO' WHERE auth_user_id="+q(operator.id));
+ assert.equal((await review(operator,'resolve')).status,404);
+ sql("UPDATE public.app_users SET role='Administrador',access_model='scoped' WHERE auth_user_id="+q(operator.id));
+ assert.equal((await review(operator,'resolve')).status,404);
+ sql("UPDATE public.app_users SET access_model='legacy',is_active=false WHERE auth_user_id="+q(operator.id));
+ assert.equal((await review(operator,'resolve')).status,404);
+ sql("UPDATE public.app_users SET is_active=true WHERE auth_user_id="+q(operator.id));
+ assert.equal((await review(outsider,'resolve')).status,404);
+ console.log('CRM_LEGACY_ADMIN_COMPATIBILITY_PASS');
  const got=await review(operator,'read');assert.equal(got.status,200);assert.deepEqual(new Uint8Array(await got.arrayBuffer()),pdfBytes);
  sql("UPDATE crm_private_documents.access_grants SET revoked_at=now() WHERE auth_user_id="+q(operator.id)+" AND purpose='ocr';");
  assert.equal((await review(operator,'authorize')).status,404);
