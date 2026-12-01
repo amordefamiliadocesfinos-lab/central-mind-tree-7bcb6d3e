@@ -19,7 +19,7 @@ export async function recoverSignedPrivateReplay(e,config,ports,outer){
   const result=await privateInbound(receipt,config,withDurableUpload(ports,receipt),signal);
   if(result.state!=='pending')return result;
   // Existing reservation is not reallocated or redownloaded. Only an already
-  // reconciled and byte-verified manifest can be finalized by this path.
+  // complete, byte-verified manifest can be finalized by this path. No lease transfer.
   const recovered=await reconcilePrivateUpload(receipt,config,ports,signal);
   return recovered.state==='ready'?recovered:{state:'pending_reconciliation'};
  }catch{return {state:'pending_reconciliation'}}
