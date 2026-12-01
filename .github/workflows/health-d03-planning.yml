@@ -1,0 +1,44 @@
+name: Health D03 F18 Planning
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*health_d03*'
+      - 'supabase/migrations/*health_f18*'
+      - 'supabase/tests/health_d03*'
+      - '.github/workflows/health-d03-planning.yml'
+permissions:
+  contents: read
+jobs:
+  planning:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres-ci-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres-ci-only
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate original F18 and D03-A in disposable database
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_m9_disposable_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.health_goals(id uuid,athlete_id uuid,PRIMARY KEY(id,athlete_id));
+          CREATE TABLE public.health_goal_phases(id uuid,athlete_id uuid,PRIMARY KEY(id,athlete_id));
+          CREATE FUNCTION public.update_updated_at_column() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at=now(); RETURN NEW; END $$;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261107153621_health_m2_catalogs.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261107170000_health_m5a_core.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261107170100_health_m5c_recipe_nutrition_snapshots.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261107170200_health_m5b_plan_rpcs.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261109210340_health_f18_individual_meal_plan.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201190000_health_d02_taco_initial_catalog.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201204500_health_d03_guided_day.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d03_guided_day_contract.sql
