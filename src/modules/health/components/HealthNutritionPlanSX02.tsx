@@ -10,20 +10,20 @@ import {rangeLabel,strategyLabels,targetFields,targetValues,validateTargets} fro
 
 type Nutrition=ReturnType<typeof useHealthNutritionM5>;
 type NutritionState=ReturnType<typeof useHealthNutritionStateM6>;
-export function HealthNutritionPlanSX02({nutrition,nutritionState,athleteId}:{nutrition:ReturnType<typeof useHealthNutritionM5>;nutritionState:NutritionState;athleteId:string}){
+export function HealthNutritionPlanSX02({nutrition,nutritionState,athleteId,onOpenMeals}:{nutrition:ReturnType<typeof useHealthNutritionM5>;nutritionState:NutritionState;athleteId:string;onOpenMeals?:()=>void}){
  const {plan,version,target}=nutrition;
  const scoped=(!plan||plan.athlete_id===athleteId)&&(!version||version.athlete_id===athleteId&&version.plan_id===plan?.id)&&(!target||target.athlete_id===athleteId&&target.plan_version_id===version?.id);
  if(nutrition.error||!scoped)return <Card><CardContent className="space-y-2 p-3"><p role="alert">Plano indisponível. Atualize antes de editar.</p><Button variant="outline" className="min-h-11 w-full" onClick={()=>void nutrition.reload()}>Atualizar plano</Button></CardContent></Card>;
  // Reset the editor only when its persisted source changes, never from historical consumption.
  const key=JSON.stringify([athleteId,plan?.id,version?.id,version?.status,targetValues(target)]);
- return <PlanReview key={key} nutrition={nutrition} nutritionState={nutritionState}/>;
+ return <PlanReview key={key} nutrition={nutrition} nutritionState={nutritionState} onOpenMeals={onOpenMeals}/>;
 }
-function PlanReview({nutrition,nutritionState}:{nutrition:Nutrition;nutritionState:NutritionState}){
+function PlanReview({nutrition,nutritionState,onOpenMeals}:{nutrition:Nutrition;nutritionState:NutritionState;onOpenMeals?:()=>void}){
  const {plan,version,target}=nutrition;
- const [name,setName]=useState("Plano nutricional");
- const [strategy,setStrategy]=useState("");
+ const [name,setName]=useState("Minha alimentação");
+ const [strategy,setStrategy]=useState("custom");
  const [values,setValues]=useState(()=>targetValues(target));
- const [editing,setEditing]=useState(!target);
+ const [editing,setEditing]=useState(false);
  const [confirm,setConfirm]=useState(false);
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState("");
@@ -45,7 +45,7 @@ function PlanReview({nutrition,nutritionState}:{nutrition:Nutrition;nutritionSta
   <CardHeader className="px-3 pb-2 pt-3 sm:px-4"><CardTitle className="text-lg">Meu plano nutricional</CardTitle><p className="text-xs text-muted-foreground">Planejamento não é consumo registrado.</p></CardHeader>
   <CardContent className="space-y-3 px-3 pb-3 sm:px-4">
    {!plan?<div className="space-y-3">
-    <p className="text-sm text-muted-foreground">Nenhum plano disponível. Crie um rascunho somente se quiser definir uma estratégia.</p>
+    <p className="text-sm text-muted-foreground">Comece com um rascunho. Você pode organizar refeições primeiro e definir metas depois.</p>
     <Label htmlFor="sx02-plan-name">Nome do plano</Label><Input id="sx02-plan-name" className="min-h-11" value={name} onChange={e=>setName(e.target.value)} disabled={blocked}/>
     <Label htmlFor="sx02-strategy">Estratégia escolhida</Label><select id="sx02-strategy" className="min-h-11 w-full rounded-md border bg-background px-2 text-sm" value={strategy} onChange={e=>setStrategy(e.target.value)} disabled={blocked}><option value="">Escolha a estratégia</option>{Object.entries(strategyLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
     <Button className="min-h-11 w-full" disabled={blocked||name.trim().length<2||!strategyLabels[strategy]} onClick={()=>void run(()=>nutrition.createPlan(name,strategy),"Rascunho criado.")}>Criar rascunho</Button>
@@ -54,6 +54,7 @@ function PlanReview({nutrition,nutritionState}:{nutrition:Nutrition;nutritionSta
      <div className="min-w-0 flex-1"><p className="break-words text-base font-semibold">{plan.name}</p><p className="text-xs text-muted-foreground">{version?strategyLabels[version.strategy_type]??version.strategy_type:"Estratégia não disponível"} · versão {version?.version_number??"—"}</p>{version?.rationale?<p className="mt-1 text-xs break-words">{version.rationale}</p>:null}</div>
      <Badge variant="outline">{draft?"Rascunho":published?"Publicado e vigente":version?.status==="published"?"Publicado · não vigente":"Versão não disponível"}</Badge>
     </div>
+    {onOpenMeals?<Button className="min-h-11 w-full" variant={draft?"default":"outline"} disabled={blocked} onClick={onOpenMeals}>{draft?"Montar minhas refeições":"Consultar refeições do plano"}</Button>:null}
     <p className="text-xs text-muted-foreground">{draft?"As metas abaixo pertencem ao rascunho. Não são metas vigentes.":"Metas da versão apresentada. A comparação diária depende do plano aplicável à data (M6)."}</p>
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
      {targetFields.map(field=><div key={field.min} className="rounded-lg bg-muted/25 p-2.5 min-w-0"><p className="text-xs text-muted-foreground">{field.label}</p><p className="break-words text-sm font-semibold tabular-nums">{rangeLabel(target?.[field.min],target?.[field.max],field.unit)}</p></div>)}
