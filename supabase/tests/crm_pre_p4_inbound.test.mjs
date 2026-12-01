@@ -103,3 +103,75 @@ if(process.env.CRM_PRE_P4_UPLOAD_RECOVERY_LAB_ONLY==='YES'){
  assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_pre_p4_lab_commit_upload(uuid,uuid,uuid,text,integer,text,boolean)','EXECUTE') OR has_function_privilege('anon','public.crm_pre_p4_lab_commit_upload(uuid,uuid,uuid,text,integer,text,boolean)','EXECUTE')"),'f');
  console.log('CRM_PRE_P4_DURABLE_UPLOAD_RECOVERY_PASS');
 }
+
+if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
+ const {createPrivateDocumentPorts}=await import('../functions/_shared/crm/private-documents/server-ports.mjs');
+ const {receiveProtectedAttachment}=await import('../functions/_shared/crm/private-documents/inbound-gateway.mjs');
+ const {privateReviewCandidate}=await import('../functions/_shared/crm/private-documents/review-gateway.mjs');
+ const {withDurableUpload,reconcilePrivateUpload}=await import('../functions/_shared/crm/private-documents/upload-recovery.mjs');
+ const {digest}=await import('../functions/_shared/crm/private-documents/meta-download.mjs');
+ const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
+ const never=()=>{throw Error('hard-off must not read environment')};
+ assert.equal(CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,false);
+ assert.equal(isPrivateInboundCandidate(f.e),false);
+ assert.equal((await receiveOfficialPrivateDocument(f.e,f.ctx,never)).state,'disabled');
+ assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST'}),never)).status,404);
+ // Reproduce the real fields and absence of direct session grants, exclusively in fixture.
+ sql("ALTER TABLE public.service_messages ADD COLUMN source text; ALTER TABLE public.service_conversations ADD COLUMN channel text NOT NULL DEFAULT 'whatsapp'; REVOKE SELECT ON auth.sessions FROM service_role;");
+ sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_official_contract_PRE_P4.sql','utf8'));
+ sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.inbound_enabled"),'0');
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants"),'0');
+ assert.equal(sql("SELECT has_any_column_privilege('service_role','auth.sessions','SELECT')"),'f');
+ const instance2='12345';
+ sql("INSERT INTO crm_private_documents.inbound_enabled VALUES ("+q(instance2)+");");
+ const pdfBytes=new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
+ const sha=await digest(pdfBytes);
+ const metaFetch=async(url,opts)=>{
+  assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer synthetic-only');
+  if(url.hostname==='graph.facebook.com'){
+   assert.equal(url.searchParams.get('phone_number_id'),instance2);
+   const id=url.pathname.split('/').at(-1);
+   return Response.json({id,messaging_product:'whatsapp',mime_type:'application/pdf',file_size:pdfBytes.length,sha256:sha,url:'https://lookaside.fbsbx.com/whatsapp_business/attachments/?synthetic=1'});
+  }
+  assert.equal(url.hostname,'lookaside.fbsbx.com');return new Response(pdfBytes,{headers:{'Content-Type':'application/pdf'}});
+ };
+ const op=createPrivateDocumentPorts({...conf,allowImages:true,projectUrl:env.API_URL,serviceKey:env.SERVICE_ROLE_KEY,publicKey:env.ANON_KEY,meta:{phoneNumberId:instance2,graphVersion:'v27.0',accessToken:'synthetic-only'},providerFetch:metaFetch});
+ const context=()=>{
+  const messageId=randomUUID(),receiptId=randomUUID(),external=randomUUID(),mediaId='67890',dedup='meta_cloud_api:'+instance2+':message:'+external;
+  sql("INSERT INTO public.integration_webhook_receipts VALUES ("+[receiptId,'meta_cloud_api',instance2,'message',dedup,'processing'].map(q).join(',')+");");
+  sql("INSERT INTO public.service_messages(id,conversation_id,sender,provider_name,provider_instance_ref,external_message_id,direction,media_mime_type,source) VALUES ("+[messageId,conv,'customer','meta_cloud_api',instance2,external,'inbound','application/pdf','provider'].map(q).join(',')+");");
+  return {ctx:{receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact},e:{accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup}};
+ };
+ const a=context(),p=withDurableUpload(op,a.ctx.receiptId);
+ assert.equal((await receiveProtectedAttachment(a.e,a.ctx,conf,p)).state,'ready');
+ sql("UPDATE public.integration_webhook_receipts SET processing_status='processed' WHERE id="+q(a.ctx.receiptId));
+ const asset=sql("SELECT asset_id FROM crm_private_documents.reservations WHERE receipt_id="+q(a.ctx.receiptId));
+ assert.ok(asset);
+ async function identity(){
+  const email='crm-official-'+randomUUID()+'@example.test',password=randomBytes(24).toString('hex');
+  const call=async(path,body,key)=>{const res=await fetch(env.API_URL+path,{method:'POST',headers:{apikey:key,authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body)});assert.ok(res.ok,'local synthetic auth');return res.json()};
+  const user=await call('/auth/v1/admin/users',{email,password,email_confirm:true},env.SERVICE_ROLE_KEY);
+  const auth=await call('/auth/v1/token?grant_type=password',{email,password},env.ANON_KEY);
+  return {id:user.id,token:auth.access_token};
+ }
+ const operator=await identity(),outsider=await identity();
+ for(const u of [operator,outsider])sql("INSERT INTO public.app_users VALUES ("+[randomUUID(),u.id].map(q).join(',')+",true,'Administrador'); INSERT INTO public.app_user_module_grants VALUES ("+[u.id,'crm'].map(q).join(',')+");");
+ for(const purpose of ['read','ocr'])sql("INSERT INTO crm_private_documents.access_grants VALUES ("+[operator.id,contact,purpose].map(q).join(',')+",now()+interval '1 hour',NULL);");
+ const scope={contact_id:contact,conversation_id:conv,message_id:a.ctx.messageId,purpose:'ocr'};
+ const review=(u,action,extra={})=>privateReviewCandidate(new Request('http://127.0.0.1/review',{method:'POST',headers:{authorization:'Bearer '+u.token},body:JSON.stringify({...scope,action,...(action==='resolve'?{}:{asset_id:asset}),...extra})}),{...conf,allowImages:true},op);
+ const resolved=await review(operator,'resolve');assert.equal(resolved.status,200);assert.deepEqual(await resolved.json(),{asset_id:asset});
+ assert.equal((await review(outsider,'resolve')).status,404);
+ assert.equal((await review(operator,'resolve',{contact_id:other})).status,404);
+ const got=await review(operator,'read');assert.equal(got.status,200);assert.deepEqual(new Uint8Array(await got.arrayBuffer()),pdfBytes);
+ sql("UPDATE crm_private_documents.access_grants SET revoked_at=now() WHERE auth_user_id="+q(operator.id)+" AND purpose='ocr';");
+ assert.equal((await review(operator,'authorize')).status,404);
+ const interrupted=context(),broken={...op,commitIntent:async()=>{throw Error('synthetic response loss')}};
+ assert.equal((await receiveProtectedAttachment(interrupted.e,interrupted.ctx,conf,withDurableUpload(broken,interrupted.ctx.receiptId))).state,'pending_reconciliation');
+ sql("UPDATE public.integration_webhook_receipts SET processing_status='processed' WHERE id="+q(interrupted.ctx.receiptId));
+ assert.equal((await reconcilePrivateUpload(interrupted.ctx.receiptId,conf,op)).state,'ready');
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.assets WHERE message_id="+q(interrupted.ctx.messageId)),'1');
+ assert.equal(baseline(),before);
+ assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_resolve_scope(uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') OR has_function_privilege('anon','public.crm_private_document_bind_inbound(uuid,uuid,text,text,text,uuid,uuid,uuid,text)','EXECUTE')"),'f');
+ console.log('CRM_PRE_P4_OFFICIAL_WIRING_LOCAL_PASS');
+}
