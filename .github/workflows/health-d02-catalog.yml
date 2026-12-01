@@ -1,0 +1,37 @@
+name: Health D02 Catalog
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/*health_d02*'
+      - 'supabase/tests/health_d02*'
+      - '.github/workflows/health-d02-catalog.yml'
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres-ci-only
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres-ci-only
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply actual M2 and D02 seed twice
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_m9_disposable_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE FUNCTION public.update_updated_at_column() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at=now(); RETURN NEW; END $$;
+          SQL
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261107153621_health_m2_catalogs.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201190000_health_d02_taco_initial_catalog.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201190000_health_d02_taco_initial_catalog.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d02_catalog_contract.sql
