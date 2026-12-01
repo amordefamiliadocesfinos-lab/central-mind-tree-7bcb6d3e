@@ -56,8 +56,8 @@ test('E2.6 persistent backlog, killed process, bounded retries and shadow fencin
  assert.equal(q("SELECT coalesce(shopee_push_private.claim_shadow_work('"+k+"'),0);"),'0');
  q("UPDATE shopee_push_private.shadow_work SET lease_until=now()-interval '1 second' WHERE event_key='"+k+"';");
  assert.equal(q("SELECT shopee_push_private.claim_shadow_work('"+k+"');"),'2');
- assert.equal(q("SELECT shopee_push_private.finish_shadow_work('"+k+"',1);"),'f');
- assert.equal(q("SELECT shopee_push_private.finish_shadow_work('"+k+"',2);"),'t');
+ assert.equal(q("SELECT shopee_push_private.finish_shadow_work('"+k+"',1,'shadow_busy');"),'f');
+ assert.equal(q("SELECT shopee_push_private.finish_shadow_work('"+k+"',2,'shadow_would_request_core_selection');"),'t');
  assert.equal(q("SELECT coalesce(shopee_push_private.claim_shadow_work('"+k+"'),0);"),'0');
  assert.equal(q("SELECT status FROM shopee_push_private.shadow_work;"),'completed');
  for(const role of ['anon','authenticated','service_role'])assert.equal(q("SELECT has_function_privilege('"+role+"','shopee_push_private.claim_shadow_work(text)','EXECUTE');"),'f');
