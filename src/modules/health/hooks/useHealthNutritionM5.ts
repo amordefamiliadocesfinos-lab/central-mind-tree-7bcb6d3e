@@ -49,9 +49,10 @@ export type RecipeVersion = {
 export type Food = { id: string; canonical_name: string; brand: string | null; basis_amount: number; basis_unit: string; energy_kcal: number | null; protein_g: number | null; carbohydrate_g?:number|null; fat_g?:number|null; fiber_g?:number|null; source_version?:string|null; source_food_key?:string; };
 export type FoodLogDay = { id: string; athlete_id: string; log_date: string; completeness_status: string; registration_level: string; confidence: string; };
 export type MealLog = { id: string; food_log_day_id: string; athlete_id: string; meal_type: string; occurred_at: string | null; };
-export type CompositionPart={food_id:string;grams:number;origin:FoodLogOrigin;method:PreparationMethod;fat:AddedFat};
+export type CompositionPart={food_id:string;grams:number;origin:FoodLogOrigin;method:PreparationMethod;fat:AddedFat;portion?:{code:string;count:number}};
 export type MealItem = {
   supersedes_item_id?:string|null;
+  household_measure_text?:string|null;
   preparation_method?:PreparationMethod; added_fat?:AddedFat;
   id: string; meal_log_id: string; athlete_id: string; item_name_snapshot: string; quantity: number | null;
   unit_code: string | null; energy_kcal_snapshot: number | null; protein_g_snapshot: number | null;
@@ -379,8 +380,8 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     if(!athleteId||state.day?.completeness_status==="complete"||!state.items.some(i=>i.id===itemId&&i.athlete_id===athleteId&&i.status==="active"&&i.quantity===null&&i.energy_kcal_snapshot===null))throw Error("Relato indisponível para análise.");
     const ids=await run(()=>db.rpc("health_d02_confirm_composition",{p_athlete:athleteId,p_original:itemId,p_date:date,p_request:request,p_parts:parts}));
     if(!Array.isArray(ids)||ids.length!==parts.length)throw Error("Composição não confirmada. Confira o diário.");
-    const check=await db.from("health_meal_items").select("id,status,supersedes_item_id,food_id,quantity,unit_code,preparation_method,added_fat,estimation_method").eq("athlete_id",athleteId).in("id",[itemId,...ids]);
-    if(check.error||!check.data?.some(r=>r.id===itemId&&r.status==="superseded")||!parts.every((p,i)=>check.data?.some(r=>r.id===ids[i]&&r.status==="active"&&r.supersedes_item_id===itemId&&r.food_id===p.food_id&&Number(r.quantity)===p.grams&&r.unit_code==="g"&&r.preparation_method===p.method&&r.added_fat===p.fat&&r.estimation_method===p.origin)))throw Error("Composição não confirmada. Confira o diário.");
+    const check=await db.from("health_meal_items").select("id,status,supersedes_item_id,food_id,quantity,unit_code,preparation_method,added_fat,estimation_method,household_measure_text").eq("athlete_id",athleteId).in("id",[itemId,...ids]);
+    if(check.error||!check.data?.some(r=>r.id===itemId&&r.status==="superseded")||!parts.every((p,i)=>check.data?.some(r=>r.id===ids[i]&&r.status==="active"&&r.supersedes_item_id===itemId&&r.food_id===p.food_id&&Number(r.quantity)===p.grams&&r.unit_code==="g"&&r.preparation_method===p.method&&r.added_fat===p.fat&&r.estimation_method===p.origin&&(!p.portion||(typeof r.household_measure_text==="string"&&r.household_measure_text.includes("TBCA"))))))throw Error("Composição não confirmada. Confira o diário.");
   },[athleteId,assertDiaryDate,run,state.day,state.items]);
 
   const voidItem = useCallback(async (itemId: string) => {
