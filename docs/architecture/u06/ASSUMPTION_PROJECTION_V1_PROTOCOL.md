@@ -30,3 +30,6 @@ Resultado: U06-A/B experimental tecnicamente executável pelo conector administr
 
 ## Adendo NUC-RE V1.0 — 28/11/2026
 Decisão #1037/7242890707, preservados o recorte SAU/NUC/CRM e todos os limites anteriores. A projeção acrescenta às frentes necessidade, resultado esperado, fonte, resultado alcançado, avaliação, evidência e critérios de aceite. Valores nulos indicam estrutura indisponível; campos vazios indicam ausência de definição. Não preencher lacunas por inferência. Confrontar a entrega com a expectativa sem confundir estado técnico e atendimento; registrar fonte, prova e próxima ação. Consulta continua somente leitura, sem novo writer, ampliação de escopo ou homologação.
+
+## Adendo EXP04 — piloto CRM-SA
+Somente para a CRM-SA, recuperar também a decisão individual de etapa segundo [contrato EXP04](../NUC_EXP_EXP04_ETAPAS_V1_0_FROZEN.md), se implantado e autorizado. Confirmar entrega, autoridade e escopo exato; ausência ou divergência impede inferir autorização S1. Não modificar a projeção experimental original nem ampliar seu recorte.

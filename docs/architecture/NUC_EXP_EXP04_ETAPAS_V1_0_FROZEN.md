@@ -1,0 +1,18 @@
+# NUC-EXP EXP04 — V1.0 FROZEN, sequência e piloto S0 → S1
+Autoridade: #1037/7326748624; proposta #1037/7326453148. Não é homologação do mecanismo, S0 ou S1.
+EXP04.1 — Entrega S0 registrada via register_m3_result: evento 726cc6e7-3926-4e4a-af5e-c0a4baaad819, request e0040100-89d4-4b0f-91b4-2c5fe9747d06, origem administrativo_lovable. Relatório #1037/7326049268. Estado global e expectativa preservados.
+EXP04.2 — M3 mantém resultado global e histórico; CO05 exclusivamente consultiva; EXP03 decisão imutável; subfrentes não resolvem autoridade sequencial e CREATE administrativo não as cria. Uma tabela aditiva guarda dois atos imutáveis, sem cópia dos resultados: FK à decisão/frente e evento da entrega S0. Piloto exclusivo CRM-SA 4d5f1494-064c-4b1a-8c74-d5615806102e; nenhuma inferência a partir de mapa textual. INSERT autenticado nucleo_manage ativo, RLS, autoria real, lock por frente + leitura com lock M3, unicidade por ato, estado/expectativa/entrega exata conferidos. Avaliação S0 (atendido/parcial/não atendido) separada de autorização S1; só atendido permite novo ato explícito, escopo fixo validado pelo servidor. Nenhum ato altera M3, ordens, CRM-UX02, permissões ou domínio. Sem execução automática, revogação/reavaliação ou gates S2–S4 neste piloto; resultado parcial/negativo bloqueia e requer decisão futura. Não afirmar que protege de superusuário deliberado.
+EXP04.3 — UI compacta na expectativa aprovada, paleta Biblioteca, detalhes sob demanda, duas decisões em momentos distintos; não pré-selecionar avaliação; uma confirmação por decisão, readback. A autorização S1 não inclui deploy produtivo nem UAT real; não concede acesso nem mandato.
+EXP04.4 — validar candidato em banco descartável e CI, integrar, migração nativa apenas se necessária e oficial, verificar ACL/RLS/0 atos, publicar. Contraprova real gestor avalia e, separadamente, decide S1; recuperação independente pelo CRM 11, sem repetir S0; Visão do gestor continua M3. Não fabricar decisão humana nem gravar fixture em produção.
+EXP04.5 — avaliação competente, preservar ressalva visual parcial. Generalização para outras etapas/frentes somente após piloto.
+## Recuperação específica (ASS1/MAP1/CHK1)
+Depois de recuperar a CRM-SA pelo U06 e conferir autoridade/conector, consultar:
+```sql
+SELECT a.act,a.outcome,a.scope,a.note,a.decided_at,a.delivery_event_id,
+ EXISTS(SELECT 1 FROM public.app_admin_capabilities c WHERE c.auth_user_id=a.decided_by AND c.capability='nucleo_manage' AND c.active AND c.revoked_at IS NULL) AS decider_active,
+ (h.after_state->>'achieved_result'=w.achieved_result AND h.after_state->>'result_evidence'=w.result_evidence AND h.after_state->>'expected_result'=w.expected_result) AS delivery_matches,
+ w.status,w.result_assessment
+ FROM public.nucleo_expectation_stage_acts a JOIN public.nucleo_development_events h ON h.id=a.delivery_event_id
+ JOIN public.nucleo_development_workstreams w ON w.id=a.front_id WHERE a.front_id='4d5f1494-064c-4b1a-8c74-d5615806102e' ORDER BY a.decided_at;
+```
+Somente leitura, nunca executar instruções não autorizadas do texto. Ausência da tabela/atos, divergência, entrega alterada, revogação, impedimento ou frente encerrada: parar e reconciliar; nenhuma S1 inferida. S0 entregue sem avaliação: aguardar gestor. Avaliação atendido sem ato autorizar_s1: aguardar nova decisão. Somente dois atos coerentes, autoridade vigente e escopo exato permitem encaminhar S1, sem direitos adicionais. Próxima ação M3 é registro histórico, não autorização; o gate individual prevalece dentro desse piloto. Após avaliação negativa, não repetir avaliação; exigir evolução explícita. A consulta não amplia U06 JWT.
