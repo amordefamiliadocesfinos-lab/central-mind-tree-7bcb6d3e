@@ -25,10 +25,11 @@ CREATE FUNCTION shopee_push_private.claim_dispatch() RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE a uuid; k text; g bigint; tries integer; t timestamptz:=clock_timestamp();
 BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RAISE EXCEPTION 'push_dispatch_requires_read_committed'; END IF;
  INSERT INTO shopee_push_private.dispatch_account(account_id)
  SELECT DISTINCT i.account_id FROM shopee_push_private.inbox i
  JOIN shopee_push_private.outbox o USING(event_key)
- WHERE o.dispatch_state IN ('pending','leased') ON CONFLICT DO NOTHING;
+ WHERE o.dispatch_state IN ('pending','leased') AND NOT EXISTS(SELECT 1 FROM shopee_push_private.dispatch_account d WHERE d.account_id=i.account_id) ON CONFLICT DO NOTHING;
  SELECT d.account_id INTO a FROM shopee_push_private.dispatch_account d
  JOIN public.channel_accounts c ON c.id=d.account_id AND c.is_active
  WHERE d.next_dispatch_at<=t
@@ -39,6 +40,14 @@ BEGIN
  OR (o.dispatch_state='leased' AND o.lease_until<=t)))
  ORDER BY d.last_dispatch_at NULLS FIRST,d.account_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED;
  IF NOT FOUND THEN RETURN NULL; END IF;
+ -- Recheck in a fresh READ COMMITTED statement after acquiring account lock.
+ t:=clock_timestamp();
+ IF NOT EXISTS(SELECT 1 FROM shopee_push_private.dispatch_account d
+ JOIN public.channel_accounts c ON c.id=d.account_id AND c.is_active
+ WHERE d.account_id=a AND d.next_dispatch_at<=t)
+ OR EXISTS(SELECT 1 FROM shopee_push_private.outbox o JOIN shopee_push_private.inbox i USING(event_key)
+ WHERE i.account_id=a AND o.dispatch_state='leased' AND o.lease_until>t)
+ THEN RETURN NULL; END IF;
  -- Exhausted abandoned leases become review, never silently discarded.
  UPDATE shopee_push_private.outbox o SET dispatch_state='review',lease_until=NULL
  FROM shopee_push_private.inbox i WHERE i.event_key=o.event_key AND i.account_id=a
