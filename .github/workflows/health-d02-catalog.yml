@@ -35,3 +35,6 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201190000_health_d02_taco_initial_catalog.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201190000_health_d02_taco_initial_catalog.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d02_catalog_contract.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201203000_health_d02_expand_catalog.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201203000_health_d02_expand_catalog.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d02_expansion_contract.sql
