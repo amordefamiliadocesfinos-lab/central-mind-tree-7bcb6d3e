@@ -1,6 +1,5 @@
-// P4 preparation: deliberately hard-off until a reviewed server contract and
-// deployment decision exist. Client gating is NOT the authorization boundary.
-export const CRM_PRIVATE_DOCUMENT_PILOT_ENABLED: boolean = false;
+// Owner-authorized real use, #1037/7324409851. Server authorization remains mandatory.
+export const CRM_PRIVATE_DOCUMENT_PILOT_ENABLED: boolean = true;
 export type CrmPrivateReviewScope = {contactId:string;conversationId:string;messageId:string};
 export type CrmPrivateReviewContext = CrmPrivateReviewScope & {assetId:string};
 export type CrmPrivateReviewMode = 'authorize'|'read';
