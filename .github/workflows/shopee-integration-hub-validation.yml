@@ -151,6 +151,17 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261026210000_shopee_logistics_read_state.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261026211418_shopee_logistics_read_state_authorization.sql
           psql -X -v ON_ERROR_STOP=1 -f services/integration-hub/tests/sql/logistics-read-assertions.sql
+      - name: E2.3 Push inbox/outbox transaction proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e23_disposable
+          trap 'dropdb --if-exists push_e23_disposable' EXIT
+          export PGDATABASE=push_e23_disposable
+          SHOPEE_PUSH_DISPOSABLE_TEST=1 node --test services/integration-hub/tests/shopee-push-inbox-postgres.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 
