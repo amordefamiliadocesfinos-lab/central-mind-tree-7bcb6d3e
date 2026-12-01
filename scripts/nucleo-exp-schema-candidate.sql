@@ -2,7 +2,7 @@
 CREATE TABLE public.nucleo_manager_expectations (
  id uuid PRIMARY KEY,
  module_id uuid NOT NULL REFERENCES public.nucleo_development_workstreams(id) ON DELETE RESTRICT,
- original_text text NOT NULL CHECK(length(btrim(original_text)) BETWEEN 10 AND 4000),
+ original_text text NOT NULL CHECK(length(btrim(original_text))>=10 AND length(original_text)<=4000),
  priority text NOT NULL DEFAULT 'normal' CHECK(priority IN ('baixa','normal','alta','critica')),
  created_by uuid NOT NULL DEFAULT auth.uid(),
  created_at timestamptz NOT NULL DEFAULT now()
