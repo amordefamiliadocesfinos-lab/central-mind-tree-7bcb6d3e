@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {makePushShadowWorker} from '../src/shopee-push-shadow-worker-candidate.mjs';
 import {makeD11PushShadow} from '../src/shopee-push-d11-shadow-candidate.mjs';
 import {readFileSync} from 'node:fs';
 import {makeScopedPushPersistence,makeScopedPushClient} from '../src/shopee-push-persistence-transport-candidate.mjs';
@@ -28,7 +29,7 @@ test('E2.5 integrated receiver, durable outbox, dispatch and lost queue receipt 
  INSERT INTO public.shopee_cycle_policy_revisions VALUES('00000000-0000-4000-8000-000000000101',1,'live',101,2047685,true,false,'{"discover":true,"intake":true,"ship":false}',now()-interval '1 minute',now()+interval '1 day','fixture',NULL,1);
  INSERT INTO public.shopee_cycle_state VALUES('00000000-0000-4000-8000-000000000101',NULL,NULL);`);
  q(readFileSync(new URL('./fixtures/e25-canonical-read-functions.sql',import.meta.url),'utf8'));
- for(const f of ['E2_3_SHOPEE_PUSH_INBOX_OUTBOX_UNAPPLIED.sql','E2_4_SHOPEE_PUSH_DISPATCH_UNAPPLIED.sql','E2_5_SHOPEE_PUSH_SHADOW_READ_UNAPPLIED.sql'])q(readFileSync(new URL('../../../supabase/proposals/'+f,import.meta.url),'utf8'));
+ for(const f of ['E2_3_SHOPEE_PUSH_INBOX_OUTBOX_UNAPPLIED.sql','E2_4_SHOPEE_PUSH_DISPATCH_UNAPPLIED.sql','E2_5_SHOPEE_PUSH_SHADOW_READ_UNAPPLIED.sql','E2_6_SHOPEE_PUSH_SHADOW_RECEIPT_UNAPPLIED.sql'])q(readFileSync(new URL('../../../supabase/proposals/'+f,import.meta.url),'utf8'));
  const counts=()=>q("SELECT (SELECT count(*) FROM shopee_push_private.inbox)||':'||(SELECT count(*) FROM shopee_push_private.outbox);");
  const secret='fixture-scoped',partnerKey='fixture-shopee',url='https://example.invalid/push';
  const receipts=[];let eventKey;
@@ -73,6 +74,25 @@ test('E2.5 integrated receiver, durable outbox, dispatch and lost queue receipt 
  const before=snapshot();
  assert.deepEqual(await shadow(task),{code:'shadow_would_request_core_selection',ordersWritten:0,effects:0,shadow:true});
  assert.equal(snapshot(),before);
+ const candidates=()=>q("SELECT event_key FROM shopee_push_private.read_shadow_recovery_candidates(20);");
+ const claimShadow=async k=>{assert.match(k,/^[0-9a-f]{64}$/);return JSON.parse(q("SELECT coalesce(to_jsonb(shopee_push_private.claim_shadow_work('"+k+"')),'null'::jsonb);"));};
+ const finishShadow=async(k,g,code)=>{assert.match(k,/^[0-9a-f]{64}$/);assert.ok(Number.isSafeInteger(g));assert.match(code,/^[a-z_]+$/);return q("SELECT shopee_push_private.finish_shadow_work('"+k+"',"+g+",'"+code+"');")==='t';};
+ assert.equal(candidates(),eventKey);
+ assert.equal(q("SELECT count(*) FROM shopee_push_private.read_shadow_recovery_candidates(0);"),'0');
+ const failed=makePushShadowWorker({enabled:true,claim:claimShadow,assess:async()=>{throw Error('read unavailable');},finish:finishShadow});
+ assert.equal((await failed(task)).code,'worker_assessment_unconfirmed');
+ assert.equal(candidates(),'');
+ const worker=makePushShadowWorker({enabled:true,claim:claimShadow,assess:shadow,finish:finishShadow});
+ assert.equal((await worker(task)).code,'worker_not_claimed');
+ q("UPDATE shopee_push_private.shadow_work SET lease_until=now()-interval '1 second';");
+ assert.equal(candidates(),eventKey);
+ assert.equal((await worker(task)).code,'worker_shadow_recorded');
+ assert.equal(q("SELECT generation||':'||status||':'||result_code FROM shopee_push_private.shadow_work;"),'2:completed:shadow_would_request_core_selection');
+ assert.equal(await finishShadow(eventKey,1,'shadow_busy'),false);
+ assert.equal(candidates(),'');
+ assert.equal((await worker(task)).code,'worker_not_claimed');
+ assert.equal(snapshot(),before);
+
  for(const role of ['anon','authenticated','service_role']){
   assert.equal(q("SELECT has_function_privilege('"+role+"','shopee_push_private.read_shadow_admission(text)','EXECUTE');"),'f');
  }
