@@ -13,6 +13,14 @@ export function isPrivateInboundProtectedScope(event,pilotInstance=CRM_PRIVATE_D
  // A selected pilot remains protected when processing is suspended.
  return typeof pilotInstance==='string'&&/^[0-9]{1,64}$/.test(pilotInstance)&&event?.providerInstanceRef===pilotInstance&&event?.accepted===true&&event.providerName==='meta_cloud_api'&&event.eventType==='message'&&event.direction==='inbound'&&event.source==='provider'&&['document','image'].includes(event.messageType);
 }
+// The instance is an envelope, not authorization to divert every contact.
+// Only an existing association (including revoked) stays in the private path.
+// On lookup failure keep the selected instance fail-closed, never fallback.
+export async function resolvePrivateInboundProtectedScope(event,lookup,pilotInstance=CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE){
+ if(!isPrivateInboundProtectedScope(event,pilotInstance))return false;
+ if(typeof event.contactPhoneRaw!=='string'||! /^[0-9]{6,20}$/.test(event.contactPhoneRaw))return true;
+ try{return (await lookup(event.providerInstanceRef,event.contactPhoneRaw))!==false}catch{return true}
+}
 export function isPrivateInboundCandidate(event,enabled=CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,pilotInstance=CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE){
  return enabled===true&&isPrivateInboundProtectedScope(event,pilotInstance);
 }

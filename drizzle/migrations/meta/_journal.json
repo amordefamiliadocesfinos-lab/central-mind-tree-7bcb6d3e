@@ -50,6 +50,13 @@
       "when": 1796152189934,
       "tag": "0006_nucleo_exp03_expectation_decisions",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796155151443,
+      "tag": "0007_crm_private_documents_legacy_admin_compatibility",
+      "breakpoints": true
     }
   ]
 }
