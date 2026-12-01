@@ -37,7 +37,9 @@ BEGIN
  OR e.lifecycle_status IS DISTINCT FROM 'active' OR e.order_id IS NOT NULL OR e.purchase_order_id IS NOT NULL
  OR e.import_hash IS NOT NULL OR EXISTS(SELECT 1 FROM public.production_closing_financial_entries l WHERE l.financial_entry_id=e.id)
  OR EXISTS(SELECT 1 FROM public.financial_order_links l WHERE l.financial_entry_id=e.id)
- OR e.value_paid<>e.value OR e.value<>round(e.value,2) OR m.value<>x.value OR m.movement_date<>x.movement_date
+ OR e.value_paid IS DISTINCT FROM e.value OR e.value<>round(e.value,2) OR e.payment_date IS NULL
+ OR m.value IS DISTINCT FROM e.value OR m.value IS DISTINCT FROM x.value OR m.movement_date IS DISTINCT FROM x.movement_date
+ OR (e.is_conciliated AND m.import_hash IS DISTINCT FROM x.hash)
  OR (SELECT count(*) FROM public.financial_movements WHERE entry_id=e.id)<>1
  THEN RAISE EXCEPTION 'pilot movement outside safe recorte'; END IF;
  SELECT current_balance INTO balance_before FROM public.financial_accounts WHERE id=p_account;
