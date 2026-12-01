@@ -1,0 +1,28 @@
+name: CRM Pre P4 Protected Inbound
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/candidates/crm_pre_p4_inbound_*'
+      - 'supabase/tests/crm_pre_p4_inbound.test.mjs'
+      - 'supabase/tests/crm_p2_disposable.sh'
+      - '.github/workflows/crm-pre-p4-inbound.yml'
+permissions:
+  contents: read
+jobs:
+  protected-inbound:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CRM_P2_DISPOSABLE_ONLY: "YES"
+      CRM_P3_LAB_ONLY: "YES"
+      CRM_PRE_P4_INBOUND_LAB_ONLY: "YES"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.122.0
+      - run: bash supabase/tests/crm_p2_disposable.sh
