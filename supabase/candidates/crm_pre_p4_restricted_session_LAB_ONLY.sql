@@ -8,12 +8,23 @@ REVOKE SELECT ON auth.sessions FROM service_role;
 DO $$ BEGIN
  IF has_table_privilege('service_role','auth.sessions','SELECT') OR has_any_column_privilege('service_role','auth.sessions','SELECT') THEN RAISE EXCEPTION 'Unexpected inherited session privileges'; END IF;
 END $$;
--- Non-login, isolated function owner; not a Supabase user or app identity.
-CREATE ROLE crm_lab_session_reader NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
-GRANT USAGE ON SCHEMA auth,crm_p2_private TO crm_lab_session_reader;
-GRANT SELECT(id,user_id,not_after) ON auth.sessions TO crm_lab_session_reader;
--- Explicitly scoped if the local Auth table has RLS enabled. Lab only.
-CREATE POLICY crm_lab_session_reader_select ON auth.sessions FOR SELECT TO crm_lab_session_reader USING(true);
+-- Hosted-compatible candidate: the administrative channel already has
+-- schema USAGE and the three required SELECT column privileges, but cannot
+-- grant USAGE on auth to a new role. Do not alter Auth ownership or policies.
+-- This explicit tradeoff (existing postgres owner) requires P4 review.
+DO $$ BEGIN
+ IF current_user<>'postgres' OR NOT has_schema_privilege(current_user,'auth','USAGE')
+ OR NOT has_column_privilege(current_user,'auth.sessions','id','SELECT')
+ OR NOT has_column_privilege(current_user,'auth.sessions','user_id','SELECT')
+ OR NOT has_column_privilege(current_user,'auth.sessions','not_after','SELECT')
+ OR has_table_privilege('authenticated','auth.sessions','SELECT')
+ OR has_any_column_privilege('authenticated','auth.sessions','SELECT')
+ OR has_any_column_privilege('anon','auth.sessions','SELECT')
+ THEN RAISE EXCEPTION 'Existing authorized owner or direct-read boundary not available'; END IF;
+END $$;
+-- Private, fixed predicate. Only the trusted server can call it and only
+-- after verifying the JWT with Auth. No dynamic SQL, arbitrary selectors,
+-- session rows, user-granted identities or public SECURITY DEFINER endpoint.
 CREATE FUNCTION crm_p2_private.session_is_live(p_actor uuid,p_session uuid)
 RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' SET row_security=on AS $$
  SELECT CASE WHEN current_setting('role',true)='service_role' AND auth.uid() IS NULL
@@ -21,17 +32,13 @@ RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' SET row_securit
  EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_actor
  AND (s.not_after IS NULL OR s.not_after>clock_timestamp())) ELSE false END
 $$;
--- Transfer ownership with a temporary, non-inherited SET entitlement, then remove it.
-GRANT crm_lab_session_reader TO postgres WITH SET TRUE, INHERIT FALSE;
-GRANT CREATE ON SCHEMA crm_p2_private TO crm_lab_session_reader;
-REVOKE ALL ON FUNCTION crm_p2_private.session_is_live(uuid,uuid) FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON FUNCTION crm_p2_private.session_is_live(uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION crm_p2_private.session_is_live(uuid,uuid) TO service_role;
-ALTER FUNCTION crm_p2_private.session_is_live(uuid,uuid) OWNER TO crm_lab_session_reader;
-REVOKE CREATE ON SCHEMA crm_p2_private FROM crm_lab_session_reader;
-REVOKE SET OPTION FOR crm_lab_session_reader FROM postgres;
 DO $$ BEGIN
- IF EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles u ON u.oid=m.member WHERE r.rolname='crm_lab_session_reader' AND u.rolname='postgres' AND (m.set_option OR m.inherit_option)) THEN RAISE EXCEPTION 'Temporary SET entitlement not removed'; END IF;
- IF NOT has_schema_privilege('crm_lab_session_reader','auth','USAGE') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','id','SELECT') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','user_id','SELECT') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','not_after','SELECT') THEN RAISE EXCEPTION 'Restricted owner lacks necessary Auth privileges'; END IF;
+ IF (SELECT pg_get_userbyid(p.proowner) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='crm_p2_private' AND p.proname='session_is_live') IS DISTINCT FROM 'postgres' THEN RAISE EXCEPTION 'Unexpected predicate owner'; END IF;
+ IF has_function_privilege('authenticated','crm_p2_private.session_is_live(uuid,uuid)','EXECUTE')
+ OR has_function_privilege('anon','crm_p2_private.session_is_live(uuid,uuid)','EXECUTE')
+ OR NOT has_function_privilege('service_role','crm_p2_private.session_is_live(uuid,uuid)','EXECUTE') THEN RAISE EXCEPTION 'Unexpected predicate ACL'; END IF;
 END $$;
 CREATE OR REPLACE FUNCTION public.crm_p2_resolve(p_actor uuid,p_session uuid,p_asset uuid,p_purpose text)
 RETURNS TABLE(object_key text,sha256_hex text,bytes integer,mime text)
