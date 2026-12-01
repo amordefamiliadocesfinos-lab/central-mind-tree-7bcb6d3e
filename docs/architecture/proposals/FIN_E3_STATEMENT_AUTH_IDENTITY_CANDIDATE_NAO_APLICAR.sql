@@ -1,0 +1,46 @@
+-- E3 activation preparation: owner-only disposable candidate. No production grants.
+-- First proposed recorte: active, unique legacy administrator with real nonanonymous auth.uid().
+-- Scoped module visibility alone is not authority to write financial facts.
+BEGIN;
+CREATE FUNCTION public.fin_e3_statement_admin_candidate()
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $auth$
+ SELECT auth.uid() IS NOT NULL
+ AND EXISTS(SELECT 1 FROM auth.users u WHERE u.id=auth.uid() AND u.is_anonymous IS FALSE)
+ AND (SELECT count(*) FROM public.app_users a WHERE a.auth_user_id=auth.uid() AND a.is_active)=1
+ AND EXISTS(SELECT 1 FROM public.app_users a WHERE a.auth_user_id=auth.uid() AND a.is_active AND a.role='Administrador' AND a.access_model='legacy');
+$auth$;
+REVOKE ALL ON FUNCTION public.fin_e3_statement_admin_candidate() FROM PUBLIC,anon,authenticated,service_role;
+
+-- Reproduce historical browser hash, preserving FITID together with its facts.
+-- A mismatch is a rejection, never a new identity or a fallback hash.
+CREATE FUNCTION public.fin_e3_statement_hash_candidate(p_account uuid,p_date date,p_value numeric,p_type text,p_description text,p_external text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $hash$
+DECLARE label text; key text; normalized text;
+BEGIN
+ IF p_account IS NULL OR p_date IS NULL OR p_date NOT BETWEEN date '0001-01-01' AND date '9999-12-31'
+ OR p_value IS NULL OR p_value::text IN ('NaN','Infinity','-Infinity') OR p_value<=0 OR p_value<>round(p_value,2) OR p_value*100>9007199254740991
+ OR p_type IS NULL OR p_type NOT IN ('pagar','receber') OR p_description IS NULL OR btrim(p_description)='' THEN RAISE EXCEPTION 'invalid canonical statement identity'; END IF;
+ normalized:=btrim(regexp_replace(regexp_replace(normalize(lower(p_description),NFD),U&'[\0300-\036F]','','g') COLLATE "C",'[^a-z0-9]+',' ','g'));
+ label:=CASE WHEN p_type='receber' THEN 'entrada' ELSE 'saida' END;
+ key:=p_account::text||'|'||CASE WHEN coalesce(p_external,'')<>'' THEN 'ofx|'||p_external||'|' ELSE '' END||to_char(p_date,'YYYY-MM-DD')||'|'||to_char(p_value,'FM9999999999999990.00')||'|'||label||'|'||normalized;
+ RETURN encode(sha256(convert_to(key,'UTF8')),'hex');
+END $hash$;
+REVOKE ALL ON FUNCTION public.fin_e3_statement_hash_candidate(uuid,date,numeric,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.fin_e3_statement_authorized_batch_candidate(p_account uuid,p_file_name text,p_file_type text,p_rows jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $batch$
+DECLARE r record;
+BEGIN
+ IF public.fin_e3_statement_admin_candidate() IS DISTINCT FROM true THEN RAISE EXCEPTION 'statement administrator required'; END IF;
+ IF p_rows IS NULL OR jsonb_typeof(p_rows)<>'array' THEN RAISE EXCEPTION 'invalid statement batch'; END IF;
+ IF jsonb_array_length(p_rows) NOT BETWEEN 1 AND 300 THEN RAISE EXCEPTION 'invalid statement batch size'; END IF;
+ FOR r IN SELECT * FROM jsonb_to_recordset(p_rows) x(movement_date date,value numeric,type text,description text,external_id text,hash text) LOOP
+  IF r.hash IS DISTINCT FROM public.fin_e3_statement_hash_candidate(p_account,r.movement_date,r.value,r.type,r.description,r.external_id) THEN RAISE EXCEPTION 'statement identity mismatch'; END IF;
+ END LOOP;
+ RETURN public.fin_e3_import_statement_batch_v1(p_account,p_file_name,p_file_type,p_rows);
+END $batch$;
+REVOKE ALL ON FUNCTION public.fin_e3_statement_authorized_batch_candidate(uuid,text,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+COMMIT;
+-- The readiness RPC remains false and inaccessible. This wrapper does not grant any
+-- capability or validate a genuine bank document. Same facts with edited text or
+-- a different file format still need duplicate review and cross-writer protection.
