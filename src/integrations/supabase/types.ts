@@ -10423,6 +10423,55 @@ export type Database = {
           },
         ]
       }
+      nucleo_expectation_decisions: {
+        Row: {
+          decided_at: string
+          decided_by: string
+          decision: string
+          expectation_id: string
+          front_id: string | null
+          note: string
+          proposal: NonNullable<Json>
+          return_request: string
+        }
+        ComputedFields: never
+        Insert: {
+          decided_at?: string
+          decided_by?: string
+          decision: string
+          expectation_id: string
+          front_id?: string | null
+          note: string
+          proposal?: NonNullable<Json>
+          return_request: string
+        }
+        Update: {
+          decided_at?: string
+          decided_by?: string
+          decision?: string
+          expectation_id?: string
+          front_id?: string | null
+          note?: string
+          proposal?: NonNullable<Json>
+          return_request?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "nucleo_expectation_decisions_expectation_id_fkey"
+            columns: ["expectation_id"]
+            isOneToOne: true
+            referencedRelation: "nucleo_manager_expectations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "nucleo_expectation_decisions_front_id_fkey"
+            columns: ["front_id"]
+            isOneToOne: true
+            referencedRelation: "nucleo_development_workstreams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       nucleo_import_batches: {
         Row: {
           created_at: string
