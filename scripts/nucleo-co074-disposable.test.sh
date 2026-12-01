@@ -60,8 +60,13 @@ deny 'channel or window invalid'
 render "$oid" "$start" "$end"
 deny 'issuer authority invalid'
 "${p[@]}" -c "UPDATE public.app_admin_capabilities SET active=true,revoked_at=NULL WHERE auth_user_id='$issuer' AND capability='nucleo_manage';"
-# The successful transaction returns exactly once.
-"${p[@]}" -f "$dir/pilot.sql"
+# Wrong title and cancelled order are tested before the return request is used.
+# Cancel the first valid order; use a fresh valid order for success.
+"${p[@]}" <<SQL
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','$issuer',false);
+UPDATE public.nucleo_coordination_orders SET status='cancelada',cancel_reason='Fixture' WHERE id='$oid';
+SQL
 deny 'order identity, scope, freshness or terminal state invalid'
 issue "$oid2" 'Divergent fixture title'
 render "$oid2" "$start" "$end"
@@ -72,12 +77,9 @@ SELECT set_config('request.jwt.claim.sub','$issuer',false);
 UPDATE public.nucleo_coordination_orders SET status='cancelada',cancel_reason='Fixture' WHERE id='$oid2';
 SQL
 issue "$oid3" 'CO07.4 — Auditoria de integridade da Coordenação'
-"${p[@]}" <<SQL
-SET ROLE authenticated;
-SELECT set_config('request.jwt.claim.sub','$issuer',false);
-UPDATE public.nucleo_coordination_orders SET status='cancelada',cancel_reason='Fixture' WHERE id='$oid3';
-SQL
 render "$oid3" "$start" "$end"
+# The successful transaction returns exactly once.
+"${p[@]}" -f "$dir/pilot.sql"
 deny 'order identity, scope, freshness or terminal state invalid'
 "${p[@]}" <<'SQL'
 DO $$ BEGIN
