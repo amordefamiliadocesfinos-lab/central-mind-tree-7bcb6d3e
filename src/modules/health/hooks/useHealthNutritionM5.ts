@@ -332,26 +332,12 @@ export function useHealthNutritionM5(athleteId: string | null | undefined) {
     const name = description.trim();
     if (!athleteId || !name || name.length > 2000 || !["breakfast","lunch","dinner","snack","other"].includes(mealType) || state.day?.completeness_status==="complete") throw new Error("Confira a refeição e o diário.");
     const eventId = clientEventId();
-    setSaving(true);
-    try {
-      const dayId = await ensureToday();
-      assertDiaryDate();
-      const meal = await db.from("health_meal_logs").insert({
-        food_log_day_id:dayId, athlete_id:athleteId, meal_type:mealType,
-        occurred_at:new Date().toISOString(), data_source:"USER_REPORTED",
-      }).select("id").single();
-      if(meal.error || !meal.data?.id) throw new Error(meal.error?.message ?? "Refeição não confirmada.");
-      assertDiaryDate();
-      const result = await db.rpc("health_m5_log_meal_item", {
-        p_meal_log_id:meal.data.id, p_client_event_id:eventId, p_item_name:name,
-        p_quantity:null, p_unit_code:null, p_food_id:null, p_recipe_version_id:null,
-        p_estimation_method:"approximate_description", p_data_source:"USER_REPORTED",
-        p_confidence:"low", p_household_measure_text:null, p_preparation_state:"unknown",
-      });
-      if(result.error || !result.data) throw new Error(result.error?.message ?? "Registro não confirmado.");
-      await reload(true);
-    } finally {setSaving(false);}
-  }, [athleteId, assertDiaryDate, ensureToday, reload, state.day]);
+    const date = assertDiaryDate();
+    await run(() => db.rpc("health_m5_log_quick_meal", {
+      p_athlete_id:athleteId, p_log_date:date, p_meal_type:mealType,
+      p_description:name, p_client_event_id:eventId,
+    }));
+  }, [athleteId, assertDiaryDate, run, state.day]);
 
   const logFoodItem = useCallback(async (mealId: string, food: Food, quantity: number, unitCode: string, origin: FoodLogOrigin = "declared_quantity") => {
     assertDiaryDate();
