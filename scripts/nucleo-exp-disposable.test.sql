@@ -1,0 +1,42 @@
+\set ON_ERROR_STOP on
+BEGIN;
+INSERT INTO public.nucleo_development_workstreams(id,code,kind,title)
+VALUES('ca888888-8888-4888-8888-111111111111','TSTEXP','modulo','Expectation fixture');
+INSERT INTO public.nucleo_development_workstreams(id,code,kind,title,parent_id)
+VALUES('ca888888-8888-4888-8888-222222222222','TSTEXP-F','frente','Existing front','ca888888-8888-4888-8888-111111111111');
+INSERT INTO public.app_admin_capabilities(auth_user_id,capability) VALUES('33333333-3333-4333-8333-333333333333','nucleo_manage') ON CONFLICT DO NOTHING;
+CREATE TEMP TABLE exp_m3 AS SELECT id,to_jsonb(w) AS state FROM public.nucleo_development_workstreams w;
+CREATE TEMP TABLE exp_events AS SELECT id,to_jsonb(e) AS state FROM public.nucleo_development_events e;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+DO $$ BEGIN
+ BEGIN
+ INSERT INTO public.nucleo_manager_expectations(id,module_id,original_text,priority) VALUES('ca888888-8888-4888-8888-333333333333','ca888888-8888-4888-8888-111111111111','Unauthorized expectation','normal');
+ RAISE EXCEPTION 'unauthorized insert accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_manager_expectations(id,module_id,original_text,priority) VALUES('ca888888-8888-4888-8888-333333333333','ca888888-8888-4888-8888-111111111111','  Minha expectativa original.  ','alta');
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.nucleo_manager_expectations WHERE id='ca888888-8888-4888-8888-333333333333' AND original_text='  Minha expectativa original.  ' AND created_by=auth.uid()) OR EXISTS(SELECT 1 FROM public.nucleo_coordination_orders WHERE expectation_id='ca888888-8888-4888-8888-333333333333') THEN RAISE EXCEPTION 'capture altered or auto-issued'; END IF;
+ BEGIN INSERT INTO public.nucleo_manager_expectations(id,module_id,original_text) VALUES(gen_random_uuid(),'ca888888-8888-4888-8888-222222222222','Invalid module reference'); RAISE EXCEPTION 'nonroot accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN UPDATE public.nucleo_manager_expectations SET original_text='Altered text' WHERE id='ca888888-8888-4888-8888-333333333333'; RAISE EXCEPTION 'mutation accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN INSERT INTO public.nucleo_coordination_orders(id,expectation_id,module_id,workstream_id,title,instruction,expected_result,priority)
+ VALUES('ca888888-8888-4888-8888-333333333333','ca888888-8888-4888-8888-333333333333','ca888888-8888-4888-8888-111111111111','ca888888-8888-4888-8888-222222222222','Diagnóstico de expectativa do gestor','Modified instruction','Parecer fundamentado com necessidade original preservada, diagnóstico, proposta de frente e mapa incremental, critérios de aceite e próxima decisão do gestor.','alta');
+ RAISE EXCEPTION 'modified order accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+INSERT INTO public.nucleo_coordination_orders(id,expectation_id,module_id,workstream_id,title,instruction,expected_result,priority)
+VALUES('ca888888-8888-4888-8888-333333333333','ca888888-8888-4888-8888-333333333333','ca888888-8888-4888-8888-111111111111','ca888888-8888-4888-8888-222222222222','Diagnóstico de expectativa do gestor','Investigue exclusivamente a expectativa original abaixo, reconcilie patrimônio e mapa, indique frente existente ou proposta de nova, evidências, diferença residual e menor evolução. Não altere código, dados, permissões ou produção. Não autoriza desenvolvimento.'||chr(10)||chr(10)||'  Minha expectativa original.  ','Parecer fundamentado com necessidade original preservada, diagnóstico, proposta de frente e mapa incremental, critérios de aceite e próxima decisão do gestor.','alta');
+SELECT set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM public.nucleo_manager_expectations) THEN RAISE EXCEPTION 'unauthorized read'; END IF; END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+SELECT * FROM nucleo_u06f_private.register_co_return('ca888888-8888-4888-8888-444444444444','ca888888-8888-4888-8888-333333333333','TSTEXP','ca888888-8888-4888-8888-222222222222','entregue','Parecer','Evidência','Residual');
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.nucleo_manager_expectations e JOIN public.nucleo_coordination_orders o ON o.expectation_id=e.id WHERE e.id='ca888888-8888-4888-8888-333333333333' AND o.status='entregue' AND o.result='Parecer' AND e.original_text='  Minha expectativa original.  ')
+ OR EXISTS(SELECT 1 FROM exp_m3 prior FULL JOIN public.nucleo_development_workstreams w ON prior.id=w.id WHERE prior.state IS DISTINCT FROM to_jsonb(w))
+ OR EXISTS(SELECT 1 FROM exp_events prior FULL JOIN public.nucleo_development_events e ON prior.id=e.id WHERE prior.state IS DISTINCT FROM to_jsonb(e))
+ OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('anon','service_role') AND (has_table_privilege(rolname,'public.nucleo_manager_expectations','SELECT') OR has_any_column_privilege(rolname,'public.nucleo_manager_expectations','INSERT,UPDATE')))
+ THEN RAISE EXCEPTION 'expectation return, preservation or ACL failed'; END IF;
+END $$;
+ROLLBACK;
+SELECT 'PASS EXP: authenticated capture without front, exact original, scope, correlated CO05 return, ACL, M3 preservation';
