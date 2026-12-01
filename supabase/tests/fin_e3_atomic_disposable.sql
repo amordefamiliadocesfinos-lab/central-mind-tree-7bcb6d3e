@@ -251,6 +251,9 @@ BEGIN
  IF h<>public.fin_e3_statement_hash_candidate(b,d,21.00,'receber',' CRÉDITO confirmado! ',NULL) THEN RAISE EXCEPTION 'normalized identity mismatch'; END IF;
  h2:=public.fin_e3_statement_hash_candidate(b,d,21,'receber','Crédito confirmado','FITID-1');
  IF h2=h OR h2=public.fin_e3_statement_hash_candidate(b,d,22,'receber','Crédito confirmado','FITID-1') THEN RAISE EXCEPTION 'FITID identity collision'; END IF;
+ -- Use a separate date from the earlier batch fixture: same-value nearby facts now require review.
+ d:=d+30;
+ h:=public.fin_e3_statement_hash_candidate(b,d,21,'receber','Crédito confirmado',NULL);
  rows:=jsonb_build_array(jsonb_build_object('mode','new','type','receber','value','21.00','movement_date',d,'hash',h,'description','Crédito confirmado'));
  SELECT current_balance INTO balance FROM public.financial_accounts WHERE id=b;
  SELECT count(*) INTO ne FROM public.financial_entries;SELECT count(*) INTO nm FROM public.financial_movements;
@@ -276,6 +279,10 @@ BEGIN
  IF (result->>'count')::int<>1 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance+21 THEN RAISE EXCEPTION 'authorized fixture result mismatch'; END IF;
  result:=public.fin_e3_statement_authorized_batch_candidate(b,'fixture.csv','csv',rows);
  IF (result->'rows'->0->>'replayed')::boolean IS DISTINCT FROM true OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance+21 THEN RAISE EXCEPTION 'canonical replay mismatch'; END IF;
+ h2:=public.fin_e3_statement_hash_candidate(b,d,21,'receber','Outra descrição','FITID-2');
+ BEGIN PERFORM public.fin_e3_statement_authorized_batch_candidate(b,'fixture.ofx','ofx',jsonb_build_array((rows->0)||jsonb_build_object('description','Outra descrição','external_id','FITID-2','hash',h2)));RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement possible existing fact requires review' THEN RAISE;END IF;END;
+ BEGIN PERFORM public.fin_e3_statement_authorized_batch_candidate(b,'fixture.csv','csv',jsonb_build_array(rows->0,(rows->0)||jsonb_build_object('description','Outra descrição','external_id','FITID-2','hash',h2)));RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement possible repeated batch fact requires review' THEN RAISE;END IF;END;
+ IF (SELECT count(*) FROM public.financial_entries)<>ne+1 OR (SELECT count(*) FROM public.financial_movements)<>nm+1 OR (SELECT current_balance FROM public.financial_accounts WHERE id=b)<>balance+21 THEN RAISE EXCEPTION 'cross-format rejection changed facts'; END IF;
  IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_statement_authorized_batch_candidate(uuid,text,text,jsonb)','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_statement_admin_candidate()','EXECUTE') OR has_function_privilege(role_name,'public.fin_e3_statement_hash_candidate(uuid,date,numeric,text,text,text)','EXECUTE')) THEN RAISE EXCEPTION 'candidate ACL leaked'; END IF;
  PERFORM set_config('fin_fixture.actor','',true);
  RAISE NOTICE 'PASS E3 identity fixture: canonical legacy hash, reject invalid identity, admin fixture, replay and no API grants';
