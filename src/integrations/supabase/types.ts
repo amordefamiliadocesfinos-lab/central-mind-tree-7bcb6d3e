@@ -16807,6 +16807,14 @@ export type Database = {
         }
         Returns: undefined
       }
+      fin_e3_card_writer_status_v1: {
+        Args: { p_account: string }
+        Returns: Json
+      }
+      fin_e3_import_card_purchases_v1: {
+        Args: { p_account: string; p_file_name: string; p_rows: Json }
+        Returns: Json
+      }
       finalize_order_separation: { Args: { p_order_id: string }; Returns: Json }
       finalize_order_separation_unguarded_01b: {
         Args: { p_order_id: string }

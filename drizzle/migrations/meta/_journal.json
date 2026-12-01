@@ -78,6 +78,13 @@
       "when": 1796162175745,
       "tag": "0010_nucleo_exp04_stage_acts",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796163845832,
+      "tag": "0011_fin_e3_card_session_endpoint",
+      "breakpoints": true
     }
   ]
 }
