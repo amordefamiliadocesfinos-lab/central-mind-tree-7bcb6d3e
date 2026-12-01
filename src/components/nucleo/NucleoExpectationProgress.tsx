@@ -13,7 +13,7 @@ export default function NucleoExpectationProgress({orderStatus="",decision=null,
    <span className="rounded-full border border-[#cce8d3] bg-[#dff5e6] px-3 py-1.5 text-sm font-semibold tabular-nums text-[#137333]">{count}/{journey.length} confirmados</span>
   </div>
   <div role="progressbar" aria-label="Marcos confirmados da jornada" aria-valuemin={0} aria-valuemax={journey.length} aria-valuenow={count} aria-valuetext={count+" de "+journey.length+" marcos confirmados"} className="flex h-2.5 gap-1 overflow-hidden rounded-full bg-[#d9dfe9] dark:bg-slate-700">
-   {journey.map((step,i)=><span key={step.label} aria-hidden="true" className={"h-full flex-1 rounded-full "+(step.done?"bg-[#34a853]":i===next?"bg-[#1a73e8]":"bg-[#cdd7e5] dark:bg-slate-600")}/>)}
+   {journey.map((step,i)=><span key={step.label} aria-hidden="true" className={"h-full flex-1 rounded-full "+(step.done?"bg-[#34a853]":i===next?"bg-[#e8f0fe] ring-1 ring-inset ring-[#1a73e8]":"bg-[#cdd7e5] dark:bg-slate-600")}/>)}
   </div>
   {halted&&<p className={"flex items-center gap-2 rounded-lg border p-2 text-xs font-medium "+tone}><AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0"/>{interruption}</p>}
   <ol className="grid gap-1.5 sm:grid-cols-2">
