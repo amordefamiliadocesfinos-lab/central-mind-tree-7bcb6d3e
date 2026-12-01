@@ -29,9 +29,7 @@ ALTER TABLE public.nucleo_development_events ADD CONSTRAINT nucleo_m3_registrati
   AND after_state->>'status'='planejado' AND after_state->>'result_assessment'='nao_avaliado'
   AND after_state->>'evidence_state'='sem_evidencia'
   AND after_state->>'result_source'=registration_reference
-  AND registration_reference ~ '^https://github[.]com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*'43bc9a9b-2ee9-4a9c-972e-49e29fd2711a'::uuid AND registration_request_id='6eaa0e4c-1c69-4c69-86ef-31c5ab2e61f1'::uuid AND registration_reference='https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7242890707')))
-);
-
+  AND registration_reference ~ '^https://github[.]com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/[1-9][0-9]*#issuecomment-[1-9][0-9]*$'
   AND after_state->>'created_by_auth_uid' IS NULL AND after_state->>'updated_by_auth_uid' IS NULL
   AND after_state->>'achieved_result'='' AND after_state->>'result_evidence'='',false))
  OR (event_type='criado' AND before_state IS NULL AND workstream_id='43bc9a9b-2ee9-4a9c-972e-49e29fd2711a'::uuid AND registration_request_id='6eaa0e4c-1c69-4c69-86ef-31c5ab2e61f1'::uuid AND registration_reference='https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7242890707')))
