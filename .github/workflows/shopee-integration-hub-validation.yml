@@ -173,6 +173,17 @@ jobs:
           export PGDATABASE=push_e23_transport_disposable
           SHOPEE_PUSH_TRANSPORT_TEST=1 node --test services/integration-hub/tests/shopee-push-persistence-transport.test.mjs
 
+      - name: E2.4 Push dispatch concurrency proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e24_disposable
+          trap 'dropdb --if-exists push_e24_disposable' EXIT
+          export PGDATABASE=push_e24_disposable
+          SHOPEE_PUSH_DISPATCH_TEST=1 node --test services/integration-hub/tests/shopee-push-dispatch-postgres.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 
