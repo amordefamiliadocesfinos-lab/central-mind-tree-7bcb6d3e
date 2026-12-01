@@ -1,0 +1,24 @@
+// Pre-P4 candidate only, matches the hard-off client contract. No deployment.
+import {privateRead,readBounded} from './crm_p3_private_adapters_LAB_ONLY.mjs';
+const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+const deny=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
+export async function privateReviewCandidate(request,config,ports){
+ if(config?.labOnly!==true||config?.enabled!==true||request.method!=='POST')return deny();
+ const signal=AbortSignal.any([request.signal,AbortSignal.timeout(15000)]);
+ try{
+  const token=request.headers.get('authorization');
+  if(!token?.startsWith('Bearer ')||token.length>8192)return deny();
+  const bytes=await readBounded(new Response(request.body),signal,1024);
+  const b=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));bytes.fill(0);
+  if(!b||!['resolve','authorize','read'].includes(b.action)||b.purpose!=='ocr'||![b.contact_id,b.conversation_id,b.message_id].every(uuid))return deny();
+  const keys=b.action==='resolve'?'action,contact_id,conversation_id,message_id,purpose':'action,asset_id,contact_id,conversation_id,message_id,purpose';
+  if(Object.keys(b).sort().join(',')!==keys||(b.action!=='resolve'&&!uuid(b.asset_id)))return deny();
+  const actor=await ports.authenticate(token,signal);if(!actor||!uuid(actor.userId)||!uuid(actor.sessionId))return deny();
+  const scope=(a,s)=>ports.rpc('crm_pre_p4_lab_resolve_scope',{p_actor:a.userId,p_session:a.sessionId,p_contact:b.contact_id,p_conversation:b.conversation_id,p_message:b.message_id,p_asset:b.asset_id??null},s);
+  const asset=await scope(actor,signal);
+  if(signal.aborted||!uuid(asset)||(b.action!=='resolve'&&asset!==b.asset_id))return deny();
+  if(b.action==='resolve')return Response.json({asset_id:asset},{headers:{'Cache-Control':'no-store'}});
+  if(b.action==='authorize')return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
+  return privateRead(new Request('http://127.0.0.1/lab',{method:'POST',headers:{authorization:token},body:JSON.stringify({asset_id:asset,purpose:'ocr'}),signal}),config,{...ports,resolve:async(a,id,purpose,s)=>id===asset&&purpose==='ocr'&&await scope(a,s)===id?ports.resolve(a,id,purpose,s):null});
+ }catch{return deny()}
+}
