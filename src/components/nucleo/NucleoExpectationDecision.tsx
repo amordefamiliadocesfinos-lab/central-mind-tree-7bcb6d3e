@@ -1,0 +1,62 @@
+import {useEffect,useRef,useState} from "react";
+import type {SupabaseClient} from "@supabase/supabase-js";
+import {supabase} from "@/integrations/supabase/client";
+import {Button} from "@/components/ui/button";
+import {Textarea} from "@/components/ui/textarea";
+const db=supabase as unknown as SupabaseClient;
+type Proposal={code:string;title:string;specialist:string;expected_result:string;map:string;initial_scope:string;acceptance:string};
+type Decision={expectation_id:string;return_request:string;decision:string;note:string;proposal:Proposal|Record<string,never>;front_id:string|null;decided_at:string;decided_by:string};
+type Props={uid:string;id:string;request:string;original:string;moduleId:string;moduleCode:string};
+const fields:[keyof Proposal,string,number][]=[["code","Código da frente",80],["title","Título",180],["specialist","Responsável funcional",180],["expected_result","Resultado esperado",4000],["map","Mapa candidato (não autoriza etapas posteriores)",8000],["initial_scope","Primeira etapa exclusivamente consultiva",4000],["acceptance","Critérios de aceite",4000]];
+const blank:Proposal={code:"",title:"",specialist:"",expected_result:"",map:"",initial_scope:"",acceptance:""};
+const pilot:Proposal={code:"CRM-SA",title:"Atendimento semiautomático e continuidade supervisionada",specialist:"Especialista CRM 11 (papel funcional)",expected_result:"Jornada comercial integrada, assistida e progressivamente automatizável, com confirmação humana antes de efeitos e continuidade comercial coerente.",map:"S0 — Inventário funcional por diferença.\nS1 — Atendimento assistido integrado.\nS2 — Continuidade comercial supervisionada.\nS3 — Piloto operacional humano autorizado.\nS4 — Automação controlada, com autorização específica por classe.\nReutilizar CRM-UX02 e preservar integralmente CRM 10, seus mapas, checkpoints e gates documentais. S1–S4 não autorizadas.",initial_scope:"S0 — Diagnóstico funcional por diferença. Recuperar patrimônio e inventariar capacidades/lacunas/provas/responsáveis; identificar dependências com CRM-UX02 e preservar CRM 10. Não usar dados reais nem testes produtivos. Não iniciar S1–S4.",acceptance:"Matriz capacidade existente/lacuna/prova/responsável e jornada de referência; critérios de risco e dependências identificados sem reconstruir recursos. Submeter escopo S1 a decisão expressa do gestor."};
+const labels:Record<string,string>={aprovar:"Frente aprovada — etapa consultiva inicial autorizada",refinar:"Refinamento solicitado",recusar:"Proposta recusada"};
+export default function NucleoExpectationDecision({uid,id,request,original,moduleId,moduleCode}:Props){
+ const isPilot=id==="4d5f1494-064c-4b1a-8c74-d5615806102e"&&request==="b3e0b2c1-1c7d-4a6f-9a53-4d5f1494064c";
+ const [proposal,setProposal]=useState<Proposal>(()=>isPilot?{...pilot}:{...blank,code:moduleCode+"-"});
+ const [choice,setChoice]=useState("aprovar"),[note,setNote]=useState(""),[confirmed,setConfirmed]=useState(false),[saved,setSaved]=useState<Decision|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(""),[frontVerified,setFrontVerified]=useState(false);
+ const live=useRef(false),writing=useRef(false);
+ const read=async()=>{
+  const q=await db.from("nucleo_expectation_decisions").select("*").eq("expectation_id",id).maybeSingle();
+  if(q.error)throw Error("Decisão indisponível: "+q.error.message);
+  const d=q.data as Decision|null;
+  if(d&&d.return_request!==request)throw Error("Decisão divergente do retorno. Não repetir.");
+  let verified=false;
+  if(d?.front_id){
+   const [f,h]=await Promise.all([db.from("nucleo_development_workstreams").select("id,parent_id,code").eq("id",d.front_id).maybeSingle(),db.from("nucleo_development_events").select("after_state,actor_auth_uid,event_type,registration_origin").eq("workstream_id",d.front_id).eq("event_type","criado")]);
+   const event=h.data?.[0],a=event?.after_state;
+   verified=!f.error&&!h.error&&!!f.data&&f.data.parent_id===moduleId&&f.data.code===d.proposal.code&&h.data?.length===1&&event?.actor_auth_uid===d.decided_by&&event?.registration_origin==="auth_app"&&a?.user_need===original&&a?.expected_result===d.proposal.expected_result&&a?.result_source==="NUC-EXP decisão autenticada "+id+"; diagnóstico entregue request "+request;
+   if(!verified)throw Error("Decisão existe, mas vínculo/histórico não confirmado. Não repetir.");
+  }
+  if(live.current){setSaved(d);setFrontVerified(verified);}
+  return d;
+ };
+ useEffect(()=>{live.current=true;setLoading(true);setError("");void read().catch(e=>{if(live.current)setError(String(e.message||e));}).finally(()=>{if(live.current)setLoading(false);});return()=>{live.current=false;};},[uid,id,request]);
+ const valid=note.trim().length>=10&&note.length<=4000&&confirmed&&(choice!=="aprovar"||(fields.every(([k,,max])=>proposal[k].trim().length>=3&&proposal[k].length<=max)&&proposal.code.startsWith(moduleCode+"-")&&/^[A-Z][A-Z0-9]{0,11}(-[A-Z0-9]{1,12})*$/.test(proposal.code)));
+ const submit=async()=>{
+  if(!valid||saved||loading||error||writing.current)return;
+  writing.current=true;setBusy(true);setError("");
+  try{
+   const old=await read();if(old||!live.current)return;
+   const {data:auth}=await supabase.auth.getUser();if(auth.user?.id!==uid||!live.current)throw Error("Sessão alterada.");
+   const row={expectation_id:id,return_request:request,decision:choice,note,proposal:choice==="aprovar"?proposal:{}};
+   const q=await db.from("nucleo_expectation_decisions").insert(row);
+   if(q.error&&q.error.code!=="23505")throw Error("Decisão não confirmada: "+q.error.message);
+   const d=await read();
+   if(!d||d.decided_by!==uid||d.decision!==choice||d.note!==note||(choice==="aprovar"&&fields.some(([k])=>d.proposal[k]!==proposal[k])))throw Error("Readback não corresponde à decisão. Atualize antes de repetir.");
+  }catch(e){if(live.current)setError(e instanceof Error?e.message:"Decisão não confirmada.");}finally{writing.current=false;if(live.current)setBusy(false);}
+ };
+ return <section className="rounded-lg border border-blue-200 bg-blue-50/30 p-4 space-y-3" aria-label="Decisão do gestor">
+ <h4 className="font-semibold">Decisão do gestor</h4>
+ {loading?<p role="status">Consultando decisão…</p>:saved?<div className="space-y-2"><p role="status" className="font-semibold">{labels[saved.decision]}</p><p className="whitespace-pre-wrap break-words text-sm">{saved.note}</p>{saved.front_id&&<><p className="font-medium">{saved.proposal.code} — {saved.proposal.title}</p><p className="text-sm whitespace-pre-wrap">{saved.proposal.initial_scope}</p><p className="text-sm">{frontVerified?"Registro M3 e evento de criação autenticado confirmados.":"Vínculo pendente de conferência."}</p><p className="text-sm">Acompanhe a frente na Visão do gestor. Acione o responsável funcional manualmente, somente para a etapa inicial. Não autoriza implementação posterior.</p></>}<p className="text-xs text-slate-500">{new Date(saved.decided_at).toLocaleString("pt-BR")} · {saved.expectation_id}</p></div>:!error&&<>
+ <p className="text-sm">Revise os campos antes de decidir. A aprovação cria uma frente planejada e autoriza somente investigação consultiva. Não autoriza código, efeitos de domínio ou etapas posteriores.</p>
+ <label className="block text-sm">Decisão<select className="mt-1 w-full rounded-md border p-2" disabled={busy} value={choice} onChange={e=>{setChoice(e.target.value);setConfirmed(false);}}><option value="aprovar">Aprovar nova frente</option><option value="refinar">Solicitar refinamento</option><option value="recusar">Recusar proposta</option></select></label>
+ {choice==="aprovar"&&<div className="space-y-2">{isPilot&&<p className="text-sm">Proposta pré-preenchida a partir do parecer CRM 11. Revise e confirme; não é uma autorização automática.</p>}{fields.map(([k,label,max])=><label key={k} className="block text-sm">{label}<Textarea rows={k==="map"?5:2} maxLength={max} value={proposal[k]} disabled={busy} onChange={e=>{setProposal(p=>({...p,[k]:e.target.value}));setConfirmed(false);}}/></label>)}</div>}
+ {choice!=="aprovar"&&<p className="text-sm">A decisão ficará registrada. Não cria frente, não reemite ordem e não aciona o especialista automaticamente.</p>}
+ <label className="block text-sm">Fundamentação da decisão<Textarea rows={2} value={note} maxLength={4000} disabled={busy} onChange={e=>{setNote(e.target.value);setConfirmed(false);}}/></label>
+ <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo a decisão e seus limites. O registro é imutável.</label>
+ <Button disabled={!valid||busy} onClick={()=>void submit()}>{busy?"Registrando…":choice==="aprovar"?"Aprovar frente e autorizar etapa inicial":"Registrar decisão"}</Button>
+ </>}
+ {error&&<p role="alert" className="text-sm text-red-800">{error} Atualize as expectativas antes de nova tentativa.</p>}
+ </section>;
+}
