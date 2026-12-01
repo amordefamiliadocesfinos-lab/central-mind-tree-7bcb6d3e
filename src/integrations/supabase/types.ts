@@ -4905,6 +4905,148 @@ export type Database = {
           },
         ]
       }
+      health_d01_hydration_logs: {
+        Row: {
+          athlete_id: string
+          beverage: string
+          container_label: string | null
+          created_at: string
+          created_by: string
+          id: string
+          log_date: string
+          void_reason: string | null
+          voided_at: string | null
+          voided_by: string | null
+          volume_ml: number
+        }
+        ComputedFields: never
+        Insert: {
+          athlete_id: string
+          beverage: string
+          container_label?: string | null
+          created_at?: string
+          created_by?: string
+          id: string
+          log_date: string
+          void_reason?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
+          volume_ml: number
+        }
+        Update: {
+          athlete_id?: string
+          beverage?: string
+          container_label?: string | null
+          created_at?: string
+          created_by?: string
+          id?: string
+          log_date?: string
+          void_reason?: string | null
+          voided_at?: string | null
+          voided_by?: string | null
+          volume_ml?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "health_d01_hydration_logs_athlete_id_fkey"
+            columns: ["athlete_id"]
+            isOneToOne: false
+            referencedRelation: "health_athletes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      health_d01_hydration_preferences: {
+        Row: {
+          athlete_id: string
+          favorites: NonNullable<Json>
+          updated_at: string
+          updated_by: string
+          water_goal_ml: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          athlete_id: string
+          favorites?: NonNullable<Json>
+          updated_at?: string
+          updated_by?: string
+          water_goal_ml?: number | null
+        }
+        Update: {
+          athlete_id?: string
+          favorites?: NonNullable<Json>
+          updated_at?: string
+          updated_by?: string
+          water_goal_ml?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "health_d01_hydration_preferences_athlete_id_fkey"
+            columns: ["athlete_id"]
+            isOneToOne: true
+            referencedRelation: "health_athletes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      health_d01_meal_intentions: {
+        Row: {
+          added_fat: string
+          athlete_id: string
+          consumed_item_id: string | null
+          created_at: string
+          description: string
+          id: string
+          meal_type: string
+          planned_date: string
+          preparation_method: string
+          resolved_at: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          added_fat?: string
+          athlete_id: string
+          consumed_item_id?: string | null
+          created_at?: string
+          description: string
+          id: string
+          meal_type: string
+          planned_date: string
+          preparation_method?: string
+          resolved_at?: string | null
+          status?: string
+        }
+        Update: {
+          added_fat?: string
+          athlete_id?: string
+          consumed_item_id?: string | null
+          created_at?: string
+          description?: string
+          id?: string
+          meal_type?: string
+          planned_date?: string
+          preparation_method?: string
+          resolved_at?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "health_d01_meal_intentions_athlete_id_fkey"
+            columns: ["athlete_id"]
+            isOneToOne: false
+            referencedRelation: "health_athletes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "health_d01_meal_intentions_consumed_item_id_fkey"
+            columns: ["consumed_item_id"]
+            isOneToOne: false
+            referencedRelation: "health_meal_items"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       health_declared_equipment: {
         Row: {
           athlete_id: string
@@ -5747,6 +5889,7 @@ export type Database = {
       }
       health_meal_items: {
         Row: {
+          added_fat: string
           athlete_id: string
           basis_amount_snapshot: number | null
           basis_unit_snapshot: string | null
@@ -5769,6 +5912,7 @@ export type Database = {
           id: string
           item_name_snapshot: string
           meal_log_id: string
+          preparation_method: string
           preparation_state: string
           protein_g_snapshot: number | null
           quantity: number | null
@@ -5782,6 +5926,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          added_fat?: string
           athlete_id: string
           basis_amount_snapshot?: number | null
           basis_unit_snapshot?: string | null
@@ -5804,6 +5949,7 @@ export type Database = {
           id?: string
           item_name_snapshot: string
           meal_log_id: string
+          preparation_method?: string
           preparation_state?: string
           protein_g_snapshot?: number | null
           quantity?: number | null
@@ -5816,6 +5962,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          added_fat?: string
           athlete_id?: string
           basis_amount_snapshot?: number | null
           basis_unit_snapshot?: string | null
@@ -5838,6 +5985,7 @@ export type Database = {
           id?: string
           item_name_snapshot?: string
           meal_log_id?: string
+          preparation_method?: string
           preparation_state?: string
           protein_g_snapshot?: number | null
           quantity?: number | null
@@ -9748,9 +9896,74 @@ export type Database = {
           },
         ]
       }
+      nucleo_collaboration_requests: {
+        Row: {
+          expected_result: string
+          id: string
+          instruction: string
+          priority: string
+          registration_origin: string
+          rejected_at: string | null
+          rejected_by: string | null
+          rejection_reason: string
+          requested_at: string
+          source_front_id: string
+          source_reference: string
+          target_front_id: string
+          title: string
+        }
+        ComputedFields: never
+        Insert: {
+          expected_result: string
+          id: string
+          instruction: string
+          priority: string
+          registration_origin?: string
+          rejected_at?: string | null
+          rejected_by?: string | null
+          rejection_reason?: string
+          requested_at?: string
+          source_front_id: string
+          source_reference: string
+          target_front_id: string
+          title: string
+        }
+        Update: {
+          expected_result?: string
+          id?: string
+          instruction?: string
+          priority?: string
+          registration_origin?: string
+          rejected_at?: string | null
+          rejected_by?: string | null
+          rejection_reason?: string
+          requested_at?: string
+          source_front_id?: string
+          source_reference?: string
+          target_front_id?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "nucleo_collaboration_requests_source_front_id_fkey"
+            columns: ["source_front_id"]
+            isOneToOne: false
+            referencedRelation: "nucleo_development_workstreams"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "nucleo_collaboration_requests_target_front_id_fkey"
+            columns: ["target_front_id"]
+            isOneToOne: false
+            referencedRelation: "nucleo_development_workstreams"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       nucleo_coordination_orders: {
         Row: {
           cancel_reason: string
+          collaboration_id: string | null
           evidence: string
           expected_result: string
           id: string
@@ -9772,6 +9985,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           cancel_reason?: string
+          collaboration_id?: string | null
           evidence?: string
           expected_result: string
           id?: string
@@ -9792,6 +10006,7 @@ export type Database = {
         }
         Update: {
           cancel_reason?: string
+          collaboration_id?: string | null
           evidence?: string
           expected_result?: string
           id?: string
@@ -9811,6 +10026,13 @@ export type Database = {
           workstream_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "nucleo_coordination_orders_collaboration_id_fkey"
+            columns: ["collaboration_id"]
+            isOneToOne: false
+            referencedRelation: "nucleo_collaboration_requests"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "nucleo_coordination_orders_module_id_fkey"
             columns: ["module_id"]
@@ -16572,6 +16794,101 @@ export type Database = {
         }
         Returns: undefined
       }
+      health_d01_log_catalog_preparation: {
+        Args: {
+          p_fat: string
+          p_food: string
+          p_meal: string
+          p_method: string
+          p_origin: string
+          p_quantity: number
+          p_request: string
+          p_unit: string
+        }
+        Returns: string
+      }
+      health_d01_log_hydration: {
+        Args: {
+          p_athlete: string
+          p_beverage: string
+          p_container: string
+          p_date: string
+          p_request: string
+          p_volume: number
+        }
+        Returns: string
+      }
+      health_d01_log_quick_meal_preparation: {
+        Args: {
+          p_athlete_id: string
+          p_client_event_id: string
+          p_description: string
+          p_fat: string
+          p_log_date: string
+          p_meal_type: string
+          p_method: string
+        }
+        Returns: string
+      }
+      health_d01_plan_meal: {
+        Args: {
+          p_athlete_id: string
+          p_date: string
+          p_description: string
+          p_meal_type: string
+          p_request: string
+        }
+        Returns: string
+      }
+      health_d01_plan_meal_preparation: {
+        Args: {
+          p_athlete_id: string
+          p_date: string
+          p_description: string
+          p_fat: string
+          p_meal_type: string
+          p_method: string
+          p_request: string
+        }
+        Returns: string
+      }
+      health_d01_resolve_meal: {
+        Args: {
+          p_action: string
+          p_athlete_id: string
+          p_date: string
+          p_intention: string
+        }
+        Returns: string
+      }
+      health_d01_save_hydration_preferences: {
+        Args: {
+          p_athlete: string
+          p_expected_at: string
+          p_favorites: Json
+          p_goal: number
+        }
+        Returns: string
+      }
+      health_d01_void_hydration: {
+        Args: {
+          p_athlete: string
+          p_date: string
+          p_entry: string
+          p_reason: string
+        }
+        Returns: string
+      }
+      health_d02_confirm_composition: {
+        Args: {
+          p_athlete: string
+          p_date: string
+          p_original: string
+          p_parts: Json
+          p_request: string
+        }
+        Returns: string[]
+      }
       health_f19_cancel_interval: {
         Args: { p_client_event_id: string; p_interval_id: string }
         Returns: string
@@ -16873,6 +17190,16 @@ export type Database = {
           p_quantity?: number
           p_recipe_version_id?: string
           p_unit_code?: string
+        }
+        Returns: string
+      }
+      health_m5_log_quick_meal: {
+        Args: {
+          p_athlete_id: string
+          p_client_event_id: string
+          p_description: string
+          p_log_date: string
+          p_meal_type: string
         }
         Returns: string
       }
