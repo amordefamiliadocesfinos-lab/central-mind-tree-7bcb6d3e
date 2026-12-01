@@ -142,7 +142,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
   const messageId=randomUUID(),receiptId=randomUUID(),external=randomUUID(),mediaId='67890',dedup='meta_cloud_api:'+instance2+':message:'+external;
   sql("INSERT INTO public.integration_webhook_receipts VALUES ("+[receiptId,'meta_cloud_api',instance2,'message',dedup,'processing'].map(q).join(',')+");");
   sql("INSERT INTO public.service_messages(id,conversation_id,sender,provider_name,provider_instance_ref,external_message_id,direction,media_mime_type,source) VALUES ("+[messageId,conv,'customer','meta_cloud_api',instance2,external,'inbound','application/pdf','provider'].map(q).join(',')+");");
-  const entry={ctx:{receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact},e:{accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,contactPhoneRaw:senderId,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup}};
+  const entry={ctx:{receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact},e:{accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,providerInstanceObserved:true,contactPhoneRaw:senderId,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup}};
   assert.equal(await op.stagePrelink(entry.e,entry.ctx),true);return entry;
  };
  const a=await context(),p=withDurableUpload(op,a.ctx.receiptId);
@@ -185,7 +185,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
   const messageId=randomUUID(),receiptId=randomUUID(),external=randomUUID(),mediaId='67890',dedup='meta_cloud_api:'+instance2+':message:'+external;
   sql("INSERT INTO public.integration_webhook_receipts VALUES ("+[receiptId,'meta_cloud_api',instance2,'message',dedup,'processing'].map(q).join(',')+");");
   const ctx={receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact};
-  const e={accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,contactPhoneRaw:senderId,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup};
+  const e={accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,providerInstanceObserved:true,contactPhoneRaw:senderId,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup};
   const persist=()=>sql("INSERT INTO public.service_messages(id,conversation_id,sender,provider_name,provider_instance_ref,external_message_id,direction,media_mime_type,source) VALUES ("+[messageId,conv,'customer','meta_cloud_api',instance2,external,'inbound','application/pdf','provider'].map(q).join(',')+");");
   return {ctx,e,persist};
  }
@@ -233,6 +233,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(isPrivateInboundCandidate(pending.e,true,null),false);
  assert.equal(isPrivateInboundCandidate(pending.e,false,instance2),false);
  const wrong=prelinkFixture();
+ assert.equal(await stagePrivatePrelink({...wrong.e,providerInstanceObserved:false},wrong.ctx,conf,op),false);
  assert.equal(await stagePrivatePrelink({...wrong.e,contactPhoneRaw:'550000000002'},wrong.ctx,conf,op),false);
  sql("UPDATE public.service_conversations SET contact_id="+q(other)+" WHERE id="+q(conv));
  assert.equal(await stagePrivatePrelink(wrong.e,{...wrong.ctx,contactId:other},conf,op),false);
@@ -240,6 +241,8 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(await stagePrivatePrelink(wrong.e,wrong.ctx,conf,op),true);
  wrong.persist();
  assert.equal((await recoverSignedPrivateReplay({...wrong.e,contactPhoneRaw:'550000000002'},conf,op)).state,'pending_reconciliation');
+ sql("UPDATE crm_private_documents.access_grants SET revoked_at=NULL WHERE auth_user_id="+q(operator.id)+" AND purpose='ocr';");
+ assert.equal((await review(operator,'resolve')).status,200);
  sql("UPDATE crm_private_documents.provider_contact_authority SET revoked_at=now() WHERE instance="+q(instance2));
  assert.equal((await recoverSignedPrivateReplay(wrong.e,conf,op)).state,'pending_reconciliation');
  assert.equal((await review(operator,'resolve')).status,404);
