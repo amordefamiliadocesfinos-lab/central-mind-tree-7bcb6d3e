@@ -330,3 +330,47 @@ BEGIN
  PERFORM set_config('fin_fixture.actor','',true);
  RAISE NOTICE 'PASS protected identity, expired authority, linked production rejection, unchanged cash and replay';
 END $pilot_test$;
+
+ALTER TABLE public.financial_entries ADD COLUMN imported_by text;
+\ir ../../docs/architecture/proposals/FIN_E3_CARD_PURCHASE_WRITER_NAO_APLICAR.sql
+CREATE FUNCTION public.fixture_card_purchase_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.description='Fixture card insert failure' THEN RAISE EXCEPTION 'injected card insert failure'; END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER fixture_card_purchase_fail BEFORE INSERT ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION public.fixture_card_purchase_fail();
+DO $cardtest$
+DECLARE card uuid:='00000000-0000-0000-0000-000000000013'; bank uuid:='00000000-0000-0000-0000-000000000012'; d date:='2027-07-01'; actor uuid; cat uuid:=gen_random_uuid();
+ rows jsonb; result jsonb; ne bigint; nm bigint; balances jsonb; h1 text; h2 text; h3 text; r jsonb;
+BEGIN
+ SELECT auth_user_id INTO STRICT actor FROM public.app_users WHERE role='Administrador' AND access_model='legacy' AND is_active AND auth_user_id IN (SELECT id FROM auth.users WHERE NOT is_anonymous);
+ INSERT INTO public.financial_categories VALUES(cat,'Fixture expense','pagar',true);
+ PERFORM set_config('fin_fixture.actor',actor::text,true);
+ h1:=public.fin_e3_statement_hash_candidate(card,d,50,'pagar','Fixture fuel','FITID-1');
+ h2:=public.fin_e3_statement_hash_candidate(card,d,50,'pagar','Fixture fuel','FITID-2');
+ h3:=public.fin_e3_statement_hash_candidate(card,d,3.63,'pagar','Fixture IOF','FITID-1');
+ rows:=jsonb_build_array(
+ jsonb_build_object('mode','new','type','pagar','hash',h1,'description','Fixture fuel','external_id','FITID-1','movement_date',d,'value',50,'category_id',cat),
+ jsonb_build_object('mode','new','type','pagar','hash',h2,'description','Fixture fuel','external_id','FITID-2','movement_date',d,'value',50,'category_id',cat),
+ jsonb_build_object('mode','new','type','pagar','hash',h3,'description','Fixture IOF','external_id','FITID-1','movement_date',d,'value',3.63,'category_id',cat));
+ SELECT count(*) INTO ne FROM public.financial_entries;
+ SELECT count(*) INTO nm FROM public.financial_movements;
+ SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',rows); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected card authorization required' THEN RAISE; END IF; END;
+ INSERT INTO fin_e3_card_private.authorizations VALUES(actor,card,'fixture-only',now()+interval '1 hour',true);
+ BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',jsonb_build_array(rows->0,rows->0)); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'duplicate card hash' THEN RAISE; END IF; END;
+ r:=jsonb_build_object('mode','new','type','pagar','hash',public.fin_e3_statement_hash_candidate(card,d,17,'pagar','Fixture card insert failure','FAIL'),'description','Fixture card insert failure','external_id','FAIL','movement_date',d,'value',17,'category_id',cat);
+ BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',rows||jsonb_build_array(r)); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'injected card insert failure' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_entries)<>ne THEN RAISE EXCEPTION 'partial card batch committed'; END IF;
+ result:=public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',rows);
+ IF (result->>'new_count')::int<>3 OR (SELECT count(*) FROM public.financial_entries WHERE import_hash IN(h1,h2,h3) AND value_paid=0 AND payment_date IS NULL AND NOT is_conciliated AND account_id=card AND category_id=cat)<>3 THEN RAISE EXCEPTION 'card obligations incorrect'; END IF;
+ result:=public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',rows);
+ IF (result->>'new_count')::int<>0 OR (SELECT count(*) FROM public.financial_entries)<>ne+3 THEN RAISE EXCEPTION 'card replay duplicated'; END IF;
+ r:=jsonb_build_object('mode','new','type','pagar','hash',public.fin_e3_statement_hash_candidate(card,d,50,'pagar','Changed label','OTHER'),'description','Changed label','external_id','OTHER','movement_date',d,'value',50,'category_id',cat);
+ BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',jsonb_build_array(r)); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'possible existing card purchase requires review' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',jsonb_build_array((rows->0)||jsonb_build_object('type','receber'))); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid card purchase identity' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances THEN RAISE EXCEPTION 'card changed cash'; END IF;
+ IF (public.fin_e3_card_writer_status_v1(card)->>'ready')::boolean IS DISTINCT FROM false OR EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) r(role_name) WHERE has_function_privilege(role_name,'public.fin_e3_import_card_purchases_v1(uuid,text,jsonb)','EXECUTE') OR has_schema_privilege(role_name,'fin_e3_card_private','USAGE')) THEN RAISE EXCEPTION 'card access leak'; END IF;
+ PERFORM set_config('fin_fixture.actor','',true);
+ RAISE NOTICE 'PASS card obligations, duplicate FITID with distinct facts, same-value purchases, rollback, replay and unchanged cash';
+END $cardtest$;
