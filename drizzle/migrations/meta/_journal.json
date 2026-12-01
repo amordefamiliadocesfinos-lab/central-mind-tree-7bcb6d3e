@@ -71,6 +71,13 @@
       "when": 1796161329941,
       "tag": "0009_e2_7_shopee_push_persistence",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796162175745,
+      "tag": "0010_nucleo_exp04_stage_acts",
+      "breakpoints": true
     }
   ]
 }

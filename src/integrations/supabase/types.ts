@@ -10472,6 +10472,55 @@ export type Database = {
           },
         ]
       }
+      nucleo_expectation_stage_acts: {
+        Row: {
+          act: string
+          decided_at: string
+          decided_by: string
+          delivery_event_id: string
+          front_id: string
+          note: string
+          outcome: string
+          scope: string
+        }
+        ComputedFields: never
+        Insert: {
+          act: string
+          decided_at?: string
+          decided_by?: string
+          delivery_event_id: string
+          front_id: string
+          note: string
+          outcome: string
+          scope?: string
+        }
+        Update: {
+          act?: string
+          decided_at?: string
+          decided_by?: string
+          delivery_event_id?: string
+          front_id?: string
+          note?: string
+          outcome?: string
+          scope?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "nucleo_expectation_stage_acts_delivery_event_id_fkey"
+            columns: ["delivery_event_id"]
+            isOneToOne: false
+            referencedRelation: "nucleo_development_events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "nucleo_expectation_stage_acts_front_id_fkey"
+            columns: ["front_id"]
+            isOneToOne: false
+            referencedRelation: "nucleo_expectation_decisions"
+            referencedColumns: ["front_id"]
+          },
+        ]
+      }
       nucleo_import_batches: {
         Row: {
           created_at: string
