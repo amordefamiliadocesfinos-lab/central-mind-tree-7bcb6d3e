@@ -6,7 +6,7 @@ const governance=fs.readFileSync("src/components/nucleo/NucleoAC01DocumentGovern
 for(const [src,fragment,why] of [
 [page,'const [developmentMode, setDevelopmentMode] = useState(true)',"Management is the default"],
 [page,'aria-label="Ambientes do Núcleo"',"Explicit environment navigation"],
-[page,'aria-pressed={developmentMode && !managerMode}',"Work selection state"],
+[page,'aria-pressed={developmentMode && !managerMode && !coordinationMode}',"Work selection state"],
 [page,'aria-pressed={!developmentMode}',"Library selection state"],
 [page,'Acompanhar trabalho',"Human-facing work entry"],
 [page,'Biblioteca local',"Local library entry"],
