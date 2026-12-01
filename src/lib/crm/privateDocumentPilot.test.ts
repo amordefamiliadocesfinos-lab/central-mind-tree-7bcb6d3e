@@ -4,8 +4,8 @@ import {createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const scope={contactId:uid(1),conversationId:uid(2),messageId:uid(3)},signal=new AbortController().signal;
 const defaults={projectUrl:'https://fixture.supabase.co',publishableKey:'synthetic-public',getToken:async()=> 'synthetic-user'};
-test('production gate hard-off; no token or network when disabled',async()=>{
- assert.equal(CRM_PRIVATE_DOCUMENT_PILOT_ENABLED,false);
+test('authorized client release; transport still makes no token or network calls when disabled',async()=>{
+ assert.equal(CRM_PRIVATE_DOCUMENT_PILOT_ENABLED,true);
  let calls=0;const api=createCrmPrivateReviewTransport({...defaults,enabled:false,getToken:async()=>{calls++;return null},request:async()=>{calls++;throw Error('no call')}});
  await assert.rejects(()=>api.resolve(scope,signal));assert.equal(calls,0);
 });
