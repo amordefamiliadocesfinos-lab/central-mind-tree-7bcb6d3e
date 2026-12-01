@@ -16,7 +16,7 @@ import { Upload, FileText, Trash2, Loader2, AlertTriangle, CheckCircle2, XCircle
 import { addDays, format, parse as parseDate, isValid, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
 import { buildUnverifiedStatementPreview } from '@/lib/financial/statementPreview';
-import {readCardOfxHeader,reviewCardStatement,type CardEntry,type CardPaymentGroup} from '@/lib/financial/cardStatementReview';
+import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,type CardEntry,type CardPaymentGroup,type CardNearbyEntry} from '@/lib/financial/cardStatementReview';
 
 export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'ignorada' | 'erro';
 
@@ -439,6 +439,14 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [blockedPreview,setBlockedPreview]=useState<ReturnType<typeof buildUnverifiedStatementPreview>|null>(null);
   const [importing, setImporting] = useState(false);
   const [cardReview,setCardReview]=useState<ReturnType<typeof reviewCardStatement>|null>(null);
+  const [cardDraft,setCardDraft]=useState<ReturnType<typeof prepareCardPurchases>|null>(null);
+  const [cardChoices,setCardChoices]=useState<Record<string,{selected:boolean;categoryId:string}>>({});
+  const [cardReady,setCardReady]=useState(false);
+  useEffect(()=>{
+    let active=true;setCardReady(false);
+    if(open&&originType==='cartao'&&accountId)void Promise.resolve((supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId})).then(({data,error})=>{if(active)setCardReady(!error&&data?.contract==='fin-e3-card-v1'&&data?.ready===true&&data?.account_id===accountId);},()=>{if(active)setCardReady(false);});
+    return()=>{active=false;};
+  },[open,originType,accountId]);
   const [writerReady,setWriterReady]=useState(false);
   useEffect(()=>{
     let active=true;setWriterReady(false);
@@ -476,7 +484,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     setOriginType('banco');
     setAccountId('');
     setFile(null);
-    setRows([]);setReviewRequired(false);setBlockedPreview(null);setCardReview(null);
+    setRows([]);setReviewRequired(false);setBlockedPreview(null);setCardReview(null);setCardDraft(null);setCardChoices({});
   };
 
   const handleClose = () => {
@@ -711,7 +719,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       toast({ title: 'Selecione um arquivo', variant: 'destructive' });
       return;
     }
-    readingRef.current=true;setReading(true);setRows([]);setBlockedPreview(null);setCardReview(null);
+    readingRef.current=true;setReading(true);setRows([]);setBlockedPreview(null);setCardReview(null);setCardDraft(null);setCardChoices({});
     let parsed:Awaited<ReturnType<typeof parseFile>>=[];
     try {
       parsed = await parseFile(file);
@@ -753,7 +761,20 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               if(!Number.isSafeInteger(group.cents))throw Error('Total de pagamento fora da precisão segura.');
             }
           }
-          setCardReview(reviewCardStatement(hashed,(entries||[]) as unknown as CardEntry[],accountId,header,groups));
+          const review=reviewCardStatement(hashed,(entries||[]) as unknown as CardEntry[],accountId,header,groups);
+          setCardReview(review);
+          const missing=review.rows.filter(r=>r.status==='not_found'&&isValid(parseISO(r.date)));
+          if(missing.length){
+            const dates=missing.map(r=>r.date).sort();
+            const {data:nearby,error:nearError,count:nearCount}=await supabase.from('financial_entries')
+              .select('import_hash,due_date,value:value::text',{count:'exact'}).eq('account_id',accountId).eq('type','pagar').eq('lifecycle_status','active')
+              .gte('due_date',format(addDays(parseISO(dates[0]),-7),'yyyy-MM-dd')).lte('due_date',format(addDays(parseISO(dates[dates.length-1]),7),'yyyy-MM-dd'));
+            if(!nearError&&nearCount===(nearby||[]).length){
+              const draft=prepareCardPurchases(review,(nearby||[]) as unknown as CardNearbyEntry[]);
+              setCardDraft(draft);
+              setCardChoices(Object.fromEntries(draft.candidates.map(r=>[r.hash,{selected:false,categoryId:findCategoryByKeyword(r.description,'saida')||''}])));
+            }
+          }
           return;
         }
       }
@@ -799,6 +820,31 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       { nova: 0, duplicada: 0, ja_importada: 0, ignorada: 0, erro: 0 } as Record<RowStatus, number>
     );
   }, [rows]);
+
+  const selectedCardPurchases=(cardDraft?.candidates||[]).filter(r=>cardChoices[r.hash]?.selected);
+  const canImportCard=cardReady&&!reviewRequired&&!importing&&selectedCardPurchases.length>0&&selectedCardPurchases.every(r=>activeCategories.some(c=>c.id===cardChoices[r.hash]?.categoryId&&['pagar','ambos'].includes(c.type)));
+  const handleCardImport=async()=>{
+    if(!canImportCard||submitting.current||readingRef.current||!file)return;
+    submitting.current=true;setImporting(true);
+    let submitted=false;
+    try{
+      const {data:status,error:statusError}=await (supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId});
+      if(statusError||status?.contract!=='fin-e3-card-v1'||status?.ready!==true||status?.account_id!==accountId){setCardReady(false);throw Error('Escritor de cartão indisponível.');}
+      const payload=selectedCardPurchases.map(r=>({mode:'new',type:'pagar',hash:r.hash,description:r.description,external_id:r.externalId,movement_date:r.date,value:(r.cents/100).toFixed(2),category_id:cardChoices[r.hash].categoryId}));
+      submitted=true;
+      const {data,error}=await (supabase.rpc as any)('fin_e3_import_card_purchases_v1',{p_account:accountId,p_file_name:file.name,p_rows:payload});
+      if(error)throw error;
+      if(data?.contract!=='fin-e3-card-v1'||data?.count!==payload.length||!Number.isInteger(data.new_count)||data.new_count<0||data.new_count>payload.length||
+         !Array.isArray(data.rows)||data.rows.length!==payload.length||new Set(data.rows.map((x:any)=>x.hash)).size!==payload.length||
+         payload.some(r=>!data.rows.some((x:any)=>x.hash===r.hash&&typeof x.entry_id==='string'&&x.movement_id===null&&typeof x.replayed==='boolean'))||
+         data.rows.filter((x:any)=>x.replayed===false).length!==data.new_count)throw Error('Retorno do lote não confirmado.');
+      toast({title:'Compras registradas',description:'Obrigações em aberto, sem movimentação de caixa. '+data.new_count+' nova(s).'});
+      onImported?.();submitting.current=false;handleClose();
+    }catch(e:any){
+      if(submitted){setReviewRequired(true);onImported?.();}
+      toast({title:submitted?'Resultado não confirmado':'Importação bloqueada',description:(submitted?'Releia a fatura antes de repetir. ':'Nenhuma gravação iniciada. ')+(e?.message||String(e)),variant:'destructive'});
+    }finally{submitting.current=false;setImporting(false);}
+  };
 
   const handleImport = async () => {
     if(submitting.current||readingRef.current||reviewRequired||blockedPreview||!writerReady)return;
@@ -957,9 +1003,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         {cardReview&&(
           <section className="space-y-3">
             <div className="rounded border p-3 space-y-1">
-              <strong>Conferência de fatura OFX — somente leitura</strong>
+              <strong>{cardReady?'Conferência e seleção de compras OFX':'Conferência de fatura OFX — somente leitura'}</strong>
               <p className="text-sm">{accounts.find(a=>a.id===accountId)?.name} · {cardReview.header.start||'Início não informado'} a {cardReview.header.end||'Fim não informado'}</p>
-              <p className="text-xs text-muted-foreground">Correspondência histórica por identificador e conta selecionada; não confirma a quitação bancária. Nenhuma gravação ou conciliação é realizada.</p>
+              <p className="text-xs text-muted-foreground">Correspondência histórica por identificador e conta selecionada; não confirma a quitação bancária. A conferência não altera o Financeiro.</p>
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
               <div className="rounded border p-2 text-sm">Despesas extraídas <strong className="block">{cardReview.debitCount}</strong>{moneyCents(cardReview.debitCents)}</div>
@@ -973,7 +1019,25 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 {line.status==='found'?<>Já registrada · baixa {moneyCents(line.paid)}{line.paymentDate&&<> em {line.paymentDate}</>}</>:line.status==='payment'?<>Pagamento de fatura — não é receita. {line.groups.length===0?'Sem grupo correspondente na data.':line.groups.map(g=><p key={g.date+g.accountName}>{g.accountName}: {g.count} movimentos · {moneyCents(g.cents)}</p>)}{line.delta!==null&&<p>Diferença do grupo: {moneyCents(line.delta)}. Conferir comprovante.</p>}</>:line.status==='credit'?'Crédito/estorno — revisar origem':line.status==='not_found'?'Não localizado pelo identificador — revisar antes de importar':line.status==='invalid'?'Linha inválida':'Correspondência inconsistente — revisar'}
               </TableCell></TableRow>)}
             </TableBody></Table></div>
-            <div className="flex justify-end gap-2"><Button variant="outline" onClick={handleClose}>Fechar</Button><Button onClick={()=>setCardReview(null)}>Conferir outro arquivo</Button></div>
+            {!!cardReview.rows.filter(r=>r.status==='not_found').length&&(
+              <div className="rounded border p-3 space-y-3">
+                <strong>Novas compras — revisar antes de registrar</strong>
+                <p className="text-sm text-muted-foreground">Apenas despesas de cartão com identificador OFX, sem correspondência histórica. Serão contas a pagar em aberto; nenhum movimento de caixa ou baixa. A data de origem segue o registro histórico de compras.</p>
+                {!cardDraft&&<p role="status">Verificação de possíveis duplicidades indisponível. Seleção bloqueada.</p>}
+                {!!cardDraft?.needsReview.length&&<p role="status">{cardDraft.needsReview.length} compra(s) exigem revisão de identidade ou possível correspondência. Não serão importadas.</p>}
+                {cardDraft?.candidates.map(r=><div key={r.hash} className="flex flex-wrap items-center gap-3 border-t pt-2">
+                  <Checkbox aria-label={'Selecionar '+r.description} checked={!!cardChoices[r.hash]?.selected} disabled={importing||reviewRequired} onCheckedChange={v=>setCardChoices(prev=>({...prev,[r.hash]:{...prev[r.hash],selected:!!v}}))}/>
+                  <div className="flex-1 min-w-48"><p className="text-sm font-medium">{r.description}</p><p className="text-xs text-muted-foreground">{r.date} · {moneyCents(r.cents)}</p></div>
+                  <Select disabled={importing||reviewRequired} value={cardChoices[r.hash]?.categoryId||''} onValueChange={v=>setCardChoices(prev=>({...prev,[r.hash]:{...prev[r.hash],categoryId:v}}))}>
+                    <SelectTrigger className="w-48"><SelectValue placeholder="Escolha a categoria"/></SelectTrigger><SelectContent>{activeCategories.filter(c=>['pagar','ambos'].includes(c.type)).map(c=><SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                  </Select>
+                </div>)}
+                {!cardReady&&<p role="status" className="text-sm text-muted-foreground">Gravação bloqueada: autorização e escritor de cartão ainda indisponíveis. A preparação não grava dados.</p>}
+                {reviewRequired&&<p role="alert">Resultado não confirmado. Confira o Financeiro e releia o arquivo.</p>}
+                <div className="flex flex-wrap justify-between items-center gap-2"><span>{selectedCardPurchases.length} selecionada(s) · {moneyCents(selectedCardPurchases.reduce((n,r)=>n+r.cents,0))}</span><Button disabled={!canImportCard} onClick={handleCardImport}>{importing?'Processando…':'Registrar compras selecionadas'}</Button></div>
+              </div>
+            )}
+            <div className="flex justify-end gap-2"><Button variant="outline" disabled={importing} onClick={handleClose}>Fechar</Button><Button disabled={importing} onClick={()=>{setCardReview(null);setCardDraft(null);setCardChoices({});}}>Conferir outro arquivo</Button></div>
           </section>
         )}
         {rows.length > 0 && !blockedPreview && !cardReview && (
