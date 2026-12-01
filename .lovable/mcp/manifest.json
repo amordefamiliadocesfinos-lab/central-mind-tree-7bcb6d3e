@@ -207,7 +207,7 @@
       {
         "name": "financial_summary",
         "title": "Resumo financeiro",
-        "description": "Retorna totais a receber e a pagar (abertos e pagos) em um intervalo de datas de vencimento.",
+        "description": "Retorna obrigações ativas a receber e a pagar por vencimento, com totais, saldos abertos e pagamentos acumulados. Não representa caixa realizado no período ou lucro.",
         "annotations": {
           "readOnlyHint": true,
           "idempotentHint": true,
