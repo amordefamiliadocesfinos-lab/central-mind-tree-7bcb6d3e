@@ -7,12 +7,13 @@ const money=(v:number)=>formatCurrency(v);
 const date=(v:string)=>v.split('-').reverse().join('/');
 type Report=ReturnType<typeof projectCash>;
 
-export function CashDecisionPanel({report,scenario=false}:{report:Report;scenario?:boolean}){
+export function CashDecisionPanel({report,scenario=false,stress}:{report:Report;scenario?:boolean;stress?:Report}){
  const [reserve,setReserve]=useState('');
  const baseline=useMemo(()=>cashDecision(report,''),[report]);
  const calculation=useMemo(()=>{try{return {capacity:cashDecision(report,reserve).capacity,error:null};}catch(e){return {capacity:null,error:e instanceof Error?e.message:'Estimativa indisponível.'};}},[report,reserve]);
  const {alerts}=baseline;
  const cap=calculation.capacity;
+ const conservative=useMemo(()=>{if(!stress||!reserve.trim())return null;try{return cashDecision(stress,reserve).capacity;}catch{return null;}},[stress,reserve]);
  const recommendations=useMemo(()=>cashRecommendations({alerts,capacity:cap}),[alerts,cap]);
  const risks=alerts.firstShortfall!==null||alerts.overduePayables>0||alerts.overdueReceivables>0||alerts.todayPayables>0||alerts.upcomingPayables>0||Boolean(cap?.firstBreach);
  return <section className="rounded-lg border p-3 space-y-3">
@@ -27,6 +28,7 @@ export function CashDecisionPanel({report,scenario=false}:{report:Report;scenari
    <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
     {[{label:'Reserva escolhida',value:cap.reserve},{label:'Limite estimado de saída imediata',value:cap.available},{label:'Insuficiência para manter a reserva',value:cap.reserveGap}].map(x=><div key={x.label} className="rounded border p-2"><p className="text-xs text-muted-foreground">{x.label}</p><strong>{money(x.value)}</strong></div>)}
    </div>
+   {conservative&&<div className="rounded border p-2 text-sm space-y-1"><strong>Cenário sem entradas previstas</strong><p>Limite estimado preservando a mesma reserva: {money(conservative.available)}</p><p>Insuficiência máxima para manter a reserva: {money(conservative.reserveGap)}</p>{conservative.firstBreach&&<p className="text-destructive">Primeira insuficiência da reserva: {date(conservative.firstBreach)}. Reavalie desembolsos antes de assumir compromissos.</p>}<p className="text-xs text-muted-foreground">Hipótese conservadora, não autorização de investimento. Ativos imobilizados não foram avaliados nem tratados como disponibilidade.</p></div>}
    <p className="text-xs text-muted-foreground">Limite = máximo entre zero e (menor saldo − reserva), sem arredondar disponibilidade para cima. Use a simulação para testar data, parcelas e outras hipóteses.</p>
   </>}
   <h4 className="font-medium">Pontos de atenção</h4>

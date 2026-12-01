@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {projectCash} from './cashProjection.ts';
+import {projectCash,projectCashResilience} from './cashProjection.ts';
 import {cashDecision,cashRecommendations} from './cashDecision.ts';
 const today='2026-11-28';
 const accounts=[{id:'cash',type:'caixa',current_balance:100,is_active:true}];
@@ -67,4 +67,28 @@ test('no reserve does not imply investment capacity; a positive limit only promp
  assert.equal(rec[0].evidence.amount,80);
  assert.match(rec[0].uncertainty,/Não comprova/);
  assert.deepEqual(cashRecommendations(cashDecision(p,'100')),[]);
+});
+
+test('resilience preserves all payments, excludes receipts, and compares the same reserve across horizons',()=>{
+ const plans=projectCashResilience(accounts,entries,today);
+ assert.deepEqual(plans.map(p=>p.horizon),[30,60,90]);
+ for(const p of plans){
+  assert.equal(p.base.opening,p.stress.opening);
+  assert.equal(p.base.outgoing,p.stress.outgoing);
+  assert.equal(p.stress.incoming,0);assert.equal(p.stress.closing,40);
+  assert.equal(p.base.closing,140);assert.equal(p.stress.minimum,40);
+  assert.equal(cashDecision(p.stress,'50').capacity?.reserveGap,10);
+ }
+ assert.equal(plans[0].base.overdueReceivables,70);
+ assert.equal(entries.length,6);
+});
+test('receipt stress exposes downside not visible in punctual base and does not conceal invalid sources',()=>{
+ const rows=[{id:'r',type:'receber',value:100,value_paid:0,due_date:today},{id:'p',type:'pagar',value:150,value_paid:0,due_date:today}];
+ const result=projectCashResilience(accounts,rows,today)[0];
+ assert.equal(result.base.minimum,50);assert.equal(result.stress.minimum,-50);
+ assert.equal(result.stress.peakFundingGap,50);
+ assert.equal(cashDecision(result.base,'20').capacity?.available,30);
+ assert.equal(cashDecision(result.stress,'20').capacity?.available,0);
+ assert.equal(cashDecision(result.stress,'20').capacity?.reserveGap,70);
+ assert.throws(()=>projectCashResilience(accounts,[{...rows[0],value:-100}],today));
 });

@@ -6,14 +6,15 @@ import {CashDecisionPanel} from './CashDecisionPanel';
 import {CartesianGrid,Line,LineChart,ReferenceLine,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
 import {Button} from '@/components/ui/button';
 import {formatCurrency} from '@/lib/utils';
-import {projectCash,type ProjectionEntry} from '@/lib/financial/cashProjection';
+import {projectCashResilience,type ProjectionEntry} from '@/lib/financial/cashProjection';
 import type {PositionAccount} from '@/lib/financial/strategicPosition';
 const money=(v:number)=>formatCurrency(v);
 const date=(v:string)=>v.split('-').reverse().join('/');
 export function CashProjectionPanel({accounts,entries,today}:{accounts:PositionAccount[];entries:ProjectionEntry[];today:string}){
  const [horizon,setHorizon]=useState<30|60|90>(30);
- const result=useMemo(()=>{try{return {report:projectCash(accounts,entries,today,horizon),error:null};}catch(e){return {report:null,error:e instanceof Error?e.message:'Projeção indisponível.'};}},[accounts,entries,today,horizon]);
- const p=result.report;
+ const result=useMemo(()=>{try{return {reports:projectCashResilience(accounts,entries,today),error:null};}catch(e){return {reports:null,error:e instanceof Error?e.message:'Projeção indisponível.'};}},[accounts,entries,today]);
+ const selected=result.reports?.find(r=>r.horizon===horizon);
+ const p=selected?.base;
  const entriesById=useMemo(()=>new Map(entries.map(e=>[e.id,e])),[entries]);
  const originLinks=(id:string)=>{
   const entry=entriesById.get(id);
@@ -32,7 +33,13 @@ export function CashProjectionPanel({accounts,entries,today}:{accounts:PositionA
    <p className="text-xs text-muted-foreground">Cobertura adicional = maior insuficiência de saldo diário, incluindo o inicial. É um indicador parcial da necessidade de caixa para capital de giro, não o cálculo contábil de NCG. Entradas e saídas no mesmo dia são compensadas no fechamento diário, sem presumir ordem intradiária.</p>
    <div className="h-56"><ResponsiveContainer width="100%" height="100%"><LineChart data={p.days}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="date" tickFormatter={v=>date(v).slice(0,5)} minTickGap={25}/><YAxis tickFormatter={v=>formatCurrency(v,{compact:true})}/><Tooltip labelFormatter={v=>date(String(v))} formatter={(v:number)=>money(v)}/><ReferenceLine y={0} stroke="#ef4444" strokeDasharray="4 4"/><Line type="linear" dataKey="balance" name="Saldo projetado" stroke="#2563eb" dot={false}/></LineChart></ResponsiveContainer></div>
    <div className="rounded border p-2 text-sm space-y-1"><p>Pagamentos vencidos incluídos hoje: <strong>{money(p.overduePayables)}</strong></p><details><summary>Recebíveis vencidos não projetados: {money(p.overdueReceivables)} ({p.overdueReceiptCount})</summary><div className="max-h-56 overflow-auto">{p.overdueReceiptEvents.map(e=><div key={e.id} className="border-t py-1"><p>{date(e.originalDue)} · {e.description||'Obrigação registrada'} · {money(e.amount)}</p><p className="text-xs break-all text-muted-foreground">{e.id}</p>{originLinks(e.id)}</div>)}</div></details><p>Após o horizonte: a receber {money(p.beyondIncoming)} · a pagar {money(p.beyondOutgoing)}</p></div>
-   <CashDecisionPanel report={p}/>
+   <section className="rounded border p-3 space-y-2">
+    <h4 className="font-medium">Capital de giro — resistência de caixa</h4>
+    <p className="text-xs text-muted-foreground">Compara os três horizontes na mesma leitura. Cenário conservador: nenhuma entrada prevista é recebida; todos os pagamentos registrados até o horizonte permanecem exigíveis. Não é previsão de inadimplência, NCG contábil ou garantia de liquidez. Não inclui novos compromissos.</p>
+    <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{['Horizonte','Menor saldo base','Menor saldo sem entradas','Cobertura adicional sem entradas'].map(h=><th key={h} className="p-1">{h}</th>)}</tr></thead><tbody>{result.reports?.map(r=><tr key={r.horizon} className="border-t"><td className="p-1">{r.horizon} dias</td><td className="p-1">{money(r.base.minimum)}</td><td className="p-1">{money(r.stress.minimum)}</td><td className="p-1">{money(r.stress.peakFundingGap)}</td></tr>)}</tbody></table></div>
+    <p className="text-sm">No horizonte selecionado, entradas excluídas na hipótese: <strong>{money(p.incoming)}</strong>. Recebíveis vencidos já estão fora da base.</p>
+   </section>
+   <CashDecisionPanel report={p} stress={selected?.stress}/>
    <CashScenarioPanel accounts={accounts} entries={entries} today={today} horizon={horizon} base={p}/>
    <h4 className="font-medium">Agenda por vencimento</h4>
    <div className="max-h-80 overflow-auto space-y-1">{p.days.filter(d=>d.events.length).map(d=><details key={d.date} className="rounded border p-2 text-sm"><summary>{date(d.date)} · Entradas {money(d.incoming)} · Saídas {money(d.outgoing)} · Saldo {money(d.balance)}</summary>{d.events.map(e=><div key={e.id} className="border-t py-1"><p>{e.type==='pagar'?'Pagar':'Receber'} · {e.description||'Obrigação registrada'} · {money(e.amount)}</p><p className="text-xs break-all text-muted-foreground">Vencimento original: {date(e.originalDue)} · {e.id}</p>{originLinks(e.id)}</div>)}</details>)}{!p.days.some(d=>d.events.length)&&<p className="text-sm text-muted-foreground">Nenhum compromisso registrado no horizonte selecionado.</p>}</div>
