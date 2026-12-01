@@ -162,6 +162,17 @@ jobs:
           export PGDATABASE=push_e23_disposable
           SHOPEE_PUSH_DISPOSABLE_TEST=1 node --test services/integration-hub/tests/shopee-push-inbox-postgres.test.mjs
 
+      - name: E2.3 scoped Push transport and commit receipt proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_e23_transport_disposable
+          trap 'dropdb --if-exists push_e23_transport_disposable' EXIT
+          export PGDATABASE=push_e23_transport_disposable
+          SHOPEE_PUSH_TRANSPORT_TEST=1 node --test services/integration-hub/tests/shopee-push-persistence-transport.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 
