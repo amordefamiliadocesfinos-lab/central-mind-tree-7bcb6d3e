@@ -133,3 +133,14 @@ describe("D02-R01 contextual review",()=>{
   expect((screen.getByLabelText(/Peso comestível/) as HTMLInputElement).value).toBe("60");
  });
 });
+
+describe("D02-R01 catalog ranking",()=>{
+ it("prefers matching cooking method and skin without excluding explicit approximate choices",()=>{
+  const roasted=foods[1];
+  const grilled={...roasted,id:"grilled",canonical_name:"Frango, sobrecoxa, sem pele, grelhada"};
+  const otherCut={...roasted,id:"other",canonical_name:"Frango, coxa, sem pele, grelhada"};
+  expect(suggestFoods("2 sobrecoxas grelhadas sem pele",[roasted,grilled,otherCut]).map(f=>f.id)).toEqual(["grilled","chicken"]);
+  expect(referenceMismatch(grilled,"grilled","without")).toBe(false);
+  expect(referenceMismatch(roasted,"grilled","without")).toBe(true);
+ });
+});
