@@ -174,4 +174,55 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(baseline(),before);
  assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_resolve_scope(uuid,uuid,uuid,uuid,uuid,uuid)','EXECUTE') OR has_function_privilege('anon','public.crm_private_document_bind_inbound(uuid,uuid,text,text,text,uuid,uuid,uuid,text)','EXECUTE')"),'f');
  console.log('CRM_PRE_P4_OFFICIAL_WIRING_LOCAL_PASS');
+
+ const {stagePrivatePrelink,recoverSignedPrivateReplay}=await import('../functions/_shared/crm/private-documents/prelink-recovery.mjs');
+ const {stageOfficialPrivatePrelink,recoverOfficialPrivateReplay}=await import('../functions/_shared/crm/private-documents/official.mjs');
+ assert.equal(await stageOfficialPrivatePrelink(a.e,a.ctx,never),false);
+ assert.equal((await recoverOfficialPrivateReplay(a.e,never)).state,'disabled');
+ function prelinkFixture(){
+  const messageId=randomUUID(),receiptId=randomUUID(),external=randomUUID(),mediaId='67890',dedup='meta_cloud_api:'+instance2+':message:'+external;
+  sql("INSERT INTO public.integration_webhook_receipts VALUES ("+[receiptId,'meta_cloud_api',instance2,'message',dedup,'processing'].map(q).join(',')+");");
+  const ctx={receiptId,providerReceiptId:receiptId,messageId,conversationId:conv,contactId:contact};
+  const e={accepted:true,providerName:'meta_cloud_api',providerInstanceRef:instance2,eventType:'message',direction:'inbound',source:'provider',messageType:'document',externalMessageId:external,mediaId,mediaMimeType:'application/pdf',deduplicationKey:dedup};
+  const persist=()=>sql("INSERT INTO public.service_messages(id,conversation_id,sender,provider_name,provider_instance_ref,external_message_id,direction,media_mime_type,source) VALUES ("+[messageId,conv,'customer','meta_cloud_api',instance2,external,'inbound','application/pdf','provider'].map(q).join(',')+");");
+  return {ctx,e,persist};
+ }
+ const pending=prelinkFixture();
+ assert.equal(await stagePrivatePrelink(pending.e,pending.ctx,conf,op),true);
+ assert.equal(await stagePrivatePrelink(pending.e,pending.ctx,conf,op),true);
+ assert.equal(await stagePrivatePrelink({...pending.e,mediaId:'99999'},pending.ctx,conf,op),false);
+ assert.equal((await recoverSignedPrivateReplay(pending.e,conf,op)).state,'pending_reconciliation');
+ assert.equal(sql("SELECT count(*) FROM public.service_messages WHERE id="+q(pending.ctx.messageId)),'0');
+ pending.persist();
+ sql("UPDATE public.integration_webhook_receipts SET processing_status='processed' WHERE id="+q(pending.ctx.receiptId));
+ assert.equal((await recoverSignedPrivateReplay({...pending.e,mediaId:'99999'},conf,op)).state,'pending_reconciliation');
+ assert.equal((await recoverSignedPrivateReplay(pending.e,conf,op)).state,'ready');
+ assert.equal((await recoverSignedPrivateReplay(pending.e,conf,op)).state,'existing');
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.assets WHERE message_id="+q(pending.ctx.messageId)),'1');
+ assert.equal(sql("SELECT count(*) FROM public.service_messages WHERE id="+q(pending.ctx.messageId)+" AND media_url IS NULL"),'1');
+ const unstaged=prelinkFixture();unstaged.persist();
+ assert.equal((await recoverSignedPrivateReplay(unstaged.e,conf,op)).state,'pending_reconciliation');
+ const changedContext=prelinkFixture();assert.equal(await stagePrivatePrelink(changedContext.e,changedContext.ctx,conf,op),true);changedContext.persist();
+ sql("UPDATE public.service_conversations SET contact_id="+q(other)+" WHERE id="+q(conv));
+ assert.equal((await recoverSignedPrivateReplay(changedContext.e,conf,op)).state,'pending_reconciliation');
+ sql("UPDATE public.service_conversations SET contact_id="+q(contact)+" WHERE id="+q(conv));
+ const crashed=prelinkFixture();assert.equal(await stagePrivatePrelink(crashed.e,crashed.ctx,conf,op),true);crashed.persist();
+ // Simulate abrupt process death: reserve + durable intent + upload; no catch/mark.
+ const rid=await op.recoverPrelink(crashed.e);assert.equal(rid,crashed.ctx.receiptId);
+ const event=await op.verifiedReceipt(rid);const reservation=await op.reserve(event);
+ assert.equal(reservation.state,'reserved');
+ assert.equal(await op.recordIntent(rid,reservation,sha,pdfBytes.length,'application/pdf'),true);
+ await op.privateUpload(reservation.objectKey,pdfBytes,'application/pdf');
+ assert.equal(sql("SELECT state FROM crm_private_documents.reservations WHERE receipt_id="+q(rid)),'reserved');
+ const results=await Promise.all([recoverSignedPrivateReplay(crashed.e,conf,op),recoverSignedPrivateReplay(crashed.e,conf,op)]);
+ assert.ok(results.some(x=>x.state==='ready'||x.state==='existing'));
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.assets WHERE message_id="+q(crashed.ctx.messageId)),'1');
+ const empty=prelinkFixture();assert.equal(await stagePrivatePrelink(empty.e,empty.ctx,conf,op),true);empty.persist();
+ const emptyId=await op.recoverPrelink(empty.e),emptyEvent=await op.verifiedReceipt(emptyId);await op.reserve(emptyEvent);
+ assert.equal((await recoverSignedPrivateReplay(empty.e,conf,op)).state,'pending_reconciliation');
+ assert.equal(sql("SELECT state FROM crm_private_documents.reservations WHERE receipt_id="+q(emptyId)),'reserved');
+ assert.equal(baseline(),before);
+ assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_recover_prelink(text,text,text,text)','EXECUTE') OR has_function_privilege('anon','public.crm_private_document_stage_prelink(uuid,text,text,text,uuid,uuid,uuid,text)','EXECUTE')"),'f');
+ console.log('CRM_PRE_P4_PRELINK_EXACT_RECOVERY_PASS');
+
 }
