@@ -99,10 +99,10 @@ DO $$ BEGIN
 END $$;
 
 -- No production rows; same pilot identifier in disposable fixture only.
-SELECT * FROM nucleo_u06f_private.register_m3_result('e0040100-89d4-4b0f-91b4-2c5fe9747d06','4d5f1494-064c-4b1a-8c74-d5615806102e','CRM','CRM-SA',w.updated_at,
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_result('e0040100-89d4-4b0f-91b4-2c5fe9747d06','4d5f1494-064c-4b1a-8c74-d5615806102e','CRM','CRM-SA',w.updated_at,
  nucleo_u06f_private.m3_result_fields(to_jsonb(w)),nucleo_u06f_private.m3_result_fields(to_jsonb(w))||'{"achieved_result":"S0 delivered in fixture","result_evidence":"Fixture evidence"}'::jsonb,
  'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7326748624')
- FROM public.nucleo_development_workstreams w WHERE w.code='CRM-SA';
+ AS a WHERE w.code='CRM-SA';
 CREATE TEMP TABLE exp04_m3 AS SELECT id,to_jsonb(w) AS state FROM public.nucleo_development_workstreams w;
 CREATE TEMP TABLE exp04_events AS SELECT id,to_jsonb(e) AS state FROM public.nucleo_development_events e;
 CREATE TEMP TABLE exp04_decisions AS SELECT expectation_id,to_jsonb(d) AS state FROM public.nucleo_expectation_decisions d;
