@@ -1,6 +1,6 @@
 import type {PositionAccount,PositionEntry} from './strategicPosition';
 
-export type ProjectionEntry=PositionEntry & {description?:string};
+export type ProjectionEntry=PositionEntry & {description?:string;order_id?:string|null;purchase_order_id?:string|null;contact_id?:string|null;production_origin?:{closing_id:string}|null};
 const decimal=(v:number|string)=>{
   if(typeof v!=='number'&&typeof v!=='string')throw Error('Valor ausente na projeção.');
   const s=String(v);
