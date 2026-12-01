@@ -1,5 +1,5 @@
-import {afterEach,describe,expect,it} from "vitest";
-import {cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {afterEach,describe,expect,it,vi} from "vitest";
+import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {HealthNutritionReviewD02} from "../src/modules/health/components/HealthNutritionReviewD02";
 import {estimateReference,splitReport,suggestFoods} from "../src/modules/health/cch/nutritionReviewD02";
 import type {Food} from "../src/modules/health/hooks/useHealthNutritionM5";
@@ -28,5 +28,32 @@ describe("D02 assisted review",()=>{
   fireEvent.change(screen.getByLabelText("Referência (confirme a equivalência)"),{target:{value:"chicken"}});
   expect(screen.getByText(/Estimativa indisponível/)).toBeTruthy();
   expect(screen.getAllByText("—")).toHaveLength(5);
+ });
+});
+
+describe("D02-B confirmation",()=>{
+ it("does not save partial or unconfirmed analysis and blocks repeat while saving",async()=>{
+  let resolve!:()=>void;
+  const onConfirm=vi.fn(()=>new Promise<void>(r=>{resolve=r}));
+  render(<HealthNutritionReviewD02 description="150 g de arroz" foods={foods} onConfirm={onConfirm}/>);
+  const button=screen.getByRole("button",{name:"Confirmar composição nutricional"}) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Referência (confirme a equivalência)"),{target:{value:"rice"}});
+  expect(button.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox",{name:/Conferi todos os alimentos/}));
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);fireEvent.click(button);
+  expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(onConfirm).toHaveBeenCalledWith([{food_id:"rice",grams:150,origin:"visual_estimate",method:"unknown",fat:"unknown"}],expect.any(String));
+  resolve();await waitFor(()=>expect(button.disabled).toBe(false));
+ });
+ it("requires a new confirmation after changing grams",()=>{
+  const onConfirm=vi.fn(async()=>{});
+  render(<HealthNutritionReviewD02 description="150 g de arroz" foods={foods} onConfirm={onConfirm}/>);
+  fireEvent.change(screen.getByLabelText("Referência (confirme a equivalência)"),{target:{value:"rice"}});
+  fireEvent.click(screen.getByRole("checkbox",{name:/Conferi todos os alimentos/}));
+  fireEvent.change(screen.getByLabelText(/Peso comestível/),{target:{value:"200"}});
+  expect((screen.getByRole("button",{name:"Confirmar composição nutricional"}) as HTMLButtonElement).disabled).toBe(true);
+  expect(onConfirm).not.toHaveBeenCalled();
  });
 });
