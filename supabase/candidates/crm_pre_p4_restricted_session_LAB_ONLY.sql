@@ -29,10 +29,10 @@ GRANT EXECUTE ON FUNCTION crm_p2_private.session_is_live(uuid,uuid) TO service_r
 ALTER FUNCTION crm_p2_private.session_is_live(uuid,uuid) OWNER TO crm_lab_session_reader;
 REVOKE CREATE ON SCHEMA crm_p2_private FROM crm_lab_session_reader;
 REVOKE SET OPTION FOR crm_lab_session_reader FROM postgres;
-DO $ BEGIN
- IF pg_has_role('postgres','crm_lab_session_reader','SET') THEN RAISE EXCEPTION 'Temporary SET entitlement not removed'; END IF;
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid=m.roleid JOIN pg_roles u ON u.oid=m.member WHERE r.rolname='crm_lab_session_reader' AND u.rolname='postgres' AND (m.set_option OR m.inherit_option)) THEN RAISE EXCEPTION 'Temporary SET entitlement not removed'; END IF;
  IF NOT has_schema_privilege('crm_lab_session_reader','auth','USAGE') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','id','SELECT') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','user_id','SELECT') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','not_after','SELECT') THEN RAISE EXCEPTION 'Restricted owner lacks necessary Auth privileges'; END IF;
-END $;
+END $$;
 CREATE OR REPLACE FUNCTION public.crm_p2_resolve(p_actor uuid,p_session uuid,p_asset uuid,p_purpose text)
 RETURNS TABLE(object_key text,sha256_hex text,bytes integer,mime text)
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
