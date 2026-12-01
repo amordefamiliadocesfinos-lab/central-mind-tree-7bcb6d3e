@@ -36,6 +36,13 @@
       "when": 1796149212974,
       "tag": "0004_nucleo_exp_manager_expectations",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796151992703,
+      "tag": "0005_crm_private_documents_hard_off",
+      "breakpoints": true
     }
   ]
 }

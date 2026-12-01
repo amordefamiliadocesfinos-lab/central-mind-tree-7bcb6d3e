@@ -16526,6 +16526,134 @@ export type Database = {
         Args: { p_items: Json; p_order: Json }
         Returns: Json
       }
+      crm_private_document_bind_inbound: {
+        Args: {
+          p_contact: string
+          p_conversation: string
+          p_external: string
+          p_instance: string
+          p_media: string
+          p_message: string
+          p_mime: string
+          p_provider_receipt: string
+          p_receipt: string
+        }
+        Returns: boolean
+      }
+      crm_private_document_commit_upload: {
+        Args: {
+          p_asset: string
+          p_bytes: number
+          p_key: string
+          p_mime: string
+          p_receipt: string
+          p_recovery: boolean
+          p_sha: string
+        }
+        Returns: string
+      }
+      crm_private_document_finish: {
+        Args: {
+          p_asset: string
+          p_bytes: number
+          p_key: string
+          p_mime: string
+          p_receipt: string
+          p_sha: string
+        }
+        Returns: string
+      }
+      crm_private_document_finish_inbound: {
+        Args: {
+          p_asset: string
+          p_bytes: number
+          p_key: string
+          p_mime: string
+          p_receipt: string
+          p_sha: string
+        }
+        Returns: string
+      }
+      crm_private_document_inbound_current: {
+        Args: { p_receipt: string }
+        Returns: boolean
+      }
+      crm_private_document_receipt: {
+        Args: { p_receipt: string }
+        Returns: Json
+      }
+      crm_private_document_reconcile: {
+        Args: { p_asset: string; p_key: string }
+        Returns: undefined
+      }
+      crm_private_document_record_upload_intent: {
+        Args: {
+          p_asset: string
+          p_bytes: number
+          p_key: string
+          p_mime: string
+          p_receipt: string
+          p_sha: string
+        }
+        Returns: boolean
+      }
+      crm_private_document_recover_prelink: {
+        Args: {
+          p_external: string
+          p_instance: string
+          p_media: string
+          p_mime: string
+          p_sender: string
+        }
+        Returns: string
+      }
+      crm_private_document_recovery_intent: {
+        Args: { p_receipt: string }
+        Returns: Json
+      }
+      crm_private_document_reserve: {
+        Args: { p_receipt: string }
+        Returns: Json
+      }
+      crm_private_document_resolve: {
+        Args: {
+          p_actor: string
+          p_asset: string
+          p_purpose: string
+          p_session: string
+        }
+        Returns: {
+          bytes: number
+          mime: string
+          object_key: string
+          sha256_hex: string
+        }[]
+      }
+      crm_private_document_resolve_scope: {
+        Args: {
+          p_actor: string
+          p_asset?: string
+          p_contact: string
+          p_conversation: string
+          p_message: string
+          p_session: string
+        }
+        Returns: string
+      }
+      crm_private_document_stage_prelink: {
+        Args: {
+          p_contact: string
+          p_conversation: string
+          p_external: string
+          p_instance: string
+          p_media: string
+          p_message: string
+          p_mime: string
+          p_receipt: string
+          p_sender: string
+        }
+        Returns: boolean
+      }
       current_app_user_id: { Args: Record<PropertyKey, never>; Returns: string }
       current_app_user_role: {
         Args: Record<PropertyKey, never>
