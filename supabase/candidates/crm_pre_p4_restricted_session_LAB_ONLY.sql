@@ -21,11 +21,18 @@ RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path='' SET row_securit
  EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=p_session AND s.user_id=p_actor
  AND (s.not_after IS NULL OR s.not_after>clock_timestamp())) ELSE false END
 $$;
+-- Transfer ownership with a temporary, non-inherited SET entitlement, then remove it.
+GRANT crm_lab_session_reader TO postgres WITH SET TRUE, INHERIT FALSE;
 GRANT CREATE ON SCHEMA crm_p2_private TO crm_lab_session_reader;
-ALTER FUNCTION crm_p2_private.session_is_live(uuid,uuid) OWNER TO crm_lab_session_reader;
-REVOKE CREATE ON SCHEMA crm_p2_private FROM crm_lab_session_reader;
 REVOKE ALL ON FUNCTION crm_p2_private.session_is_live(uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION crm_p2_private.session_is_live(uuid,uuid) TO service_role;
+ALTER FUNCTION crm_p2_private.session_is_live(uuid,uuid) OWNER TO crm_lab_session_reader;
+REVOKE CREATE ON SCHEMA crm_p2_private FROM crm_lab_session_reader;
+REVOKE SET OPTION FOR crm_lab_session_reader FROM postgres;
+DO $ BEGIN
+ IF pg_has_role('postgres','crm_lab_session_reader','SET') THEN RAISE EXCEPTION 'Temporary SET entitlement not removed'; END IF;
+ IF NOT has_schema_privilege('crm_lab_session_reader','auth','USAGE') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','id','SELECT') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','user_id','SELECT') OR NOT has_column_privilege('crm_lab_session_reader','auth.sessions','not_after','SELECT') THEN RAISE EXCEPTION 'Restricted owner lacks necessary Auth privileges'; END IF;
+END $;
 CREATE OR REPLACE FUNCTION public.crm_p2_resolve(p_actor uuid,p_session uuid,p_asset uuid,p_purpose text)
 RETURNS TABLE(object_key text,sha256_hex text,bytes integer,mime text)
 LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
