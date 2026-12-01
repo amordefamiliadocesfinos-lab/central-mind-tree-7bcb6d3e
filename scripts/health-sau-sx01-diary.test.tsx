@@ -15,9 +15,9 @@ function fixture(overrides:Partial<Nutrition>={}):Nutrition{
   day:{id:"day-a",athlete_id:"athlete-a",log_date:date(),completeness_status:"partial",registration_level:"intermediate",confidence:"moderate"},
   meals:[{id:"meal-a",athlete_id:"athlete-a",food_log_day_id:"day-a",meal_type:"lunch",occurred_at:null},{id:"meal-b",athlete_id:"athlete-a",food_log_day_id:"day-a",meal_type:"snack",occurred_at:null}],
   foods:[{id:"food-a",canonical_name:"Alimento A",brand:null,basis_amount:100,basis_unit:"g",energy_kcal:200,protein_g:15},{id:"food-b",canonical_name:"Bebida B",brand:null,basis_amount:100,basis_unit:"ml",energy_kcal:30,protein_g:null}],
-  recipes:[],recipeVersions:[],items:[item],activeItems:[item],totals:{kcal:200,protein:15,carbs:20,fat:6},loading:false,saving:false,error:null,
+  recipes:[],recipeVersions:[],items:[item],intentions:[],intentionsError:null,activeItems:[item],totals:{kcal:200,protein:15,carbs:20,fat:6},loading:false,saving:false,error:null,
   reload:vi.fn(async()=>{}),createPlan:vi.fn(async()=>{}),saveTargets:vi.fn(async()=>{}),publishPlan:vi.fn(async()=>{}),createRecipe:vi.fn(async()=>{}),updateRecipeVersion:vi.fn(async()=>{}),addRecipeIngredient:vi.fn(async()=>{}),publishRecipe:vi.fn(async()=>{}),
-  createMeal:vi.fn(async()=>{}),logQuickMeal:vi.fn(async()=>{}),logFoodItem:vi.fn(async()=>{}),voidItem:vi.fn(async()=>{}),completeToday:vi.fn(async()=>{}),reopenToday:vi.fn(async()=>{}),...overrides};
+  createMeal:vi.fn(async()=>{}),logQuickMeal:vi.fn(async()=>{}),planQuickMeal:vi.fn(async()=>{}),resolveQuickMeal:vi.fn(async()=>{}),logFoodItem:vi.fn(async()=>{}),voidItem:vi.fn(async()=>{}),completeToday:vi.fn(async()=>{}),reopenToday:vi.fn(async()=>{}),...overrides};
 }
 function state(overrides:Partial<State>={}):State{
  return {daily:null,rolling7:null,loading:false,refreshing:false,error:null,refresh:vi.fn(async()=>{}),reload:vi.fn(async()=>{}),...overrides};
@@ -40,6 +40,7 @@ describe("SX01 diary — synthetic existing M5/M6 controllers",()=>{
   const n=fixture({logFoodItem:vi.fn(()=>new Promise<void>(r=>{resolve=r;}))});
   const s=state();show(n,s);
   expect(screen.queryByRole("button",{name:"Registrar alimento"})).toBeNull();
+  fireEvent.click(screen.getByText("Registro detalhado (opcional)"));
   fireEvent.change(screen.getByLabelText("Refeição"),{target:{value:"meal-b"}});
   fireEvent.change(screen.getByLabelText("Alimento do catálogo"),{target:{value:"food-b"}});
   const input=screen.getByLabelText("Quantidade (ml)");
@@ -102,6 +103,7 @@ describe("SX01 diary — synthetic existing M5/M6 controllers",()=>{
 describe("SX01 residual safety",()=>{
  it("records weighed grams only when explicitly chosen and preserves visual estimates",async()=>{
   const n=fixture();show(n);
+  fireEvent.click(screen.getByText("Registro detalhado (opcional)"));
   fireEvent.change(screen.getByLabelText("Refeição"),{target:{value:"meal-a"}});
   fireEvent.change(screen.getByLabelText("Alimento do catálogo"),{target:{value:"food-a"}});
   fireEvent.change(screen.getByLabelText("Quantidade (g)"),{target:{value:"100"}});
@@ -118,6 +120,7 @@ describe("SX01 residual safety",()=>{
  });
  it("blocks ambiguous retry until readback and human review, never replays",async()=>{
   const n=fixture({logFoodItem:vi.fn(async()=>{throw Error("Resposta perdida");})});show(n);
+  fireEvent.click(screen.getByText("Registro detalhado (opcional)"));
   fireEvent.change(screen.getByLabelText("Refeição"),{target:{value:"meal-a"}});
   fireEvent.change(screen.getByLabelText("Alimento do catálogo"),{target:{value:"food-a"}});
   fireEvent.change(screen.getByLabelText("Quantidade (g)"),{target:{value:"100"}});
@@ -149,3 +152,30 @@ describe("SX01 residual safety",()=>{
  expect(n.logQuickMeal).toHaveBeenCalledTimes(1);expect(n.logQuickMeal).toHaveBeenCalledWith("other","Arroz e frango");resolve();await waitFor(()=>expect((screen.getByLabelText("Descreva o que comeu") as HTMLTextAreaElement).value).toBe(""));
  });
  });
+
+describe("D01 CO06 — separate intention",()=>{
+ it("plans without writing consumption or requiring a plan",async()=>{
+  const n=fixture({day:null,meals:[],items:[],activeItems:[],foods:[],plan:null,version:null,target:null});show(n);
+  fireEvent.click(screen.getByRole("button",{name:"Vou comer"}));
+  fireEvent.change(screen.getByLabelText("Descreva o que pretende comer"),{target:{value:"Frango e arroz"}});
+  fireEvent.click(screen.getByRole("button",{name:"Planejar refeição"}));
+  await waitFor(()=>expect(n.planQuickMeal).toHaveBeenCalledWith("other","Frango e arroz"));
+  expect(n.logQuickMeal).not.toHaveBeenCalled();
+  expect(within(screen.getByTestId("sx01-consumption")).getAllByText("—")).toHaveLength(5);
+ });
+ it("requires explicit confirmation to convert a planned meal",async()=>{
+  const n=fixture({intentions:[{id:"intent-a",athlete_id:"athlete-a",planned_date:date(),meal_type:"other",description:"Frango",status:"planned",created_at:new Date().toISOString(),consumed_item_id:null}]});show(n);
+  fireEvent.click(screen.getByRole("button",{name:"Já comi esta refeição"}));
+  expect(n.resolveQuickMeal).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Confirmar",exact:true}));
+  await waitFor(()=>expect(n.resolveQuickMeal).toHaveBeenCalledWith("intent-a","consumed"));
+  expect(n.logQuickMeal).not.toHaveBeenCalled();
+ });
+ it("keeps text after an uncertain quick write",async()=>{
+  const n=fixture({logQuickMeal:vi.fn(async()=>{throw Error("Resposta perdida");})});show(n);
+  fireEvent.change(screen.getByLabelText("Descreva o que comeu"),{target:{value:"Arroz"}});
+  fireEvent.click(screen.getByRole("button",{name:"Registrar refeição",exact:true}));
+  await waitFor(()=>expect(screen.getByText(/Resultado da última gravação não confirmado/)).toBeTruthy());
+  expect((screen.getByLabelText("Descreva o que comeu") as HTMLTextAreaElement).value).toBe("Arroz");
+ });
+});
