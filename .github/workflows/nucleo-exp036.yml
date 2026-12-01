@@ -1,0 +1,24 @@
+name: Núcleo — EXP03.6 experience
+on:
+  pull_request:
+    paths:
+      - 'src/components/nucleo/NucleoExpectation*.tsx'
+      - 'src/components/nucleo/NucleoManagerExpectations.tsx'
+      - 'src/lib/nucleo/expectationJourney.ts'
+      - 'scripts/nucleo-exp036-ux.test.cjs'
+      - '.github/workflows/nucleo-exp036.yml'
+permissions:
+  contents: read
+jobs:
+  journey-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node scripts/nucleo-exp036-ux.test.cjs
+      - run: npm run build
