@@ -9,7 +9,7 @@ export const householdReferences = [
     "tbca": "BRC0018A",
     "label": "Colher de sopa cheia",
     "grams": 20,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0018A"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2AzHNNWifINK%2Bp7xdNbzVA%3D%3D"
   },
   {
     "code": "rice-white-serving",
@@ -18,7 +18,7 @@ export const householdReferences = [
     "tbca": "BRC0018A",
     "label": "Colher de servir cheia",
     "grams": 55,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0018A"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2AzHNNWifINK%2Bp7xdNbzVA%3D%3D"
   },
   {
     "code": "rice-white-skimmer",
@@ -27,7 +27,7 @@ export const householdReferences = [
     "tbca": "BRC0018A",
     "label": "Escumadeira cheia",
     "grams": 85,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0018A"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2AzHNNWifINK%2Bp7xdNbzVA%3D%3D"
   },
   {
     "code": "rice-brown-spoon",
@@ -36,7 +36,7 @@ export const householdReferences = [
     "tbca": "BRC0016A",
     "label": "Colher de sopa cheia",
     "grams": 20,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0016A"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=xUx7kaGWvtxyEPd9EX4wAg%3D%3D"
   },
   {
     "code": "rice-brown-serving",
@@ -45,7 +45,7 @@ export const householdReferences = [
     "tbca": "BRC0016A",
     "label": "Colher de servir cheia",
     "grams": 55,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0016A"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=xUx7kaGWvtxyEPd9EX4wAg%3D%3D"
   },
   {
     "code": "rice-brown-skimmer",
@@ -54,7 +54,7 @@ export const householdReferences = [
     "tbca": "BRC0016A",
     "label": "Escumadeira cheia",
     "grams": 85,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0016A"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=xUx7kaGWvtxyEPd9EX4wAg%3D%3D"
   },
   {
     "code": "bean-ladle-full",
@@ -63,7 +63,7 @@ export const householdReferences = [
     "tbca": "BRC0001T",
     "label": "Concha cheia",
     "grams": 140,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D"
   },
   {
     "code": "bean-ladle-shallow",
@@ -72,7 +72,7 @@ export const householdReferences = [
     "tbca": "BRC0001T",
     "label": "Concha rasa",
     "grams": 80,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D"
   },
   {
     "code": "bean-serving",
@@ -81,7 +81,7 @@ export const householdReferences = [
     "tbca": "BRC0001T",
     "label": "Colher de servir cheia",
     "grams": 35,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D"
   },
   {
     "code": "bean-spoon",
@@ -90,7 +90,7 @@ export const householdReferences = [
     "tbca": "BRC0001T",
     "label": "Colher de sopa cheia",
     "grams": 17,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D"
   },
   {
     "code": "banana-unit",
@@ -99,7 +99,7 @@ export const householdReferences = [
     "tbca": "BRC0011C",
     "label": "Unidade média",
     "grams": 40,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0011C"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2TForHUFkQoNZIv4AIRJVA%3D%3D"
   },
   {
     "code": "egg-unit",
@@ -108,7 +108,7 @@ export const householdReferences = [
     "tbca": "BRC0010J",
     "label": "Unidade média",
     "grams": 50,
-    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0010J"
+    "url": "https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=eLfu6UDeKVunpDwry%2FKA1A%3D%3D"
   }
 ] as const;
 export function portionsFor(food:Food|undefined){
