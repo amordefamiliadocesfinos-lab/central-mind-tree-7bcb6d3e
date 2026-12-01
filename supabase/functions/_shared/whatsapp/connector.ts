@@ -20,6 +20,8 @@ export interface NormalizedWebhookEvent {
   ignoredReason?: string;
   providerName: string;
   providerInstanceRef: string;
+  /** Explicit instance present in provider payload, not configuration fallback. */
+  providerInstanceObserved?: boolean;
   eventType: string;
   externalMessageId?: string;
   direction?: NormalizedDirection;
