@@ -28,6 +28,8 @@ on:
       - 'docs/architecture/proposals/FIN_E3_STATEMENT_AUTH_IDENTITY_CANDIDATE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E3_PROTECTED_PILOT_CANDIDATE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E3_CARD_PURCHASE_WRITER_NAO_APLICAR.sql'
+      - 'docs/architecture/proposals/FIN_E3_CARD_SESSION_ENDPOINT_CANDIDATE_NAO_APLICAR.sql'
+      - 'supabase/tests/fin_e3_card_session_endpoint_disposable.sql'
       - 'docs/architecture/proposals/FIN_ANON_CONTAINMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E1_E3_PREFLIGHT_READONLY.sql'
       - 'supabase/tests/fin_e3_atomic_disposable.sql'
@@ -130,6 +132,11 @@ jobs:
           PGPASSWORD: localtest
           PGDATABASE: fin_e3_disposable
         run: bash supabase/tests/fin_e3_legacy_coexistence_disposable.sh
+
+      - name: Card API session and protected permission boundary
+        env:
+          PGPASSWORD: localtest
+        run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_e3_card_session_endpoint_disposable.sql
 
       - name: Read-only readiness report after disposable containment
         env:
