@@ -1,3 +1,4 @@
+import { U03_ACTIONS, validateU03Payload } from './u03-engine-bridge.mjs';
 import { D11_ACTIONS, validateD11Payload } from './d11-bridge.mjs';
 const LEGACY_MAX_BODY_BYTES = 1024;
 const LIVE_MAX_BODY_BYTES = 64 * 1024;
@@ -13,6 +14,7 @@ const encoder = new TextEncoder();
 
 const LIVE_ACTIONS = new Set([
   ...D11_ACTIONS,
+  ...U03_ACTIONS,
   'shopee.cycle.acquire',
   'shopee.cycle.finish',
   'shopee.adao_f12.acquire',
@@ -87,7 +89,7 @@ function isBoundedText(value, max, { nullable = false } = {}) {
   return typeof value === 'string' && value.length > 0 && value.length <= max;
 }
 
-function validateActionPayload(payload, nowMs) {
+function validateActionPayload(payload, nowMs, universalAdmission = false) {
   if (!isObject(payload) || typeof payload.action !== 'string') return false;
 
   if (payload.action === 'health') {
@@ -95,8 +97,9 @@ function validateActionPayload(payload, nowMs) {
   }
 
   if (!LIVE_ACTIONS.has(payload.action)) return false;
+  if (U03_ACTIONS.includes(payload.action)) return validateU03Payload(payload);
   if (D11_ACTIONS.includes(payload.action)) {
-    if (!validateD11Payload(payload)) return false;
+    if (!validateD11Payload(payload,{universalAdmission})) return false;
     // Reuse the exact existing projection contract, not an arbitrary JSON writer.
     if (payload.action === 'shopee.d11.reconcile.verify' || payload.action === 'shopee.d11.intake.commit') {
       return payload.projection.channel_account_id === payload.channel_account_id
@@ -215,9 +218,11 @@ function validateActionPayload(payload, nowMs) {
       'region',
       'shop_status',
       'last_refreshed_at',
+      'consent_attempt_id',
     ];
     if (!hasExactKeys(payload, required, optional)) return false;
-    return UUID.test(payload.channel_account_id)
+    return (payload.consent_attempt_id === undefined || UUID.test(payload.consent_attempt_id))
+      && UUID.test(payload.channel_account_id)
       && Number.isSafeInteger(payload.partner_id) && payload.partner_id > 0
       && Number.isSafeInteger(payload.shop_id) && payload.shop_id > 0
       && isNullablePositiveInteger(payload.main_account_id)
@@ -435,6 +440,7 @@ async function readBody(request, maxBodyBytes) {
  *   checkCore: () => Promise<boolean>,
  *   executeAction?: (payload: Record<string, unknown>, context: { requestId: string, nowMs: number }) => Promise<{ status: number, body: Record<string, unknown> }>,
  *   now?: () => number,
+ *   getUniversalAdmission?: () => boolean,
  *   logger?: (entry: Record<string, string | number | null>) => void
  * }} dependencies
  */
@@ -443,6 +449,7 @@ export function createBridgeHandler({
   checkCore,
   executeAction = async () => ({ status: 400, body: { error: 'unsupported_action' } }),
   now = Date.now,
+  getUniversalAdmission = () => false,
   logger = () => {},
 }) {
   return async (request) => {
@@ -517,7 +524,7 @@ export function createBridgeHandler({
       }
 
       const currentNow = now();
-      if (!validateActionPayload(payload, currentNow)) return invalid();
+      if (!validateActionPayload(payload, currentNow, getUniversalAdmission() === true)) return invalid();
       action = payload.action;
 
       if (action === 'health' && mediaType !== JSON_CONTENT_TYPE) return invalid();

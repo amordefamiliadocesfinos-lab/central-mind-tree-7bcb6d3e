@@ -1,3 +1,4 @@
+import { U03_ACTIONS, executeU03Action } from './u03-engine-bridge.mjs';
 import { D11_ACTIONS, executeD11BridgeAction, isD11BridgeActionEnabled } from './d11-bridge.mjs';
 import { sanitizeIntakeSnapshot, canonicalShopeeChannelAccount } from './shopee-intake-read-shared.mjs';
 import { syncLogisticsReadState } from './logistics-read-state.mjs';
@@ -303,11 +304,46 @@ async function executeAction(payload: Record<string, unknown>) {
   if (!core) return { status: 503, body: { error: 'core_unavailable' } };
 
 
+  // U03 uses the same HMAC boundary; never activate through D11 read flags.
+  if (typeof payload.action === 'string' && U03_ACTIONS.includes(payload.action)) {
+    return executeU03Action(core, payload, {
+      enabled: Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true',
+      effectEnabled: Deno.env.get('SHOPEE_D11_EFFECT_CLAIM_ENABLED') === 'true',
+      refreshEnabled: Deno.env.get('SHOPEE_U03_REFRESH_ENABLED') === 'true',
+    });
+  }
+
   // D11 library actions are authenticated by the existing HMAC handler.
   // Independent default-off gates; no effect activation through the read gate.
   if (typeof payload.action === 'string' && D11_ACTIONS.includes(payload.action)) {
     const enabled = isD11BridgeActionEnabled(payload.action, (key: string) => Deno.env.get(key));
-    return executeD11BridgeAction(core, payload, { enabled });
+    return executeD11BridgeAction(core, payload, { enabled, universalAdmission:
+      Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true' && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true' });
+  }
+
+  // U03 admission prevents old direct entrypoints from starting new work on
+  // a migrated/transitional account. This read gate is defense in depth;
+  // SQL claims/leases and runtime drain remain mandatory, not replaced by it.
+  if (Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
+      && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true'
+      && typeof payload.action === 'string'
+      && (['shopee.cycle.acquire','shopee.cycle.finish','shopee.order.create',
+           'shopee.shipping_arrangement.claim','shopee.shipping_document.claim',
+           'shopee.oauth_connection.refresh','shopee.logistics_classification.sync'].includes(payload.action)
+           || payload.action.startsWith('shopee.adao_f12.'))) {
+    const { data, error } = await core.rpc('read_shopee_engine_scope', {
+      p_account: String(payload.channel_account_id),
+    });
+    if (error) return { status: 503, body: { error: 'u03_engine_unavailable' } };
+    // An existing lease may be released without admitting a new discovery
+    // page while transitioning. The underlying RPC validates lease/candidate.
+    const draining = data?.mode === 'transitioning' &&
+      ((payload.action === 'shopee.cycle.finish' && payload.page === null)
+      || ['shopee.adao_f12.stage','shopee.adao_f12.ack'].includes(payload.action));
+    if (data?.account_id !== payload.channel_account_id
+      || (!draining && (data?.mode !== 'legacy' || data?.generation !== 0))) {
+      return { status: 409, body: { error: 'u03_legacy_entry_refused' } };
+    }
   }
 
   // F12.3: durable read-only discovery staging, not an order/ship writer.
@@ -467,6 +503,17 @@ async function executeAction(payload: Record<string, unknown>) {
   }
 
   if (payload.action === 'shopee.oauth_state.consume') {
+    const consentEnabled = Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
+      && Deno.env.get('SHOPEE_U03_CONSENT_ENABLED') === 'true';
+    if (consentEnabled) {
+      const result = await core.rpc('claim_shopee_engine_consent', {p_hash: String(payload.state_hash)});
+      if (result.error) return { status: 503, body: { error: 'u03_consent_unavailable' } };
+      if (result.data?.status === 'claimed') {
+        return {status: 200, body: {status: 'ok', action: payload.action,
+          channel_account_id: result.data.channel_account_id, consent_mode: 'protected', consent_attempt_id: result.data.attempt_id}};
+      }
+      if (result.data?.status !== 'legacy') return {status: 409, body: {error: 'u03_consent_not_admitted'}};
+    }
     const usedAt = new Date().toISOString();
     const { data, error } = await core
       .from('shopee_oauth_states')
@@ -487,6 +534,7 @@ async function executeAction(payload: Record<string, unknown>) {
         status: 'ok',
         action: payload.action,
         channel_account_id: String(data.channel_account_id),
+        ...(consentEnabled ? {consent_mode: 'legacy'} : {}),
       },
     };
   }
@@ -499,7 +547,7 @@ async function executeAction(payload: Record<string, unknown>) {
 
     const { data, error } = await core
       .from('shopee_oauth_connections')
-      .select('partner_id,shop_id,access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at,refresh_token_expires_at,last_refreshed_at')
+      .select('partner_id,shop_id,access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at,refresh_token_expires_at,last_refreshed_at,last_authenticated_at')
       .eq('channel_account_id', channelAccountId)
       .eq('environment', LIVE)
       .maybeSingle();
@@ -524,6 +572,7 @@ async function executeAction(payload: Record<string, unknown>) {
         access_token_expires_at: data.access_token_expires_at,
         refresh_token_expires_at: data.refresh_token_expires_at,
         last_refreshed_at: data.last_refreshed_at,
+        last_authenticated_at: data.last_authenticated_at,
       },
     };
   }
@@ -560,6 +609,26 @@ async function executeAction(payload: Record<string, unknown>) {
     const account = await activeChannelAccount(core, channelAccountId);
     if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
     if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+
+    const consentEnabled = Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
+      && Deno.env.get('SHOPEE_U03_CONSENT_ENABLED') === 'true';
+    if (payload.consent_attempt_id !== undefined) {
+      if (!consentEnabled) return {status: 503, body: {error: 'u03_consent_unavailable'}};
+      const {action: _action, consent_attempt_id, ...connection} = payload;
+      const result = await core.rpc('persist_shopee_engine_consent', {
+        p_account: channelAccountId,p_attempt: String(consent_attempt_id),p: connection,
+      });
+      if (result.error) return {status: 503,body:{error:'u03_consent_persistence_unconfirmed'}};
+      return result.data?.status === 'persisted'
+        ? {status: 200,body:{status:'ok',action:payload.action}}
+        : {status:409,body:{error:'u03_consent_receipt_refused'}};
+    }
+    if (consentEnabled) {
+      const result = await core.rpc('read_shopee_engine_scope',{p_account:channelAccountId});
+      if (result.error) return {status:503,body:{error:'u03_engine_unavailable'}};
+      if (result.data?.mode !== 'legacy' || result.data?.generation !== 0)
+        return {status:409,body:{error:'u03_consent_receipt_required'}};
+    }
 
     const now = new Date().toISOString();
     const { error } = await core.from('shopee_oauth_connections').upsert({
@@ -735,6 +804,7 @@ async function executeAction(payload: Record<string, unknown>) {
 }
 
 Deno.serve(createBridgeHandler({
+  getUniversalAdmission: () => Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true' && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true',
   getSecret: () => Deno.env.get('INTEGRATION_HUB_CORE_BRIDGE_HMAC_SECRET'),
   checkCore: async () => {
     const core = coreClient();

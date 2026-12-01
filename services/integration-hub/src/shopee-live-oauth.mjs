@@ -328,6 +328,13 @@ export function createShopeeLiveOauthHandler({
       }
 
       channelAccountId = canonicalAccountId;
+      const protectedConsent = consumed.payload?.consent_mode === 'protected';
+      const consentAttemptId = consumed.payload?.consent_attempt_id;
+      const consentEnabled = getEnv('SHOPEE_U03_CONSENT_ENABLED') === 'true';
+      if ((consentEnabled && !['protected','legacy'].includes(consumed.payload?.consent_mode))
+          || (protectedConsent && (!consentEnabled || typeof consentAttemptId !== 'string' || !/^[0-9a-f-]{36}$/i.test(consentAttemptId)))) {
+        return rejectCallback('consent_scope_unconfirmed',409,'Consentimento não confirmado','Consulte a autorização e o estado no Core antes de repetir.');
+      }
       if (shopId !== null && shopId !== target.shop) return rejectCallback('callback_shop_mismatch', 409, 'Loja incompatível', 'O shop_id não corresponde ao destino autorizado.');
       const tokenResult = await exchange({
         apiBaseUrl: API_BASE_URL,
@@ -389,6 +396,7 @@ export function createShopeeLiveOauthHandler({
       const firstNowMs = now();
       const firstNowIso = new Date(firstNowMs).toISOString();
       const initialConnection = await persistConnection({
+        ...(protectedConsent ? {consent_attempt_id: consentAttemptId} : {}),
         channel_account_id: channelAccountId,
         partner_id: partnerId,
         shop_id: effectiveShopId,
@@ -409,6 +417,10 @@ export function createShopeeLiveOauthHandler({
         return html(503, 'Leitura concluída, persistência falhou', 'OAuth e get_shop_info funcionaram, mas a conexão Live não pôde ser persistida.', cleared);
       }
 
+      // A governed consent persists its new pair once. Do not rotate it
+      // again in this callback: recurrence will renew under a D11 receipt.
+      if (protectedConsent) return html(200,'Shopee Live conectado',
+        'Consentimento e leitura oficial persistidos. A recorrência permanece condicionada à política e à autorização operacional.',cleared);
       const refreshResult = await refresh({
         apiBaseUrl: API_BASE_URL,
         refreshPath: REFRESH_PATH,

@@ -19,9 +19,9 @@ const object=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v,keys)=>object(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const positive=v=>Number.isSafeInteger(v)&&v>0;
 const iso=v=>typeof v==='string'&&v.length<=40&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(v)&&Number.isFinite(Date.parse(v));
-export function validateD11Payload(p){
+export function validateD11Payload(p,{universalAdmission=false}={}){
  if(object(p)&&p.action===D11_ACTIONS[13])return exact(p,['action']);
- if(!object(p)||!D11_ACTIONS.includes(p.action)||!id(p.channel_account_id)||LEGACY.has(p.channel_account_id.toLowerCase()) )return false;
+ if(!object(p)||!D11_ACTIONS.includes(p.action)||!id(p.channel_account_id)||(universalAdmission!==true&&LEGACY.has(p.channel_account_id.toLowerCase())) )return false;
  if(p.action===D11_ACTIONS[5])return exact(p,['action','channel_account_id']);
  if(!id(p.lease_id)||!positive(p.revision))return false;
  const base=['action',...scopeKeys];
@@ -48,15 +48,15 @@ export function validateD11Payload(p){
 }
 const blocked=code=>({status:409,body:{status:'blocked',code}});
 const unavailable=()=>({status:503,body:{error:'d11_bridge_unavailable'}});
-export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,prepareReconciliation=createProtectedReconciliationReader}={}){
+export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,prepareReconciliation=createProtectedReconciliationReader,universalAdmission=false}={}){
  if(enabled!==true)return {status:503,body:{error:'d11_bridge_not_enabled'}};
- if(!validateD11Payload(p))return {status:400,body:{error:'invalid_request'}};
+ if(!validateD11Payload(p,{universalAdmission}))return {status:400,body:{error:'invalid_request'}};
  if(p.action===D11_ACTIONS[13]){
   try{
-   const r=await core.rpc('select_shopee_d11_account');
+   const r=await core.rpc(universalAdmission===true?'select_shopee_engine_account':'select_shopee_d11_account');
    if(r.error)return unavailable();
    if(r.data?.status==='no_admitted_account')return {status:200,body:{status:'no_admitted_account'}};
-   if(r.data?.status!=='selected'||!id(r.data.account_id)||LEGACY.has(r.data.account_id.toLowerCase())||typeof r.data.discovery_turn!=='boolean')return unavailable();
+   if(r.data?.status!=='selected'||!id(r.data.account_id)||(universalAdmission!==true&&LEGACY.has(r.data.account_id.toLowerCase()))||typeof r.data.discovery_turn!=='boolean')return unavailable();
    return {status:200,body:{status:'selected',accountId:r.data.account_id,discoveryTurn:r.data.discovery_turn}};
   }catch{return unavailable();}
  }
@@ -85,7 +85,7 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
  if(p.action===D11_ACTIONS[5]||p.action===D11_ACTIONS[6]){
   try{
    const acquire=p.action===D11_ACTIONS[5];
-   const r=await core.rpc(acquire?'acquire_shopee_d11_preflight':'finish_shopee_d11_preflight',acquire?
+   const r=await core.rpc(acquire?(universalAdmission===true?'acquire_shopee_engine_preflight':'acquire_shopee_d11_preflight'):'finish_shopee_d11_preflight',acquire?
     {p_account:p.channel_account_id}:{p_account:p.channel_account_id,p_lease:p.lease_id,p_revision:p.revision,p_candidate:p.candidate_order_sn,p_code:p.code});
    if(r.error||!r.data)return unavailable();
    if(!acquire)return r.data.status==='finished'?{status:200,body:{status:'finished'}}:blocked('d11_preflight_finish_refused');
@@ -164,7 +164,7 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
     order_id:r.data.order_id,separation_id:r.data.separation_id,observation_id:p.observation_id}};
   }
   if(p.action===D11_ACTIONS[3]||p.action===D11_ACTIONS[4]||p.action===D11_ACTIONS[9]){
-   const reader=await prepareReconciliation(core,{now,readPolicy,checkLease})({...scope,expectedObservationId:p.observation_id});
+   const reader=await prepareReconciliation(core,{now,readPolicy,checkLease,universalAdmission})({...scope,expectedObservationId:p.observation_id});
    if(reader?.ok!==true||reader.orderSn!==v.candidate_order_sn||reader.shopId!==profile.shop
     ||reader.observationId!==p.observation_id||!id(reader.rawId))return blocked('d11_reconciliation_refused');
    const b=await reader.readExistingBatch({channel_account_id:scope.accountId,order_sn:v.candidate_order_sn,limit:1});

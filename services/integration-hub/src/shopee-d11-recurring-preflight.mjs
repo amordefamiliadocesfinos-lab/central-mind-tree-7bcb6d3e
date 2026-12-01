@@ -7,6 +7,8 @@ import {createShopeeControlledAutoIntake} from './shopee-order-auto-intake.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SN=/^[A-Za-z0-9]{8,100}$/;
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
+// Candidate cutover gate; Core still must admit the exact account/lease.
+const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
 const id=v=>typeof v==='string'&&UUID.test(v);
 const cap=(v,n)=>Number.isSafeInteger(v)&&v>=1&&v<=n;
 const fail=code=>({ok:false,code,ordersWritten:0,effects:0});
@@ -16,7 +18,7 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
  intakeFactory=createShopeeControlledAutoIntake}={}){
  return async function preflight({accountId,leaseId,revision,deadline:outerDeadline=Infinity,expectedOrderSn=null}={}){
   if(enabled!==true)return fail('d11_preflight_disabled');
-  if(!id(accountId)||legacy.has(accountId.toLowerCase())||!id(leaseId)||!cap(revision,2147483647))
+  if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!cap(revision,2147483647))
    return fail('d11_preflight_scope_invalid');
   const scope={accountId,leaseId,revision};
   const started=now();

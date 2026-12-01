@@ -4,6 +4,8 @@ import {createD11BridgeAdapters} from './shopee-d11-bridge-adapter.mjs';
 import {createD11RecurringPreflight} from './shopee-d11-recurring-preflight.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
+// Candidate cutover gate; Core still must admit the exact account/lease.
+const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
 const id=v=>typeof v==='string'&&UUID.test(v);
 const codes=new Set(['d11_preflight_scope_refused','d11_preflight_budget_exhausted','d11_preflight_observation_refused','d11_preflight_reconciliation_refused','d11_preflight_unavailable']);
 const result=(ok,code,extra={})=>({ok,code,ordersWritten:0,effects:0,effectAuthorized:false,...extra});
@@ -12,7 +14,7 @@ export function createD11PreflightRound({enabled=false,intakeCommitEnabled=false
  preflight=createD11RecurringPreflight({enabled,intakeCommitEnabled,now,call,adapters})}={}){
  return async function run({accountId}={}){
   if(enabled!==true)return result(false,'d11_round_disabled');
-  if(!id(accountId)||legacy.has(accountId.toLowerCase()))return result(false,'d11_round_account_refused');
+  if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase())))return result(false,'d11_round_account_refused');
   const started=now();
   let lease;
   try{lease=await adapters.acquirePreflight(accountId)}catch{return result(false,'d11_round_acquire_unconfirmed');}
