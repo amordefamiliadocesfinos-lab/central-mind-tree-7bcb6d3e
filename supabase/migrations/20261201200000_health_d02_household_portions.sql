@@ -27,18 +27,18 @@ BEGIN
    IF jsonb_typeof(part->'portion') IS DISTINCT FROM 'object' OR jsonb_typeof(part->'portion'->'code') IS DISTINCT FROM 'string' OR jsonb_typeof(part->'portion'->'count') IS DISTINCT FROM 'number' OR origin<>'visual_estimate' THEN RAISE EXCEPTION 'invalid household portion'; END IF;
    portion_count:=(part->'portion'->>'count')::numeric;
    SELECT r.* INTO household FROM (VALUES
-   ('rice-white-spoon','3','Arroz, tipo 1, cozido','BRC0018A','Colher de sopa cheia',20,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0018A'),
-  ('rice-white-serving','3','Arroz, tipo 1, cozido','BRC0018A','Colher de servir cheia',55,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0018A'),
-  ('rice-white-skimmer','3','Arroz, tipo 1, cozido','BRC0018A','Escumadeira cheia',85,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0018A'),
-  ('rice-brown-spoon','1','Arroz, integral, cozido','BRC0016A','Colher de sopa cheia',20,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0016A'),
-  ('rice-brown-serving','1','Arroz, integral, cozido','BRC0016A','Colher de servir cheia',55,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0016A'),
-  ('rice-brown-skimmer','1','Arroz, integral, cozido','BRC0016A','Escumadeira cheia',85,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0016A'),
-  ('bean-ladle-full','561','Feijão, carioca, cozido','BRC0001T','Concha cheia',140,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T'),
-  ('bean-ladle-shallow','561','Feijão, carioca, cozido','BRC0001T','Concha rasa',80,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T'),
-  ('bean-serving','561','Feijão, carioca, cozido','BRC0001T','Colher de servir cheia',35,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T'),
-  ('bean-spoon','561','Feijão, carioca, cozido','BRC0001T','Colher de sopa cheia',17,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0001T'),
-  ('banana-unit','182','Banana, prata, crua','BRC0011C','Unidade média',40,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0011C'),
-  ('egg-unit','488','Ovo, de galinha, inteiro, cozido/10minutos','BRC0010J','Unidade média',50,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?cod_produto=BRC0010J')
+   ('rice-white-spoon','3','Arroz, tipo 1, cozido','BRC0018A','Colher de sopa cheia',20,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2AzHNNWifINK%2Bp7xdNbzVA%3D%3D'),
+  ('rice-white-serving','3','Arroz, tipo 1, cozido','BRC0018A','Colher de servir cheia',55,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2AzHNNWifINK%2Bp7xdNbzVA%3D%3D'),
+  ('rice-white-skimmer','3','Arroz, tipo 1, cozido','BRC0018A','Escumadeira cheia',85,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2AzHNNWifINK%2Bp7xdNbzVA%3D%3D'),
+  ('rice-brown-spoon','1','Arroz, integral, cozido','BRC0016A','Colher de sopa cheia',20,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=xUx7kaGWvtxyEPd9EX4wAg%3D%3D'),
+  ('rice-brown-serving','1','Arroz, integral, cozido','BRC0016A','Colher de servir cheia',55,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=xUx7kaGWvtxyEPd9EX4wAg%3D%3D'),
+  ('rice-brown-skimmer','1','Arroz, integral, cozido','BRC0016A','Escumadeira cheia',85,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=xUx7kaGWvtxyEPd9EX4wAg%3D%3D'),
+  ('bean-ladle-full','561','Feijão, carioca, cozido','BRC0001T','Concha cheia',140,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D'),
+  ('bean-ladle-shallow','561','Feijão, carioca, cozido','BRC0001T','Concha rasa',80,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D'),
+  ('bean-serving','561','Feijão, carioca, cozido','BRC0001T','Colher de servir cheia',35,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D'),
+  ('bean-spoon','561','Feijão, carioca, cozido','BRC0001T','Colher de sopa cheia',17,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=pIqRrKBm8h1amgooDYSLHw%3D%3D'),
+  ('banana-unit','182','Banana, prata, crua','BRC0011C','Unidade média',40,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=2TForHUFkQoNZIv4AIRJVA%3D%3D'),
+  ('egg-unit','488','Ovo, de galinha, inteiro, cozido/10minutos','BRC0010J','Unidade média',50,'https://www.tbca.net.br/base-dados/int_composicao_alimentos.php?n0REd3kv7e86D%2BViXWYUnQ%3D%3D=eLfu6UDeKVunpDwry%2FKA1A%3D%3D')
    ) AS r(code,food_key,food_name,tbca,label,grams,url)
    JOIN public.health_foods hf ON hf.id=f AND hf.source_food_key=r.food_key AND hf.canonical_name=r.food_name AND hf.source_version='TACO 4ª ed. 2011' AND hf.basis_unit='g' AND hf.is_active
    JOIN public.health_food_sources hs ON hs.id=hf.source_id AND hs.source_code='TACO_2011'
