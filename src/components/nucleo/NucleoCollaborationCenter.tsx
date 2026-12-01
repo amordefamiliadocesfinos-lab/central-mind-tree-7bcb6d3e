@@ -21,7 +21,7 @@ export default function NucleoCollaborationCenter({uid}:{uid:string}){
  if(f.error||r.error||o.error||f.data?.length===1000||r.data?.length===500||o.data?.length===500)throw Error("Consulta incompleta das fontes oficiais.");
  if(seq.current===turn&&live.current===uid)setData({uid,fronts:(f.data||[]) as Front[],requests:(r.data||[]) as Request[],orders:(o.data||[]) as Order[]});
  }catch(e){if(seq.current===turn&&live.current===uid){setData(null);setError(e instanceof Error?e.message:"Falha de consulta.");}}finally{if(seq.current===turn&&live.current===uid)setLoading(false);}},[uid]);
- useEffect(()=>{setData(null);setSelected("");setReason("");setNotice("");void refresh();return()=>{seq.current++;live.current=null;};},[refresh]);
+ useEffect(()=>{live.current=uid;setData(null);setSelected("");setReason("");setNotice("");void refresh();return()=>{seq.current++;live.current=null;};},[refresh,uid]);
  const snap=data?.uid===uid?data:null;
  const front=(id:string)=>snap?.fronts.find(f=>f.id===id);
  const linked=(id:string)=>snap?.orders.find(o=>o.collaboration_id===id);
