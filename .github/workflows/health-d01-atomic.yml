@@ -7,6 +7,8 @@ on:
       - 'supabase/tests/health_d01*'
       - 'supabase/migrations/*health_d02_confirm*'
       - 'supabase/tests/health_d02_composition*'
+      - 'supabase/migrations/*health_d02_household*'
+      - 'supabase/tests/health_d02_household*'
       - '.github/workflows/health-d01-atomic.yml'
 permissions:
   contents: read
@@ -47,3 +49,5 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d01_hydration_contract.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201193000_health_d02_confirm_composition.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d02_composition_contract.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261201200000_health_d02_household_portions.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/health_d02_household_contract.sql
