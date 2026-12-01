@@ -1,0 +1,41 @@
+name: CRM Pre P4 Official Wiring Hard Off
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'supabase/functions/_shared/crm/private-documents/**'
+      - 'supabase/functions/whatsapp-meta-webhook/index.ts'
+      - 'supabase/functions/crm-private-document-review/**'
+      - 'supabase/candidates/crm_private_documents_official_contract_PRE_P4.sql'
+      - 'supabase/tests/crm_pre_p4_inbound.test.mjs'
+      - '.github/workflows/crm-pre-p4-official-wiring.yml'
+permissions:
+  contents: read
+jobs:
+  server-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CRM_P2_DISPOSABLE_ONLY: "YES"
+      CRM_P3_LAB_ONLY: "YES"
+      CRM_PRE_P4_INBOUND_LAB_ONLY: "YES"
+      CRM_PRE_P4_UPLOAD_RECOVERY_LAB_ONLY: "YES"
+      CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY: "YES"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.122.0
+      - run: bash supabase/tests/crm_p2_disposable.sh
+  edge-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.8
+      - run: deno check --node-modules-dir=auto supabase/functions/whatsapp-meta-webhook/index.ts supabase/functions/crm-private-document-review/index.ts

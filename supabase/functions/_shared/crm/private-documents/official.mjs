@@ -1,0 +1,37 @@
+import {createPrivateDocumentPorts} from './server-ports.mjs';
+import {receiveProtectedAttachment} from './inbound-gateway.mjs';
+import {privateReviewCandidate} from './review-gateway.mjs';
+import {withDurableUpload} from './upload-recovery.mjs';
+// A separate reviewed P4 change must alter this source constant.
+// Environment variables, requests and UI cannot activate it.
+export const CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED=false;
+const config=Object.freeze({serverCandidate:true,enabled:CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,allowImages:true});
+export function isPrivateInboundCandidate(event,enabled=CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED){
+ return enabled===true&&event?.accepted===true&&event.providerName==='meta_cloud_api'&&event.eventType==='message'&&event.direction==='inbound'&&event.source==='provider'&&['document','image'].includes(event.messageType);
+}
+function serverOptions(env,includeMeta){
+ return {...config,projectUrl:env('SUPABASE_URL'),serviceKey:env('SUPABASE_SERVICE_ROLE_KEY'),publicKey:env('SUPABASE_ANON_KEY'),...(includeMeta?{meta:{phoneNumberId:env('META_WHATSAPP_PHONE_NUMBER_ID'),graphVersion:env('META_GRAPH_API_VERSION'),accessToken:env('META_WHATSAPP_ACCESS_TOKEN')}}:{})};
+}
+export async function receiveOfficialPrivateDocument(event,context,env,signal){
+ if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED)return {state:'disabled'};
+ if(!isPrivateInboundCandidate(event))return {state:'ignored'};
+ try{
+  const ports=createPrivateDocumentPorts(serverOptions(env,true));
+  return await receiveProtectedAttachment(event,context,config,withDurableUpload(ports,context.receiptId),signal);
+ }catch{return {state:'pending_reconciliation'}}
+}
+const denied=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+export async function serveOfficialPrivateReview(request,env){
+ if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED)return denied();
+ // Exact origin only; not an authorization boundary. Auth + session + grants apply.
+ const origin=request.headers.get('origin'),allowed=env('CRM_PRIVATE_DOCUMENTS_APP_ORIGIN');
+ if(origin&&(!allowed||origin!==allowed))return denied();
+ const cors=origin?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info'}:{};
+ if(request.method==='OPTIONS')return origin?new Response(null,{status:204,headers:{...cors,'Cache-Control':'no-store'}}):denied();
+ try{
+  const ports=createPrivateDocumentPorts(serverOptions(env,false));
+  const response=await privateReviewCandidate(request,config,ports);
+  for(const [k,v] of Object.entries(cors))response.headers.set(k,v);
+  return response;
+ }catch{return denied()}
+}
