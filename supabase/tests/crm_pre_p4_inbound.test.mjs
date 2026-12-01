@@ -110,7 +110,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  const {privateReviewCandidate}=await import('../functions/_shared/crm/private-documents/review-gateway.mjs');
  const {withDurableUpload,reconcilePrivateUpload}=await import('../functions/_shared/crm/private-documents/upload-recovery.mjs');
  const {digest}=await import('../functions/_shared/crm/private-documents/meta-download.mjs');
- const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,isPrivateInboundProtectedScope,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
+ const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,isPrivateInboundProtectedScope,resolvePrivateInboundProtectedScope,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
  const never=()=>{throw Error('hard-off must not read environment')};
  assert.equal(CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,false);
  assert.equal(isPrivateInboundCandidate(f.e),false);
@@ -120,6 +120,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  sql("ALTER TABLE public.service_messages ADD COLUMN source text; ALTER TABLE public.service_conversations ADD COLUMN channel text NOT NULL DEFAULT 'whatsapp'; ALTER TABLE public.app_users ADD COLUMN access_model text NOT NULL DEFAULT 'legacy'; REVOKE SELECT ON auth.sessions FROM service_role;");
  sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_official_contract_PRE_P4.sql','utf8'));
  sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_legacy_admin_compatibility.sql','utf8'));
+ sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_protected_sender_scope.sql','utf8'));
  sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.inbound_enabled"),'0');
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants"),'0');
@@ -252,6 +253,15 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(isPrivateInboundProtectedScope({...pending.e,direction:'outbound'},instance2),false);
  assert.equal((await receiveOfficialPrivateDocument(pending.e,pending.ctx,never)).state,'disabled');
  console.log('CRM_G2_SUSPENSION_RETAINS_PRIVATE_SCOPE_PASS');
+ const scopeLookup=async (instance,sender)=>sql("BEGIN; SET LOCAL ROLE service_role; SELECT public.crm_private_document_protected_sender("+q(instance)+","+q(sender)+"); COMMIT;").split('\n').includes('t');
+ assert.equal(await resolvePrivateInboundProtectedScope(pending.e,scopeLookup,instance2),true);
+ assert.equal(await resolvePrivateInboundProtectedScope({...pending.e,contactPhoneRaw:'550000000002'},scopeLookup,instance2),false);
+ assert.equal(await resolvePrivateInboundProtectedScope({...pending.e,providerInstanceRef:'99999'},async()=>{throw Error('must not query')},instance2),false);
+ assert.equal(await resolvePrivateInboundProtectedScope(pending.e,async()=>{throw Error('unavailable')},instance2),true);
+ assert.equal(await resolvePrivateInboundProtectedScope(pending.e,async()=>null,instance2),true);
+ assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_protected_sender(text,text)','EXECUTE') OR has_function_privilege('anon','public.crm_private_document_protected_sender(text,text)','EXECUTE')"),'f');
+ console.log('CRM_CONTACT_SCOPE_PRESERVES_LEGACY_PASS');
+
  const wrong=prelinkFixture();
  assert.equal(await stagePrivatePrelink({...wrong.e,providerInstanceObserved:false},wrong.ctx,conf,op),false);
  assert.equal(await stagePrivatePrelink({...wrong.e,contactPhoneRaw:'550000000002'},wrong.ctx,conf,op),false);
