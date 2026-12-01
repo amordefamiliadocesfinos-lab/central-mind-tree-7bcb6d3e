@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HealthNutritionDiarySX01 } from "../src/modules/health/components/HealthNutritionDiarySX01";
+import { assessDailyCoverage, compareCompletedIntake } from "../src/modules/health/cch/nutritionDailyGuidanceD02";
 import type { useHealthNutritionM5, MealItem } from "../src/modules/health/hooks/useHealthNutritionM5";
 import type { useHealthNutritionStateM6 } from "../src/modules/health/hooks/useHealthNutritionStateM6";
 
@@ -199,5 +200,48 @@ describe("D01 preparo opcional",()=>{
   fireEvent.click(screen.getByRole("button",{name:"Planejar refeição"}));
   await waitFor(()=>expect(n.planQuickMeal).toHaveBeenCalledWith("other","Frango","roasted","unknown"));
   expect(n.logQuickMeal).not.toHaveBeenCalled();
+ });
+});
+
+describe("D02-E daily contextual analysis",()=>{
+ const unknown:MealItem={...item,id:"report",quantity:null,unit_code:null,energy_kcal_snapshot:null,protein_g_snapshot:null,carbohydrate_g_snapshot:null,fat_g_snapshot:null,fiber_g_snapshot:null,estimation_method:"approximate_description"};
+ it("does not treat absent nutrients, voids or original superseded reports as consumption",()=>{
+  const result=assessDailyCoverage([{...item,estimation_method:"visual_estimate"},unknown,{...item,status:"superseded"},{...item,status:"voided"}],false);
+  expect(result.activeCount).toBe(2);
+  expect(result.unresolvedCount).toBe(1);
+  expect(result.estimatedCount).toBe(1);
+  expect(result.metrics[0]).toMatchObject({knownCount:1,totalCount:2,subtotal:200,total:null});
+  expect(result.metrics[4].subtotal).toBeNull();
+  expect(result.guidance).toBe("review_reports");
+ });
+ it("makes zero known only when actually present and does not assess an incomplete day",()=>{
+  const result=assessDailyCoverage([{...item,energy_kcal_snapshot:0}],false);
+  expect(result.metrics[0].total).toBe(0);
+  expect(assessDailyCoverage([],true).metrics[0].total).toBeNull();
+  expect(compareCompletedIntake(200,2200,2400,false)).toBeNull();
+  expect(compareCompletedIntake(null,2200,2400,true)).toBeNull();
+  expect(compareCompletedIntake(200,2400,2200,true)).toBeNull();
+  expect(compareCompletedIntake(2300,2200,2400,true)).toBe("in_range");
+ });
+ it("shows partial subtotal with coverage and contextual review without requiring a plan",()=>{
+  const n=fixture({plan:null,version:null,target:null,items:[item,unknown],activeItems:[item,unknown]});
+  const s=state();show(n,s);
+  expect(within(screen.getByTestId("sx01-consumption")).getByText(/Subtotal conhecido: 200 kcal/)).toBeTruthy();
+  const guidance=within(screen.getByTestId("d02-daily-guidance"));
+  expect(guidance.getByText(/Há relatos sem composição/)).toBeTruthy();
+  expect(guidance.getByRole("link",{name:"Ver refeições registradas"})).toBeTruthy();
+  expect(n.confirmComposition).not.toHaveBeenCalled();expect(s.refresh).not.toHaveBeenCalled();
+ });
+ it("does not expose guidance from an unrelated athlete",()=>{
+  show(fixture(),state(),"athlete-b");
+  expect(screen.queryByTestId("d02-daily-guidance")).toBeNull();
+ });
+ it("compares only an aligned sufficient completed day with observed active items",()=>{
+  const n=fixture({day:{...fixture().day!,completeness_status:"complete"}});
+  const daily={athlete_id:"athlete-a",state_date:date(),food_log_day_id:"day-a",plan_version_id:"v1",target_id:"target-a",observed_item_count:1,observed_meal_count:2,completeness_status:"complete",state_status:"sufficient",energy_kcal_consumed:200,energy_kcal_min_target:2200,energy_kcal_max_target:2400} as NonNullable<State["daily"]>;
+  const view=show(n,state({daily}));
+  expect(within(screen.getByTestId("sx01-consumption")).getByText("Registrado abaixo da faixa")).toBeTruthy();
+  view.rerender(<HealthNutritionDiarySX01 nutrition={n} nutritionState={state({daily:{...daily,energy_kcal_consumed:201}})} athleteId="athlete-a"/>);
+  expect(screen.queryByText("Registrado abaixo da faixa")).toBeNull();
  });
 });
