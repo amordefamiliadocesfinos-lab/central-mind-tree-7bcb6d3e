@@ -26,3 +26,8 @@ if [ "${CRM_P35_LAB_ONLY:-}" = YES ]; then
   cd "$GITHUB_WORKSPACE/supabase/tests/crm_p3_browser_lab"
   node review-connected.test.mjs
 fi
+
+if [ "${CRM_PRE_P4_INBOUND_LAB_ONLY:-}" = YES ]; then
+  test "${CRM_P3_LAB_ONLY:-}" = YES
+  node "$GITHUB_WORKSPACE/supabase/tests/crm_pre_p4_inbound.test.mjs"
+fi
