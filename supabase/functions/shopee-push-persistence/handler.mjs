@@ -13,7 +13,11 @@ function valid(e){
 }
 const signature=(secret,timestamp,id,body)=>createHmac('sha256',secret).update('push-persist-v1\n'+timestamp+'\n'+id+'\n'+createHash('sha256').update(body).digest('hex')).digest('hex');
 const response=(status,body={})=>({status,body});
+/** @typedef {{schemaVersion:number,eventKey:string,partnerId:number,shopId:number,code:number,orderSn:string,status:string,updateTime:number,deliveryTime:number}} PushEvent */
+/** @typedef {{status:string,eventKey:string}} CommitReceipt */
+/** @param {{enabled?:boolean,secret?:string,partnerId?:number,commit?:(event:Readonly<PushEvent>)=>Promise<CommitReceipt>,now?:()=>number}} [options] */
 export function makeScopedPushPersistence({enabled=false,secret,partnerId,commit,now=Date.now}={}){
+ /** @param {{body?:Buffer,timestamp?:string|null,id?:string|null,mac?:string|null}} [request] */
  return async ({body,timestamp,id,mac}={})=>{
   if(enabled!==true||typeof secret!=='string'||!secret||!int(partnerId)||typeof commit!=='function')return response(503);
   if(!Buffer.isBuffer(body)||body.length>4096||typeof timestamp!=='string'||!/^[1-9][0-9]{0,11}$/.test(timestamp)||
