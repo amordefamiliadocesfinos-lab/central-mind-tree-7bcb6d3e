@@ -110,12 +110,18 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  const {privateReviewCandidate}=await import('../functions/_shared/crm/private-documents/review-gateway.mjs');
  const {withDurableUpload,reconcilePrivateUpload}=await import('../functions/_shared/crm/private-documents/upload-recovery.mjs');
  const {digest}=await import('../functions/_shared/crm/private-documents/meta-download.mjs');
- const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,isPrivateInboundCandidate,isPrivateInboundProtectedScope,resolvePrivateInboundProtectedScope,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
- const never=()=>{throw Error('hard-off must not read environment')};
- assert.equal(CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,false);
+ const {CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE,isPrivateInboundCandidate,isPrivateInboundProtectedScope,resolvePrivateInboundProtectedScope,receiveOfficialPrivateDocument,serveOfficialPrivateReview}=await import('../functions/_shared/crm/private-documents/official.mjs');
+ const never=()=>{throw Error('unselected scope must not read environment')};
+ assert.equal(CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,true);
+ assert.equal(CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE,'150996208104539');
+ assert.equal(isPrivateInboundCandidate({...f.e,providerInstanceRef:CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE}),true);
+ assert.equal(isPrivateInboundCandidate({...f.e,providerInstanceRef:CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE},false),false);
  assert.equal(isPrivateInboundCandidate(f.e),false);
- assert.equal((await receiveOfficialPrivateDocument(f.e,f.ctx,never)).state,'disabled');
- assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST'}),never)).status,404);
+ assert.equal((await receiveOfficialPrivateDocument(f.e,f.ctx,never)).state,'ignored');
+ const originOnly=name=>{if(name==='CRM_PRIVATE_DOCUMENTS_APP_ORIGIN')return undefined;throw Error('untrusted origin must not read backend credentials')};
+ assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST',headers:{origin:'https://foreign.example.test'}}),originOnly)).status,404);
+ const missingConfig=()=>undefined;
+ assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST'}),missingConfig)).status,404);
  // Reproduce the real fields and absence of direct session grants, exclusively in fixture.
  sql("ALTER TABLE public.service_messages ADD COLUMN source text; ALTER TABLE public.service_conversations ADD COLUMN channel text NOT NULL DEFAULT 'whatsapp'; ALTER TABLE public.app_users ADD COLUMN access_model text NOT NULL DEFAULT 'legacy'; REVOKE SELECT ON auth.sessions FROM service_role;");
  sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_official_contract_PRE_P4.sql','utf8'));
@@ -194,7 +200,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  const {stagePrivatePrelink,recoverSignedPrivateReplay}=await import('../functions/_shared/crm/private-documents/prelink-recovery.mjs');
  const {stageOfficialPrivatePrelink,recoverOfficialPrivateReplay}=await import('../functions/_shared/crm/private-documents/official.mjs');
  assert.equal(await stageOfficialPrivatePrelink(a.e,a.ctx,never),false);
- assert.equal((await recoverOfficialPrivateReplay(a.e,never)).state,'disabled');
+ assert.equal((await recoverOfficialPrivateReplay(a.e,never)).state,'ignored');
  function prelinkFixture(){
   const messageId=randomUUID(),receiptId=randomUUID(),external=randomUUID(),mediaId='67890',dedup='meta_cloud_api:'+instance2+':message:'+external;
   sql("INSERT INTO public.integration_webhook_receipts VALUES ("+[receiptId,'meta_cloud_api',instance2,'message',dedup,'processing'].map(q).join(',')+");");
@@ -251,7 +257,7 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(isPrivateInboundProtectedScope({...pending.e,providerInstanceRef:'99999'},instance2),false);
  assert.equal(isPrivateInboundProtectedScope({...pending.e,messageType:'text'},instance2),false);
  assert.equal(isPrivateInboundProtectedScope({...pending.e,direction:'outbound'},instance2),false);
- assert.equal((await receiveOfficialPrivateDocument(pending.e,pending.ctx,never)).state,'disabled');
+ assert.equal((await receiveOfficialPrivateDocument(pending.e,pending.ctx,never)).state,'ignored');
  console.log('CRM_G2_SUSPENSION_RETAINS_PRIVATE_SCOPE_PASS');
  const scopeLookup=async (instance,sender)=>sql("BEGIN; SET LOCAL ROLE service_role; SELECT public.crm_private_document_protected_sender("+q(instance)+","+q(sender)+"); COMMIT;").split('\n').includes('t');
  assert.equal(await resolvePrivateInboundProtectedScope(pending.e,scopeLookup,instance2),true);

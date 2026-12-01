@@ -3,11 +3,10 @@ import {receiveProtectedAttachment} from './inbound-gateway.mjs';
 import {privateReviewCandidate} from './review-gateway.mjs';
 import {stagePrivatePrelink,recoverSignedPrivateReplay} from './prelink-recovery.mjs';
 import {withDurableUpload} from './upload-recovery.mjs';
-// A separate reviewed P4 change must alter this source constant.
-// Environment variables, requests and UI cannot activate it.
-export const CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED=false;
-// A reviewed pilot must explicitly select one instance. No environment-only activation.
-export const CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE=null;
+// Owner-authorized real use: #1037/7324409851; configured contact only.
+// Set server flag false to suspend without clearing protected associations.
+export const CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED=true;
+export const CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE='150996208104539';
 const config=Object.freeze({serverCandidate:true,enabled:CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,allowImages:true});
 export function isPrivateInboundProtectedScope(event,pilotInstance=CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE){
  // A selected pilot remains protected when processing is suspended.
@@ -49,7 +48,7 @@ const denied=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-stor
 export async function serveOfficialPrivateReview(request,env){
  if(!CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED)return denied();
  // Exact origin only; not an authorization boundary. Auth + session + grants apply.
- const origin=request.headers.get('origin'),allowed=env('CRM_PRIVATE_DOCUMENTS_APP_ORIGIN');
+ const origin=request.headers.get('origin'),allowed=env('CRM_PRIVATE_DOCUMENTS_APP_ORIGIN')||'https://central-mind-tree.lovable.app';
  if(origin&&(!allowed||origin!==allowed))return denied();
  const cors=origin?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info'}:{};
  if(request.method==='OPTIONS')return origin?new Response(null,{status:204,headers:{...cors,'Cache-Control':'no-store'}}):denied();
