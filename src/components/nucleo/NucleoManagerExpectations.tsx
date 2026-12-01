@@ -3,10 +3,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import NucleoExpectationDecision from "./NucleoExpectationDecision";
 const db=supabase as unknown as SupabaseClient;
 type Front={id:string;code:string;title:string;kind:string;parent_id:string|null;status:string};
 type Exp={id:string;module_id:string;original_text:string;priority:string;created_at:string;created_by:string};
-type Order={id:string;expectation_id:string;workstream_id:string;status:string;result:string;evidence:string;residual:string;cancel_reason:string};
+type Order={id:string;expectation_id:string;workstream_id:string;status:string;result:string;evidence:string;residual:string;cancel_reason:string;return_request:string|null};
 type Snapshot={uid:string;expectations:Exp[];orders:Order[]};
 const instruction=(text:string)=>"Investigue exclusivamente a expectativa original abaixo, reconcilie patrimônio e mapa, indique frente existente ou proposta de nova, evidências, diferença residual e menor evolução. Não altere código, dados, permissões ou produção. Não autoriza desenvolvimento.\n\n"+text;
 const expected="Parecer fundamentado com necessidade original preservada, diagnóstico, proposta de frente e mapa incremental, critérios de aceite e próxima decisão do gestor.";
@@ -56,6 +57,7 @@ export default function NucleoManagerExpectations({uid,fronts}:{uid:string;front
  {order?<div className="rounded-lg border p-3 space-y-2"><p className="font-medium">Diagnóstico vinculado · {order.status}</p>{field("Frente",fronts.find(f=>f.id===order.workstream_id)?.code||"Não localizada")}{order.status==="entregue"||order.status==="bloqueada"?<>{field("Parecer",order.result)}{field("Evidências",order.evidence)}{field("Diferença residual",order.residual)}</>:order.status==="cancelada"?field("Cancelamento",order.cancel_reason):<p className="text-sm">Aguardando acionamento na aba Ordens.</p>}<p className="text-xs text-slate-500">Não equivale à autorização de desenvolvimento ou ao aceite da expectativa.</p></div>:<div className="space-y-2 rounded-lg border p-3"><p className="font-medium">Aguardando triagem</p><p className="text-sm">O Núcleo pode indicar uma frente para investigação. Você confirma o encaminhamento consultivo, não a implementação.</p>
  {candidates.length===1&&<p className="text-sm">Candidata existente: {candidates[0].code} — {candidates[0].title}. Confirme se é adequada ao diagnóstico.</p>}
  {candidates.length>0?<><label className="block text-sm">Frente para diagnóstico<select className="mt-1 w-full rounded-md border p-2" value={front} onChange={e=>setFront(e.target.value)} disabled={busy}><option value="">Selecione após conferir</option>{candidates.map(f=><option key={f.id} value={f.id}>{f.code} · {f.title}</option>)}</select></label><Button disabled={busy||!candidates.some(f=>f.id===front)} onClick={route}>Autorizar diagnóstico</Button></>:<p className="text-sm">Nenhuma frente ativa encontrada. A expectativa fica preservada para triagem pelo Núcleo.</p>}</div>}
+ {order?.status==="entregue"&&order.return_request&&<NucleoExpectationDecision key={uid+item.id+order.return_request} uid={uid} id={item.id} request={order.return_request} original={item.original_text} moduleId={item.module_id} moduleCode={roots.find(f=>f.id===item.module_id)?.code||""}/>}
  </article>:<><form className="space-y-3 rounded-lg border p-3" onSubmit={e=>{e.preventDefault();save();}}><h4 className="font-semibold">Nova expectativa</h4>
  <label className="block text-sm">Área que deseja melhorar<select required className="mt-1 w-full rounded-md border p-2" value={module} onChange={e=>setModule(e.target.value)} disabled={busy}><option value="">Selecione</option>{roots.map(f=><option key={f.id} value={f.id}>{f.code} · {f.title}</option>)}</select></label>
  <label className="block text-sm">O que você gostaria que acontecesse?<Textarea required minLength={10} maxLength={4000} value={original} onChange={e=>setOriginal(e.target.value)} placeholder="Descreva com suas palavras…" disabled={busy}/></label>
