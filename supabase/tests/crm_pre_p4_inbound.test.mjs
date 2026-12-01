@@ -118,7 +118,10 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(isPrivateInboundCandidate({...f.e,providerInstanceRef:CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE},false),false);
  assert.equal(isPrivateInboundCandidate(f.e),false);
  assert.equal((await receiveOfficialPrivateDocument(f.e,f.ctx,never)).state,'ignored');
- assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST'}),never)).status,404);
+ const originOnly=name=>{if(name==='CRM_PRIVATE_DOCUMENTS_APP_ORIGIN')return undefined;throw Error('untrusted origin must not read backend credentials')};
+ assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST',headers:{origin:'https://foreign.example.test'}}),originOnly)).status,404);
+ const missingConfig=()=>undefined;
+ assert.equal((await serveOfficialPrivateReview(new Request('http://127.0.0.1/review',{method:'POST'}),missingConfig)).status,404);
  // Reproduce the real fields and absence of direct session grants, exclusively in fixture.
  sql("ALTER TABLE public.service_messages ADD COLUMN source text; ALTER TABLE public.service_conversations ADD COLUMN channel text NOT NULL DEFAULT 'whatsapp'; ALTER TABLE public.app_users ADD COLUMN access_model text NOT NULL DEFAULT 'legacy'; REVOKE SELECT ON auth.sessions FROM service_role;");
  sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_private_documents_official_contract_PRE_P4.sql','utf8'));
