@@ -26,7 +26,7 @@ const quantityPattern=/^((?:\d{1,3}(?:\.\d{3})+|\d{1,9})(?:,\d{1,3})?)(?:\s+(un|
 const sensitive=/senha|token|ignore|instruc|prompt|(?:\d{3}\.\d{3}\.\d{3}-\d{2})|(?:\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/i;
 const cleanItemText=(s:unknown,max:number):s is string=>safe(s,max)&&!sensitive.test(s);
 const units:Record<string,string>={un:'UN',und:'UN',unidade:'UN',unidades:'UN',kg:'KG',g:'G',cx:'CX',caixa:'CX',caixas:'CX',pc:'PC',pct:'PCT',pacote:'PCT',pacotes:'PCT',mt:'M',m:'M',l:'L',ml:'ML'};
-const normalizeUnit=(s:string)=>units[s.toLowerCase()]??null;
+const normalizeUnit=(s:string)=>Object.prototype.hasOwnProperty.call(units,s.toLowerCase())?units[s.toLowerCase()]:null;
 function projectItem(v:unknown):CrmDocumentEvidenceItem|null{
  if(!v||typeof v!=='object')return null;
  const x=v as Record<string,unknown>;
@@ -35,7 +35,7 @@ function projectItem(v:unknown):CrmDocumentEvidenceItem|null{
  if(!q)return null;
  const embedded=q[2]?normalizeUnit(q[2]):null;
  const explicit=typeof x.unit==='string'?normalizeUnit(x.unit):null;
- if(x.unit!==undefined&&!explicit||embedded&&explicit&&embedded!==explicit)return null;
+ if((x.unit!==undefined&&!explicit)||(embedded&&explicit&&embedded!==explicit))return null;
  if(typeof x.page!=='number'||!Number.isSafeInteger(x.page)||x.page<1||x.page>10||typeof x.row!=='number'||!Number.isSafeInteger(x.row)||x.row<1||x.row>20000)return null;
  const rowKind=x.rowKind==='text'?'text':'geometry';
  if(x.rowKind!==undefined&&x.rowKind!=='text'&&x.rowKind!=='geometry')return null;
@@ -63,7 +63,7 @@ export function describeCrmDocumentContext(e:CrmDocumentAssistantEvidence,contac
  // Conversation signals are local and bounded, not proof that a message refers to this specific order.
  const candidates=Number.isFinite(at)?messages.filter(m=>m.conversation_id===e.conversationId&&m.id!==e.messageId&&['customer','agent'].includes(m.sender)&&m.message_type==='text'&&uuid(m.id)&&typeof m.content==='string'&&m.content.length<=2000&&Math.abs(Date.parse(m.created_at)-at)<=48*3600*1000&&(m.sender!=='agent'||['sent','delivered','read'].includes(m.delivery_status??''))).slice(-80):[];
  const payment=candidates.filter(m=>{const t=m.content.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();return /\b(?:pagar|pagamento|parcelar|parcelamento)\b/.test(t)&&/\b(?:link|parcelas?|[2-9]\s*(?:x|vezes)|duas vezes)\b/.test(t)});
- const signal=payment.at(-1);
+ const signal=payment[payment.length-1];
  return {role,anchorAvailable:!!anchor,paymentDiscussion:signal?{messageId:signal.id,createdAt:signal.created_at,sender:signal.sender}:null,
  orientation:contactType==='fornecedor'?'Conferir a aquisição, o pedido e a movimentação financeira oficial antes de registrar o desfecho.':contactType==='cliente'?'Conferir o pedido, disponibilidade e condição de pagamento antes de registrar o desfecho.':describeCrmDocumentNextStep(e)};
 }
