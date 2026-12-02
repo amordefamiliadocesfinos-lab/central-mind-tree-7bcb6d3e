@@ -45,7 +45,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   findings.append(element('p','Classificação indicativa, não confirmação de operação.'));
   meta.append(element('p','Leitura: '+r.textPages.map(p=>'página '+p.page+' — '+(p.source==='pdf_text'?'texto incorporado':'OCR')).join('; ')+'.'));
   if(r.textPages.some(p=>p.source==='pdf_text'))findings.append(element('p','Páginas com texto incorporado: imagens e elementos gráficos não foram interpretados.'));
-  if(!r.hints.length)findings.append(element('p','Nenhum campo estruturado reconhecido. Confira o texto abaixo.'));
+  if(!r.hints.length&&!r.documentItems?.length)findings.append(element('p','Nenhum campo estruturado reconhecido. Confira o texto abaixo.'));
   const details=element('details'),summary=element('summary','Ver texto reconhecido');
   Object.assign(summary.style,{cursor:'pointer',fontWeight:'600',padding:'8px 0'});
   details.append(summary);
@@ -66,11 +66,11 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    for(const label of ['Produto','Quantidade','Unitário','Total da linha','Origem']){const th=element('th',label);th.scope='col';Object.assign(th.style,{padding:'4px',textAlign:'left',borderBottom:'1px solid #94a3b8'});tr.append(th)}
    head.append(tr);
    for(const item of r.documentItems){const row=element('tr');for(const value of [item.product+(item.code?' · Cód. '+item.code:''),item.quantity+(item.unit?' '+item.unit:''),item.unitPrice,item.lineTotal,'Página '+item.page+(item.rowKind==='text'?' · linhas '+item.row+'–'+item.endLine:' · linha geométrica '+item.row)]){const td=element('td',value);Object.assign(td.style,{padding:'4px',verticalAlign:'top',borderBottom:'1px solid #94a3b833'});row.append(td)}body.append(row)}
-   table.append(head,body);wrap.append(table);block.append(heading,wrap,element('p','Valores declarados no PDF. Não foram recalculados nem enviados ao Assistente.'));findings.append(block);
+   table.append(head,body);wrap.append(table);block.append(heading,wrap,element('p','Valores declarados no PDF. Podem ser encaminhados ao Assistente após conferência explícita; não serão gravados.'));findings.append(block);
   }
   if(r.itemsPartial) findings.append(element('p','Leitura de itens parcial ou ambígua. Confira o documento original.'));
   const reviewed=element('input');reviewed.type='checkbox';reviewed.id='ocr-reviewed';const reviewLabel=element('label');reviewLabel.append(reviewed,document.createTextNode(' Conferi o resultado (somente nesta sessão).'));findings.append(reviewLabel);
-  if(typeof onEvidenceChange==='function'&&r.hints.length){
+  if(typeof onEvidenceChange==='function'&&(r.hints.length||r.documentItems?.length)){
    const use=element('button','Usar informações no Assistente CRM');use.type='button';use.disabled=true;
    Object.assign(use.style,{width:'100%',padding:'10px',minHeight:'40px',borderRadius:'8px',background:'#2563eb',color:'#fff',fontWeight:'600'});
    const update=()=>{use.disabled=!reviewed.checked;use.style.opacity=use.disabled?'0.6':'1'};

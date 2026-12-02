@@ -1,4 +1,4 @@
-import { describeCrmDocumentNextStep, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
+import { describeCrmDocumentContext, summarizeCrmDocumentItems, type CrmDocumentContextMessage, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -27,6 +27,8 @@ export interface CrmAssistantAnalysis {
 interface CrmAssistantCardProps {
   analyzing: boolean;
   documentEvidence?: CrmDocumentAssistantEvidence | null;
+  documentContactType?: string | null;
+  documentMessages?: CrmDocumentContextMessage[];
   onDismissDocumentEvidence?: () => void;
   analysis: CrmAssistantAnalysis | null;
   error: boolean;
@@ -39,7 +41,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, documentEvidence, onDismissDocumentEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -50,6 +52,9 @@ export function CrmAssistantCard({
   }, [analysis?.repurchase?.reason]);
   if (!analyzing && !analysis && !error && !documentEvidence) return null;
 
+  const itemSummary = documentEvidence ? summarizeCrmDocumentItems(documentEvidence) : null;
+  const documentContext = documentEvidence ? describeCrmDocumentContext(documentEvidence,documentContactType,documentMessages) : null;
+  const currency = (cents:number) => (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
   const result = analysis?.result ?? null;
   const nextAction = analysis?.nextAction ?? null;
   const reply = analysis?.reply ?? null;
@@ -85,9 +90,26 @@ export function CrmAssistantCard({
           <p className="text-muted-foreground">{documentEvidence.origin==='historical_reference'?'Referência histórica da mensagem · autenticidade não verificada':'Fonte documental privada'} · somente nesta sessão · não é declaração do cliente.</p>
           {documentEvidence.partial && <p role="status">Leitura parcial. Confira o original.</p>}
           {documentEvidence.fields.map((field,i)=><div key={i} className="break-words border-t pt-1"><p><strong>{field.label}:</strong> {field.value}</p><p className="text-muted-foreground">Página {field.page}, linha {field.line} · {field.source==='pdf_text'?'Texto PDF':'OCR'}</p></div>)}
-          <p className="break-all text-muted-foreground">Mensagem: {documentEvidence.messageId}</p>
-          <p><strong>Orientação:</strong> {describeCrmDocumentNextStep(documentEvidence)}</p>
-          <p className="text-muted-foreground">Sem confirmação automática de venda, pagamento ou cadastro. A análise da conversa continua independente.</p>
+          {itemSummary && itemSummary.count>0 && <div className="space-y-1 border-t pt-2">
+            <p className="font-semibold">{itemSummary.count} itens conferidos{itemSummary.complete?'':' · leitura parcial'}</p>
+            {itemSummary.quantities.map(q=><p key={q.unit}>{q.quantity.toLocaleString('pt-BR',{maximumFractionDigits:3})} {q.unit}</p>)}
+            <p>Soma dos totais das linhas{itemSummary.complete?'':' reconhecidas'}: {currency(itemSummary.sumCents)}</p>
+            {itemSummary.declaredCents!==null&&<p>Total declarado: {currency(itemSummary.declaredCents)}</p>}
+            {itemSummary.ambiguousTotal&&<p role="status">Há totais declarados distintos. Confira as fontes.</p>}
+            {itemSummary.differenceCents!==null&&itemSummary.differenceCents!==0&&<p role="status" className="font-medium text-amber-700 dark:text-amber-300">Diferença de {currency(Math.abs(itemSummary.differenceCents))} entre total declarado e soma das linhas. Confira o original; descontos, frete ou arredondamento não foram verificados.</p>}
+            <details><summary className="cursor-pointer font-medium">Ver produtos e fontes</summary>
+              {(documentEvidence.items??[]).map((item,i)=><div key={i} className="border-t py-1 break-words"><p className="font-medium">{item.product}{item.code?' · '+item.code:''}</p><p>{item.quantity} {item.unit??''} · Unitário {item.unitPrice} · Total {item.lineTotal}</p><p className="text-muted-foreground">Página {item.page} · {item.rowKind==='text'?'linhas '+item.row+'–'+item.endLine:'linha geométrica '+item.row}</p></div>)}
+            </details>
+          </div>}
+          {documentEvidence.itemsPartial&&<p role="status">Itens incompletos ou ambíguos. Não concluir a conferência pelo total parcial.</p>}
+          {documentContext&&<div className="space-y-1 border-t pt-2">
+            <p className="font-semibold">Contexto comercial consultivo</p>
+            <p>Cadastro do contato: {documentContext.role}.</p>
+            {documentContext.paymentDiscussion?<div><p>Há menção a pagamento por link ou parcelamento nas mensagens próximas do documento. Não confirma vínculo com este pedido, acordo ou quitação.</p><details><summary className="cursor-pointer text-muted-foreground">Origem da menção</summary><p>{documentContext.paymentDiscussion.sender==='agent'?'Operador':'Contato'} · {new Date(documentContext.paymentDiscussion.createdAt).toLocaleString('pt-BR')}</p><p className="break-all">Mensagem: {documentContext.paymentDiscussion.messageId}</p></details></div>:<p className="text-muted-foreground">{documentContext.anchorAvailable?'Nenhuma menção compatível nas mensagens próximas disponíveis.':'Mensagem original fora do histórico carregado; contexto não correlacionado.'}</p>}
+            <p><strong>Orientação:</strong> {documentContext.orientation}</p>
+          </div>}
+          <details><summary className="cursor-pointer text-muted-foreground">Identificação do documento</summary><p className="break-all">Mensagem: {documentEvidence.messageId}</p></details>
+          <p className="text-muted-foreground">Análise local consultiva. Não confirma venda, pagamento ou cadastro, não altera a sugestão canônica da conversa e não envia dados a IA externa.</p>
         </section>
       )}
       {!analyzing && (analysis || error) && (

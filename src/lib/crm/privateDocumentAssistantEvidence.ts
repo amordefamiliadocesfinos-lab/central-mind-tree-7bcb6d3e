@@ -3,9 +3,13 @@ import type { CrmPrivateReviewScope } from './privateDocumentPilot';
 export type CrmDocumentEvidenceField = {
   label: string; value: string; page: number; line: number; source: 'pdf_text' | 'ocr';
 };
+export type CrmDocumentEvidenceItem = {
+ product:string; code?:string; unit?:string; quantity:string; unitPrice:string; lineTotal:string;
+ page:number; row:number; endLine?:number; rowKind:'text'|'geometry'; source:'pdf_text';
+};
 export type CrmDocumentAssistantEvidence = CrmPrivateReviewScope & {
   origin?: 'private_asset'|'historical_reference';
-  kind: string; fields: CrmDocumentEvidenceField[]; partial: boolean;
+  kind: string; fields: CrmDocumentEvidenceField[]; partial: boolean; items?: CrmDocumentEvidenceItem[]; itemsPartial?: boolean;
 };
 export type CrmDocumentEvidenceChange = (scope: CrmPrivateReviewScope, evidence: CrmDocumentAssistantEvidence | null) => void;
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -15,6 +19,55 @@ const allowed = new Set([
   'Valor declarado','Valor unitário','Valor total','Subtotal','Desconto','Frete','Quantidade declarada','Produto',
   'Pedido','Orçamento','Data','Emissão','Vencimento','Condição de pagamento','Fornecedor','Cliente','Empresa','Nome fantasia','Cidade','UF'
 ]);
+
+const moneyPattern=/^(?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2}$/;
+const unitPricePattern=/^(?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2,4}$/;
+const quantityPattern=/^((?:\d{1,3}(?:\.\d{3})+|\d{1,9})(?:,\d{1,3})?)(?:\s+(un|und|unidades?|kg|g|cx|caixas?|pc|pct|pacotes?|mt|m|l|ml))?$/i;
+const sensitive=/senha|token|ignore|instruc|prompt|(?:\d{3}\.\d{3}\.\d{3}-\d{2})|(?:\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/i;
+const cleanItemText=(s:unknown,max:number):s is string=>safe(s,max)&&!sensitive.test(s);
+const units:Record<string,string>={un:'UN',und:'UN',unidade:'UN',unidades:'UN',kg:'KG',g:'G',cx:'CX',caixa:'CX',caixas:'CX',pc:'PC',pct:'PCT',pacote:'PCT',pacotes:'PCT',mt:'M',m:'M',l:'L',ml:'ML'};
+const normalizeUnit=(s:string)=>Object.prototype.hasOwnProperty.call(units,s.toLowerCase())?units[s.toLowerCase()]:null;
+function projectItem(v:unknown):CrmDocumentEvidenceItem|null{
+ if(!v||typeof v!=='object')return null;
+ const x=v as Record<string,unknown>;
+ if(!cleanItemText(x.product,160)||!/\p{L}/u.test(x.product)||!safe(x.quantity,32)||!safe(x.unitPrice,32)||!safe(x.lineTotal,32)||!unitPricePattern.test(x.unitPrice)||!moneyPattern.test(x.lineTotal)||x.source!=='pdf_text')return null;
+ const q=quantityPattern.exec(x.quantity);
+ if(!q)return null;
+ const embedded=q[2]?normalizeUnit(q[2]):null;
+ const explicit=typeof x.unit==='string'?normalizeUnit(x.unit):null;
+ if((x.unit!==undefined&&!explicit)||(embedded&&explicit&&embedded!==explicit))return null;
+ if(typeof x.page!=='number'||!Number.isSafeInteger(x.page)||x.page<1||x.page>10||typeof x.row!=='number'||!Number.isSafeInteger(x.row)||x.row<1||x.row>20000)return null;
+ const rowKind=x.rowKind==='text'?'text':'geometry';
+ if(x.rowKind!==undefined&&x.rowKind!=='text'&&x.rowKind!=='geometry')return null;
+ if(rowKind==='text'&&(typeof x.endLine!=='number'||!Number.isSafeInteger(x.endLine)||x.endLine<x.row||x.endLine>20000))return null;
+ const code=cleanItemText(x.code,32)&&/^[A-Za-z0-9][A-Za-z0-9._/-]{0,31}$/.test(x.code)&&! /^\d{11}$|^\d{14}$/.test(x.code)?x.code:undefined;
+ return {product:x.product,quantity:q[1],unit:explicit??embedded??undefined,code,unitPrice:x.unitPrice,lineTotal:x.lineTotal,page:x.page,row:x.row,rowKind,source:'pdf_text',...(rowKind==='text'?{endLine:x.endLine as number}:{})};
+}
+const toCents=(s:string)=>moneyPattern.test(s)?Number(s.replace(/R\$\s*|\./g,'').replace(',','')):null;
+const toMilli=(s:string)=>{const [a,b='']=s.replace(/\./g,'').split(',');return Number(a)*1000+Number(b.padEnd(3,'0'))};
+export function summarizeCrmDocumentItems(e:CrmDocumentAssistantEvidence){
+ const items=e.items??[];
+ const quantities:Record<string,number>={};
+ for(const i of items){const key=i.unit??'sem unidade';quantities[key]=(quantities[key]??0)+toMilli(i.quantity)}
+ const declared=[...new Set(e.fields.filter(f=>f.label==='Valor total').map(f=>toCents(f.value)).filter((x):x is number=>x!==null))];
+ const sum=items.reduce((n,i)=>n+(toCents(i.lineTotal)??0),0);
+ const complete=items.length>0&&!e.partial&&!e.itemsPartial;
+ const total=declared.length===1?declared[0]:null;
+ return {count:items.length,quantities:Object.entries(quantities).map(([unit,milli])=>({unit,quantity:milli/1000})),sumCents:sum,declaredCents:total,differenceCents:complete&&total!==null?total-sum:null,complete,ambiguousTotal:declared.length>1};
+}
+export type CrmDocumentContextMessage={id:string;conversation_id:string;sender:string;content:string;created_at:string;message_type:string;delivery_status?:string|null};
+export function describeCrmDocumentContext(e:CrmDocumentAssistantEvidence,contactType:string|null|undefined,messages:CrmDocumentContextMessage[]){
+ const role=contactType==='fornecedor'?'Fornecedor':contactType==='cliente'?'Cliente':contactType==='ambos'?'Cliente e fornecedor':'Relação comercial não definida';
+ const anchor=messages.find(m=>m.id===e.messageId&&m.conversation_id===e.conversationId);
+ const at=anchor?Date.parse(anchor.created_at):NaN;
+ // Conversation signals are local and bounded, not proof that a message refers to this specific order.
+ const candidates=Number.isFinite(at)?messages.filter(m=>m.conversation_id===e.conversationId&&m.id!==e.messageId&&['customer','agent'].includes(m.sender)&&m.message_type==='text'&&uuid(m.id)&&typeof m.content==='string'&&m.content.length<=2000&&Math.abs(Date.parse(m.created_at)-at)<=48*3600*1000&&(m.sender!=='agent'||['sent','delivered','read'].includes(m.delivery_status??''))).slice(-80):[];
+ const payment=candidates.filter(m=>{const t=m.content.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();return /\b(?:pagar|pagamento|parcelar|parcelamento)\b/.test(t)&&/\b(?:link|parcelas?|[2-9]\s*(?:x|vezes)|duas vezes)\b/.test(t)});
+ const signal=payment[payment.length-1];
+ return {role,anchorAvailable:!!anchor,paymentDiscussion:signal?{messageId:signal.id,createdAt:signal.created_at,sender:signal.sender}:null,
+ orientation:contactType==='fornecedor'?'Conferir a aquisição, o pedido e a movimentação financeira oficial antes de registrar o desfecho.':contactType==='cliente'?'Conferir o pedido, disponibilidade e condição de pagamento antes de registrar o desfecho.':describeCrmDocumentNextStep(e)};
+}
+
 /** Only consultive, minimal facts from a document explicitly reviewed in this session.
  * No bank/account identifiers, raw document text, fiscal IDs or writes cross this boundary. */
 export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result: unknown, origin: 'private_asset'|'historical_reference'='private_asset'): CrmDocumentAssistantEvidence | null {
@@ -28,8 +81,10 @@ export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result:
       !['pdf_text','ocr'].includes(v.source)) continue;
     fields.push({label:v.label,value:v.value,page:v.page,line:v.line,source:v.source});
   }
-  if (!fields.length) return null;
-  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,fields,partial:r.partial===true};
+  const rawItems=Array.isArray(r.documentItems)?r.documentItems:[];
+  const items=rawItems.slice(0,30).map(projectItem).filter((x):x is CrmDocumentEvidenceItem=>x!==null);
+  if (!fields.length&&!items.length) return null;
+  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,fields,partial:r.partial===true,items,itemsPartial:r.itemsPartial===true||rawItems.length!==items.length};
 }
 export function sameCrmDocumentScope(a: CrmPrivateReviewScope | null | undefined, b: CrmPrivateReviewScope) {
   return !!a && a.contactId===b.contactId && a.conversationId===b.conversationId && a.messageId===b.messageId;

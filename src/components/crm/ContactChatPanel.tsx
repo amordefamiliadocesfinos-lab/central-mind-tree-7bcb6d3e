@@ -64,6 +64,7 @@ interface ContactChatPanelProps {
   /** A apresentação da IA pode ficar no painel contextual sem mover seus estados. */
   assistantPortalTarget?: HTMLElement | null;
   documentEvidence?: CrmDocumentAssistantEvidence | null;
+  documentContactType?: string | null;
   onDismissDocumentEvidence?: () => void;
   onDocumentEvidenceChange?: CrmDocumentEvidenceChange;
   onAssistantRequested?: () => void;
@@ -93,7 +94,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -689,6 +690,8 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           <CrmAssistantCard
           analyzing={analyzing}
           documentEvidence={documentEvidence?.contactId===contactId && documentEvidence.conversationId===conversationId ? documentEvidence : null}
+          documentContactType={documentContactType}
+          documentMessages={messages}
           onDismissDocumentEvidence={onDismissDocumentEvidence}
           analysis={analysis}
           error={analysisError}

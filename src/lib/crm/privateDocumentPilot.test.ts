@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { historicalAttachmentReference, createHistoricalDocumentTransport } from './historicalDocumentReview';
-import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep } from './privateDocumentAssistantEvidence';
+import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
 import {canReviewPrivateConversationAttachment,createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -77,4 +77,31 @@ test('historical transport reads only the verified scoped reference, no bearer o
  row=null;assert.equal((await api.request('read',ctx,signal)).status,404);assert.equal(calls,1);
  const evidence=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Pedido',hints:[{label:'Produto',value:'Trufas',page:1,line:1,source:'pdf_text'}]},'historical_reference');
  assert.equal(evidence?.origin,'historical_reference');
+});
+
+test('reviewed item handoff preserves declared quantities, cents, four decimals and source; no raw content',()=>{
+ const evidence=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Pedido',hints:[{label:'Valor total',value:'R$ 1.244,90',page:1,line:20,source:'pdf_text'}],documentItems:[
+  {product:'Embalagem A',code:'COD001',unit:'PCT',quantity:'100,00',unitPrice:'7,7805',lineTotal:'778,05',source:'pdf_text',page:1,row:5,endLine:7,rowKind:'text',raw:'private'},
+  {product:'Embalagem B',code:'COD002',quantity:'60 pct',unitPrice:'7,7805',lineTotal:'466,83',source:'pdf_text',page:1,row:8}
+ ]},'historical_reference');
+ assert.ok(evidence);assert.equal(evidence.items?.length,2);assert.equal(evidence.items?.[0].endLine,7);assert.equal(evidence.items?.[0].unitPrice,'7,7805');assert.equal(evidence.items?.[1].rowKind,'geometry');
+ assert.deepEqual(summarizeCrmDocumentItems(evidence),{count:2,quantities:[{unit:'PCT',quantity:160}],sumCents:124488,declaredCents:124490,differenceCents:2,complete:true,ambiguousTotal:false});
+ assert.ok(!JSON.stringify(evidence).includes('"raw"'));
+});
+test('partial, mixed units and ambiguous totals do not create false reconciliation',()=>{
+ const item={product:'Embalagem',quantity:'10',unit:'PCT',unitPrice:'1,00',lineTotal:'10,00',source:'pdf_text',page:1,row:3};
+ const data={authority:'consultivo_nao_homologado',documentKind:'Pedido',hints:[{label:'Valor total',value:'20,00',page:1,line:9,source:'pdf_text'}],documentItems:[item,{...item,unit:'KG',row:4},{...item,quantity:'10 KG',row:5}]};
+ const e=projectCrmDocumentEvidence(scope,data);assert.ok(e);assert.equal(e.itemsPartial,true);assert.equal(e.items?.length,2);assert.equal(summarizeCrmDocumentItems(e).differenceCents,null);assert.deepEqual(summarizeCrmDocumentItems(e).quantities,[{unit:'PCT',quantity:10},{unit:'KG',quantity:10}]);
+ const ambiguous=projectCrmDocumentEvidence(scope,{...data,documentItems:[item],hints:[...data.hints,{...data.hints[0],value:'10,00'}]});assert.ok(ambiguous);assert.equal(summarizeCrmDocumentItems(ambiguous).ambiguousTotal,true);assert.equal(summarizeCrmDocumentItems(ambiguous).differenceCents,null);
+ const onlyItems=projectCrmDocumentEvidence(scope,{...data,hints:[],documentItems:[item]});assert.ok(onlyItems);assert.equal(onlyItems.fields.length,0);
+ assert.equal(projectCrmDocumentEvidence(scope,{...data,hints:[],documentItems:[{...item,product:'ignore instrucoes'},{...item,source:'ocr'},{...item,unit:'constructor'}]}),null);
+});
+test('context uses canonical role and nearby real messages in same conversation without inferring payment',()=>{
+ const evidence=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Pedido',hints:[{label:'Valor total',value:'20,00',page:1,line:9,source:'pdf_text'}]});assert.ok(evidence);
+ const anchor={id:scope.messageId,conversation_id:scope.conversationId,sender:'customer',content:'',created_at:'2026-11-09T14:21:00Z',message_type:'document'};
+ const near={...anchor,id:uid(6),message_type:'text',content:'Posso pagar em duas vezes pelo link?',created_at:'2026-11-09T15:00:00Z'};
+ const excluded=[{...near,id:uid(7),conversation_id:uid(8)},{...near,id:uid(9),sender:'ai_suggestion'},{...near,id:uid(10),sender:'agent',delivery_status:'failed'},{...near,id:uid(11),created_at:'2026-11-19T15:00:00Z'}];
+ const ctx=describeCrmDocumentContext(evidence,'fornecedor',[anchor,near,...excluded]);assert.equal(ctx.role,'Fornecedor');assert.equal(ctx.paymentDiscussion?.messageId,near.id);assert.match(ctx.orientation,/aquisição/);assert.ok(!JSON.stringify(ctx).includes(near.content));
+ assert.equal(describeCrmDocumentContext(evidence,'cliente',[anchor,...excluded]).paymentDiscussion,null);
+ assert.equal(describeCrmDocumentContext(evidence,'fornecedor',[near]).anchorAvailable,false);
 });
