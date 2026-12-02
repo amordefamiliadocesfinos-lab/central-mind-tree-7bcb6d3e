@@ -25,7 +25,15 @@ function dimensions(bytes,mime){
 const pixelCheck=(w,h)=>{if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<1||h<1||w*h>OCR_LIMITS.pagePixels)throw Error('Limite de pixels')};
 function canvas(w,h){pixelCheck(w,h);const c=document.createElement('canvas');c.width=w;c.height=h;return c}
 const clear=c=>{c.width=0;c.height=0};
-export async function rasterize(bytes,mime,limits,signal){
+// Start only the fixed local PDF engine; no document bytes or context are supplied.
+export function beginPdfPreparation(){
+ const worker=pdfjs.PDFWorker.create({});
+ const ready=worker.promise;void ready.catch(()=>{});
+ let claimed=false,disposed=false;
+ const destroy=()=>{if(!disposed){disposed=true;worker.destroy()}};
+ return {take(){if(claimed||disposed)throw Error('Motor PDF indisponível');claimed=true;return {worker,ready,destroy}},dispose(){if(!claimed)destroy()}};
+}
+export async function rasterize(bytes,mime,limits,signal,warm,observePreparation){
  ensure(signal);
  if(bytes.length>limits.bytes||bytes.length<1)throw Error('Limite de arquivo');
  if(mime==='image/png'||mime==='image/jpeg'){
@@ -36,12 +44,19 @@ export async function rasterize(bytes,mime,limits,signal){
   return {pageCount:1,async page(i,s){ensure(s);if(i!==1||!bitmap)throw Error('Página');const c=canvas(w,h);c.getContext('2d').drawImage(bitmap,0,0);return {width:w,height:h,image:c,close:()=>clear(c)}},close(){bitmap?.close();bitmap=null}};
  }
  if(mime!=='application/pdf'||!/^%PDF-[12]\.[0-9]/.test(new TextDecoder().decode(bytes.subarray(0,8))))throw Error('PDF inválido');
- const task=pdfjs.getDocument({data:bytes.slice(),disableRange:true,disableStream:true,disableAutoFetch:true,useWorkerFetch:false,useWasm:false,enableXfa:false,isEvalSupported:false,disableFontFace:true,useSystemFonts:false,stopAtErrors:true,maxImageSize:OCR_LIMITS.pagePixels,canvasMaxAreaInBytes:OCR_LIMITS.pagePixels*4});
- let closed=false;
- const close=()=>{if(!closed){closed=true;signal?.removeEventListener('abort',close);void task.destroy().catch(()=>{})}};
+ const resource=warm?.take();
+ let task,closed=false;
+ const close=()=>{if(!closed){closed=true;signal?.removeEventListener('abort',close);if(task)void task.destroy().catch(()=>{}).finally(()=>resource?.destroy());else resource?.destroy()}};
  signal?.addEventListener('abort',close,{once:true});
  try{
+  if(resource){
+   const started=performance.now();await resource.ready;ensure(signal);
+   observePreparation?.('Espera pelo motor PDF',performance.now()-started);
+  }
+  const opened=performance.now();
+  task=pdfjs.getDocument({data:bytes.slice(),...(resource?{worker:resource.worker}:{}),disableRange:true,disableStream:true,disableAutoFetch:true,useWorkerFetch:false,useWasm:false,enableXfa:false,isEvalSupported:false,disableFontFace:true,useSystemFonts:false,stopAtErrors:true,maxImageSize:OCR_LIMITS.pagePixels,canvasMaxAreaInBytes:OCR_LIMITS.pagePixels*4});
   const pdf=await task.promise;ensure(signal);
+  observePreparation?.(resource?'Abertura do PDF':'Abertura do PDF (inclui inicialização)',performance.now()-opened);
   async function textWithItems(i,s){
    ensure(s);const page=await pdf.getPage(i);
    try{
