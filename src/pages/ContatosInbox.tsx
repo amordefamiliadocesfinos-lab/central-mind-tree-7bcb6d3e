@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createInboxReadQueue } from '@/lib/crm/inboxReadQueue';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Input } from '@/components/ui/input';
@@ -368,7 +369,8 @@ export default function ContatosInbox() {
 
 
 
-  const load = useCallback(async (): Promise<InboxItem[] | null> => {
+  const readInbox = useCallback(async (signal: AbortSignal): Promise<InboxItem[] | null> => {
+    if (signal.aborted) return null;
     if (!hasLoadedInboxRef.current) setLoading(true);
     const CONVERSATION_FIELDS = 'id,contact_id,contact_name,contact_handle,contact_avatar_url,last_message_preview,last_message_at,last_inbound_at,last_outbound_at,return_at,unread_count,needs_reply,attendance_state,assigned_to,funnel_stage,status,channel,platform_id,updated_at,platform:digital_platforms(name,icon)';
     const term = deferredSearch.trim();
@@ -392,7 +394,8 @@ export default function ContatosInbox() {
           const like = `%${term}%`;
           contactQuery = contactQuery.or(`name.ilike.${like},fantasy_name.ilike.${like},phone.ilike.${like},whatsapp.ilike.${like},email.ilike.${like},document.ilike.${like}`);
         }
-        const { data: matches } = await contactQuery;
+        const { data: matches } = await contactQuery.abortSignal(signal);
+        if (signal.aborted) return null;
         scopedContacts = matches || [];
         scopedContactIds = scopedContacts.map((m) => m.id as string);
       }
@@ -410,7 +413,7 @@ export default function ContatosInbox() {
       if (showingOutOfQueue && scopedContactIds?.length) {
         query = query.in('contact_id', scopedContactIds);
       }
-      return query.limit(limit);
+      return query.limit(limit).abortSignal(signal);
     };
 
     if (scopedContactIds?.length === 0) {
@@ -426,6 +429,7 @@ export default function ContatosInbox() {
     const { data: conversations, error } = await conversationQuery(scopedContactIds ? Math.max(loadLimit, 1000) : loadLimit);
 
 
+    if (signal.aborted) return null;
     if (error) {
       console.error('Erro ao carregar caixa de entrada:', error);
       toast.error('Não foi possível carregar as conversas.');
@@ -447,7 +451,8 @@ export default function ContatosInbox() {
       .in('source', ['crm_next_action', 'crm_reactivation'])
       .is('deleted_at', null)
       .neq('status', 'concluído')
-      .not('contact_id', 'is', null);
+      .not('contact_id', 'is', null).abortSignal(signal);
+    if (signal.aborted) return null;
     // A existência da tarefa oficial independe do vencimento. Isso mantém
     // a obrigação na Inbox quando a IA já a reconhece sem data.
     const officialTasks = indexCrmOperationalTasks(scheduledCrmTasks || []);
@@ -473,8 +478,9 @@ export default function ContatosInbox() {
       ? await supabase
           .from('contacts')
           .select(CONTACT_FIELDS)
-          .in('id', ids)
+          .in('id', ids).abortSignal(signal)
       : { data: [] as any[] };
+    if (signal.aborted) return null;
     const contactsById = new Map((contacts || []).map((contact) => [contact.id, contact]));
     const officialNextActionByContact = new Map<string, string>();
     for (const [contactId, taskDueAt] of nextActionByContact) {
@@ -496,14 +502,16 @@ export default function ContatosInbox() {
         .in('contact_id', ids)
         .not('event_metadata->>result_code', 'is', null)
         .order('interaction_date', { ascending: false })
-        .limit(2000);
+        .limit(2000).abortSignal(signal);
+      if (signal.aborted) return null;
       const { data: reviewedHistory } = await supabase
         .from('contact_history')
         .select('contact_id,interaction_date')
         .in('contact_id', ids)
         .eq('event_code', 'crm_attendance_no_new_fact')
         .order('interaction_date', { ascending: false })
-        .limit(2000);
+        .limit(2000).abortSignal(signal);
+      if (signal.aborted) return null;
       for (const row of reviewedHistory || []) {
         const contactId = row.contact_id as string;
         if (contactId && !lastReviewedByContact.has(contactId) && row.interaction_date) {
@@ -681,12 +689,34 @@ export default function ContatosInbox() {
       });
     }
 
+    if (signal.aborted) return null;
     setItems(merged);
     hasLoadedInboxRef.current = true;
     setLoading(false);
     return merged;
 
-  }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id]);
+  }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id, activeUserId, isLinked]);
+
+  const inboxQueueRef = useRef<{ read: typeof readInbox; queue: ReturnType<typeof createInboxReadQueue<InboxItem[]>> } | null>(null);
+
+  // Stop the old read scope at commit, before a new filter/identity can publish.
+  useLayoutEffect(() => {
+    const queue = createInboxReadQueue(readInbox, () => {
+      setLoading(false);
+      toast.error('Não foi possível atualizar a caixa de entrada. Tente novamente.');
+    });
+    inboxQueueRef.current = { read: readInbox, queue };
+    return () => {
+      queue.stop();
+      inboxQueueRef.current = null;
+    };
+  }, [readInbox]);
+
+  const load = useCallback((): Promise<InboxItem[] | null> => {
+    const session = inboxQueueRef.current;
+    // A continuation from an obsolete filter/identity must not use the new scope.
+    return session?.read === readInbox ? session.queue.request() : Promise.resolve(null);
+  }, [readInbox]);
 
   useEffect(() => {
     load();
