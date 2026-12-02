@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react';
 import {MovementReviewDialog} from './MovementReviewDialog';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Link } from 'react-router-dom';
+import {financialOriginLinks} from '@/lib/financial/originLinks';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { analyzeFinancialIntegrity, type IntegrityEntry, type IntegrityMovement, type IntegrityAccount, type IntegrityOrder } from '@/lib/financial/integrityDiagnostics';
+import { analyzeFinancialIntegrity, type IntegrityEntry, type IntegrityMovement, type IntegrityAccount, type IntegrityOrder, type IntegrityPurchase } from '@/lib/financial/integrityDiagnostics';
 
 // Read only, ordered pagination; no partial result is presented as a complete scan.
 async function readAll<T extends {id: string}>(table: string, columns: string, signal: AbortSignal): Promise<T[]> {
@@ -28,7 +31,14 @@ async function readAll<T extends {id: string}>(table: string, columns: string, s
 type Report = ReturnType<typeof analyzeFinancialIntegrity>;
 export function MonetaryIntegrityPanel() {
   const [revision, setRevision] = useState(0);
-  const [materialOnly,setMaterialOnly]=useState(false);
+  const [filter,setFilter]=useState<'all'|'material'|'residual'|'precision'|'mismatch'|'review'>('all');
+  const [search,setSearch]=useState('');
+  const [page,setPage]=useState(0);
+  const [originEntry,setOriginEntry]=useState<IntegrityEntry|null>(null);
+  const [sourceEntries,setSourceEntries]=useState<IntegrityEntry[]>([]);
+  const [sourceMovements,setSourceMovements]=useState<IntegrityMovement[]>([]);
+  const [sourcePurchases,setSourcePurchases]=useState<IntegrityPurchase[]>([]);
+  const [sourceAccounts,setSourceAccounts]=useState<IntegrityAccount[]>([]);
   const [movementId,setMovementId]=useState<string|null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
@@ -36,19 +46,23 @@ export function MonetaryIntegrityPanel() {
   const [checkedAt, setCheckedAt] = useState('');
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setReport(null); setError('');
+    setLoading(true); setReport(null); setError('');setPage(0);setOriginEntry(null);setSourceEntries([]);setSourceMovements([]);setSourcePurchases([]);setSourceAccounts([]);
     Promise.all([
-      readAll<IntegrityEntry>('financial_entries','id,type,description,order_id,value:value::text,value_paid:value_paid::text,lifecycle_status,is_conciliated,import_source',controller.signal),
+      readAll<IntegrityEntry>('financial_entries','id,type,description,order_id,purchase_order_id,value:value::text,value_paid:value_paid::text,lifecycle_status,is_conciliated,import_source',controller.signal),
       readAll<IntegrityMovement>('financial_movements','id,entry_id,account_id,value:value::text,movement_date,notes',controller.signal),
       readAll<IntegrityAccount>('financial_accounts','id,name,initial_balance:initial_balance::text,current_balance:current_balance::text',controller.signal),
       readAll<IntegrityOrder>('orders','id,order_number,total_value:total_value::text,status,deleted_at',controller.signal),
-    ]).then(([entries,movements,accounts,orders]) => {
+      readAll<IntegrityPurchase>('purchase_orders','id,internal_purchase_number',controller.signal),
+    ]).then(([entries,movements,accounts,orders,purchases]) => {
       if (controller.signal.aborted) return;
-      setReport(analyzeFinancialIntegrity(entries,movements,accounts,orders)); setCheckedAt(new Date().toLocaleString('pt-BR'));
+      setReport(analyzeFinancialIntegrity(entries,movements,accounts,orders,purchases));setSourceEntries(entries);setSourceMovements(movements);setSourcePurchases(purchases);setSourceAccounts(accounts); setCheckedAt(new Date().toLocaleString('pt-BR'));
     }).catch(err => { if (!controller.signal.aborted) setError(err?.message || 'Não foi possível concluir a leitura.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [revision]);
+  const normalized=search.trim().toLocaleLowerCase('pt-BR');
+  const filtered=(report?.entryFindings??[]).filter(e=>(filter==='all'||(filter==='material'&&e.materialAbove)||(filter==='residual'&&e.subcentOpen)||(filter==='precision'&&e.fractionalValue)||(filter==='mismatch'&&e.paidMismatch)||(filter==='review'&&e.requiresReview))&&(!normalized||[e.id,e.description,e.orderNumber,e.purchaseNumber,e.purchaseId,e.orderId].some(v=>v?.toLocaleLowerCase('pt-BR').includes(normalized))));
+  const originMatches=normalized?sourceEntries.filter(e=>[e.id,e.description,e.purchase_order_id,sourcePurchases.find(p=>p.id===e.purchase_order_id)?.internal_purchase_number].some(v=>v?.toLocaleLowerCase('pt-BR').includes(normalized))).slice(0,20):[];
   return <div className="space-y-3">
     <div className="flex items-center justify-between gap-2">
       <p className="text-sm font-semibold">Diagnóstico monetário — somente leitura</p>
@@ -74,18 +88,25 @@ export function MonetaryIntegrityPanel() {
       </div>)}
       <p className="text-xs text-muted-foreground my-2">Diferença não comprova erro de caixa: pode decorrer de ajustes históricos ou visibilidade. Não recalcular saldo automaticamente.</p>
       <h3 className="font-semibold text-sm mt-3">Ocorrências por obrigação ({report.entryFindings.length})</h3>
-      <Button size="sm" variant={materialOnly?'default':'outline'} aria-pressed={materialOnly} onClick={()=>setMaterialOnly(v=>!v)}>{materialOnly?'Mostrar todas as ocorrências':'Somente diferenças materiais de baixa'}</Button>
-      {report.entryFindings.filter(e=>!materialOnly||e.materialAbove).map(e=><div key={e.id} className="border-b py-3 text-sm">
-        <div className="font-medium">{e.orderNumber || e.description || e.id}</div>
-        <div className="text-xs break-all text-muted-foreground">{e.id}</div>
+      <div className="flex flex-wrap gap-2 my-2">{([['all','Todas'],['material','Excesso material'],['residual','Resíduos'],['precision','Precisão'],['mismatch','Pago ≠ movimentos'],['review','Revisão individual']] as const).map(([id,label])=><Button key={id} size="sm" variant={filter===id?'default':'outline'} aria-pressed={filter===id} onClick={()=>{setFilter(id);setPage(0);}}>{label}</Button>)}</div>
+      <Input placeholder="Buscar compra, pedido, descrição ou ID" aria-label="Buscar ocorrência" value={search} onChange={e=>{setSearch(e.target.value);setPage(0);setOriginEntry(null);}}/>
+      {!!originMatches.length&&<details className="border rounded p-2 my-2"><summary className="text-sm cursor-pointer">Consultar obrigação pela origem (inclusive sem divergência) · até 20 registros</summary>{originMatches.map(e=><Button className="w-full justify-start text-left whitespace-normal h-auto" key={e.id} size="sm" variant="ghost" onClick={()=>setOriginEntry(e)}>{sourcePurchases.find(p=>p.id===e.purchase_order_id)?.internal_purchase_number||e.description||e.id}</Button>)}</details>}
+      {originEntry&&<div className="rounded border p-2 my-2 text-xs space-y-1"><strong>{sourcePurchases.find(p=>p.id===originEntry.purchase_order_id)?.internal_purchase_number||originEntry.description||originEntry.id}</strong><p>Obrigação: {originEntry.value} · Pago: {originEntry.value_paid??'Não informado'} · {originEntry.lifecycle_status}</p><p className="break-all">ID: {originEntry.id}</p>{financialOriginLinks(originEntry).map(l=><Button key={l.to} asChild size="sm" variant="outline"><Link to={l.to}>{l.label}</Link></Button>)}{sourceMovements.filter(m=>m.entry_id===originEntry.id).map(m=><div key={m.id} className="border-t py-1"><p>{m.movement_date} · R$ {m.value} · {sourceAccounts.find(a=>a.id===m.account_id)?.name||'Conta não identificada'}</p><Button size="sm" variant="outline" onClick={()=>setMovementId(m.id)}>Revisar movimento</Button></div>)}<Button size="sm" variant="ghost" onClick={()=>setOriginEntry(null)}>Fechar consulta</Button></div>}
+      <p className="text-xs text-muted-foreground">{filtered.length} ocorrência(s) no filtro.</p>
+      {filtered.slice(page*20,(page+1)*20).map(e=><div key={e.id} className="border-b py-3 text-sm">
+        <div className="font-medium">{e.purchaseNumber || e.orderNumber || e.description || e.id}</div>
+        <div className="text-xs break-all text-muted-foreground">{e.id} · {e.lifecycleStatus} · {e.type}</div>
+        <div className="flex flex-wrap gap-1">{financialOriginLinks({order_id:e.orderId,purchase_order_id:e.purchaseId}).map(l=><Button key={l.to} asChild size="sm" variant="outline"><Link to={l.to}>{l.label}</Link></Button>)}</div>
         <div className="flex flex-wrap gap-1 my-1">{e.flags.map(flag=><Badge key={flag} variant="outline">{flag}</Badge>)}</div>
-        <div className="text-xs break-all">Obrigação: {e.due} · Pago: {e.paid} · Movimentos: {e.movementSum} · Resíduo: {e.residual}</div>
+        <div className="text-xs break-all">Obrigação: {e.due} · Pago: {e.paid??'Não informado'} · Movimentos: {e.movementSum} · Resíduo: {e.residual}</div>
         {e.orderTotal != null && <div className="text-xs">Total do pedido: {e.orderTotal} · Estado: {e.orderStatus||'Não informado'}</div>}
         {e.importSource&&<p className="text-xs">Origem de importação: {e.importSource}</p>}
         {e.trace.length>0&&<details className="border rounded p-2 mt-2"><summary className="cursor-pointer">{e.trace.length} movimento(s) registrado(s) · {e.missingAccount} sem conta identificada</summary>{e.trace.map(m=><div key={m.id} className="border-t py-2 text-xs"><p>{m.movement_date||'Data não informada'} · R$ {m.value} · {m.accountName||'Conta não identificada'}</p>{m.notes&&<p>{m.notes}</p>}<Button size="sm" variant="outline" onClick={()=>setMovementId(m.id)}>Revisar movimento</Button></div>)}<p className="text-xs text-muted-foreground">Vínculos ou valores repetidos não comprovam duplicidade nem dinheiro recebido. Confira comprovantes antes de retificar.</p></details>}
         <p className="text-xs text-muted-foreground">{e.requiresReview ? 'Revisão individual obrigatória; não normalizar automaticamente.' : 'Candidato à revisão de precisão; confirmar origem e evidência antes de corrigir.'}</p>
       </div>)}
-      {!report.entryFindings.some(e=>!materialOnly||e.materialAbove) && <p className="text-sm">Nenhuma ocorrência no filtro consultado.</p>}
+      {!filtered.length && <p className="text-sm">Nenhuma ocorrência no filtro consultado.</p>}
+      {filtered.length>20&&<div className="flex justify-between items-center gap-2"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs">{page+1} / {Math.ceil(filtered.length/20)}</span><Button size="sm" variant="outline" disabled={(page+1)*20>=filtered.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}
+      {!!report.unknownMovements.length&&<details className="border rounded p-2 mt-3"><summary className="cursor-pointer text-sm">Movimentos com vínculo incompleto ({report.unknownMovements.length})</summary>{report.unknownMovements.map(m=><div key={m.id} className="border-t py-2 text-xs break-all"><p>{m.movement_date} · R$ {m.value} · {m.id}</p><p>Obrigação: {m.entry_id} · Conta: {m.account_id||'Sem vínculo'}</p><Button size="sm" variant="outline" onClick={()=>setMovementId(m.id)}>Revisar movimento</Button></div>)}</details>}
     </ScrollArea>}
     {movementId&&<MovementReviewDialog movementId={movementId} onClose={()=>setMovementId(null)}/>}
   </div>;
