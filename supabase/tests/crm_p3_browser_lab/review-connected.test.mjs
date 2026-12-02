@@ -106,10 +106,10 @@ try{
  await open({...conf,historical:true},ctx,a);assert.equal(await page.getByRole('heading',{name:'Análise de anexo histórico'}).count(),1);assert.match(await page.getByLabel('Interpretação documental OCR').textContent(),/Referência legada da mensagem/);
  await open(conf,ctx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await findings.textContent(),/página 1/);
  assert.equal(await page.evaluate(()=>typeof globalThis.Tesseract?.createWorker),'function');
- const origin=findings.locator('details').filter({has:page.locator('summary').getByText('Origem e detalhes da leitura',{exact:true})});
- assert.equal(await origin.count(),1);assert.equal(await origin.evaluate(e=>e.open),false);
- await origin.locator('summary').first().click();
- const times=origin.locator('details');assert.equal(await times.count(),1);await times.locator('summary').click();
+ const originDetails=findings.locator('details').filter({has:page.getByText('Origem e detalhes da leitura',{exact:true})});
+ assert.equal(await originDetails.count(),1);assert.equal(await originDetails.evaluate(e=>e.open),false);
+ await originDetails.locator('summary').first().click();
+ const times=originDetails.locator('details');assert.equal(await times.count(),1);await times.locator('summary').click();
  assert.match(await times.innerText(),/Autorizações: \d+\.\d{2} s/);assert.match(await times.innerText(),/Reconhecimento OCR: \d+\.\d{2} s/);assert.match(await times.innerText(),/Total: \d+\.\d{2} s/);
  console.log('CRM_PRODUCTIVITY_STAGE_TIMINGS_AND_COMPACT_ORIGIN_PASS');
  await page.locator('#ocr-reviewed').check();
