@@ -12,6 +12,14 @@ import {useRealizedCash} from '@/hooks/useRealizedCash';
 import {formatCurrency} from '@/lib/utils';
 import {reviewPeriodEntries,filterClosingFindings,closingIssueLabels,type ClosingIssue,type ClosingEntry} from '@/lib/financial/periodClosing';
 
+// Local export of the current review queue. Neutralize spreadsheet formula prefixes in text.
+function closingCsvCell(value:string|number|null|undefined, monetary=false){
+ const raw=value==null?'':String(value);
+ // Decimal strings read from the database must not pass through binary floating point.
+ if(monetary&&/^-?\d+(?:\.\d+)?$/.test(raw))return '"'+raw.replace('.',',')+'"';
+ const safe=typeof value==='string'&&(/^[\s]*[=+\-@]/.test(raw)||/^[\t\r\n]/.test(raw))?"'"+raw:raw;
+ return '"'+safe.replace(/"/g,'""')+'"';
+}
 export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChange:(v:boolean)=>void}){
  const [start,setStart]=useState(format(startOfMonth(new Date()),'yyyy-MM-dd'));
  const [end,setEnd]=useState(format(endOfMonth(new Date()),'yyyy-MM-dd'));
@@ -23,6 +31,16 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
  const [page,setPage]=useState(0);
  const findings=review?(issue==='logistics'?review.logistics:filterClosingFindings(review.findings,issue)):[];
  const pageSize=20;
+ const exportFindings=()=>{
+  if(!review||loading||error||!findings.length)return;
+  const filter=issue==='all'?'Todas as pendências':issue==='logistics'?'Fretes FIN-F17':closingIssueLabels[issue];
+  const header=['Período de','Período até','Filtro','Referência do lançamento','Descrição','Tipo','Vencimento','Valor registrado (R$)','Pago/recebido acumulado (R$)','Data de pagamento registrada','Marca de conciliação','Pendências','Pedido de venda','Pedido de compra','Fechamento de produção'];
+  const rows=findings.map(({entry:e,issues})=>[period.start,period.end,filter,e.id,e.description??'',e.type==='pagar'?'A pagar':'A receber',e.due_date,String(e.value),String(e.value_paid),e.payment_date??'',e.is_conciliated?'Registrada':'Não registrada',issues.map(k=>closingIssueLabels[k]).join(' | '),e.order_id??'',e.purchase_order_id??'',e.production_origin?.closing_id??'']);
+  const csv=[header,...rows].map((row,index)=>row.map((cell,column)=>closingCsvCell(cell,index>0&&(column===7||column===8))).join(';')).join('\r\n');
+  const url=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8;'}));
+  const a=document.createElement('a');a.href=url;a.download='financeiro-revisao-'+period.start+'-a-'+period.end+'.csv';
+  document.body.appendChild(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+ };
  const cash=useRealizedCash({startDate:parseISO(period.start),endDate:parseISO(period.end)},period.revision);
  useEffect(()=>{
   const controller=new AbortController();
@@ -30,7 +48,7 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
   async function read(){
    const rows:ClosingEntry[]=[];let countExpected:number|null=null;
    for(let offset=0;;offset+=500){
-    const {data,error,count}=await supabase.from('financial_entries').select('id,type,description,notes,value,value_paid,due_date,category_id,is_conciliated,payment_date,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)',{count:'exact'}).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
+    const {data,error,count}=await supabase.from('financial_entries').select('id,type,description,notes,value:value::text,value_paid:value_paid::text,due_date,category_id,is_conciliated,payment_date,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)',{count:'exact'}).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
     if(error||count===null||!data||(countExpected!==null&&countExpected!==count))throw Error('Consulta de obrigações incompleta ou alterada.');
     countExpected=count;rows.push(...data as unknown as ClosingEntry[]);
     if(rows.length===count)break;
@@ -59,6 +77,8 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
  <Button type="button" size="sm" variant={issue==='logistics'?'default':'outline'} aria-pressed={issue==='logistics'} onClick={()=>{setIssue('logistics');setPage(0);}}>Fretes FIN-F17 ({review.logistics.length})</Button>
  </div>
  {issue==='logistics'&&<p className="text-xs text-muted-foreground">Todos os lançamentos ativos identificados pelo marcador FIN-F17 no vencimento consultado, inclusive sem pendências de revisão. O valor pago é acumulado registrado, não prova independente do movimento bancário nem do custo econômico.</p>}
+ <Button type="button" size="sm" variant="outline" disabled={!findings.length||loading||!!error} onClick={exportFindings}>Exportar lista filtrada (CSV) — {findings.length}</Button>
+ <p className="text-xs text-muted-foreground">O arquivo contém todas as ocorrências do filtro, inclusive as demais páginas. É uma lista de revisão dos registros consultados, não um fechamento certificado.</p>
  {!findings.length&&<p className="text-sm text-muted-foreground">Nenhum lançamento neste recorte de revisão. Isso não certifica fechamento ou conciliação.</p>}
  {findings.slice(page*pageSize,(page+1)*pageSize).map(({entry,issues})=><div key={entry.id} className="rounded border p-3 space-y-2 text-sm">
  <strong className="break-words">{entry.description||'Lançamento sem descrição'}</strong>
