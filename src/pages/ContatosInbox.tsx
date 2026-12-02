@@ -39,7 +39,7 @@ import { MetaWindowBadge } from '@/components/crm/MetaWindowBadge';
 import { AttendanceActionBar } from '@/components/crm/AttendanceActionBar';
 import { createAttendanceWriteGate, isConfirmedAttendanceMutation } from '@/lib/crm/attendanceCommandSafety';
 import { getConcludeAttendanceWarning, getArchiveAttendanceWarning } from '@/lib/crm/attendanceCommandPresentation';
-import { getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason } from '@/lib/crm/crmGlobalNavigation';
+import { getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason, getCrmPendingActionRecovery } from '@/lib/crm/crmGlobalNavigation';
 import { registerCrmRouteGuard } from '@/lib/crm/crmRouteNavigationGuards';
 import { isExplicitCrmAttendanceLink } from '@/lib/crm/crmContactNavigation';
 import { applyAttendanceOutcome, applyCanonicalAttendanceResult, snoozeAttendance, ATTENDANCE_STATE_LABELS } from '@/lib/crm/attendance';
@@ -225,6 +225,36 @@ export default function ContatosInbox() {
   const [actionPortalTarget, setActionPortalTarget] = useState<HTMLDivElement | null>(null);
   const [activeActionMode, setActiveActionMode] = useState<'outcome' | 'snooze' | null>(null);
   const [orientationExpanded, setOrientationExpanded] = useState(false);
+  const [actionReviewRequest, setActionReviewRequest] = useState(0);
+  const activeActionScopeRef = useRef({ selectedId, mode: activeActionMode });
+  activeActionScopeRef.current = { selectedId, mode: activeActionMode };
+  const revealPendingAction = useCallback(() => {
+    if (!activeActionScopeRef.current.mode || !activeActionScopeRef.current.selectedId) return;
+    if (editingProfileRef.current) {
+      toast.warning('Finalize ou cancele a edição da ficha antes de revisar a ação.');
+      return;
+    }
+    setDetailTab('conversa');
+    setMobileProfileOpen(false);
+    if (!isMobile) {
+      setLeadPanelOpen(true);
+      setContextTab('action');
+    }
+    setActionReviewRequest(value => value + 1);
+  }, [isMobile]);
+  const warnNavigationBlocked = useCallback((reason: string) => {
+    const scope = activeActionScopeRef.current;
+    const recovery = getCrmPendingActionRecovery(reason, scope.mode);
+    toast.warning(reason, recovery ? {
+      action: {
+        label: recovery.label,
+        onClick: () => {
+          const current = activeActionScopeRef.current;
+          if (current.selectedId === scope.selectedId && current.mode === scope.mode) revealPendingAction();
+        },
+      },
+    } : undefined);
+  }, [revealPendingAction]);
   const handleAttendanceModeChange = useCallback((mode: 'outcome' | 'snooze' | null) => {
     setActiveActionMode(mode);
     if (mode && !isMobile) {
@@ -268,9 +298,9 @@ export default function ContatosInbox() {
       saleFlowOpen: saleOpen || saleDecisionOpen || concludeIntent !== null,
     }, selectedId, targetId, fromActiveOperation);
     if (!reason) return true;
-    toast.warning(reason);
+    warnNavigationBlocked(reason);
     return false;
-  }, [selectedId, attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent]);
+  }, [selectedId, attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent, warnNavigationBlocked]);
 
   const guardedSelectContact = useCallback((id: string | null, fromActiveOperation = false) => {
     if (!guardContactSwitch(id, fromActiveOperation)) return false;
@@ -306,7 +336,7 @@ export default function ContatosInbox() {
       if (!reason) return;
       event.preventDefault();
       event.stopPropagation();
-      toast.warning(reason);
+      warnNavigationBlocked(reason);
     };
     // Disponibiliza o mesmo contrato E-01 a navegações fora da árvore da Inbox.
     const unregisterRouteGuard = registerCrmRouteGuard(blockReason);
@@ -317,7 +347,7 @@ export default function ContatosInbox() {
       window.removeEventListener('beforeunload', beforeUnload);
       document.removeEventListener('click', protectLinkChange, true);
     };
-  }, [attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent]);
+  }, [attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent, warnNavigationBlocked]);
   // D-01: uma única trava síncrona para comandos que gravam estado operacional.
   // Os controles visuais usam attendanceBusy, mas o ref previne duplo clique no mesmo frame.
   const beginAttendanceOperation = (fromResultOrSnooze = false): boolean => {
@@ -2118,8 +2148,20 @@ export default function ContatosInbox() {
                 </div>
               )}
 
+              {activeActionMode && (
+                <div role="status" className="mx-2 my-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <span><strong>{activeActionMode === 'outcome' ? 'Registro de Resultado pendente' : 'Adiamento pendente'}.</strong> Conclua ou cancele no formulário existente.</span>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={revealPendingAction}>
+                    {activeActionMode === 'outcome' ? 'Revisar Resultado' : 'Revisar adiamento'}
+                  </Button>
+                </div>
+              )}
               {/* Conversa (padrão) + Histórico */}
               <Tabs value={detailTab} onValueChange={value => {
+                if (value === 'historico' && activeActionMode) {
+                  revealPendingAction();
+                  return;
+                }
                 setDetailTab(value as "conversa" | "historico");
                 if (value === 'historico') setReplyFocusRequest(null);
               }} className="flex min-h-0 flex-1 flex-col" key={selected.id}>
@@ -2154,9 +2196,18 @@ export default function ContatosInbox() {
                     onMessageSent={() => setSendConfirmation(true)}
                     onOutboundConfirmed={() => load().then(() => undefined)}
                     onDraftStateChange={onChatDraftStateChange}
-                    onUseSuggestedResult={setSuggestedResultCode}
-                    onScheduleManualFollowUp={() => setAttendanceActionRequest({ mode: 'snooze', id: Date.now() })}
-                    onRegisterManualResult={() => setAttendanceActionRequest({ mode: 'outcome', id: Date.now() })}
+                    onUseSuggestedResult={code => {
+                      if (activeActionMode) { revealPendingAction(); return; }
+                      setSuggestedResultCode(code);
+                    }}
+                    onScheduleManualFollowUp={() => {
+                      if (activeActionMode) { revealPendingAction(); return; }
+                      setAttendanceActionRequest({ mode: 'snooze', id: Date.now(), contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
+                    }}
+                    onRegisterManualResult={() => {
+                      if (activeActionMode) { revealPendingAction(); return; }
+                      setAttendanceActionRequest({ mode: 'outcome', id: Date.now(), contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
+                    }}
                   />
                   {sendConfirmation && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
@@ -2230,7 +2281,7 @@ export default function ContatosInbox() {
                           Sem fato novo — retirar da prioridade
                         </Button>
                       )}
-                    <AttendanceActionBar busy={attendanceBusy} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} presetResultCode={suggestedResultCode} openModeRequest={attendanceActionRequest} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} />
+                    <AttendanceActionBar busy={attendanceBusy} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} presetResultCode={suggestedResultCode} openModeRequest={attendanceActionRequest} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} reviewRequest={actionReviewRequest} />
                     {attendanceQueue.length > 0 && (
                       <div className="flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px]">
                         <span>Fila Hoje · {Math.max(1, attendanceQueue.findIndex(q => q.id === selected.id) + 1)} de {attendanceQueue.length}</span>
