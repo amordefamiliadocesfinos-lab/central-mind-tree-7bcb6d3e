@@ -49,7 +49,7 @@ export function CrmOperationalDocumentAccess({contactId,conversationId,contactNa
  },[call,permitted]);
  useEffect(()=>{if(!permitted){setState(null);return;}void run('contact_access_status');return()=>{active.current?.abort();active.current=null}},[run,permitted]);
  if(!permitted)return null;
- const canActivate=state?.binding==='not_linked'&&state.access==='none';
+ const canActivate=!!state&&state.binding!=='blocked'&&(state.access==='none'||state.access==='expired_or_partial');
  const labels={active:'Acesso ativo',none:'Sem autorização',revoked:'Acesso revogado',expired_or_partial:'Acesso expirado ou parcial'};
  const bindingLabels={not_linked:'Ainda não vinculado',protected:'Captura privada vinculada',blocked:'Vínculo bloqueado'};
  return <Dialog open onOpenChange={open=>{if(!open&&!busy)onClose()}}><DialogContent className="max-w-md">
