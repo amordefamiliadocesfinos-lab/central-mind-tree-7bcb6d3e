@@ -22,7 +22,7 @@ export function buildLegacyStatementComparison(rows:readonly LegacyLine[],entrie
  for(const r of rows)frequency.set(r.hash,(frequency.get(r.hash)||0)+1);
  return rows.map(r=>{
   const amount=moneyCents(r.value);
-  const count=amount===null||amount===0?0:movements.filter(m=>m.account_id===accountId&&m.movement_date===r.date&&m.entry?.lifecycle_status==='active'&&m.entry.type===(r.type==='entrada'?'receber':'pagar')&&moneyCents(m.value)===amount).length;
+  const count=amount===null||amount===0?0:movements.filter(m=>m.account_id===accountId&&m.movement_date===r.date&&m.entry?.lifecycle_status==='active'&&m.entry.type===(r.type==='entrada'?'receber':'pagar')&&moneyCents(String(m.value).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,''))===amount).length;
   const matchedHash=entries.filter(e=>e.import_hash===r.hash).length;
   const evidence=!r.date||amount===null||amount===0?'Linha inválida ou valor fora de centavos':(frequency.get(r.hash)||0)>1?'Identificador repetido no arquivo — revisar':matchedHash>0?'Identificador encontrado em lançamento existente — conferir':count>0?count+' movimento(s) com mesma conta, data, direção e valor — conferir':'Sem movimento exato encontrado na leitura; não comprova ausência de duplicidade';
   return {id:r.id,evidence};
