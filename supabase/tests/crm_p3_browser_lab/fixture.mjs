@@ -42,6 +42,7 @@ window.runSyntheticOcr=async(mime)=>{
  const result=await reviewPrivateOcr({assetId:id(1),contactId:id(2),conversationId:id(3),confirmed:true},{labOnly:true,enabled:true},ports);
  return {hints:result.hints,pages:result.pages,partial:result.partial,source:result.source,bytesCleared:bytes.every(n=>n===0)};
 };
+window.syntheticTablePdf=()=>Array.from(textualPdf(false,'numbered'));
 window.runSyntheticTextPdf=async(pix=false,items=false)=>{
  const bytes=textualPdf(pix,items);let workerCalls=0,authorizations=0;
  const result=await reviewPrivateOcr({assetId:id(1),contactId:id(2),conversationId:id(3),confirmed:true},{labOnly:true,enabled:true},{
