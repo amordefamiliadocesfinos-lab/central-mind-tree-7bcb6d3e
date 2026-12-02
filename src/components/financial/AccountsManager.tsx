@@ -15,7 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
-import {balanceAdjustment,requirePositiveMoney} from '@/lib/financial/manualMoney';
+import {balanceAdjustment,requirePositiveMoney,moneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {postDirectCash} from '@/lib/financial/directCashPosting';
 import {MovementReviewDialog} from './MovementReviewDialog';
 import {TransferReviewDialog} from './TransferReviewDialog';
@@ -69,6 +69,8 @@ interface MovementWithDetails {
   account?: { id: string; name: string; type: string } | null;
 }
 
+// Normalize only insignificant decimal scale, never round historical amounts.
+const invoiceDecimal=(v:unknown)=>String(v).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
 const accountTypeIcons: Record<string, React.ReactNode> = {
   caixa: <Wallet className="h-4 w-4" />,
   banco: <Building2 className="h-4 w-4" />,
@@ -104,7 +106,15 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const [payInvoiceDate, setPayInvoiceDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [payInvoiceStart, setPayInvoiceStart] = useState<string>(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [payInvoiceEnd, setPayInvoiceEnd] = useState<string>(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
-  const [payInvoiceEntries, setPayInvoiceEntries] = useState<Array<{ id: string; description: string; due_date: string; value: number; value_paid: number; selected: boolean }>>([]);
+  const [payInvoiceEntries, setPayInvoiceEntries] = useState<Array<{ id: string; description: string; due_date: string; value: string; value_paid: string; remaining: number|null; selected: boolean }>>([]);
+  const invoiceLoad=useRef<AbortController|null>(null);
+  const [invoiceLoaded,setInvoiceLoaded]=useState<{card:string;start:string;end:string}|null>(null);
+  const [invoiceLoadError,setInvoiceLoadError]=useState('');
+  const invoiceCurrent=invoiceLoaded?.card===payInvoiceCardId&&invoiceLoaded?.start===payInvoiceStart&&invoiceLoaded?.end===payInvoiceEnd;
+  const invoiceSelected=payInvoiceEntries.filter(x=>x.selected);
+  const invoiceTotal=invoiceSelected.reduce((n,x)=>n+(x.remaining??0),0);
+  const invoiceSelectionValid=invoiceSelected.length>0&&invoiceSelected.every(x=>x.remaining!==null&&x.remaining>0)&&Number.isSafeInteger(invoiceTotal);
+  useEffect(()=>()=>invoiceLoad.current?.abort(),[]);
   const [payInvoiceLoading, setPayInvoiceLoading] = useState(false);
   const [payInvoiceSubmitting, setPayInvoiceSubmitting] = useState(false);
   const [adjustDialogOpen, setAdjustDialogOpen] = useState(false);
@@ -457,6 +467,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   };
 
   const openPayInvoiceDialog = () => {
+    invoiceLoad.current?.abort();setInvoiceLoaded(null);setInvoiceLoadError('');setPayInvoiceLoading(false);
     setInvoiceReview(false);
     setPayInvoiceCardId('');
     setPayInvoiceBankId('');
@@ -468,83 +479,104 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   };
 
   const loadInvoiceEntries = async (cardId: string) => {
-    setPayInvoiceCardId(cardId);
-    setPayInvoiceEntries([]);
-    if (!cardId) return;
+    if(invoiceBusy.current)return;
+    invoiceLoad.current?.abort();
+    const controller=new AbortController();invoiceLoad.current=controller;
+    const start=payInvoiceStart,end=payInvoiceEnd;
+    setPayInvoiceCardId(cardId);setPayInvoiceEntries([]);setInvoiceLoaded(null);setInvoiceLoadError('');
+    if(!cardId||!start||!end||start>end){setPayInvoiceLoading(false);setInvoiceLoadError('Selecione um cartão e um período válido.');return;}
     setPayInvoiceLoading(true);
-    const { data, error } = await supabase
-      .from('financial_entries')
-      .select('id, description, due_date, value, value_paid')
-      .eq('account_id', cardId)
-      .eq('type', 'pagar').eq('lifecycle_status','active').eq('is_conciliated',false)
-      .gte('due_date', payInvoiceStart)
-      .lte('due_date', payInvoiceEnd)
-      .order('due_date', { ascending: true });
-    setPayInvoiceLoading(false);
-    if (error) {
-      toast({ variant: 'destructive', title: 'Erro ao carregar compras do cartão' });
-      return;
-    }
-    const open = (data || [])
-      .filter((e: any) => Number(e.value_paid || 0) < Number(e.value || 0))
-      .map((e: any) => ({
-        id: e.id,
-        description: e.description,
-        due_date: e.due_date,
-        value: Number(e.value || 0),
-        value_paid: Number(e.value_paid || 0),
-        selected: true,
-      }));
-    setPayInvoiceEntries(open);
+    try{
+      type Row={id:string;description:string;due_date:string;value:string;value_paid:string};
+      const data=await readFinancialPages<Row>(async(from,to)=>{
+        const q=await supabase.from('financial_entries')
+          .select('id,description,due_date,value:value::text,value_paid:value_paid::text',{count:'exact'})
+          .eq('account_id',cardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false)
+          .gte('due_date',start).lte('due_date',end).order('due_date').order('id').range(from,to).abortSignal(controller.signal);
+        return {...q,data:q.data as unknown as Row[]|null};
+      },controller.signal);
+      if(controller.signal.aborted)return;
+      const rows=data.map(e=>{
+        const remaining=remainingCents(invoiceDecimal(e.value),invoiceDecimal(e.value_paid));
+        return {...e,remaining,selected:remaining!==null&&remaining>0};
+      }).filter(e=>e.remaining!==0);
+      setPayInvoiceEntries(rows);setInvoiceLoaded({card:cardId,start,end});
+    }catch(err){if(!controller.signal.aborted)setInvoiceLoadError('Não foi possível conferir integralmente as compras. Atualize o período.');}
+    finally{if(!controller.signal.aborted)setPayInvoiceLoading(false);}
   };
 
   const handlePayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(invoiceBusy.current||invoiceReview||payInvoiceLoading)return;
-    if (!payInvoiceDate || !accounts.some(a=>a.id===payInvoiceCardId&&a.is_active&&a.type==='cartao') || !accounts.some(a=>a.id===payInvoiceBankId&&a.is_active&&a.type!=='cartao')) {
-      toast({ variant: 'destructive', title: 'Selecione o cartão e a conta bancária' });
-      return;
+    if(invoiceBusy.current||invoiceReview||payInvoiceLoading||!invoiceCurrent||invoiceLoadError||!invoiceSelectionValid)return;
+    if (!payInvoiceDate || !accounts.some(a=>a.id===payInvoiceCardId&&a.is_active&&a.type==='cartao') || !accounts.some(a=>a.id===payInvoiceBankId&&a.is_active&&['caixa','banco'].includes(a.type))) {
+      toast({variant:'destructive',title:'Selecione o cartão e a conta de pagamento'});return;
     }
-    const selected = payInvoiceEntries.filter(x => x.selected && x.value - x.value_paid > 0);
-    if (!selected.length) {
-      toast({ variant: 'destructive', title: 'Selecione ao menos uma compra' });
-      return;
-    }
+    const selected=invoiceSelected;
+    if(selected.length>500){toast({variant:'destructive',title:'Selecione até 500 compras por pagamento.'});return;}
     invoiceBusy.current=true;setPayInvoiceSubmitting(true);
+    let submitted=false;
     try {
-      const {data:current,error:readError}=await supabase.from('financial_entries').select('id,value,value_paid,due_date').in('id',selected.map(s=>s.id)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).gte('due_date',payInvoiceStart).lte('due_date',payInvoiceEnd);
-      if(readError||current?.length!==selected.length||selected.some(s=>{const row=current?.find(r=>r.id===s.id);return !row||Number(row.value)!==s.value||Number(row.value_paid)!==s.value_paid||row.due_date!==s.due_date||Math.abs((s.value-s.value_paid)*100-Math.round((s.value-s.value_paid)*100))>0.000001;}))throw new Error('A fatura mudou ou contém saldo fracionário. Confira as compras antes de pagar.');
-      const cardName = accounts.find(a => a.id === payInvoiceCardId)?.name || 'cartão';
-      const movements = selected.map(s => ({
-        entry_id: s.id,
-        account_id: payInvoiceBankId,
-        value: Math.round((s.value - s.value_paid)*100)/100,
-        movement_date: payInvoiceDate,
-        notes: `Pagamento fatura ${cardName} · compras ${payInvoiceStart} a ${payInvoiceEnd}`,
-      }));
-      const { data: createdMovements, error: movErr } = await supabase.from('financial_movements').insert(movements).select('id');
-      if (movErr) throw movErr;
-
-      // Marca payment_date nas entradas quitadas (o trigger atualiza value_paid)
-      const { error: entryUpdateError } = await supabase
-        .from('financial_entries')
-        .update({ payment_date: payInvoiceDate })
-        .in('id', selected.map(s => s.id));
-      if (entryUpdateError) {
-        // Do not erase recorded cash movements as compensation for a metadata failure.
-        throw entryUpdateError;
+      const ids=selected.map(s=>s.id);
+      type InvoiceFact={id:string;value:string;value_paid:string;due_date:string;payment_date?:string|null};
+      type InvoiceMovement={id:string;entry_id:string;account_id:string|null;value:string;movement_date:string;notes:string|null};
+      const facts=async()=>{
+        const data:InvoiceFact[]=[];
+        for(let i=0;i<ids.length;i+=50){
+          data.push(...await readFinancialPages<InvoiceFact>(async(from,to)=>{
+            const q=await supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,due_date,payment_date',{count:'exact'}).in('id',ids.slice(i,i+50)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).order('id').range(from,to);
+            return {...q,data:q.data as unknown as InvoiceFact[]|null};
+          }));
+        }
+        return data;
+      };
+      const movementsFor=async()=>{
+        const data:InvoiceMovement[]=[];
+        for(let i=0;i<ids.length;i+=50){
+          data.push(...await readFinancialPages<InvoiceMovement>(async(from,to)=>{
+            const q=await supabase.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes',{count:'exact'}).in('entry_id',ids.slice(i,i+50)).order('id').range(from,to);
+            return {...q,data:q.data as unknown as InvoiceMovement[]|null};
+          }));
+        }
+        return data;
+      };
+      const sums=(rows:InvoiceMovement[],id:string)=>{
+        let total=0;
+        for(const row of rows.filter(m=>m.entry_id===id)){
+          const v=moneyCents(invoiceDecimal(row.value));if(v===null||v===0||!Number.isSafeInteger(total+v))return null;total+=v;
+        }
+        return total;
+      };
+      const [current,before]=await Promise.all([facts(),movementsFor()]);
+      if(current.length!==selected.length||selected.some(s=>{
+        const row=current.find(r=>r.id===s.id);
+        return !row||invoiceDecimal(row.value)!==invoiceDecimal(s.value)||invoiceDecimal(row.value_paid)!==invoiceDecimal(s.value_paid)||row.due_date!==s.due_date||sums(before,s.id)!==moneyCents(invoiceDecimal(s.value_paid));
+      }))throw Error('A fatura mudou ou há divergência entre baixas e movimentos. Confira antes de pagar.');
+      // Reuse the existing writer, preserving a traceable reference and exact cents.
+      // This is still a two-call legacy path, not the atomic replacement.
+      const cardName=accounts.find(a=>a.id===payInvoiceCardId)?.name||'cartão';
+      const token=crypto.randomUUID();
+      const marker='FIN-E3:invoice-review:'+token+' · Pagamento fatura '+cardName+' · compras '+payInvoiceStart+' a '+payInvoiceEnd;
+      const movements=selected.map(s=>({entry_id:s.id,account_id:payInvoiceBankId,value:s.remaining!/100,movement_date:payInvoiceDate,notes:marker}));
+      submitted=true;
+      const {data:created,error:movErr}=await supabase.from('financial_movements').insert(movements).select('id,entry_id');
+      if(movErr||!created||created.length!==selected.length||new Set(created.map(m=>m.id)).size!==selected.length||selected.some(s=>created.filter(m=>m.entry_id===s.id).length!==1))throw Error('Movimentos do pagamento não confirmados.');
+      const [paid,after]=await Promise.all([facts(),movementsFor()]);
+      if(paid.length!==selected.length||after.length!==before.length+selected.length||selected.some(s=>{
+        const row=paid.find(r=>r.id===s.id),principal=moneyCents(invoiceDecimal(s.value));
+        const added=after.filter(m=>m.entry_id===s.id&&m.notes===marker);
+        return !row||principal===null||invoiceDecimal(row.value)!==invoiceDecimal(s.value)||moneyCents(invoiceDecimal(row.value_paid))!==principal||sums(after,s.id)!==principal||added.length!==1||added[0].account_id!==payInvoiceBankId||added[0].movement_date!==payInvoiceDate||moneyCents(invoiceDecimal(added[0].value))!==s.remaining||!created.some(m=>m.id===added[0].id&&m.entry_id===s.id);
+      }))throw Error('Baixa integral ou movimento correspondente não confirmado.');
+      for(let i=0;i<ids.length;i+=50){
+        const batch=ids.slice(i,i+50);
+        const {data,error}=await supabase.from('financial_entries').update({payment_date:payInvoiceDate}).in('id',batch).eq('account_id',payInvoiceCardId).eq('lifecycle_status','active').select('id,payment_date');
+        if(error||data?.length!==batch.length||data.some(row=>row.payment_date!==payInvoiceDate||!batch.includes(row.id)))throw Error('Data de pagamento não confirmada.');
       }
-
-      toast({ title: `Fatura paga: ${selected.length} compra(s) quitada(s)` });
+      toast({title:'Fatura paga: '+selected.length+' compra(s) quitada(s)'});
       setPayInvoiceDialogOpen(false);
-      refreshAfterChange();
-    } catch (err: any) {
-      console.error(err);
-      setInvoiceReview(true);refreshAfterChange();
-      toast({ variant: 'destructive', title: 'Pagamento da fatura não confirmado', description: (err?.message || String(err))+' Confira os movimentos antes de repetir.' });
-    } finally {
-      invoiceBusy.current=false;setPayInvoiceSubmitting(false);
-    }
+    }catch(err:any){
+      setInvoiceReview(true);
+      toast({variant:'destructive',title:submitted?'Pagamento da fatura não confirmado':'Pagamento bloqueado',description:(err?.message||String(err))+' Confira os movimentos antes de repetir.'});
+    }finally{invoiceBusy.current=false;setPayInvoiceSubmitting(false);refreshAfterChange();}
   };
 
   const readCashAccount=async(id:string)=>{
@@ -1363,21 +1395,21 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <CreditCard className="h-5 w-5" /> Pagar Fatura de Cartão
             </DialogTitle>
             <DialogDescription>
-              Registra uma transferência da conta bancária para o cartão, quitando as compras pendentes selecionadas. As despesas continuam nas datas originais das compras — nenhuma nova despesa é criada.
+              Registra o pagamento das compras selecionadas pela conta de caixa ou banco. As despesas continuam nas datas originais das compras — nenhuma nova despesa é criada.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handlePayInvoice} className="space-y-4">
             {invoiceReview&&<p role="alert" className="text-sm text-destructive">Confira os movimentos e reabra a fatura antes de repetir.</p>}
             <div className="grid grid-cols-2 gap-4 rounded-lg border p-3">
-              <div className="space-y-2"><Label>Compras de</Label><Input type="date" value={payInvoiceStart} onChange={event => setPayInvoiceStart(event.target.value)} /></div>
-              <div className="space-y-2"><Label>Compras até</Label><Input type="date" value={payInvoiceEnd} onChange={event => setPayInvoiceEnd(event.target.value)} /></div>
-              <Button type="button" variant="outline" className="col-span-2" disabled={!payInvoiceCardId} onClick={() => loadInvoiceEntries(payInvoiceCardId)}>Atualizar período da fatura</Button>
+              <div className="space-y-2"><Label>Compras de</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceStart} onChange={event => {setPayInvoiceStart(event.target.value);setInvoiceLoaded(null);}} /></div>
+              <div className="space-y-2"><Label>Compras até</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceEnd} onChange={event => {setPayInvoiceEnd(event.target.value);setInvoiceLoaded(null);}} /></div>
+              <Button type="button" variant="outline" className="col-span-2" disabled={!payInvoiceCardId||payInvoiceSubmitting||payInvoiceLoading} onClick={() => loadInvoiceEntries(payInvoiceCardId)}>Atualizar período da fatura</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Cartão de crédito *</Label>
-                <Select value={payInvoiceCardId} onValueChange={loadInvoiceEntries}>
+                <Select value={payInvoiceCardId} disabled={payInvoiceSubmitting} onValueChange={loadInvoiceEntries}>
                   <SelectTrigger><SelectValue placeholder="Selecionar cartão" /></SelectTrigger>
                   <SelectContent>
                     {accounts.filter(a => a.is_active && a.type === 'cartao').map(a => (
@@ -1387,8 +1419,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Conta bancária de origem *</Label>
-                <Select value={payInvoiceBankId} onValueChange={setPayInvoiceBankId}>
+                <Label>Conta de pagamento (Caixa/Banco) *</Label>
+                <Select value={payInvoiceBankId} disabled={payInvoiceSubmitting} onValueChange={setPayInvoiceBankId}>
                   <SelectTrigger><SelectValue placeholder="Selecionar conta" /></SelectTrigger>
                   <SelectContent>
                     {accounts.filter(a => a.is_active && a.type !== 'cartao').map(a => (
@@ -1401,23 +1433,26 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
             <div className="space-y-2">
               <Label>Data do pagamento *</Label>
-              <Input type="date" value={payInvoiceDate} onChange={(e) => setPayInvoiceDate(e.target.value)} required />
+              <Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceDate} onChange={(e) => setPayInvoiceDate(e.target.value)} required />
             </div>
 
             <div className="space-y-2">
               <Label>Compras pendentes {payInvoiceLoading && '(carregando...)'}</Label>
-              {payInvoiceCardId && !payInvoiceLoading && payInvoiceEntries.length === 0 && (
+              {invoiceLoadError&&<p role="alert" className="text-sm text-destructive">{invoiceLoadError}</p>}
+              {payInvoiceCardId&&!payInvoiceLoading&&!invoiceCurrent&&!invoiceLoadError&&<p role="status" className="text-sm text-muted-foreground">Atualize o período para conferir as compras antes de pagar.</p>}
+              {invoiceCurrent&&!payInvoiceLoading&&payInvoiceEntries.length===0&&(
                 <p className="text-sm text-muted-foreground">Nenhuma compra pendente neste cartão.</p>
               )}
-              {payInvoiceEntries.length > 0 && (
+              {invoiceCurrent&&payInvoiceEntries.length > 0 && (
                 <div className="border rounded-md max-h-[300px] overflow-y-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead className="w-10">
                           <Checkbox
-                            checked={payInvoiceEntries.every(x => x.selected)}
-                            onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(x => ({ ...x, selected: !!v })))}
+                            disabled={payInvoiceSubmitting||!payInvoiceEntries.some(x=>x.remaining!==null&&x.remaining>0)}
+                            checked={payInvoiceEntries.some(x=>x.remaining!==null&&x.remaining>0)&&payInvoiceEntries.filter(x=>x.remaining!==null&&x.remaining>0).every(x=>x.selected)}
+                            onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(x => ({ ...x, selected: v===true&&x.remaining!==null&&x.remaining>0 })))}
                           />
                         </TableHead>
                         <TableHead>Data</TableHead>
@@ -1430,22 +1465,23 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                         <TableRow key={x.id}>
                           <TableCell>
                             <Checkbox
+                              disabled={payInvoiceSubmitting||x.remaining===null||x.remaining<=0}
                               checked={x.selected}
-                              onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(p => p.id === x.id ? { ...p, selected: !!v } : p))}
+                              onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(p => p.id === x.id ? { ...p, selected: v===true&&p.remaining!==null&&p.remaining>0 } : p))}
                             />
                           </TableCell>
                           <TableCell>{format(parseISO(x.due_date), 'dd/MM/yyyy')}</TableCell>
                           <TableCell className="truncate max-w-[280px]" title={x.description}>{x.description}</TableCell>
-                          <TableCell className="text-right font-medium">{formatCurrency(x.value - x.value_paid)}</TableCell>
+                          <TableCell className="text-right font-medium">{x.remaining===null?'Revisar integridade':formatCurrency(x.remaining/100)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
                 </div>
               )}
-              {payInvoiceEntries.some(x => x.selected) && (
+              {invoiceCurrent&&invoiceSelected.length>0&&(
                 <p className="text-sm text-right">
-                  Total selecionado: <b>{formatCurrency(payInvoiceEntries.filter(x => x.selected).reduce((s, x) => s + (x.value - x.value_paid), 0))}</b>
+                  Total selecionado: <b>{invoiceSelectionValid?formatCurrency(invoiceTotal/100):'Não confirmado'}</b>
                 </p>
               )}
             </div>
@@ -1454,7 +1490,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <Button type="button" variant="outline" disabled={payInvoiceSubmitting} onClick={() => setPayInvoiceDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={payInvoiceSubmitting || invoiceReview || payInvoiceLoading || !payInvoiceEntries.some(x => x.selected)}>
+              <Button type="submit" disabled={payInvoiceSubmitting||invoiceReview||payInvoiceLoading||!invoiceCurrent||!!invoiceLoadError||!invoiceSelectionValid}>
                 {payInvoiceSubmitting ? 'Processando...' : 'Pagar Fatura'}
               </Button>
             </div>
