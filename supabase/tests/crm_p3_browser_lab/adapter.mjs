@@ -1,6 +1,6 @@
 // Browser lab only, not imported by the active CRM.
 import * as pdfjs from './pdf/pdf.mjs';
-import {OCR_LIMITS} from './contract.mjs';
+import {OCR_LIMITS,extractExplicitPdfItems} from './contract.mjs';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./pdf/pdf.worker.mjs',import.meta.url).href;
 const ensure=(signal)=>{if(signal?.aborted)throw new Error('cancelled')};
 const local=path=>new URL(path,import.meta.url).href;
@@ -42,7 +42,7 @@ export async function rasterize(bytes,mime,limits,signal){
  signal?.addEventListener('abort',close,{once:true});
  try{
   const pdf=await task.promise;ensure(signal);
-  return {pageCount:pdf.numPages,async text(i,s){
+  async function textWithItems(i,s){
    ensure(s);const page=await pdf.getPage(i);
    try{
     const content=await page.getTextContent();ensure(s);
@@ -55,9 +55,10 @@ export async function rasterize(bytes,mime,limits,signal){
      previousY=Number.isFinite(y)?y:previousY;
      if(out.length>limits.chars)break;
     }
-    return out.trim();
+    return {text:out.trim(),table:extractExplicitPdfItems(content.items,i)};
    }finally{page.cleanup()}
-  },async page(i,s){
+  }
+  return {pageCount:pdf.numPages,textWithItems,async text(i,s){return (await textWithItems(i,s)).text},async page(i,s){
    ensure(s);const page=await pdf.getPage(i);let c,render;
    const cancel=()=>render?.cancel();s?.addEventListener('abort',cancel,{once:true});
    try{

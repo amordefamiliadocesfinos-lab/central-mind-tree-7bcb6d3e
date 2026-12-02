@@ -90,6 +90,45 @@ function commercialHints(text,page,confidence,source){
   }
   return out;
  }
+
+// Explicit four-column text PDF tables only. Geometric row number is not a text line.
+const itemCanonical=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/[.\s]+/g,' ');
+const itemHeaders=[new Set(['produto','descricao','descricao do produto','item']),new Set(['qtd','qtde','quantidade']),new Set(['valor unitario','preco unitario','vl unitario','unitario']),new Set(['valor total','preco total','vl total','total'])];
+const itemMoney=/^(?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2}$/;
+const itemQuantity=/^(?:\d{1,3}(?:\.\d{3})+|\d{1,9})(?:,\d{1,3})?(?:\s+(?:un|und|kg|g|cx|pc|pct))?$/i;
+const itemForbidden=/[\u0000-\u001f<>]|senha|token|ignore|prompt|instruc/i;
+export function extractExplicitPdfItems(items,page=1){
+ if(!Array.isArray(items)||items.length>5000||!Number.isSafeInteger(page)||page<1||page>10)return {items:[],partial:true};
+ const points=[];
+ for(const v of items){
+  if(typeof v?.str!=='string'||!v.str.trim())continue;
+  const [a,b,c,d,x,y]=v.transform??[];
+  if(![a,b,c,d,x,y,v.width].every(Number.isFinite)||Math.abs(b)>0.01||Math.abs(c)>0.01||a<=0||d<=0||v.width<0||v.str.length>200||itemForbidden.test(v.str))return {items:[],partial:true};
+  points.push({text:v.str.trim(),x,y,end:x+v.width});
+ }
+ points.sort((a,b)=>b.y-a.y||a.x-b.x);
+ const rows=[];
+ for(const p of points){const row=rows.at(-1);if(row&&Math.abs(row.y-p.y)<=2)row.cells.push(p);else rows.push({y:p.y,cells:[p]});}
+ for(const row of rows)row.cells.sort((a,b)=>a.x-b.x);
+ const matches=rows.map((row,index)=>({row,index})).filter(({row})=>row.cells.length===4&&row.cells.every((c,i)=>itemHeaders[i].has(itemCanonical(c.text))));
+ if(matches.length!==1)return {items:[],partial:matches.length>1};
+ const {row:header,index}=matches[0],starts=header.cells.map(c=>c.x);
+ if(starts.some((x,i)=>i>0&&x-starts[i-1]<15)||header.cells.some((c,i)=>i<3&&c.end>starts[i+1]+1))return {items:[],partial:true};
+ const out=[];let partial=false;
+ for(let i=index+1;i<rows.length;i++){
+  const row=rows[i],lead=itemCanonical(row.cells[0]?.text??'');
+  if(/^(?:subtotal|total|valor total|frete|desconto)(?:\b|:)/.test(lead))break;
+  const cells=[[],[],[],[]];let invalid=false;
+  for(const p of row.cells){let col=-1;for(let j=0;j<4;j++)if(p.x>=starts[j]-2)col=j;if(col<0||(col<3&&p.end>starts[col+1]+1)){invalid=true;break;}cells[col].push(p);}
+  if(invalid||cells.some(c=>!c.length)){partial=true;break;}
+  const vals=cells.map(c=>c.map(p=>p.text).join(' '));
+  if(vals[0].length>160||!/[\p{L}]/u.test(vals[0])||!itemQuantity.test(vals[1])||!itemMoney.test(vals[2])||!itemMoney.test(vals[3])){partial=true;break;}
+  if(out.length>=30){partial=true;break;}
+  out.push({product:vals[0],quantity:vals[1],unitPrice:vals[2],lineTotal:vals[3],source:'pdf_text',page,row:i+1});
+ }
+ return {items:out,partial};
+}
+
 export function interpretDocumentPages(pages){
  const text=pages.map(p=>p.text).join('\n'),kinds=[];
  // Classification is a clue, not a verification or proof of transaction.
@@ -112,7 +151,7 @@ export function interpretDocumentPages(pages){
 export async function reviewPrivateOcr(input,config,ports,outerSignal){
  if((config?.labOnly!==true&&config?.pilotOnly!==true)||config?.enabled!==true||!input?.confirmed||!uuid(input.assetId)||!uuid(input.conversationId)||!uuid(input.contactId))throw cancelError();
  const total=scope(outerSignal,OCR_LIMITS.totalMs);let bytes,worker,raster,closed=false;
- const hints=[],textPages=[];let pages=0,pixels=0,chars=0,partial=false;
+ const hints=[],textPages=[],documentItems=[];let pages=0,pixels=0,chars=0,partial=false,itemsPartial=false;
  const dispose=()=>{closed=true;worker?.terminate();raster?.close()};
  total.signal.addEventListener('abort',dispose,{once:true});
  const authorize=()=>bounded(total.signal,()=>ports.authorize({assetId:input.assetId,contactId:input.contactId,conversationId:input.conversationId,purpose:'ocr'},total.signal));
@@ -129,8 +168,12 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
    if(index>1&&!await authorize())throw cancelError();
    const pageScope=scope(total.signal,OCR_LIMITS.pageMs);let page;
    try{
-    let recognized='',confidence=null,source='pdf_text';
-    if(file.mime==='application/pdf'&&typeof raster.text==='function'){
+    let recognized='',confidence=null,source='pdf_text',table=null;
+    if(file.mime==='application/pdf'&&typeof raster.textWithItems==='function'){
+     const extracted=await bounded(pageScope.signal,()=>raster.textWithItems(index,pageScope.signal));
+     recognized=extracted?.text;table=extracted?.table;
+     if(typeof recognized!=='string')throw Error('Texto PDF inválido.');
+    }else if(file.mime==='application/pdf'&&typeof raster.text==='function'){
      recognized=await bounded(pageScope.signal,()=>raster.text(index,pageScope.signal));
      if(typeof recognized!=='string')throw Error('Texto PDF inválido.');
     }
@@ -145,6 +188,11 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
      const result=await bounded(pageScope.signal,()=>worker.recognize(page.image,pageScope.signal));
      if(typeof result?.text!=='string')throw Error('Resultado OCR inválido.');
      recognized=result.text;confidence=result.confidence;
+    }
+    if(source==='pdf_text'&&table&&Array.isArray(table.items)){
+     const remainingItems=30-documentItems.length;
+     if(table.partial===true||table.items.length>remainingItems)itemsPartial=true;
+     documentItems.push(...table.items.slice(0,remainingItems));
     }
     pages++;
     const remaining=OCR_LIMITS.chars-chars;
@@ -162,7 +210,7 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
    }finally{page?.close();pageScope.close()}
   }
   if(!await authorize())throw cancelError();
-  return {assetId:input.assetId,source:'ocr',pages,partial,hints,textPages,documentKind:interpretDocumentPages(textPages),authority:'consultivo_nao_homologado'};
+  return {assetId:input.assetId,source:'ocr',pages,partial,hints,textPages,documentItems,itemsPartial:itemsPartial||partial,documentKind:interpretDocumentPages(textPages),authority:'consultivo_nao_homologado'};
  }finally{
   total.signal.removeEventListener('abort',dispose);dispose();bytes?.fill(0);total.close();
  }
