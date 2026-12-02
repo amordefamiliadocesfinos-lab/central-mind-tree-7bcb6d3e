@@ -34,6 +34,7 @@ import { NucleoLauncherButton } from "./NucleoLauncherButton";
 import { ActiveUserPicker } from "./ActiveUserPicker";
 import { RoutineAlertsToggleButton } from "./routine/RoutineAlertsToggleButton";
 import { AssistantPanel } from "./assistant";
+import { buildGlobalTimerSnapshot, restoreGlobalTimerSnapshot, remainingAt, createGlobalTimerWriter, type GlobalTimerStatus, type GlobalTimerSnapshot } from "@/lib/globalTimerPersistence";
 
 interface Task {
   id: string;
@@ -324,6 +325,8 @@ export function GlobalFooterBar() {
 
   // Track local saves to ignore echo events from our own writes
   const lastLocalSaveAt = useRef(0);
+  const timerRevisionRef = useRef(0);
+  const timerWriterRef = useRef<ReturnType<typeof createGlobalTimerWriter<{ id: string; snapshot: GlobalTimerSnapshot; expectedLastUpdate?: string }>> | null>(null);
   // Timestamp anchor: absolute moment when the timer should reach zero (ms epoch).
   // This is the single source of truth while running — immune to tab throttling,
   // background sleep, mobile lock screens, and route changes.
@@ -336,48 +339,49 @@ export function GlobalFooterBar() {
   const remainingRef = useRef(remainingSeconds);
   remainingRef.current = remainingSeconds;
 
-  useEffect(() => {
-    loadTimerState();
+  const applyTimerSnapshot = (snapshot: { id: string; status: string; remaining_seconds: number; last_update?: string | null }) => {
+    const restored = restoreGlobalTimerSnapshot(snapshot, Date.now());
+    timerRevisionRef.current++;
+    setStateId(snapshot.id);
+    endsAtRef.current = restored.endsAt;
+    completedRef.current = restored.status === "stopped" && restored.remaining <= 0;
+    statusRef.current = restored.status;
+    remainingRef.current = restored.remaining;
+    setRemainingSeconds(restored.remaining);
+    setStatus(restored.status);
+    return restored;
+  };
 
+  useEffect(() => {
+    let active = true;
+    const writer = createGlobalTimerWriter<{ id: string; snapshot: GlobalTimerSnapshot; expectedLastUpdate?: string }>(async ({ id, snapshot, expectedLastUpdate }) => {
+      lastLocalSaveAt.current = Date.now();
+      let request = supabase.from("timer_state").update(snapshot).eq("id", id);
+      if (expectedLastUpdate) request = request.eq("last_update", expectedLastUpdate);
+      const { error } = await request;
+      if (error) throw error;
+    });
+    timerWriterRef.current = writer;
+    void loadTimerState(() => active);
+
+    // Keep the existing incoming synchronization contract while stopped.
+    // A stopped device still needs to receive starts from another device.
     const channel = supabase
       .channel('timer-state-sync')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'timer_state',
-        },
-        (payload) => {
-          // Ignore echoes of our own writes (within 3s of last local save)
-          if (Date.now() - lastLocalSaveAt.current < 3000) return;
-          // Skip realtime events while timer is running or paused locally
-          if (statusRef.current === 'running' || statusRef.current === 'paused') {
-            return;
-          }
-          const next = payload.new as { id: string; remaining_seconds: number; status: string; last_update?: string };
-          if (!next?.id) return;
-          setStateId(next.id);
-          const nextStatus = (next.status as "stopped" | "running" | "paused") ?? "stopped";
-          if (nextStatus === 'running' && next.last_update) {
-            const elapsed = Math.floor((Date.now() - new Date(next.last_update).getTime()) / 1000);
-            const adjusted = Math.max(0, (next.remaining_seconds ?? 0) - elapsed);
-            endsAtRef.current = Date.now() + adjusted * 1000;
-            completedRef.current = adjusted <= 0;
-            setRemainingSeconds(adjusted);
-            setStatus(adjusted <= 0 ? 'stopped' : 'running');
-          } else {
-            endsAtRef.current = null;
-            completedRef.current = nextStatus === 'stopped' && (next.remaining_seconds ?? 0) <= 0;
-            setRemainingSeconds(next.remaining_seconds ?? 0);
-            setStatus(nextStatus);
-          }
-        }
-      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'timer_state' }, (payload) => {
+        if (!active || Date.now() - lastLocalSaveAt.current < 3000) return;
+        if (statusRef.current === 'running' || statusRef.current === 'paused') return;
+        const next = payload.new as { id: string; remaining_seconds: number; status: string; last_update?: string };
+        if (next?.id) applyTimerSnapshot(next);
+      })
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      timerRevisionRef.current++;
+      writer.stop();
+      timerWriterRef.current = null;
+      void supabase.removeChannel(channel);
     };
   }, []);
 
@@ -392,25 +396,18 @@ export function GlobalFooterBar() {
     const tick = () => {
       const end = endsAtRef.current;
       if (end == null) return;
-      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      const left = remainingAt(end, Date.now());
       setRemainingSeconds(left);
       if (left <= 0 && !completedRef.current) {
         completedRef.current = true;
-        endsAtRef.current = null;
-        setStatus('stopped');
+        transitionTimer('stopped', 0, null);
         playAlertSound();
         notify('Timer finalizado!', {
           body: 'Seu tempo de foco terminou.',
           tag: 'timer-complete',
         });
         toast({ title: 'Timer finalizado!' });
-        if (stateId) {
-          lastLocalSaveAt.current = Date.now();
-          supabase
-            .from('timer_state')
-            .update({ remaining_seconds: 0, status: 'stopped', last_update: new Date().toISOString() })
-            .eq('id', stateId);
-        }
+
       }
     };
 
@@ -425,19 +422,6 @@ export function GlobalFooterBar() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
     };
-  }, [status, stateId]);
-
-  useEffect(() => {
-    if (!stateId) return;
-    saveTimerState();
-  }, [status, stateId]);
-
-  useEffect(() => {
-    if (!stateId || status !== 'running') return;
-    const saveInterval = window.setInterval(() => {
-      saveTimerState();
-    }, 5000);
-    return () => clearInterval(saveInterval);
   }, [status, stateId]);
 
   // Keyboard shortcuts
@@ -491,111 +475,87 @@ export function GlobalFooterBar() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [undo, redo, location.pathname]);
 
-  const loadTimerState = async () => {
-    const { data, error } = await supabase
-      .from("timer_state")
-      .select("*")
-      .limit(1)
-      .single();
-
-    if (!error && data) {
-      setStateId(data.id);
-      const savedStatus = data.status as "stopped" | "running" | "paused";
-
-      if (savedStatus === "running" && data.last_update) {
-        // Recalculate remaining time based on elapsed time since last_update
-        const elapsedSinceLastSave = Math.floor(
-          (Date.now() - new Date(data.last_update).getTime()) / 1000
-        );
-        const adjusted = data.remaining_seconds - elapsedSinceLastSave;
-
-        if (adjusted <= 0) {
-          // Timer already expired while tab was closed — finalize silently (no beep loop)
-          endsAtRef.current = null;
-          completedRef.current = true;
-          setRemainingSeconds(0);
-          setStatus("stopped");
-          await supabase
-            .from("timer_state")
-            .update({ remaining_seconds: 0, status: "stopped", last_update: new Date().toISOString() })
-            .eq("id", data.id);
-        } else {
-          endsAtRef.current = Date.now() + adjusted * 1000;
-          completedRef.current = false;
-          setRemainingSeconds(adjusted);
-          setStatus("running");
-        }
-      } else {
-        endsAtRef.current = null;
-        completedRef.current = savedStatus === "stopped" && (data.remaining_seconds ?? 0) <= 0;
-        setRemainingSeconds(data.remaining_seconds);
-        setStatus(savedStatus);
+  const persistTimerState = (snapshot: GlobalTimerSnapshot, id = stateId, expectedLastUpdate?: string) => {
+    const writer = timerWriterRef.current;
+    if (!id || !writer) return;
+    lastLocalSaveAt.current = Date.now();
+    void writer.enqueue({ id, snapshot, expectedLastUpdate }).catch(() => {
+      if (timerWriterRef.current === writer) {
+        toast({ variant: "destructive", title: "Timer não sincronizado", description: "Não foi possível salvar o estado no Core. O tempo local continua disponível." });
       }
+    });
+  };
+
+  const loadTimerState = async (isActive = () => timerWriterRef.current !== null) => {
+    const revision = timerRevisionRef.current;
+    const { data, error } = await supabase.from("timer_state").select("*").limit(1).single();
+    if (!isActive() || timerRevisionRef.current !== revision || error || !data) return;
+    const restored = applyTimerSnapshot(data);
+    if (restored.expired && data.last_update) {
+      // Finalize an expired persisted timer silently, only if it was not changed elsewhere.
+      persistTimerState(buildGlobalTimerSnapshot("stopped", 0, null, Date.now()), data.id, data.last_update);
     }
   };
 
-  const saveTimerState = async () => {
-    if (!stateId) return;
-    lastLocalSaveAt.current = Date.now();
-    await supabase
-      .from("timer_state")
-      .update({
-        remaining_seconds: remainingRef.current,
-        status: statusRef.current,
-        last_update: new Date().toISOString(),
-      })
-      .eq("id", stateId);
+  const timerReady = () => {
+    if (stateId && timerWriterRef.current) return true;
+    void loadTimerState();
+    toast({ variant: "destructive", title: "Timer ainda não sincronizado", description: "Tente novamente após carregar o estado." });
+    return false;
   };
 
-  // handleTimerComplete is now handled via the useEffect that watches remainingSeconds reaching 0
+  // Only explicit local transitions write. Rendering, hydration and incoming
+  // Realtime events never echo the state back to the database.
+  const transitionTimer = (nextStatus: GlobalTimerStatus, seconds: number, deadline: number | null) => {
+    const snapshot = buildGlobalTimerSnapshot(nextStatus, seconds, deadline, Date.now());
+    timerRevisionRef.current++;
+    endsAtRef.current = snapshot.status === "running" ? deadline : null;
+    completedRef.current = snapshot.status === "stopped" && snapshot.remaining_seconds <= 0;
+    statusRef.current = snapshot.status;
+    remainingRef.current = snapshot.remaining_seconds;
+    setStatus(snapshot.status);
+    setRemainingSeconds(snapshot.remaining_seconds);
+    persistTimerState(snapshot);
+  };
 
   const handleStart = async () => {
-    if (remainingSeconds > 0) {
-      // Request notification permission on first start
-      if (permission === 'default') {
-        await requestPermission();
-      }
-      endsAtRef.current = Date.now() + remainingSeconds * 1000;
-      completedRef.current = false;
-      setStatus("running");
+    if (!timerReady()) return;
+    if (remainingRef.current > 0) {
+      // Request notification permission on first start.
+      if (permission === 'default') await requestPermission();
+      if (!timerWriterRef.current || statusRef.current !== "stopped") return;
+      const seconds = remainingRef.current;
+      if (seconds > 0) transitionTimer("running", seconds, Date.now() + seconds * 1000);
     } else {
-      toast({
-        variant: "destructive",
-        title: "Defina um tempo primeiro",
-      });
+      toast({ variant: "destructive", title: "Defina um tempo primeiro" });
     }
   };
 
   const handlePause = () => {
-    // Freeze remaining at the exact moment of pause based on the anchor.
-    if (endsAtRef.current != null) {
-      const left = Math.max(0, Math.ceil((endsAtRef.current - Date.now()) / 1000));
-      remainingRef.current = left;
-      setRemainingSeconds(left);
-    }
-    endsAtRef.current = null;
-    setStatus("paused");
+    if (!timerReady()) return;
+    const left = endsAtRef.current === null ? remainingRef.current : remainingAt(endsAtRef.current, Date.now());
+    transitionTimer("paused", left, null);
   };
+
   const handleResume = () => {
-    endsAtRef.current = Date.now() + remainingRef.current * 1000;
-    completedRef.current = false;
-    setStatus("running");
+    if (!timerReady()) return;
+    const seconds = remainingRef.current;
+    if (seconds > 0) transitionTimer("running", seconds, Date.now() + seconds * 1000);
   };
 
   const handleStop = () => {
-    endsAtRef.current = null;
-    completedRef.current = true;
-    setStatus("stopped");
+    if (!timerReady()) return;
+    const left = endsAtRef.current === null ? remainingRef.current : remainingAt(endsAtRef.current, Date.now());
+    transitionTimer("stopped", left, null);
   };
 
   const handleReset = () => {
-    endsAtRef.current = null;
-    completedRef.current = true;
-    setStatus("stopped");
-    setRemainingSeconds(0);
+    if (!timerReady()) return;
+    transitionTimer("stopped", 0, null);
   };
 
   const handleSetTime = () => {
+    if (!timerReady()) return;
     const parts = timeInput.split(":");
     if (parts.length !== 3) {
       toast({
@@ -618,21 +578,8 @@ export function GlobalFooterBar() {
       return;
     }
 
-    setStatus("stopped");
-    setRemainingSeconds(totalSeconds);
+    transitionTimer("stopped", totalSeconds, null);
     setIsEditing(false);
-    // Persist immediately so the configured time survives reloads
-    if (stateId) {
-      lastLocalSaveAt.current = Date.now();
-      supabase
-        .from("timer_state")
-        .update({
-          remaining_seconds: totalSeconds,
-          status: "stopped",
-          last_update: new Date().toISOString(),
-        })
-        .eq("id", stateId);
-    }
     toast({ title: "Tempo definido" });
   };
 
