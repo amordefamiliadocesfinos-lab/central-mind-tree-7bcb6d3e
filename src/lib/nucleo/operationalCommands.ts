@@ -84,6 +84,20 @@ export const operationalCommands: readonly OperationalCommand[] = [
     "version": "Modelo V1.1 — NUC-CO/CO06, não homologado",
     "source": "docs/architecture/NUC_CO_CENTRAL_COORDENACAO_V1_CONTRATO.md; decisão #1037/7296489456",
     "body": "EXECUTE A PRÓXIMA ORDEM DO NÚCLEO — [CÓDIGO DO MÓDULO OU FRENTE DESTINATÁRIA].\n\nRecupere o contrato oficial em docs/architecture/NUC_CO_CENTRAL_COORDENACAO_V1_CONTRATO.md na main e confirme implantação, projeto/owner, módulo e ordem disponibilizada em public.nucleo_coordination_orders. Ordem comum: collaboration_id nulo, código do módulo. Colaboração: exigir código exato da frente destinatária e consultar docs/architecture/NUC_CO_CO06_COLABORACAO_V1_CONTRATO.md; conferir solicitação vinculada, autorização autenticada e origem/destino. Não selecionar colaboração por módulo. Para solicitar colaboração ou recuperar o retorno pela frente de origem, seguir exclusivamente o contrato CO06, sem confundir proposta com ordem. Se não houver ordem, informe e pare. Não repita o piloto histórico. Verifique a capacidade vigente do emissor, frente e escopo consultivo; nenhuma ordem concede autorização para operações de domínio, código ou produção. Não simule identidade individual. Execute somente investigação autorizada e registre resultado, evidências e diferença residual pelo escritor privado nucleo_u06f_private.register_co_return conforme o contrato, com request estável e readback. Não altere M3, expectativa, avaliação ou permissões. Em caso de conflito ou revogação, pare; retorno entregue não equivale a aceite da frente.\n\nAdendo EF/MET1 — vigente e congelado por decisão do proprietário #1037/7325892949 (integração #1037/7324295172): conforme MET1, prefira a rota direta suficiente e delegue somente a lacuna comprovada dentro da ordem consultiva. Não transforme a diretriz em autorização de engenharia/produção ou alteração de M3, expectativa, avaliação, colaboração ou permissões."
+  },
+  {
+    "id": "C07",
+    "catalogState": "active",
+    "evidence": "Necessidade expressa do proprietário em 02/12/2026: panorama geral humano, simples, numerado e resumido; finalidade informativa distinta de MAP1, ASS1 e CHK1.",
+    "code": "PAN1",
+    "authority": "model",
+    "name": "Panorama geral simplificado",
+    "category": "Documentação",
+    "purpose": "Entender rapidamente o que foi feito, o que falta e qual é o próximo passo.",
+    "when": "Quando o proprietário solicitar um panorama geral da especialidade.",
+    "version": "Modelo V1.0 — não homologado",
+    "source": "Solicitação do proprietário de 02/12/2026 — NUC-BIB01, comunicação gerencial simplificada.",
+    "body": "PANORAMA GERAL — RESPOSTA HUMANA SIMPLIFICADA\n\nRecupere o mapa vigente, o último checkpoint e o estado real da especialidade. Apresente ao proprietário um panorama geral do trabalho, e não apenas da última atividade.\n\nResponda em linguagem simples, direta, resumida e numerada, utilizando exclusivamente esta estrutura:\n\n1. OBJETIVO — O que estamos buscando alcançar.\n2. O QUE JÁ FIZEMOS — Principais resultados concluídos.\n3. ONDE ESTAMOS — Situação atual do trabalho.\n4. O QUE FALTA FAZER — Pendências realmente necessárias.\n5. IMPEDIMENTOS — O que está bloqueado ou depende de decisão. Se não houver, informe.\n6. PRÓXIMO PASSO — A atividade de maior valor para avançar.\n\nAgrupe atividades semelhantes. Utilize no máximo três tópicos curtos por seção e mantenha a resposta inteira em até 250 palavras.\n\nNão apresente códigos técnicos, commits, IDs, logs, tabelas extensas, detalhes de implementação ou relatórios de auditoria, salvo quando indispensáveis à decisão do proprietário.\n\nDiferencie o que está concluído, em andamento, pendente ou bloqueado. Não confunda desenvolvimento com funcionamento real. Não invente percentuais, resultados ou previsões.\n\nSe faltar confirmação de alguma informação, declare isso brevemente.\n\nEsta é uma consulta informativa. Não execute alterações, não crie documentos, não modifique mapas e não registre novos checkpoints apenas para responder.\n\nO proprietário deve conseguir entender o panorama sem possuir conhecimento técnico."
   }
 ];
 
