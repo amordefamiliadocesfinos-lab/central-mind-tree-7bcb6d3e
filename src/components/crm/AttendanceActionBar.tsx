@@ -26,10 +26,12 @@ interface Props {
   /** UX-CRM-02: apresenta o formulário no painel contextual sem encolher mensagens. */
   formPortalTarget?: HTMLElement | null;
   onModeChange?: (mode: 'outcome' | 'snooze' | null) => void;
+  reviewRequest?: number;
 }
 
-export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSnooze, presetResultCode, openModeRequest, taskContextTitle, formPortalTarget, onModeChange }: Props) {
+export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSnooze, presetResultCode, openModeRequest, taskContextTitle, formPortalTarget, onModeChange, reviewRequest }: Props) {
   const [mode, setMode] = useState<'outcome' | 'snooze' | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [resultCode, setResultCode] = useState<CrmResultCode | ''>('');
@@ -102,6 +104,16 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
     onModeChange?.(mode);
   }, [mode, onModeChange]);
 
+  // R05: reveal/focus the existing form, not openModeRequest (which resets it).
+  useEffect(() => {
+    if (!mode) return;
+    const frame = requestAnimationFrame(() => {
+      const heading = headingRef.current;
+      if (heading?.getClientRects().length) heading.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [mode, reviewRequest, formPortalTarget, contextKey]);
+
   const submitResult = async () => {
     if (!resultCode || (needsReturnDate && !date) || busy || resultWriteInFlight.current) return;
     resultWriteInFlight.current = true;
@@ -124,7 +136,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
 
   const activeForm = (
     <div className="space-y-2" aria-label={mode === 'outcome' ? 'Registrar resultado' : 'Adiar atendimento'}>
-      <h3 className="text-sm font-semibold">{mode === 'outcome' ? 'Registrar resultado' : 'Adiar atendimento'}</h3>
+      <h3 ref={headingRef} tabIndex={-1} className="text-sm font-semibold">{mode === 'outcome' ? 'Registrar resultado' : 'Adiar atendimento'}</h3>
       {mode === 'outcome' && (
         <div className="space-y-2 rounded-md border bg-background p-2">
           {quickResults.length > 0 && (
@@ -237,11 +249,11 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
   return (
     <div className="rounded-lg border bg-muted/20 p-1.5 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy} onClick={() => setMode(mode === 'outcome' ? null : 'outcome')}>
+        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || mode !== null} onClick={() => setMode('outcome')}>
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
           Registrar resultado <ChevronDown className="h-3 w-3" />
         </Button>
-        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy} onClick={() => setMode(mode === 'snooze' ? null : 'snooze')}>
+        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || mode !== null} onClick={() => setMode('snooze')}>
           <CalendarClock className="h-3.5 w-3.5" /> Adiar
         </Button>
       </div>
