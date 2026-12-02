@@ -56,6 +56,7 @@ type SearchData = { nodes: NodeItem[]; tasks: Task[] };
 const EMPTY_NODES: NodeItem[] = [];
 const EMPTY_TASKS: Task[] = [];
 const POSITION_KEY = "pc.searchbar.position";
+let searchChannelSequence = 0;
 
 export function GlobalSearchBar({ onNodeSelect }: GlobalSearchBarProps) {
   const isMobile = useIsMobile();
@@ -118,16 +119,13 @@ export function GlobalSearchBar({ onNodeSelect }: GlobalSearchBarProps) {
         return { nodes: nodesRes.data ?? [], tasks: tasksRes.data ?? [] };
       },
       subscribe: (refresh) => {
-        let subscribed = false;
         const channel = supabase
-          .channel("global-search-active")
+          .channel(`global-search-active-${++searchChannelSequence}`)
           .on("postgres_changes", { event: "*", schema: "public", table: "nodes" }, refresh)
           .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, refresh)
           .subscribe((status) => {
-            if (status === "SUBSCRIBED") {
-              if (subscribed) refresh();
-              subscribed = true;
-            }
+            // Reconcile the initial subscription handshake and reconnects.
+            if (status === "SUBSCRIBED") refresh();
           });
         const onVisible = () => { if (!document.hidden) refresh(); };
         document.addEventListener("visibilitychange", onVisible);
