@@ -82,7 +82,7 @@ export function CrmAssistantCard({
       {documentEvidence && (
         <section aria-label="Evidência documental" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
           <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p></div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
-          <p className="text-muted-foreground">Fonte documental · somente nesta sessão · não é declaração do cliente.</p>
+          <p className="text-muted-foreground">{documentEvidence.origin==='historical_reference'?'Referência histórica da mensagem · autenticidade não verificada':'Fonte documental privada'} · somente nesta sessão · não é declaração do cliente.</p>
           {documentEvidence.partial && <p role="status">Leitura parcial. Confira o original.</p>}
           {documentEvidence.fields.map((field,i)=><div key={i} className="break-words border-t pt-1"><p><strong>{field.label}:</strong> {field.value}</p><p className="text-muted-foreground">Página {field.page}, linha {field.line} · {field.source==='pdf_text'?'Texto PDF':'OCR'}</p></div>)}
           <p className="break-all text-muted-foreground">Mensagem: {documentEvidence.messageId}</p>

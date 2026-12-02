@@ -3,16 +3,17 @@ import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, createCrmPrivateReviewTransport, type CrmPrivateReviewScope } from '@/lib/crm/privateDocumentPilot';
 
+import { createHistoricalDocumentTransport } from '@/lib/crm/historicalDocumentReview';
 import { projectCrmDocumentEvidence, type CrmDocumentEvidenceChange } from '@/lib/crm/privateDocumentAssistantEvidence';
 
 type MountedReview = { destroy:()=>void };
 
 // Integration point only. No assets, endpoint calls, or UI when hard-off.
 // Production activation requires a separate P4 decision and server authorization.
-export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDocumentEvidenceChange,entryPoint='profile',fallback}:CrmPrivateReviewScope & {onDocumentEvidenceChange?: CrmDocumentEvidenceChange;entryPoint?: 'profile'|'conversation';fallback?: ReactNode}) {
+export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDocumentEvidenceChange,entryPoint='profile',fallback,historical=false}:CrmPrivateReviewScope & {onDocumentEvidenceChange?: CrmDocumentEvidenceChange;entryPoint?: 'profile'|'conversation';fallback?: ReactNode;historical?: boolean}) {
   const evidenceCallback=useRef(onDocumentEvidenceChange);
   evidenceCallback.current=onDocumentEvidenceChange;
-  const inConversation=entryPoint==='conversation';
+  const inConversation=entryPoint==='conversation'||historical;
   const [attempt,setAttempt]=useState(0);
   const [lookup,setLookup]=useState<'idle'|'checking'|'unavailable'|'ready'>('idle');
   const root=useRef<HTMLDivElement>(null);
@@ -27,11 +28,21 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
     if(!CRM_PRIVATE_DOCUMENT_PILOT_ENABLED||(inConversation&&attempt===0))return;
     const ctl=new AbortController();
     setAvailable(false);setOpen(false);setError(false);setLookup('checking');context.current=null;
-    const api=createCrmPrivateReviewTransport({enabled:true,projectUrl:import.meta.env.VITE_SUPABASE_URL,publishableKey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,getToken:async()=>{
+    const scope={contactId,conversationId,messageId};
+    const api=historical?createHistoricalDocumentTransport({projectUrl:import.meta.env.VITE_SUPABASE_URL,scope,verify:async(s,signal)=>{
+      const {data:auth,error:authError}=await supabase.auth.getUser();
+      if(authError||!auth.user||signal.aborted)return null;
+      const {data:conversation,error:conversationError}=await supabase.from('service_conversations').select('id,contact_id,channel').eq('id',s.conversationId).eq('contact_id',s.contactId).eq('channel','whatsapp').abortSignal(signal).maybeSingle();
+      if(conversationError||!conversation||signal.aborted)return null;
+      const {data:message,error:messageError}=await supabase.from('service_messages').select('sender,message_type,media_url,media_mime_type').eq('id',s.messageId).eq('conversation_id',s.conversationId).eq('sender','customer').abortSignal(signal).maybeSingle();
+      if(messageError||!message||signal.aborted)return null;
+      const {data:session,error:sessionError}=await supabase.auth.getSession();
+      if(sessionError||session.session?.user.id!==auth.user.id||signal.aborted)return null;
+      return {...message,actorId:auth.user.id};
+    }}):createCrmPrivateReviewTransport({enabled:true,projectUrl:import.meta.env.VITE_SUPABASE_URL,publishableKey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,getToken:async()=>{
       const {data,error}=await supabase.auth.getSession();return error?null:data.session?.access_token??null;
     }});
     transport.current=api;
-    const scope={contactId,conversationId,messageId};
     void api.resolve(scope,ctl.signal).then(value=>{
       if(ctl.signal.aborted)return;
       if(!value){setLookup('unavailable');return;}
@@ -42,7 +53,7 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
       if(event==='SIGNED_OUT'){ctl.abort();mounted.current?.destroy();mounted.current=null;context.current=null;setOpen(false);setAvailable(false);setLookup('unavailable')}
     });
     return ()=>{ctl.abort();subscription.unsubscribe();mounted.current?.destroy();mounted.current=null;context.current=null;transport.current=null};
-  },[contactId,conversationId,messageId,inConversation,attempt]);
+  },[contactId,conversationId,messageId,inConversation,attempt,historical]);
   useEffect(()=>{
     if(!CRM_PRIVATE_DOCUMENT_PILOT_ENABLED||!open||!root.current||!context.current||!transport.current)return;
     const ctl=new AbortController(),host=root.current,ctx=context.current,api=transport.current;
@@ -51,25 +62,26 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
     const path='/crm-ocr-v1/panel-entry.mjs';
     void import(/* @vite-ignore */ path).then(module=>{
       if(ctl.signal.aborted)return;
-      mounted.current=module.mountPilotDocumentReview(host,ctx,api,evidenceCallback.current ? (result:unknown)=>{
-        const evidence=result===null?null:projectCrmDocumentEvidence(ctx,result);
+      const mount=historical?module.mountHistoricalDocumentReview:module.mountPilotDocumentReview;
+      mounted.current=mount(host,ctx,api,evidenceCallback.current ? (result:unknown)=>{
+        const evidence=result===null?null:projectCrmDocumentEvidence(ctx,result,historical?'historical_reference':'private_asset');
         evidenceCallback.current?.({contactId,conversationId,messageId},evidence);
       }:undefined);
     }).catch(()=>{if(!ctl.signal.aborted)setError(true)});
     return ()=>{ctl.abort();mounted.current?.destroy();mounted.current=null;host.replaceChildren()};
-  },[open,contextVersion,contactId,conversationId,messageId]);
+  },[open,contextVersion,contactId,conversationId,messageId,historical]);
   if(!CRM_PRIVATE_DOCUMENT_PILOT_ENABLED)return null;
   if(!available){
     if(!inConversation)return null;
     return <div className="space-y-1.5 rounded border bg-background p-2 text-xs whitespace-normal">
-      <p>{lookup==='unavailable'?'Arquivo não disponível para análise privada nesta sessão.':'Anexo recebido · disponibilidade privada a consultar.'}</p>
-      <Button type="button" size="sm" variant="outline" disabled={lookup==='checking'} onClick={()=>setAttempt(n=>n+1)}>{lookup==='checking'?'Consultando…':lookup==='unavailable'?'Tentar novamente':'Visualizar ou analisar'}</Button>
+      <p>{historical?(lookup==='unavailable'?'Referência histórica indisponível ou acesso não confirmado.':'Anexo histórico · referência existente a conferir.'):(lookup==='unavailable'?'Arquivo não disponível para análise privada nesta sessão.':'Anexo recebido · disponibilidade privada a consultar.')}</p>
+      <Button type="button" size="sm" variant="outline" disabled={lookup==='checking'} onClick={()=>setAttempt(n=>n+1)}>{lookup==='checking'?'Consultando…':lookup==='unavailable'?'Tentar novamente':historical?'Analisar anexo histórico':'Visualizar ou analisar'}</Button>
       {lookup==='unavailable'&&fallback}
     </div>;
   }
   return <div className="mt-2 space-y-2 whitespace-normal">
-    {inConversation&&<p className="text-xs font-medium text-foreground">Documento privado localizado</p>}
-    <Button type="button" size="sm" variant="outline" onClick={()=>setOpen(v=>!v)}>{open?'Fechar análise privada':inConversation?'Analisar documento':'Analisar documento privado'}</Button>
+    {inConversation&&<p className="text-xs font-medium text-foreground">{historical?'Referência histórica localizada · não é arquivo privado':'Documento privado localizado'}</p>}
+    <Button type="button" size="sm" variant="outline" onClick={()=>setOpen(v=>!v)}>{open?(historical?'Fechar análise histórica':'Fechar análise privada'):inConversation?'Analisar documento':'Analisar documento privado'}</Button>
     {open&&<div ref={root} className="space-y-2"/>}
     {error&&<p role="alert">Análise indisponível. Nenhum dado foi salvo.</p>}
   </div>;
