@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
-import {createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
+import {canReviewPrivateConversationAttachment,createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 const scope={contactId:uid(1),conversationId:uid(2),messageId:uid(3)},signal=new AbortController().signal;
 const defaults={projectUrl:'https://fixture.supabase.co',publishableKey:'synthetic-public',getToken:async()=> 'synthetic-user'};
@@ -38,4 +38,14 @@ test('document handoff projects only approved fields with provenance and correct
  assert.equal(sameCrmDocumentScope(evidence,{...scope,messageId:uid(9)}),false);
  assert.match(describeCrmDocumentNextStep(evidence),/não confirma quitação/);
  assert.equal(projectCrmDocumentEvidence(scope,{authority:'verified',documentKind:'Pedido',hints:[]}),null);
+});
+
+test('conversation review offers a lookup only for inbound supported attachments without public URL',()=>{
+ const base={sender:'customer',message_type:'document',media_mime_type:'application/pdf',media_url:null};
+ assert.equal(canReviewPrivateConversationAttachment(base),true);
+ assert.equal(canReviewPrivateConversationAttachment({...base,message_type:'image',media_mime_type:'image/jpeg'}),true);
+ assert.equal(canReviewPrivateConversationAttachment({...base,media_mime_type:null}),true);
+ for(const change of [{sender:'agent'},{message_type:'audio'},{media_url:'https://example.test/legacy.pdf'},{media_mime_type:'application/zip'},{message_type:'image',media_mime_type:'image/gif'}]){
+   assert.equal(canReviewPrivateConversationAttachment({...base,...change}),false);
+ }
 });
