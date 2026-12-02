@@ -1,4 +1,4 @@
-import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse } from './aiReplySuggestion';
+import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse, withOpenOccurrenceGuidance } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 import { isRecentIdenticalCrmOutbound } from './recentReplySimilarity';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
@@ -28,6 +28,50 @@ const outbound = (content: string) => ({ id: 'm2', direction: 'outbound', conten
 async function run() {
   let lastPayload: any = null;
   const stub = (response: any) => async (payload: unknown) => { lastPayload = payload; return response; };
+
+  // CRM11 R01 — ocorrência vigente e obrigação visíveis mesmo sem nova resposta.
+  const open = context({
+    lastResult: { code: 'CRM-RES-024', label: 'Problema identificado' } as any,
+    operational: {
+      contactId: 'c1', conversationId: 'conv1', lastResultCode: 'CRM-RES-024',
+      obligation: { title: 'Tratar ocorrência', dueAt: null, source: 'official_task' },
+    } as any,
+  }, [inbound('Quantidade afetada informada'), outbound('Vou conferir o lote.')]);
+  const noReply = await suggestCrmReplyFromContext(open, {
+    decision: { shouldReply: false, reason: 'Sem nova mensagem' } as any,
+    invoke: async () => { throw Error('não deve chamar IA sem resposta'); },
+  });
+  assert(noReply.reply === null && noReply.reason.includes('não comprova resolução')
+    && noReply.reason.includes('Tratar ocorrência') && noReply.reason.includes('sem data registrada'),
+    'R01: silêncio não encerra ocorrência e tarefa oficial sem data fica visível');
+  const dated = { ...open, operational: { ...open.operational!, obligation: {
+    title: 'Tratar ocorrência', dueAt: '2026-12-03T12:00:00Z', source: 'official_task' as const,
+  } } };
+  const baseSuggestion = normalizeReplyResponse({ suggested_reply: 'Vou conferir.', reason: 'Revisar' });
+  const reviewed = withOpenOccurrenceGuidance(dated, baseSuggestion);
+  assert(reviewed.reply === baseSuggestion.reply && reviewed.message === baseSuggestion.message
+    && reviewed.reason.includes('03/12/2026') && reviewed.reason.includes('09:00'),
+    'R01: prazo existente apresentado, sem alterar texto da resposta');
+  const unknown = withOpenOccurrenceGuidance({ ...open, operational: undefined }, baseSuggestion);
+  assert(unknown.reason.includes('não confirmada') && !unknown.reason.includes('Tratar ocorrência'),
+    'R01: leitura indisponível não fabrica obrigação');
+  const otherContact = withOpenOccurrenceGuidance({ ...open, operational: {
+    ...open.operational!, contactId: 'outro',
+  } }, baseSuggestion);
+  assert(!otherContact.reason.includes('Tratar ocorrência'), 'R01: não expor obrigação de outro contato');
+  const otherConversation = withOpenOccurrenceGuidance({ ...open, operational: {
+    ...open.operational!, conversationId: 'outra',
+  } }, baseSuggestion);
+  assert(!otherConversation.reason.includes('Tratar ocorrência'), 'R01: não expor obrigação de outra conversa');
+  const resolved = withOpenOccurrenceGuidance({ ...open, lastResult: { code: 'CRM-RES-025', label: 'Problema resolvido' } as any }, baseSuggestion);
+  assert(resolved === baseSuggestion, 'R01: não reabrir ocorrência a partir de histórico antigo');
+  const reference = withOpenOccurrenceGuidance({ ...open, operational: { ...open.operational!, obligation: {
+    title: 'Acompanhar', dueAt: null, source: 'contact',
+  } } }, baseSuggestion);
+  assert(reference.reason.includes('não comprova tarefa oficial ativa'), 'R01: distinguir texto da ficha de tarefa oficial');
+  const absent = withOpenOccurrenceGuidance({ ...open, operational: { ...open.operational!, obligation: null } }, baseSuggestion);
+  assert(absent.reason.includes('Nenhuma obrigação retornada') && absent.reason.includes('não comprova tratamento concluído'),
+    'R01: ausência de obrigação não é resolução');
 
   // CRM B2 — transparência consultiva, sem mutação/ação.
   const objective = summarizeCrmAssistantReply(context({}, [inbound('Como faço para comprar?')]), { intent: 'answer' });
