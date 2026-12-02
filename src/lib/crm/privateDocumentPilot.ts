@@ -31,3 +31,15 @@ export function createCrmPrivateReviewTransport(options:{enabled:boolean;project
     request(mode:CrmPrivateReviewMode,scope:CrmPrivateReviewContext,signal:AbortSignal){return send(mode,scope,signal)},
   };
 }
+
+/** ID04: only inbound customer documents/images without a legacy public reference.
+ * Eligibility is not proof of availability; the server resolver decides that. */
+export function canReviewPrivateConversationAttachment(message: {
+  sender: string; message_type: string; media_url?: string | null; media_mime_type?: string | null;
+}) {
+  if(message.sender!=='customer'||message.media_url)return false;
+  const mime=message.media_mime_type?.split(';')[0].trim().toLowerCase();
+  if(message.message_type==='document')return !mime||mime==='application/pdf';
+  if(message.message_type==='image')return !mime||mime==='image/jpeg'||mime==='image/png';
+  return false;
+}
