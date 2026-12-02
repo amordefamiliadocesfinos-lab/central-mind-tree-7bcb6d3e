@@ -1,10 +1,10 @@
 // P3.5 candidate: isolated consultive panel. No live CRM route or writer.
 import {reviewPrivateOcr} from './contract.mjs';
-import {rasterize,createWorker} from './adapter.mjs';
+import {rasterize,createWorker,beginPdfPreparation} from './adapter.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function element(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport,onEvidenceChange){
- let context,active=null,version=0,poll,result=null,preview=null,destroyed=false,timings=null,readTimings=null,progressTick;
+ let context,active=null,version=0,poll,result=null,preview=null,destroyed=false,timings=null,readTimings=null,preparationTimings=null,progressTick;
  const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
  const section=element('section');Object.assign(section.style,{display:'grid',minWidth:'0',maxWidth:'100%',gap:'8px',padding:'10px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
@@ -21,7 +21,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  const findings=element('div');Object.assign(findings.style,{display:'grid',minWidth:'0',gap:'8px',overflowWrap:'anywhere'});findings.setAttribute('aria-label','Informações reconhecidas');
  section.append(title,notice,label,view,start,cancel,close,status,elapsed,findings);root.replaceChildren(section);
  function discardPreview(){if(preview){preview.page.close();preview.raster.close();preview=null}}
- function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';result=null;timings=null;readTimings=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
+ function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';result=null;timings=null;readTimings=null,preparationTimings=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
  function usable(){return enabled&&!destroyed&&context&&[context.assetId,context.contactId,context.conversationId,context.messageId].every(uuid)}
  function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;view.disabled=start.disabled;view.style.opacity=view.disabled?'0.65':'1';cancel.disabled=!active;close.disabled=(!result&&!preview)||!!active;cancel.hidden=!active;close.hidden=(!result&&!preview)||!!active;cancel.style.display=active?'block':'none';close.style.display=(result||preview)&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
  function setContext(next){clear(context?'Atendimento alterado. Confirme a finalidade novamente.':'Marque a confirmação para iniciar a análise.');context=next?Object.freeze({...next}):null;refresh()}
@@ -32,10 +32,10 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   return fetch(path,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal,headers:{authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({asset_id:ctx.assetId,contact_id:ctx.contactId,conversation_id:ctx.conversationId,message_id:ctx.messageId,purpose:'ocr'})});
  }
  async function authorize(ctx,signal){return (await request('/lab/ocr/authorize',ctx,signal)).status===204}
- async function readPrivate(ctx,signal,observeRead){
+ async function readPrivate(ctx,signal,observeRead,onMime){
   const res=await request('/lab/ocr/read',ctx,signal,observeRead);if(!res.ok||!res.body)throw Error('read denied');
   const mime=(res.headers.get('content-type')||'').split(';')[0],reader=res.body.getReader(),chunks=[];let n=0;const bodyStarted=performance.now();
-  try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>5242880)throw Error('limit');chunks.push(value)}
+  try{onMime?.(mime);while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>5242880)throw Error('limit');chunks.push(value)}
    if(n<1)throw Error('empty');const bytes=new Uint8Array(n);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.length}return {bytes,mime}
   }finally{for(const chunk of chunks)chunk.fill(0);await reader.cancel().catch(()=>{});reader.releaseLock();observeRead?.('Recebimento do corpo',performance.now()-bodyStarted)}
  }
@@ -60,6 +60,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    const measured=element('details');measured.append(element('summary','Tempo por etapa'));
    for(const [name,ms] of Object.entries(timings))measured.append(element('p',name+': '+(ms/1000).toFixed(2)+' s'));
    if(readTimings&&Object.keys(readTimings).length){measured.append(element('p','Detalhes da leitura (já incluídos em Leitura do arquivo):'));for(const [name,ms] of Object.entries(readTimings))measured.append(element('p',name+': '+(ms/1000).toFixed(2)+' s'))}
+   if(preparationTimings&&Object.keys(preparationTimings).length){measured.append(element('p','Detalhes da preparação (já incluídos em Preparação):'));for(const [name,ms] of Object.entries(preparationTimings))measured.append(element('p',name+': '+(ms/1000).toFixed(2)+' s'))}
    meta.append(measured);
    const main=Object.entries(timings).filter(([name])=>name!=='Total').sort((a,b)=>b[1]-a[1])[0];
    if(main){const hint=element('button','Maior etapa: '+main[0]+' · '+(main[1]/1000).toFixed(2)+' s — ver tempos');hint.type='button';Object.assign(hint.style,{textAlign:'left',fontSize:'12px',fontWeight:'600',textDecoration:'underline'});hint.addEventListener('click',()=>{meta.open=true;measured.open=true});findings.append(hint)}
@@ -141,16 +142,17 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   if(!usable()||!confirm.checked||active)return;
   clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;discardPreview();findings.replaceChildren();
   const startedAt=performance.now(),ctx=context,id=++version,ctl=new AbortController();active=ctl;status.textContent='Autorizando leitura do documento…';refresh();
-  let stage='autorização';timings=null;readTimings=null;const measures={},readMeasures={};
+  let stage='autorização';timings=null;readTimings=null,preparationTimings=null;const measures={},readMeasures={},preparationMeasures={};let warm;
   elapsed.hidden=false;elapsed.textContent='Tempo decorrido: 0 s';
   progressTick=setInterval(()=>{if(id===version&&!ctl.signal.aborted)elapsed.textContent='Tempo decorrido: '+Math.floor((performance.now()-startedAt)/1000)+' s'},1000);
   const recordRead=(name,ms)=>{if(['Validação da referência','Resposta do armazenamento','Recebimento do corpo'].includes(name)&&Number.isFinite(ms)&&ms>=0)readMeasures[name]=(readMeasures[name]??0)+ms};
+  const recordPreparation=(name,ms)=>{if(['Espera pelo motor PDF','Abertura do PDF','Abertura do PDF (inclui inicialização)'].includes(name)&&Number.isFinite(ms)&&ms>=0)preparationMeasures[name]=(preparationMeasures[name]??0)+ms};
   const measure=async(name,fn)=>{const start=performance.now();try{return await fn()}finally{measures[name]=(measures[name]??0)+performance.now()-start}};
   const progress=(name,message)=>{if(id===version&&!ctl.signal.aborted){stage=name;status.textContent=message}};
   try{
-   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>{progress('autorização','Validando acesso ao documento…');return measure('Autorizações',()=>authorize(ctx,signal))},readPrivate:(_,__,signal)=>{progress('leitura',historical?'Carregando anexo histórico…':'Carregando documento privado…');return measure('Leitura do arquivo',()=>readPrivate(ctx,signal,recordRead))},rasterize:async(...args)=>{progress('preparação','Preparando documento para leitura…');const res=await measure('Preparação',()=>rasterize(...args));return {...res,close:()=>res.close(),page:(...p)=>{progress('rasterização','Preparando imagem da página…');return measure('Rasterização',()=>res.page(...p))},...(typeof res.text==='function'?{text:(...p)=>{progress('extração textual','Extraindo texto do PDF…');return measure('Extração textual',()=>res.text(...p))}}:{}),...(typeof res.textWithItems==='function'?{textWithItems:(...p)=>{progress('extração textual','Extraindo texto e itens do PDF…');return measure('Extração textual',()=>res.textWithItems(...p))}}:{})}},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await measure('Inicialização OCR',()=>createWorker(signal));return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return measure('Reconhecimento OCR',()=>w.recognize(...args))}}}},ctl.signal);
+   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>{progress('autorização','Validando acesso ao documento…');return measure('Autorizações',()=>authorize(ctx,signal))},readPrivate:(_,__,signal)=>{progress('leitura',historical?'Carregando anexo histórico…':'Carregando documento privado…');return measure('Leitura do arquivo',()=>readPrivate(ctx,signal,recordRead,mime=>{if(mime==='application/pdf'&&!signal.aborted&&id===version){try{warm=beginPdfPreparation()}catch{/* Use the existing cold path if engine creation fails synchronously. */}}}))},rasterize:async(...args)=>{progress('preparação','Preparando documento para leitura…');const res=await measure('Preparação',()=>rasterize(...args,warm,recordPreparation));return {...res,close:()=>res.close(),page:(...p)=>{progress('rasterização','Preparando imagem da página…');return measure('Rasterização',()=>res.page(...p))},...(typeof res.text==='function'?{text:(...p)=>{progress('extração textual','Extraindo texto do PDF…');return measure('Extração textual',()=>res.text(...p))}}:{}),...(typeof res.textWithItems==='function'?{textWithItems:(...p)=>{progress('extração textual','Extraindo texto e itens do PDF…');return measure('Extração textual',()=>res.textWithItems(...p))}}:{})}},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await measure('Inicialização OCR',()=>createWorker(signal));return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return measure('Reconhecimento OCR',()=>w.recognize(...args))}}}},ctl.signal);
    if(id!==version||context!==ctx||ctl.signal.aborted)return;
-   timings=Object.freeze({...measures,'Total':performance.now()-startedAt});readTimings=Object.freeze({...readMeasures});result=r;render(r,ctx);status.textContent='Análise concluída em '+Math.max(0,Math.round(timings.Total/1000))+' s — revise as informações.';
+   timings=Object.freeze({...measures,'Total':performance.now()-startedAt});readTimings=Object.freeze({...readMeasures});preparationTimings=Object.freeze({...preparationMeasures});result=r;render(r,ctx);status.textContent='Análise concluída em '+Math.max(0,Math.round(timings.Total/1000))+' s — revise as informações.';
    // A definitive denial clears immediately. A transient network failure hides
    // the result and gives one bounded retry, without rerunning OCR or retaining on disk.
    let checking=false,transientSince=0;
@@ -170,7 +172,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
     }finally{checking=false}
    },10000);
   }catch{if(id===version)clear('Análise indisponível na etapa de '+stage+'. Confirme novamente para tentar. Nenhum dado foi salvo.')}
-  finally{if(id===version){clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';active=null;refresh()}}
+  finally{warm?.dispose();if(id===version){clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';active=null;refresh()}}
  });
  cancel.addEventListener('click',()=>clear('Análise cancelada. Resultado removido.'));
  close.addEventListener('click',()=>clear('Resultado removido.'));
