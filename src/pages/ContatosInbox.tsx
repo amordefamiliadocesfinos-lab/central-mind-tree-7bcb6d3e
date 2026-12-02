@@ -8,6 +8,8 @@ import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { ContactTimeline } from '@/components/crm/ContactTimeline';
+import { CrmOperationalDocumentAccess } from '@/components/crm/CrmOperationalDocumentAccess';
+import { useAuth } from '@/contexts/AuthContext';
 import { ContactChatPanel } from '@/components/crm/ContactChatPanel';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { ContactAvatar } from '@/components/crm/ContactAvatar';
@@ -135,6 +137,9 @@ function isPureSupplier(item: InboxItem) {
 }
 
 export default function ContatosInbox() {
+  const { appUser: documentAdmin, session: documentSession } = useAuth();
+  const canActivateDocuments=!!documentSession?.user.id&&documentAdmin?.auth_user_id===documentSession.user.id&&documentAdmin.is_active&&documentAdmin.access_model==='legacy'&&documentAdmin.role?.trim().toUpperCase()==='ADMINISTRADOR';
+  const [documentActivation,setDocumentActivation]=useState<string|null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeUserId, isLinked } = useActiveUser();
   const isMobile = useIsMobile();
@@ -1959,6 +1964,7 @@ export default function ContatosInbox() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-56">
+                        {canActivateDocuments&&selected.channel==='whatsapp'&&selected.conversation_id&&<DropdownMenuItem onSelect={()=>setDocumentActivation(selected.id+'|'+selected.conversation_id)}>Gerenciar documentos privados</DropdownMenuItem>}
                         <DropdownMenuItem disabled={summaryLoading || attendanceBusy || saleDecisionBusy}
                           onSelect={() => void handleSummarize(selected.id)}>
                           <Sparkles className="mr-2 h-4 w-4 text-primary" />
@@ -2322,6 +2328,7 @@ export default function ContatosInbox() {
         </AlertDialogContent>
       </AlertDialog>
 
+      {canActivateDocuments&&selected&&documentActivation===selected.id+'|'+selected.conversation_id&&<CrmOperationalDocumentAccess key={documentActivation} contactId={selected.id} conversationId={selected.conversation_id} contactName={selected.name} onClose={()=>setDocumentActivation(null)}/>}
       <MergeDuplicatesDialog open={mergeOpen} onOpenChange={setMergeOpen} onMerged={load} />
 
 

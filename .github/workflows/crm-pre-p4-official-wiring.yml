@@ -7,6 +7,8 @@ on:
       - 'supabase/functions/whatsapp-meta-webhook/index.ts'
       - 'supabase/functions/crm-private-document-review/**'
       - 'supabase/candidates/crm_private_documents_official_contract_PRE_P4.sql'
+      - 'supabase/candidates/crm_id06_operational_activation.sql'
+      - 'supabase/candidates/crm_id06b_manage_contact_access.sql'
       - 'supabase/tests/crm_pre_p4_inbound.test.mjs'
       - '.github/workflows/crm-pre-p4-official-wiring.yml'
 permissions:

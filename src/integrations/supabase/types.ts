@@ -16636,6 +16636,17 @@ export type Database = {
         Args: { p_items: Json; p_order: Json }
         Returns: Json
       }
+      crm_private_document_activate_contact: {
+        Args: {
+          p_actor: string
+          p_contact: string
+          p_conversation: string
+          p_instance: string
+          p_sender: string
+          p_session: string
+        }
+        Returns: boolean
+      }
       crm_private_document_bind_inbound: {
         Args: {
           p_contact: string
@@ -16687,6 +16698,17 @@ export type Database = {
       crm_private_document_inbound_current: {
         Args: { p_receipt: string }
         Returns: boolean
+      }
+      crm_private_document_manage_contact_access: {
+        Args: {
+          p_action: string
+          p_actor: string
+          p_contact: string
+          p_conversation: string
+          p_instance: string
+          p_session: string
+        }
+        Returns: Json
       }
       crm_private_document_protected_sender: {
         Args: { p_instance: string; p_sender: string }

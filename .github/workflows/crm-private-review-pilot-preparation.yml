@@ -5,6 +5,8 @@ on:
     paths:
       - 'src/lib/crm/privateDocumentPilot*'
       - 'src/components/crm/CrmPrivateDocumentPilot.tsx'
+      - 'src/components/crm/CrmOperationalDocumentAccess.tsx'
+      - 'src/pages/ContatosInbox.tsx'
       - 'src/components/crm/ConversationProfileSuggestions.tsx'
       - 'supabase/tests/crm_p3_browser_lab/prepare-pilot.mjs'
       - 'supabase/tests/crm_p3_browser_lab/collect-upstream-notices.py'
