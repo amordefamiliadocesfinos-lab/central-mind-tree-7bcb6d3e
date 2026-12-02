@@ -21,6 +21,7 @@ import { useContactTags } from '@/hooks/useContactTags';
 import { InboxNoteBlock } from '@/components/crm/InboxNoteBlock';
 import { InboxSaleDialog } from '@/components/crm/InboxSaleDialog';
 import type { Contact } from '@/hooks/useContacts';
+import { sameCrmDocumentScope, type CrmDocumentAssistantEvidence, type CrmDocumentEvidenceChange } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { ContactProfileOverview } from '@/components/crm/ContactProfileOverview';
 import { StartOpportunityPanel } from '@/components/crm/StartOpportunityPanel';
 
@@ -179,6 +180,12 @@ export default function ContatosInbox() {
     }
     return true;
   }, []);
+  const onDocumentEvidenceChange = useCallback<CrmDocumentEvidenceChange>((scope,evidence) => {
+    if (!evidence) { setDocumentEvidence(current => sameCrmDocumentScope(current,scope) ? null : current); return; }
+    if (scope.contactId !== selectedId || !sameCrmDocumentScope(evidence,scope)) return;
+    setDocumentEvidence(evidence);
+    if (guardProfileExit()) { setLeadPanelOpen(true); if(isMobile)setMobileProfileOpen(true); setContextTab('assistant'); }
+  }, [selectedId, guardProfileExit, isMobile]);
   const onProfileSaved = useCallback((updated: Contact) => {
     setLeadContact(current => current?.id === updated.id ? updated : current);
     setItems(current => current.map(item => item.id === updated.id ? {
@@ -207,6 +214,7 @@ export default function ContatosInbox() {
   const [leadPanelOpen, setLeadPanelOpen] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [contextTab, setContextTab] = useState<'assistant' | 'lead' | 'action'>('lead');
+  const [documentEvidence, setDocumentEvidence] = useState<CrmDocumentAssistantEvidence | null>(null);
   const [assistantPortalTarget, setAssistantPortalTarget] = useState<HTMLDivElement | null>(null);
   const [actionPortalTarget, setActionPortalTarget] = useState<HTMLDivElement | null>(null);
   const [activeActionMode, setActiveActionMode] = useState<'outcome' | 'snooze' | null>(null);
@@ -854,6 +862,8 @@ export default function ContatosInbox() {
 
 
   const selected = items.find((i) => i.id === selectedId) || null;
+  const scopedDocumentEvidence = documentEvidence?.contactId===selected?.id && documentEvidence?.conversationId===selected?.conversation_id ? documentEvidence : null;
+  useEffect(() => { setDocumentEvidence(current => current && current.contactId===selected?.id && current.conversationId===selected?.conversation_id ? current : null); }, [selected?.id, selected?.conversation_id]);
   const selectedIsOutOfQueue = Boolean(selected && outOfQueueContactIds.has(selected.id));
   // F2-A: a mesma projeção F1-A da fila, sem writer, ação ou nova prioridade.
   const selectedOrientation = selected
@@ -1799,7 +1809,7 @@ export default function ContatosInbox() {
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
-                  <ContactAvatar name={selected.name} photoUrl={selected.photo_url} size="md" editable onPhotoChange={updateSelectedPhoto} />
+                  <ContactAvatar name={selected.name} photoUrl={selected.photo_url} size="md" editable onPhotoChange={updateSelectedPhoto} onDocumentEvidenceChange={onDocumentEvidenceChange} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium" title={selected.name}>{selected.name}</div>
                     <div className="truncate text-[11px] text-muted-foreground" title={[selected.whatsapp || selected.phone || 'Sem telefone', getCrmStageLabel(selected.funnel_status), selected.platform_name || selected.channel || 'Canal não informado'].join(' · ')}>
@@ -2086,6 +2096,8 @@ export default function ContatosInbox() {
                     knownCommercialOptOut={selected.commercial_opt_out}
                     heightClassName="min-h-0 flex-1"
                     assistantPortalTarget={!isMobile && leadPanelOpen ? assistantPortalTarget : null}
+                    documentEvidence={scopedDocumentEvidence}
+                    onDismissDocumentEvidence={() => setDocumentEvidence(null)}
                     onAssistantRequested={() => { setLeadPanelOpen(true); setContextTab('assistant'); }}
                     focusRequest={replyFocusRequest}
                     onPreparationHandled={id => setReplyFocusRequest(current => current?.id === id ? null : current)}
