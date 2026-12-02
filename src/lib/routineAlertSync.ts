@@ -44,6 +44,7 @@ export function startRoutineAlertSync<T>({
   let snapshotDay = '';
   let rows: T[] = [];
   let lastAttempt = -Infinity;
+  let lastWake = -Infinity;
   let running = false;
   let queued = false;
   let revision = 0;
@@ -101,7 +102,9 @@ export function startRoutineAlertSync<T>({
   };
   const wake = () => {
     if (stopped) return;
-    // Reconcile on return even if the browser throttled background timers.
+    // Focus and visibilitychange commonly arrive together. Reconcile once.
+    if (now() - lastWake < 1000) return;
+    lastWake = now();
     refresh();
   };
   const unsubscribe = subscribe(refresh, value => {
