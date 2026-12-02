@@ -2127,6 +2127,7 @@ export default function ContatosInbox() {
                     heightClassName="min-h-0 flex-1"
                     assistantPortalTarget={!isMobile && leadPanelOpen ? assistantPortalTarget : null}
                     documentEvidence={scopedDocumentEvidence}
+                    onDocumentEvidenceChange={onDocumentEvidenceChange}
                     onDismissDocumentEvidence={() => setDocumentEvidence(null)}
                     onAssistantRequested={() => { setLeadPanelOpen(true); setContextTab('assistant'); }}
                     focusRequest={replyFocusRequest}

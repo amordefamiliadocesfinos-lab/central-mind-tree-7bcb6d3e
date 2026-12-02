@@ -15,7 +15,9 @@ import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
 import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
 import { isRecentIdenticalCrmOutbound } from '@/lib/crm/recentReplySimilarity';
-import type { CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
+import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, canReviewPrivateConversationAttachment } from '@/lib/crm/privateDocumentPilot';
+import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
+import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
 import { getFollowUpCycleLabel, getFollowUpLimitNotice, type FollowUpCycleState } from '@/lib/crm/followUpCycle';
 import { loadFollowUpCycle, registerFollowUpAttemptIfReal } from '@/lib/crm/followUpTracking';
@@ -62,6 +64,7 @@ interface ContactChatPanelProps {
   assistantPortalTarget?: HTMLElement | null;
   documentEvidence?: CrmDocumentAssistantEvidence | null;
   onDismissDocumentEvidence?: () => void;
+  onDocumentEvidenceChange?: CrmDocumentEvidenceChange;
   onAssistantRequested?: () => void;
   onMessageSent?: (content: string) => void | Promise<void>;
   /** C1-B: atualizar a fila após QUALQUER envio confirmado, sem criar Resultado. */
@@ -89,7 +92,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, onDismissDocumentEvidence, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -602,6 +605,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             const isAgent = m.sender === 'agent';
             const isAi = m.sender === 'ai_suggestion';
             const isMediaMessage = ['image', 'audio', 'video', 'document'].includes(m.message_type);
+            const privateEntry = CRM_PRIVATE_DOCUMENT_PILOT_ENABLED && !!onDocumentEvidenceChange && conversationMeta?.channel === 'whatsapp' && !!conversationId && conversationId === m.conversation_id && (!knownConversationId || knownConversationId === conversationId) && canReviewPrivateConversationAttachment(m);
             return (
               <div key={m.id} className={`flex ${isAgent ? 'justify-end' : 'justify-start'}`}>
                 <div
@@ -634,7 +638,13 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                       <FileText className="h-4 w-4" /> {m.media_filename || 'Abrir anexo'}
                     </a>
                   )}
-                  {!m.media_url && isMediaMessage && (
+                  {privateEntry && conversationId && (
+                    <CrmPrivateDocumentPilot key={contactId+'|'+conversationId+'|'+m.id}
+                      contactId={contactId} conversationId={conversationId} messageId={m.id}
+                      entryPoint="conversation" onDocumentEvidenceChange={onDocumentEvidenceChange}
+                      fallback={whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2"><ExternalLink className="h-3 w-3" /> Abrir este contato no WhatsApp</a>} />
+                  )}
+                  {!privateEntry && !m.media_url && isMediaMessage && (
                     <div className="mb-1 rounded border border-dashed border-current/25 px-2 py-1.5 text-[11px] opacity-85">
                       <div>Mídia recebida, mas o arquivo não está disponível no CRM.</div>
                       {whatsappUrl && (

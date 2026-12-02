@@ -94,6 +94,12 @@ try{
  await open({},ctx,a);assert.equal(await page.getByRole('button',{name:'Analisar documento'}).isDisabled(),true);assert.equal(reads,0);
  await open(conf,ctx,b);await begin();await waitText('indisponível');await empty();
  await open(conf,{...ctx,contactId:other},a);await begin();await waitText('indisponível');await empty();assert.equal(reads,0);
+ await open(conf,ctx,b);await page.locator('#ocr-confirm').check();await page.getByRole('button',{name:'Visualizar primeira página'}).click();await waitText('Visualização indisponível');await empty();assert.equal(reads,0);
+ await open(conf,ctx,a);await page.locator('#ocr-confirm').check();await page.getByRole('button',{name:'Visualizar primeira página'}).click();await waitText('Visualização disponível');
+ assert.equal(await page.getByRole('img',{name:'Visualização privada da primeira página'}).count(),1);
+ assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
+ revoke();await waitText('Visualização removida');await empty();assert.equal(await page.getByRole('img',{name:'Visualização privada da primeira página'}).count(),0);restore();
+ console.log('CRM_ID04_PRIVATE_PREVIEW_AND_REVOCATION_PASS');
  await open(conf,ctx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await findings.textContent(),/página 1/);await page.locator('#ocr-reviewed').check();
  assert.equal(await page.getByRole('button',{name:/salvar/i}).count(),0);
  assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
