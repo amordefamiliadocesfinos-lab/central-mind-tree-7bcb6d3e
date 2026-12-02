@@ -1934,7 +1934,7 @@ export default function ContatosInbox() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-56">
-                        {canActivateDocuments&&selected.channel==='whatsapp'&&selected.conversation_id&&<DropdownMenuItem onSelect={()=>setDocumentActivation(selected.id+'|'+selected.conversation_id)}>Ativar documentos privados</DropdownMenuItem>}
+                        {canActivateDocuments&&selected.channel==='whatsapp'&&selected.conversation_id&&<DropdownMenuItem onSelect={()=>setDocumentActivation(selected.id+'|'+selected.conversation_id)}>Gerenciar documentos privados</DropdownMenuItem>}
                         <DropdownMenuItem disabled={summaryLoading || attendanceBusy || saleDecisionBusy}
                           onSelect={() => void handleSummarize(selected.id)}>
                           <Sparkles className="mr-2 h-4 w-4 text-primary" />
