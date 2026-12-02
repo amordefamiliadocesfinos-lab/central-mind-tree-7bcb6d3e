@@ -1,5 +1,5 @@
 import test from 'node:test';
-import { historicalAttachmentReference, createHistoricalDocumentTransport } from './historicalDocumentReview';
+import { historicalAttachmentReference, createHistoricalDocumentTransport, verifyHistoricalScope } from './historicalDocumentReview';
 import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
 import {canReviewPrivateConversationAttachment,createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
@@ -71,7 +71,10 @@ test('historical transport reads only the verified scoped reference, no bearer o
  const ctx=await api.resolve(scope,signal);assert.ok(ctx);assert.equal(ctx.assetId,scope.messageId);assert.equal(calls,0);
  assert.equal((await api.request('read',{...ctx,messageId:uid(99)},signal)).status,404);assert.equal(calls,0);
  assert.equal((await api.request('authorize',ctx,signal)).status,204);assert.equal(calls,0);
- assert.equal((await api.request('read',ctx,signal)).status,200);assert.equal(calls,1);
+ const measures:Array<{name:string;ms:number}>=[];
+ assert.equal((await api.request('read',ctx,signal,(name,ms)=>measures.push({name,ms}))).status,200);assert.equal(calls,1);
+ assert.deepEqual(measures.map(m=>m.name),['Validação da referência','Resposta do armazenamento']);
+ assert.ok(measures.every(m=>Number.isFinite(m.ms)&&m.ms>=0));
  row={...row!,media_url:url.replace('a.pdf','b.pdf')};assert.equal((await api.request('read',ctx,signal)).status,404);
  row={...row!,media_url:url,actorId:uid(8)};assert.equal((await api.request('authorize',ctx,signal)).status,404);
  row=null;assert.equal((await api.request('read',ctx,signal)).status,404);assert.equal(calls,1);
@@ -104,4 +107,27 @@ test('context uses canonical role and nearby real messages in same conversation 
  const ctx=describeCrmDocumentContext(evidence,'fornecedor',[anchor,near,...excluded]);assert.equal(ctx.role,'Fornecedor');assert.equal(ctx.paymentDiscussion?.messageId,near.id);assert.match(ctx.orientation,/aquisição/);assert.ok(!JSON.stringify(ctx).includes(near.content));
  assert.equal(describeCrmDocumentContext(evidence,'cliente',[anchor,...excluded]).paymentDiscussion,null);
  assert.equal(describeCrmDocumentContext(evidence,'fornecedor',[near]).anchorAvailable,false);
+});
+
+test('historical scope reads run concurrently after actor verification and both are required before final session validation',async()=>{
+ const calls:string[]=[];
+ let releaseConversation!:(value:boolean)=>void,releaseMessage!:(value:{sender:string;message_type:string;media_mime_type:string;media_url:string}|null)=>void;
+ const row={sender:'customer',message_type:'document',media_mime_type:'application/pdf',media_url:defaults.projectUrl+'/storage/v1/object/public/media/fixture.pdf'};
+ const actor=uid(7);
+ const ports={
+  getActor:async()=>{calls.push('actor');return actor},
+  readConversation:async(s:typeof scope,abort:AbortSignal)=>{assert.deepEqual(s,scope);assert.equal(abort,signal);calls.push('conversation');return new Promise<boolean>(r=>{releaseConversation=r})},
+  readMessage:async(s:typeof scope,abort:AbortSignal)=>{assert.deepEqual(s,scope);assert.equal(abort,signal);calls.push('message');return new Promise<typeof row|null>(r=>{releaseMessage=r})},
+  getSessionActor:async()=>{calls.push('session');return actor}
+ };
+ const pending=verifyHistoricalScope(scope,signal,ports);await Promise.resolve();
+ assert.deepEqual(calls,['actor','conversation','message']);
+ releaseMessage(row);await Promise.resolve();assert.ok(!calls.includes('session'));
+ releaseConversation(true);assert.deepEqual(await pending,{...row,actorId:actor});assert.equal(calls[3],'session');
+ const immediate={getActor:async()=>actor,readConversation:async()=>true,readMessage:async()=>row,getSessionActor:async()=>actor};
+ assert.equal(await verifyHistoricalScope(scope,signal,{...immediate,readConversation:async()=>false}),null);
+ assert.equal(await verifyHistoricalScope(scope,signal,{...immediate,readMessage:async()=>null}),null);
+ assert.equal(await verifyHistoricalScope(scope,signal,{...immediate,getSessionActor:async()=>uid(8)}),null);
+ const ctl=new AbortController();ctl.abort();
+ assert.equal(await verifyHistoricalScope(scope,ctl.signal,{...immediate,getActor:async()=>{throw Error('aborted must not query')}}),null);
 });
