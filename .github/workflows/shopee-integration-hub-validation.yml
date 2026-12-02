@@ -1,5 +1,8 @@
 name: Shopee Integration Hub Tests and Docker
 on:
+  # Explicit branch-scoped validation fallback; no push trigger on main or deployment.
+  push:
+    branches: [feat/shopee-e28-g35-integrated-proof]
   pull_request:
     branches: [main]
     paths:

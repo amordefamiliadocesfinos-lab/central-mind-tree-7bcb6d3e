@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {makeRuntimeGateway,signRuntimeCall} from '../../../supabase/functions/shopee-push-runtime/protocol.mjs';
-import {makePrivatePushRuntime} from '../src/shopee-push-private-runtime-candidate.mjs';
+import {makePrivatePushRuntime,runBoundedDispatchBatch} from '../src/shopee-push-private-runtime-candidate.mjs';
 import {pushTaskIdentity} from '../src/shopee-push-dispatch-candidate.mjs';
 const dispatch='a'.repeat(64),worker='b'.repeat(64),key='c'.repeat(64);
 const task={eventKey:key,taskId:pushTaskIdentity(key)};
@@ -58,4 +58,24 @@ test('dispatcher composes signed Core claim, Cloud Tasks receipt and fenced fini
  };
  const d=makePrivatePushRuntime({role:'dispatch',enabled:true,secret:dispatch,queueConfig,fetchImpl,getAccessToken:async()=> 'fixture-token'});
  assert.equal(await call(d,'dispatch',{}),204);assert.equal(claims,1);assert.equal(queued,1);assert.equal(finishes,1);
+});
+
+test('bounded dispatch batch keeps default single claim and stops on idle, uncertainty or limit',async()=>{
+ let calls=0;
+ const all=async()=>{calls++;return {result:'dispatched'};};
+ assert.deepEqual(await runBoundedDispatchBatch({dispatch:all}),{status:204,result:'limit_reached',attempted:1,dispatched:1});
+ assert.equal(calls,1);calls=0;
+ assert.deepEqual(await runBoundedDispatchBatch({dispatch:all,maxClaims:32}),{status:204,result:'limit_reached',attempted:32,dispatched:32});
+ assert.equal(calls,32);
+ for(const result of ['idle','finish_unconfirmed','claim_lost','retry_scheduled']){
+  calls=0;
+  const r=await runBoundedDispatchBatch({maxClaims:32,dispatch:async()=>({result:++calls===1?'dispatched':result})});
+  assert.equal(calls,2);assert.equal(r.dispatched,1);assert.equal(r.status,result==='idle'?204:503);
+ }
+ await assert.rejects(runBoundedDispatchBatch({dispatch:all,maxClaims:33}),/invalid_dispatch_batch/);
+});
+test('bounded dispatch batch reserves time for a complete final attempt',async()=>{
+ let calls=0,clock=0;
+ const r=await runBoundedDispatchBatch({maxClaims:32,clock:()=>clock,dispatch:async()=>{calls++;clock+=10000;return {result:'dispatched'};}});
+ assert.deepEqual(r,{status:204,result:'budget_reached',attempted:3,dispatched:3});assert.equal(calls,3);
 });

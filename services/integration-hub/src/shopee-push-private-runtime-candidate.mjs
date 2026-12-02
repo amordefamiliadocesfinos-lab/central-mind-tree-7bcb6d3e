@@ -27,7 +27,23 @@ export async function metadataToken({signal}={}){
  if(typeof data.access_token!=='string'||data.token_type!=='Bearer')throw Error('metadata_unconfirmed');
  return data.access_token;
 }
-export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fetchImpl=fetch,getAccessToken=metadataToken,observe=()=>{},now=Date.now}={}){
+// One bounded serial batch. Existing Core fairness/leases and task identity stay authoritative.
+// Per dispatch attempt: claim + enqueue + lookup + finish, each capped at 4s.
+export async function runBoundedDispatchBatch({dispatch,maxClaims=1,clock=()=>performance.now()}={}){
+ if(typeof dispatch!=='function'||!Number.isSafeInteger(maxClaims)||maxClaims<1||maxClaims>32)throw Error('invalid_dispatch_batch');
+ const start=clock();let attempted=0,dispatched=0;
+ while(attempted<maxClaims){
+  // Reserve the complete worst-case attempt plus margin; no new claim near deadline.
+  if(clock()-start>=28000)return {status:204,result:'budget_reached',attempted,dispatched};
+  const r=await dispatch();attempted++;
+  if(r?.result==='dispatched'){dispatched++;continue;}
+  if(r?.result==='idle')return {status:204,result:'idle',attempted,dispatched};
+  return {status:503,result:'dispatch_unconfirmed',attempted,dispatched};
+ }
+ return {status:204,result:'limit_reached',attempted,dispatched};
+}
+
+export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fetchImpl=fetch,getAccessToken=metadataToken,observe=()=>{},now=Date.now,maxClaims=1}={}){
  const path=role==='dispatch'?'/internal/shopee/push/dispatch':role==='worker'?'/internal/shopee/push/shadow':null;
  if(!path)throw Error('invalid_runtime_role');
  const report=(operation,result,started)=>{
@@ -37,9 +53,10 @@ export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fe
  if(enabled===true){
   const rpc=makeRuntimeClient({role,secret,fetchImpl});
   if(role==='dispatch'){
-   const adapter=makeCloudTasksPushAdapter({...queueConfig,enabled:true,getAccessToken,fetchImpl});
+   if(!Number.isSafeInteger(maxClaims)||maxClaims<1||maxClaims>32)throw Error('invalid_dispatch_batch');
+   const adapter=makeCloudTasksPushAdapter({...queueConfig,enabled:true,getAccessToken,fetchImpl,timeoutMs:4000});
    const dispatch=makePushDispatcher({enabled:true,...adapter,claim:()=>rpc('claim'),finish:(key,generation,outcome)=>rpc('finish',{key,generation,outcome})});
-   execute=async()=>{const started=now();const r=await dispatch();report('dispatch',r.result,started);return ['dispatched','idle'].includes(r.result)?204:503;};
+   execute=async()=>{const started=now();const r=await runBoundedDispatchBatch({dispatch:async()=>{const t=now();const outcome=await dispatch();report('dispatch',outcome.result,t);return outcome;},maxClaims});report('dispatch_batch',r.result,started);return r.status;};
   }else{
    const shadow=makeD11PushShadow({enabled:true,readEvent:key=>rpc('event',{key}),readAdmission:key=>rpc('admission',{key})});
    const worker=makePushShadowWorker({enabled:true,claim:key=>rpc('claim',{key}),assess:shadow,finish:(key,generation,code)=>rpc('finish',{key,generation,code})});
