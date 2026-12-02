@@ -3,7 +3,7 @@ import {reviewPrivateOcr} from './contract.mjs';
 import {rasterize,createWorker} from './adapter.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function element(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
-export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport){
+export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport,onEvidenceChange){
  let context,active=null,version=0,poll,result=null,destroyed=false;
  const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
@@ -18,7 +18,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  Object.assign(status.style,{padding:'8px',borderRadius:'6px',background:'rgba(100,116,139,.10)',overflowWrap:'anywhere'});
  const findings=element('div');Object.assign(findings.style,{display:'grid',gap:'8px',overflowWrap:'anywhere'});findings.setAttribute('aria-label','Informações reconhecidas');
  section.append(title,notice,label,start,cancel,close,status,findings);root.replaceChildren(section);
- function clear(message){version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
+ function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
  function usable(){return enabled&&!destroyed&&context&&[context.assetId,context.contactId,context.conversationId,context.messageId].every(uuid)}
  function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;cancel.disabled=!active;close.disabled=!result||!!active;cancel.hidden=!active;close.hidden=!result||!!active;cancel.style.display=active?'block':'none';close.style.display=result&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
  function setContext(next){clear(context?'Atendimento alterado. Confirme a finalidade novamente.':'Marque a confirmação para iniciar a análise.');context=next?Object.freeze({...next}):null;refresh()}
@@ -55,11 +55,29 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   const values=new Map();for(const h of r.hints){if(!values.has(h.label))values.set(h.label,new Set());values.get(h.label).add(h.value)}
   for(const h of r.hints){const item=element('article');item.append(element('h3',h.label),element('p',h.value),element('p',(h.source==='pdf_text'?'Texto PDF':'OCR')+' · página '+h.page+' · linha '+h.line+' · confiança da página: '+(h.confidence===null?'não informada':h.confidence.toFixed(1)+'%')));if(values.get(h.label).size>1)item.append(element('p','Valores divergentes — confira as fontes.'));findings.append(item)}
   const reviewed=element('input');reviewed.type='checkbox';reviewed.id='ocr-reviewed';const reviewLabel=element('label');reviewLabel.append(reviewed,document.createTextNode(' Conferi o resultado (somente nesta sessão).'));findings.append(reviewLabel);
+  if(typeof onEvidenceChange==='function'&&r.hints.length){
+   const use=element('button','Usar informações no Assistente CRM');use.type='button';use.disabled=true;
+   Object.assign(use.style,{width:'100%',padding:'10px',minHeight:'40px',borderRadius:'8px',background:'#2563eb',color:'#fff',fontWeight:'600'});
+   const update=()=>{use.disabled=!reviewed.checked;use.style.opacity=use.disabled?'0.6':'1'};
+   reviewed.addEventListener('change',update);update();
+   use.addEventListener('click',async()=>{
+    if(!reviewed.checked||result!==r||context!==ctx||destroyed)return;
+    const id=version;use.disabled=true;
+    try{
+     const response=await request('/lab/ocr/authorize',ctx,AbortSignal.timeout(8000));
+     if(id!==version||result!==r||context!==ctx||destroyed||!findings.contains(use))return;
+     if(response.status!==204){clear('Autorização indisponível. Resultado removido.');return}
+     onEvidenceChange(r);status.textContent='Informações disponíveis no Assistente CRM nesta sessão.';
+    }catch{if(id===version)clear('Autorização indisponível. Resultado removido.')}
+    finally{if(id===version)update()}
+   });
+   findings.append(use);
+  }
  }
  confirm.addEventListener('change',()=>{status.textContent=confirm.checked?'Documento pronto para análise. Clique no botão azul.':'Marque a confirmação para iniciar a análise.';refresh()});
  start.addEventListener('click',async()=>{
   if(!usable()||!confirm.checked||active)return;
-  clearInterval(poll);result=null;findings.replaceChildren();
+  clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;findings.replaceChildren();
   const startedAt=performance.now(),ctx=context,id=++version,ctl=new AbortController();active=ctl;status.textContent='Autorizando leitura do documento…';refresh();
   let stage='autorização';
   const progress=(name,message)=>{if(id===version&&!ctl.signal.aborted){stage=name;status.textContent=message}};
@@ -82,7 +100,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
     }catch{
      if(id!==version)return;
      if(transientSince){clear('Autorização indisponível. Resultado removido.');return}
-     transientSince=Date.now();findings.replaceChildren();status.textContent='Conexão temporariamente indisponível. Resultado oculto até reconfirmar acesso.';
+     transientSince=Date.now();onEvidenceChange?.(null);findings.replaceChildren();status.textContent='Conexão temporariamente indisponível. Resultado oculto até reconfirmar acesso.';
     }finally{checking=false}
    },10000);
   }catch{if(id===version)clear('Análise indisponível na etapa de '+stage+'. Confirme novamente para tentar. Nenhum dado foi salvo.')}

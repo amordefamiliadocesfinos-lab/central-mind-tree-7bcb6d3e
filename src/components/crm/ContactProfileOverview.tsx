@@ -9,6 +9,7 @@ import { PlatformHierarchicalPicker } from '@/components/digital/PlatformHierarc
 import { PROFILE_EDITABLE_KEYS } from '@/lib/crm/contactEditContract';
 import { saveContactProfile, updateContactCommercialOptOut, updateContactOfficialNextAction, updateContactActiveState } from '@/lib/crm/contactProfileWriter';
 import { ContactProfileMediaImport } from '@/components/crm/ContactProfileMediaImport';
+import type { CrmDocumentEvidenceChange } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { ConversationProfileSuggestions } from '@/components/crm/ConversationProfileSuggestions';
 import { Link } from 'react-router-dom';
 import { ContactTasksPanel } from '@/components/crm/ContactTasksPanel';
@@ -139,9 +140,10 @@ interface ProfileProps {
   onEditingChange?: (editing: boolean) => void;
   conversationId?: string | null;
   onPhotoChange?: (photo: string | null) => Promise<void> | void;
+  onDocumentEvidenceChange?: CrmDocumentEvidenceChange;
 }
 
-export function ContactProfileOverview({ contact, onSaved, onEditingChange, conversationId, onPhotoChange }: ProfileProps) {
+export function ContactProfileOverview({ contact, onSaved, onEditingChange, conversationId, onPhotoChange, onDocumentEvidenceChange }: ProfileProps) {
   const [activeEdit, setActiveEdit] = useState<string | null>(null);
   const { activePlatforms } = usePlatforms();
   const [draft, setDraft] = useState<Partial<Contact>>({});
@@ -432,6 +434,7 @@ export function ContactProfileOverview({ contact, onSaved, onEditingChange, conv
         contact={contact} conversationId={conversationId}
         editing={activeEdit !== null || mediaBusy || savingCount > 0}
         onReviewChange={setSuggestionReviewActive}
+        onDocumentEvidenceChange={onDocumentEvidenceChange}
         onSaved={updated => {
           baselineRef.current = updated;
           draftRef.current = { ...updated };

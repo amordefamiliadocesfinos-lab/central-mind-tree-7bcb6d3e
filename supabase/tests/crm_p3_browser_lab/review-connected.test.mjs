@@ -96,7 +96,12 @@ try{
  await open(conf,{...ctx,contactId:other},a);await begin();await waitText('indisponível');await empty();assert.equal(reads,0);
  await open(conf,ctx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await findings.textContent(),/página 1/);await page.locator('#ocr-reviewed').check();
  assert.equal(await page.getByRole('button',{name:/salvar/i}).count(),0);
- revoke();await waitText('Autorização indisponível');await empty();restore();
+ assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
+ await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).click();
+ await page.waitForFunction(()=>window.readDocumentEvidence()?.authority==='consultivo_nao_homologado');
+ assert.ok((await page.evaluate(()=>window.readDocumentEvidence())).hints.some(h=>h.label==='Produto'));
+ console.log('CRM_ID03_REVIEWED_DOCUMENT_HANDOFF_PASS');
+ revoke();await waitText('Autorização indisponível');await empty();assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);restore();
  await open(conf,ctx,a);delayRead=true;readStarted=false;await begin();for(let i=0;i<50&&!readStarted;i++)await new Promise(r=>setTimeout(r,100));assert.ok(readStarted);await page.getByRole('button',{name:'Cancelar análise'}).click();await waitText('cancelada');await page.waitForTimeout(1200);await empty();
  await open(conf,ctx,a);readStarted=false;await begin();for(let i=0;i<50&&!readStarted;i++)await new Promise(r=>setTimeout(r,100));assert.ok(readStarted);await page.evaluate(x=>window.switchReview(x),{...ctx,contactId:other});await waitText('Atendimento alterado');await page.waitForTimeout(1200);await empty();delayRead=false;
  await open(conf,ctx,a);revokeAfterRead=true;await begin();await waitText('indisponível');await empty();restore();
