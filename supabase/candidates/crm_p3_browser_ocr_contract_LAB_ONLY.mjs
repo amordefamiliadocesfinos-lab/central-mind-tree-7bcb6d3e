@@ -129,6 +129,51 @@ export function extractExplicitPdfItems(items,page=1){
  return {items:out,partial};
 }
 
+
+// Numbered sales-order layout, anchored to an explicit section and column labels.
+// Preserve declared values; do not infer missing fields or recalculate prices.
+export function extractNumberedOrderItems(text,page=1){
+ const none={items:[],partial:false,matched:false};
+ if(typeof text!=='string'||text.length>OCR_LIMITS.chars||!Number.isSafeInteger(page)||page<1||page>10)return none;
+ const rows=text.split(/\r?\n/).map((value,i)=>({value:value.trim(),line:i+1})).filter(x=>x.value);
+ const canon=s=>itemCanonical(s).replace(/\s*\/\s*/g,'/').trim();
+ const section=rows.map((x,i)=>({x,i})).filter(({x})=>canon(x.value)==='itens do pedido de venda');
+ if(!section.length)return none;
+ const fail={items:[],partial:true,matched:true};
+ if(section.length!==1)return fail;
+ const start=section[0].i+1;
+ let cursor=start,header='';
+ const headerPattern=/^descricao do produto\/servico codigo un qtd valor unitario valor total$/;
+ for(;cursor<Math.min(rows.length,start+10);cursor++){
+  header=canon(header+' '+rows[cursor].value);
+  if(headerPattern.test(header)){cursor++;break;}
+ }
+ if(!headerPattern.test(header))return fail;
+ const suffix=/^(.+?)\s+([A-Za-z0-9][A-Za-z0-9._/-]{2,31})\s+(UN|UND|PCT|PC|CX|KG|G|MT|M|L|ML)\s+((?:\d{1,3}(?:\.\d{3})+|\d{1,9})(?:,\d{1,3})?)\s+((?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2,4})\s+((?:R\$\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2})$/i;
+ const footer=s=>/^(?:n[º°o]?\s*de itens|numero de itens|soma das qtdes|total de produtos|total do pedido|observacoes)\b/.test(canon(s));
+ const out=[];let ordinal=1,stopped=false;
+ for(;cursor<rows.length&&out.length<30;){
+  const first=rows[cursor];
+  if(footer(first.value)){stopped=true;break;}
+  const marker=/^(\d{1,2})(?:\s+(.+))?$/.exec(first.value);
+  if(!marker||Number(marker[1])!==ordinal)return {...fail,items:out};
+  let value=marker[2]??'',matched=null,end=first.line;
+  cursor++;
+  for(let count=0;count<8;count++){
+   matched=suffix.exec(value.trim());
+   if(matched)break;
+   if(cursor>=rows.length||value.length>400||footer(rows[cursor].value))break;
+   if(/^\d{1,2}(?:\s+\p{L}|$)/u.test(rows[cursor].value))break;
+   end=rows[cursor].line;value+=' '+rows[cursor++].value;
+  }
+  if(!matched||matched[1].length>160||!/[\p{L}]/u.test(matched[1])||itemForbidden.test(matched[1]))return {...fail,items:out};
+  out.push({product:matched[1],code:matched[2],unit:matched[3],quantity:matched[4],unitPrice:matched[5],lineTotal:matched[6],source:'pdf_text',page,row:first.line,endLine:end,rowKind:'text'});
+  ordinal++;
+ }
+ if(!stopped&&cursor<rows.length&&footer(rows[cursor].value))stopped=true;
+ return {items:out,partial:!stopped||out.length===0,matched:true};
+}
+
 export function interpretDocumentPages(pages){
  const text=pages.map(p=>p.text).join('\n'),kinds=[];
  // Classification is a clue, not a verification or proof of transaction.
@@ -188,6 +233,10 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
      const result=await bounded(pageScope.signal,()=>worker.recognize(page.image,pageScope.signal));
      if(typeof result?.text!=='string')throw Error('Resultado OCR inválido.');
      recognized=result.text;confidence=result.confidence;
+    }
+    if(source==='pdf_text'){
+     const numbered=extractNumberedOrderItems(recognized,index);
+     if(numbered.matched)table=numbered;
     }
     if(source==='pdf_text'&&table&&Array.isArray(table.items)){
      const remainingItems=30-documentItems.length;
