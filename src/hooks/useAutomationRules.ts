@@ -32,7 +32,6 @@ interface Task {
   on_hold_created_at: string | null;
   due_date: string | null;
   updated_at: string;
-  node_id: string;
 }
 
 export function useAutomationRules() {
@@ -73,7 +72,7 @@ export function useAutomationRules() {
         fetchRules(),
         supabase
           .from('tasks')
-          .select('*')
+          .select('id,title,status,on_hold,on_hold_created_at,due_date,updated_at')
           .is('deleted_at', null),
       ]);
 
