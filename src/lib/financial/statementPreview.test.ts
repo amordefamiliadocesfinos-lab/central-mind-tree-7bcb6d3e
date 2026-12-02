@@ -19,6 +19,7 @@ test('legacy comparison shows exact observed movements without making any line e
  const m={id:'m',account_id:'bank',movement_date:r.date,value:'12.34',entry:{type:'receber',lifecycle_status:'active'}};
  const compare=(ms:typeof m[])=>buildLegacyStatementComparison([r],[],ms,'bank')[0].evidence;
  assert.match(compare([m]),/^1 movimento/);
+ assert.match(compare([{...m,value:'12.3400'}]),/^1 movimento/);
  assert.match(compare([{...m,value:'12.345'}]),/^Sem movimento/);
  assert.match(compare([{...m,account_id:'other'}]),/^Sem movimento/);
  assert.match(compare([{...m,movement_date:'2026-11-29'}]),/^Sem movimento/);
