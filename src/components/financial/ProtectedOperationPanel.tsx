@@ -8,15 +8,15 @@ export type ProtectedOperationTransport={
  status:(id:string)=>Promise<unknown>;
  apply:(id:string)=>Promise<unknown>;
 };
-export function ProtectedOperationPanel({identity,transport,onUncertain}:{identity:OperationIdentity;transport:ProtectedOperationTransport;onUncertain:(id:string)=>void}){
+export function ProtectedOperationPanel({identity,transport,priorUncertain,onUncertain}:{identity:OperationIdentity;transport:ProtectedOperationTransport;priorUncertain:boolean;onUncertain:(id:string)=>void}){
  // A keyed child prevents a late response from crossing requests.
- return <Operation key={identity.requestId+':'+identity.kind+':'+identity.payloadHash} identity={identity} transport={transport} onUncertain={onUncertain}/>;
+ return <Operation key={identity.requestId+':'+identity.kind+':'+identity.payloadHash} identity={identity} transport={transport} priorUncertain={priorUncertain} onUncertain={onUncertain}/>;
 }
-function Operation({identity,transport,onUncertain}:{identity:OperationIdentity;transport:ProtectedOperationTransport;onUncertain:(id:string)=>void}){
+function Operation({identity,transport,priorUncertain,onUncertain}:{identity:OperationIdentity;transport:ProtectedOperationTransport;priorUncertain:boolean;onUncertain:(id:string)=>void}){
  const [raw,setRaw]=useState<unknown>(null),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false),[uncertain,setUncertain]=useState(false),[now,setNow]=useState(Date.now),[error,setError]=useState('');
  const lock=useRef(false),alive=useRef(true);
  useEffect(()=>{alive.current=true;const t=window.setInterval(()=>setNow(Date.now()),1000);return()=>{alive.current=false;window.clearInterval(t);};},[]);
- const view=operationStatusView(raw,identity,now,uncertain);
+ const view=operationStatusView(raw,identity,now,uncertain||priorUncertain);
  const refresh=async()=>{
   if(lock.current)return;
   lock.current=true;setBusy(true);setConfirmed(false);setError('');
@@ -25,7 +25,7 @@ function Operation({identity,transport,onUncertain}:{identity:OperationIdentity;
   finally{lock.current=false;if(alive.current)setBusy(false);}
  };
  const execute=async()=>{
-  if(lock.current||!confirmed||!operationStatusView(raw,identity,Date.now(),uncertain).canExecute)return;
+  if(lock.current||!confirmed||!operationStatusView(raw,identity,Date.now(),uncertain||priorUncertain).canExecute)return;
   lock.current=true;setBusy(true);setConfirmed(false);setError('');
   // Once dispatched, only a valid historical status can resolve the result.
   setUncertain(true);
