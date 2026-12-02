@@ -63,12 +63,12 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
     if(!inConversation)return null;
     return <div className="space-y-1.5 rounded border bg-background p-2 text-xs whitespace-normal">
       <p>{lookup==='unavailable'?'Arquivo não disponível para análise privada nesta sessão.':'Anexo recebido · disponibilidade privada a consultar.'}</p>
-      <Button type="button" size="sm" variant="outline" disabled={lookup==='checking'} onClick={()=>setAttempt(n=>n+1)}>{lookup==='checking'?'Consultando…':lookup==='unavailable'?'Tentar novamente':'Analisar documento'}</Button>
+      <Button type="button" size="sm" variant="outline" disabled={lookup==='checking'} onClick={()=>setAttempt(n=>n+1)}>{lookup==='checking'?'Consultando…':lookup==='unavailable'?'Tentar novamente':'Visualizar ou analisar'}</Button>
       {lookup==='unavailable'&&fallback}
     </div>;
   }
   return <div className="mt-2 space-y-2 whitespace-normal">
-    {inConversation&&<p className="text-xs font-medium text-foreground">Documento privado localizado · acesso confirmado na consulta</p>}
+    {inConversation&&<p className="text-xs font-medium text-foreground">Documento privado localizado</p>}
     <Button type="button" size="sm" variant="outline" onClick={()=>setOpen(v=>!v)}>{open?'Fechar análise privada':inConversation?'Analisar documento':'Analisar documento privado'}</Button>
     {open&&<div ref={root} className="space-y-2"/>}
     {error&&<p role="alert">Análise indisponível. Nenhum dado foi salvo.</p>}
