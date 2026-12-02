@@ -7,7 +7,7 @@ import {withDurableUpload} from './upload-recovery.mjs';
 // Set server flag false to suspend without clearing protected associations.
 export const CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED=true;
 export const CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE='150996208104539';
-const config=Object.freeze({serverCandidate:true,enabled:CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,allowImages:true});
+const config=Object.freeze({serverCandidate:true,enabled:CRM_PRIVATE_DOCUMENTS_SERVER_ENABLED,allowImages:true,operationalInstance:CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE});
 export function isPrivateInboundProtectedScope(event,pilotInstance=CRM_PRIVATE_DOCUMENTS_PILOT_INSTANCE){
  // A selected pilot remains protected when processing is suspended.
  return typeof pilotInstance==='string'&&/^[0-9]{1,64}$/.test(pilotInstance)&&event?.providerInstanceRef===pilotInstance&&event?.accepted===true&&event.providerName==='meta_cloud_api'&&event.eventType==='message'&&event.direction==='inbound'&&event.source==='provider'&&['document','image'].includes(event.messageType);

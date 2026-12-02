@@ -185,6 +185,44 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  sql("UPDATE public.app_users SET is_active=true WHERE auth_user_id="+q(operator.id));
  assert.equal((await review(outsider,'resolve')).status,404);
  console.log('CRM_LEGACY_ADMIN_COMPATIBILITY_PASS');
+ // ID06A uses the same disposable database and verified Auth identities.
+ sql("ALTER TABLE public.contacts ADD COLUMN phone_normalized text; ALTER TABLE public.contacts ADD COLUMN is_active boolean DEFAULT true; ALTER TABLE public.service_conversations ADD COLUMN contact_handle text;");
+ sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_id06_operational_activation.sql','utf8'));
+ sql(readFileSync(process.env.GITHUB_WORKSPACE+'/supabase/candidates/crm_id06b_manage_contact_access.sql','utf8'));
+ sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,3000));
+ const newContact=randomUUID(),newConv=randomUUID(),newSender='5511999990000',newExternal=randomUUID(),newReceipt=randomUUID(),newMessage=randomUUID();
+ sql("INSERT INTO public.contacts(id,phone_normalized,is_active) VALUES ("+[newContact,newSender].map(q).join(',')+",true); INSERT INTO public.service_conversations(id,contact_id,contact_handle,channel) VALUES ("+[newConv,newContact,newSender,'whatsapp'].map(q).join(',')+"); INSERT INTO public.integration_webhook_receipts VALUES ("+[newReceipt,'meta_cloud_api',instance2,'message','meta_cloud_api:'+instance2+':message:'+newExternal,'processed'].map(q).join(',')+"); INSERT INTO public.service_messages(id,conversation_id,sender,provider_name,provider_instance_ref,external_message_id,direction,media_mime_type,source) VALUES ("+[newMessage,newConv,'customer','meta_cloud_api',instance2,newExternal,'inbound','application/pdf','provider'].map(q).join(',')+");");
+ const activationBody={action:'activate_contact',confirmed:true,contact_id:newContact,conversation_id:newConv,sender_id:newSender};
+ const activate=(u,extra={})=>privateReviewCandidate(new Request('http://127.0.0.1/review',{method:'POST',headers:{authorization:'Bearer '+u.token},body:JSON.stringify({...activationBody,...extra})}),{...conf,serverCandidate:true,operationalInstance:instance2},op);
+ assert.equal((await activate(outsider)).status,404);
+ assert.equal((await activate(operator,{confirmed:false})).status,404);
+ assert.equal((await activate(operator,{sender_id:'5511999990001'})).status,404);
+ assert.equal((await activate(operator,{contact_id:other})).status,404);
+ const manage=(u,action='contact_access_status',extra={})=>privateReviewCandidate(new Request('http://127.0.0.1/review',{method:'POST',headers:{authorization:'Bearer '+u.token},body:JSON.stringify({action,contact_id:newContact,conversation_id:newConv,...extra})}),{...conf,serverCandidate:true,operationalInstance:instance2},op);
+ assert.equal((await manage(outsider)).status,404);
+ assert.equal((await manage(operator,'contact_access_status',{contact_id:other})).status,404);
+ const beforeAccess=await manage(operator);assert.equal(beforeAccess.status,200);
+ const proposed=await beforeAccess.json();assert.equal(proposed.access,'none');assert.equal(proposed.binding,'not_linked');assert.equal(proposed.suggested_sender,newSender);
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants WHERE contact_id="+q(newContact)),'0');
+ assert.equal((await activate(operator)).status,204);
+ const afterAccess=await manage(operator);assert.equal(afterAccess.status,200);assert.equal((await afterAccess.json()).access,'active');
+
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.provider_contact_authority WHERE contact_id="+q(newContact)),'1');
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants WHERE contact_id="+q(newContact)+" AND auth_user_id="+q(operator.id)),'2');
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants WHERE contact_id="+q(newContact)+" AND auth_user_id="+q(outsider.id)),'0');
+ assert.equal(sql("SELECT max(valid_until)=(SELECT min(valid_until) FROM crm_private_documents.access_grants WHERE contact_id="+q(contact)+" AND auth_user_id="+q(operator.id)+") FROM crm_private_documents.access_grants WHERE contact_id="+q(newContact)),'t');
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.operational_approvals WHERE contact_id="+q(newContact)+" AND actor="+q(operator.id)),'1');
+ assert.equal((await manage(operator,'revoke_contact_access',{confirmed:false})).status,404);
+ assert.equal((await manage(outsider,'revoke_contact_access',{confirmed:true})).status,404);
+ const rev=await manage(operator,'revoke_contact_access',{confirmed:true});assert.equal(rev.status,200);const revoked=await rev.json();assert.equal(revoked.access,'revoked');assert.equal(revoked.binding,'protected');assert.equal(revoked.can_revoke,false);
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants WHERE contact_id="+q(newContact)+" AND revoked_at IS NOT NULL"),'2');
+ assert.equal(sql("SELECT count(*) FROM crm_private_documents.provider_contact_authority WHERE contact_id="+q(newContact)+" AND revoked_at IS NULL"),'1');
+ assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_manage_contact_access(uuid,uuid,text,uuid,uuid,text)','EXECUTE')"),'f');
+ console.log('CRM_ID06B_STATUS_AND_REVOCATION_PASS');
+ assert.equal((await activate(operator)).status,404);
+ assert.equal(sql("SELECT has_function_privilege('authenticated','public.crm_private_document_activate_contact(uuid,uuid,text,text,uuid,uuid)','EXECUTE') OR has_function_privilege('anon','crm_private_documents.activate_contact(uuid,uuid,text,text,uuid,uuid)','EXECUTE')"),'f');
+ console.log('CRM_ID06_ADMIN_ACTIVATION_PASS');
+
  const got=await review(operator,'read');assert.equal(got.status,200);assert.deepEqual(new Uint8Array(await got.arrayBuffer()),pdfBytes);
  sql("UPDATE crm_private_documents.access_grants SET revoked_at=now() WHERE auth_user_id="+q(operator.id)+" AND purpose='ocr';");
  assert.equal((await review(operator,'authorize')).status,404);

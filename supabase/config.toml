@@ -57,3 +57,6 @@ verify_jwt = true
 # Push persistence uses dedicated HMAC, rejects requests before any RPC; default OFF.
 [functions.shopee-push-persistence]
 verify_jwt = false
+
+[functions.shopee-push-runtime]
+verify_jwt = false

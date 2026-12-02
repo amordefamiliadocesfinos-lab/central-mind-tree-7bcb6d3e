@@ -595,7 +595,7 @@ export function FinancialEntryForm({
   );
 }
 
-function ContactPicker({
+export function ContactPicker({
   value,
   onChange,
   type,
