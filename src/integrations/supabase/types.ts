@@ -18209,6 +18209,32 @@ export type Database = {
         }
         Returns: Json
       }
+      shopee_push_dispatch_claim: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      shopee_push_dispatch_finish: {
+        Args: { p_generation: number; p_key: string; p_outcome: string }
+        Returns: boolean
+      }
+      shopee_push_runtime_call: {
+        Args: {
+          p_action: string
+          p_args: Json
+          p_request: string
+          p_role: string
+          p_timestamp: number
+        }
+        Returns: Json
+      }
+      shopee_push_worker_admission: { Args: { p_key: string }; Returns: Json }
+      shopee_push_worker_claim: { Args: { p_key: string }; Returns: number }
+      shopee_push_worker_event: { Args: { p_key: string }; Returns: Json }
+      shopee_push_worker_finish: {
+        Args: { p_code: string; p_generation: number; p_key: string }
+        Returns: boolean
+      }
+      shopee_push_worker_receipt: { Args: { p_key: string }; Returns: Json }
       stage_shopee_adao_f12_discovery: {
         Args: {
           p_channel_account_id: string
