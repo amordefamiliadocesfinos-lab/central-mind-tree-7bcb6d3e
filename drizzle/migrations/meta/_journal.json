@@ -92,6 +92,20 @@
       "when": 1796169229677,
       "tag": "0012_fin_e3_card_authorization_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796232038451,
+      "tag": "0013_crm_id06_operational_activation",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796233745931,
+      "tag": "0014_crm_id06b_manage_contact_access",
+      "breakpoints": true
     }
   ]
 }
