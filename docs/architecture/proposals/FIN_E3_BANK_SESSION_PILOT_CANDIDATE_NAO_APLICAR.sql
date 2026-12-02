@@ -113,9 +113,9 @@ REVOKE ALL ON FUNCTION fin_e3_pilot_private.apply_bank_evidence(uuid) FROM PUBLI
 -- Lab endpoint boundary: only the fixed-scope request and apply functions.
 GRANT USAGE ON SCHEMA fin_e3_pilot_private TO authenticated;
 GRANT EXECUTE ON FUNCTION fin_e3_pilot_private.request_bank_evidence(uuid,uuid,date,text,numeric,text,text,text),fin_e3_pilot_private.apply_bank_evidence(uuid) TO authenticated;
-CREATE FUNCTION public.fin_e3_request_bank_evidence_v1(uuid,uuid,date,text,numeric,text,text,text)
+CREATE FUNCTION public.fin_e3_request_bank_evidence_v1(p_account uuid,p_movement uuid,p_date date,p_type text,p_value numeric,p_description text,p_external text,p_file_name text)
 RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $api$ SELECT fin_e3_pilot_private.request_bank_evidence($1,$2,$3,$4,$5,$6,$7,$8) $api$;
-CREATE FUNCTION public.fin_e3_apply_bank_evidence_v1(uuid)
+CREATE FUNCTION public.fin_e3_apply_bank_evidence_v1(p_request uuid)
 RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $api$ SELECT fin_e3_pilot_private.apply_bank_evidence($1) $api$;
 REVOKE ALL ON FUNCTION public.fin_e3_request_bank_evidence_v1(uuid,uuid,date,text,numeric,text,text,text),public.fin_e3_apply_bank_evidence_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.fin_e3_request_bank_evidence_v1(uuid,uuid,date,text,numeric,text,text,text),public.fin_e3_apply_bank_evidence_v1(uuid) TO authenticated;
