@@ -15,6 +15,7 @@ import { MultiView } from "@/components/MultiView";
 import { useToast } from "@/hooks/use-toast";
 import { useLinesMode } from "@/contexts/LinesModeContext";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useOrganizationalTree } from "@/hooks/useOrganizationalTree";
 import { Button } from "@/components/ui/button";
 import { RefreshCw, Crosshair, Network, GitBranch, Table as TableIcon, LayoutGrid } from "lucide-react";
 import {
@@ -26,19 +27,12 @@ import {
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
 
-interface Node {
-  id: string;
-  parent_id: string | null;
-  title: string;
-  color: "roxo" | "vermelho" | "amarelo" | "verde";
-  is_visible: boolean;
-}
-
 const Index = () => {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [rootNode, setRootNode] = useState<Node | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const { snapshot: treeSnapshot, error: treeError } = useOrganizationalTree(refreshKey);
+  const rootNode = treeSnapshot?.root ?? null;
   const [scale, setScale] = useState(1);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -82,51 +76,6 @@ const Index = () => {
       window.history.replaceState({}, document.title);
     }
   }, [location]);
-
-  const fetchRootNode = async () => {
-    const { data, error } = await supabase
-      .from("nodes")
-      .select("*")
-      .is("parent_id", null)
-      .eq("is_visible", true)
-      .eq("is_active", true)
-      .maybeSingle();
-
-    if (error) {
-      toast({
-        variant: "destructive",
-        title: "Erro ao carregar nó raiz",
-        description: error.message,
-      });
-    } else if (data) {
-      setRootNode(data as Node);
-    }
-  };
-
-  useEffect(() => {
-    fetchRootNode();
-
-    // Configurar realtime para atualizações do nó raiz
-    const channel = supabase
-      .channel('root-node')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'nodes',
-          filter: 'parent_id=is.null'
-        },
-        () => {
-          fetchRootNode();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [refreshKey]);
 
   // Centralizar automaticamente na montagem inicial
   const initializedRef = useRef(false);
@@ -462,10 +411,11 @@ const Index = () => {
     setLastTouchDistance(null);
   };
 
-  if (!rootNode) {
+  if (!rootNode || !treeSnapshot) {
     return (
-      <div className="flex items-center justify-center w-screen h-screen bg-background">
-        <p className="text-muted-foreground">Carregando...</p>
+      <div className="flex flex-col gap-3 items-center justify-center w-screen h-screen bg-background">
+        <p className="text-muted-foreground" role="status">{treeError ? "Não foi possível carregar a Árvore." : treeSnapshot ? "Nenhum nó raiz ativo e visível." : "Carregando..."}</p>
+        {(treeError || treeSnapshot) && <Button onClick={() => setRefreshKey(prev => prev + 1)}>Tentar novamente</Button>}
       </div>
     );
   }
@@ -504,17 +454,20 @@ const Index = () => {
             onNodeChange={handleNodeChange}
             onDialogOpenChange={setIsDialogOpen}
             refreshKey={refreshKey}
+            summary={treeSnapshot.summaryById.get(rootNode.id)}
           >
             <NodeTree 
               parentId={rootNode.id} 
               onNodeChange={handleNodeChange}
               onDialogOpenChange={setIsDialogOpen}
               refreshKey={refreshKey}
+              snapshot={treeSnapshot}
             />
           </NodeBox>
         </div>
       </div>
 
+      {treeError && <div role="status" className="fixed top-3 left-1/2 -translate-x-1/2 z-40 rounded-md border bg-background p-2 text-sm shadow">Dados da Árvore desatualizados. <Button size="sm" variant="outline" onClick={() => setRefreshKey(prev => prev + 1)}>Tentar novamente</Button></div>}
       <div className="fixed right-3 bottom-36 z-40 rounded-lg border bg-background/95 p-2 shadow-lg backdrop-blur md:right-6 md:bottom-40">
         <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase leading-none text-muted-foreground">
           Mapa
