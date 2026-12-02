@@ -16,3 +16,39 @@ test('inconsistent amounts do not become a refund or deletion instruction',()=>{
  const [r]=reviewCancelledOrders([{...active,status:'cancelado'}],[{id:'e',order_id:'o',type:'receber',value:10,value_paid:11,is_conciliated:false}],[]);
  assert.equal(r.classification,'inconsistente');
 });
+
+import {operationStatusView} from './protectedOperationView.ts';
+import {previewReversal,type ReversalFact,type ReversalInput} from './reversalPreviewCandidate.ts';
+const now=Date.parse('2026-12-02T23:00:00Z');
+const identity={requestId:'request-1',kind:'transfer' as const,payloadHash:'a'.repeat(64)};
+const status={contract:'fin-e3-operation-status-v1',request_id:identity.requestId,kind:identity.kind,payload_hash:identity.payloadHash,state:'pending',request_expires_at:'2026-12-03T00:00:00Z',approved_until:null,completed_at:null,receipt:null};
+test('protected status never authorizes on unknown identity, response or uncertain prior write',()=>{
+ assert.equal(operationStatusView(status,identity,now).state,'pending');
+ const approved={...status,state:'approved',approved_until:'2026-12-03T00:00:00Z'};
+ assert.equal(operationStatusView(approved,identity,now).canExecute,true);
+ assert.equal(operationStatusView(approved,identity,now,true).canExecute,false);
+ assert.equal(operationStatusView(approved,{...identity,payloadHash:'b'.repeat(64)},now).state,'review');
+ assert.equal(operationStatusView(approved,identity,Date.parse('2026-12-03T00:00:00Z')).state,'expired');
+ assert.equal(operationStatusView(null,identity,now).canExecute,false);
+});
+test('historical receipt remains consultive after expiry, malformed receipts fail closed',()=>{
+ const receipt={contract:'fin-e3-operation-v1',request_id:identity.requestId,kind:'transfer',debit:'d',credit:'c',replayed:false};
+ const executed={...status,state:'executed',completed_at:'2026-12-02T22:00:00Z',receipt};
+ assert.equal(operationStatusView(executed,identity,now).state,'executed');
+ assert.equal(operationStatusView(executed,identity,now).canExecute,false);
+ assert.equal(operationStatusView({...executed,receipt:{...receipt,credit:'d'}},identity,now).state,'review');
+ assert.equal(operationStatusView({...executed,receipt:{...receipt,request_id:'other'}},identity,now).state,'review');
+});
+const fact:ReversalFact={movementId:'m',entryId:'e',accountId:'a',direction:'receber',movementDate:'2026-12-01',principal:'100.00',cash:'100.00',reversedPrincipal:'20.00',reversedCash:'20.00',principalKnown:true,conciliated:false,active:true,hasAdjustments:false,sharedAllocation:false};
+const refund:ReversalInput={kind:'commercial_refund',amount:'30.12',date:'2026-12-02',reason:'devolução',evidenceRef:'documento',cashConfirmed:true};
+test('refund and settlement reversal remain distinct and retain historical origin',()=>{
+ const x=previewReversal(fact,refund);
+ assert.equal(x.state,'preview');
+ if(x.state==='preview'){assert.equal(x.cashDirection,'pagar');assert.equal(x.principalReopenedCents,0);assert.equal(x.remainingReversibleCashCents,4988);assert.equal(x.originalMovementId,'m');assert.equal(x.canPost,false);}
+ const y=previewReversal({...fact,direction:'pagar'},{...refund,kind:'settlement_reversal'});
+ if(y.state==='preview'){assert.equal(y.cashDirection,'receber');assert.equal(y.principalReopenedCents,3012);}else assert.fail('expected preview');
+});
+test('reversal refuses unknown principal, adjustments, shared allocations, absent cash evidence and excess',()=>{
+ for(const delta of [{principalKnown:false},{conciliated:true},{hasAdjustments:true},{sharedAllocation:true},{cash:'99.99'}])assert.equal(previewReversal({...fact,...delta},refund).state,'review');
+ for(const delta of [{amount:'80.01'},{amount:'1.001'},{cashConfirmed:false},{evidenceRef:''},{date:'2026-11-30'}])assert.equal(previewReversal(fact,{...refund,...delta}).state,'review');
+});
