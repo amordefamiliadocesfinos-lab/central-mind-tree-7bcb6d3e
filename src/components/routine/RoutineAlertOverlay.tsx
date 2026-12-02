@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import { getNextRecurrence, type RecurrenceType } from '@/hooks/useRoutine';
 import { toast } from 'sonner';
 import { useActiveUser } from '@/hooks/useActiveUser';
+import { selectDueRoutineBlocks, startRoutineAlertSync } from '@/lib/routineAlertSync';
 
 interface ChecklistItem { id: string; text: string; done: boolean }
 
@@ -29,6 +30,7 @@ interface PendingBlock {
   template_id: string | null;
   assigned_user_id: string | null;
   alert_offset_minutes: number;
+  snooze_until?: string | null;
   mt_id: string | null;
   module_key: string | null;
   destination_path: string | null;
@@ -41,6 +43,7 @@ interface PendingBlock {
 const SOUND_KEY = 'pc.routine.sound.enabled';
 const DISMISSED_KEY = 'pc.routine.alert.dismissed';
 const HIDDEN_KEY = 'pc.routine.alerts.hidden';
+let routineChannelSequence = 0;
 export const ROUTINE_ALERTS_TOGGLE_EVENT = 'pc:routine-alerts-toggle';
 export const ROUTINE_ALERTS_COUNT_EVENT = 'pc:routine-alerts-count';
 
@@ -79,6 +82,9 @@ export function RoutineAlertOverlay() {
   });
   const [hidden, setHidden] = useState<boolean>(() => localStorage.getItem(HIDDEN_KEY) === 'true');
   const alertedRef = useRef<Set<string>>(new Set());
+  const soundRef = useRef(soundEnabled);
+  soundRef.current = soundEnabled;
+  const syncRef = useRef<ReturnType<typeof startRoutineAlertSync<PendingBlock>> | null>(null);
 
   useEffect(() => {
     const onToggle = (e: Event) => {
@@ -103,68 +109,69 @@ export function RoutineAlertOverlay() {
   }, []);
   const setDismissed = (m: Record<string, string>) => localStorage.setItem(DISMISSED_KEY, JSON.stringify(m));
 
-  const fetchPending = useCallback(async () => {
-    const today = format(new Date(), 'yyyy-MM-dd');
-    const nowIso = new Date().toISOString();
-    const { data, error } = await supabase
-      .from('routine_blocks')
-      .select('*')
-      .eq('date', today)
-      .eq('status', 'pendente')
-      .eq('is_active', true)
-      .order('planned_start', { ascending: true });
-    if (error || !data) return;
-
-    if (userLoading) return;
-    const now = new Date();
-    const dismissed = getDismissed();
-    // cleanup old dismissals (>1 day)
-    const cutoff = Date.now() - 86400_000;
-    let dirty = false;
-    Object.keys(dismissed).forEach(k => {
-      if (new Date(dismissed[k]).getTime() < cutoff) { delete dismissed[k]; dirty = true; }
-    });
-    if (dirty) setDismissed(dismissed);
-
-    const due = (data as any[]).filter(b => {
-      if (!b.planned_start) return false;
-      const planned = new Date(`${today}T${b.planned_start}:00`);
-      const alertAt = planned.getTime() - (b.alert_offset_minutes || 0) * 60_000;
-      if (now.getTime() < alertAt) return false;
-      if (b.snooze_until && b.snooze_until > nowIso) return false;
-      if (activeUserId && b.assigned_user_id && b.assigned_user_id !== activeUserId) return false;
-      if (!activeUserId && b.assigned_user_id) return false;
-      const dismissKey = `${b.id}:${b.planned_start}`;
-      if (dismissed[dismissKey]) return false;
-      return true;
-    }).map(b => ({
-      ...b,
-      checklist: Array.isArray(b.checklist) ? b.checklist : [],
-    })) as PendingBlock[];
-
-    setPending(due);
-
-    // Trigger sound for newly-alerted blocks
-    if (soundEnabled) {
-      due.forEach(b => {
-        const k = `${b.id}:${b.planned_start}`;
-        if (!alertedRef.current.has(k)) {
-          alertedRef.current.add(k);
-          playBeep();
-        }
-      });
-    }
-  }, [soundEnabled, getDismissed, activeUserId, userLoading]);
-
   useEffect(() => {
-    fetchPending();
-    const id = setInterval(fetchPending, 20000);
-    const chan = supabase
-      .channel('routine-alert-overlay')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'routine_blocks' }, fetchPending)
-      .subscribe();
-    return () => { clearInterval(id); supabase.removeChannel(chan); };
-  }, [fetchPending]);
+    setPending([]);
+    if (userLoading) return;
+
+    const sync = startRoutineAlertSync<PendingBlock>({
+      day: () => format(new Date(), 'yyyy-MM-dd'),
+      load: async (today, signal) => {
+        const { data, error } = await supabase
+          .from('routine_blocks')
+          .select('*')
+          .eq('date', today)
+          .eq('status', 'pendente')
+          .eq('is_active', true)
+          .order('planned_start', { ascending: true })
+          .abortSignal(signal);
+        if (error || !data) throw new Error('Routine alerts unavailable');
+        return (data as unknown as PendingBlock[]).map(b => ({
+          ...b, checklist: Array.isArray(b.checklist) ? b.checklist : [],
+        }));
+      },
+      evaluate: (rows, today) => {
+        const now = new Date();
+        const dismissed = getDismissed();
+        const cutoff = now.getTime() - 86400_000;
+        let dirty = false;
+        Object.keys(dismissed).forEach(k => {
+          if (new Date(dismissed[k]).getTime() < cutoff) { delete dismissed[k]; dirty = true; }
+        });
+        if (dirty) localStorage.setItem(DISMISSED_KEY, JSON.stringify(dismissed));
+        const due = selectDueRoutineBlocks(rows, today, now, activeUserId, dismissed);
+        setPending(due);
+        if (soundRef.current) {
+          due.forEach(b => {
+            const k = `${b.id}:${b.planned_start}`;
+            if (!alertedRef.current.has(k)) {
+              alertedRef.current.add(k);
+              playBeep();
+            }
+          });
+        }
+      },
+      subscribe: (changed, health) => {
+        const channel = supabase
+          .channel(`routine-alert-overlay-${++routineChannelSequence}`)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'routine_blocks' }, changed)
+          .subscribe(status => health(status === 'SUBSCRIBED'));
+        return () => { void supabase.removeChannel(channel); };
+      },
+    });
+    syncRef.current = sync;
+    const onVisible = () => { if (!document.hidden) sync.wake(); };
+    const onOnline = () => sync.wake();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    window.addEventListener('online', onOnline);
+    return () => {
+      syncRef.current = null;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      window.removeEventListener('online', onOnline);
+      sync.stop();
+    };
+  }, [activeUserId, userLoading, getDismissed]);
 
   const toggleSound = () => {
     const v = !soundEnabled;
@@ -175,14 +182,20 @@ export function RoutineAlertOverlay() {
   const updateChecklist = async (block: PendingBlock, idx: number) => {
     const next = block.checklist.map((c, i) => i === idx ? { ...c, done: !c.done } : c);
     setPending(prev => prev.map(p => p.id === block.id ? { ...p, checklist: next } : p));
-    await supabase.from('routine_blocks').update({ checklist: next as any }).eq('id', block.id);
+    const sync = syncRef.current;
+    const { error } = await supabase.from('routine_blocks').update({ checklist: next as any }).eq('id', block.id);
+    if (error) { toast.error('Não foi possível atualizar a atividade'); sync?.refresh(); return; }
+    sync?.reconcileMutation(rows => rows.map(row => row.id === block.id ? { ...row, checklist: next } : row));
   };
 
   const completeBlock = async (block: PendingBlock) => {
-    await supabase.from('routine_blocks').update({
+    const sync = syncRef.current;
+    const { error } = await supabase.from('routine_blocks').update({
       status: 'concluido',
       actual_end: new Date().toISOString(),
     }).eq('id', block.id);
+    if (error) { toast.error('Não foi possível concluir a atividade'); sync?.refresh(); return; }
+    sync?.reconcileMutation(rows => rows.filter(row => row.id !== block.id));
 
     if (block.recurrence) {
       const next = getNextRecurrence(block.date, block.planned_start, block.recurrence);
@@ -227,7 +240,10 @@ export function RoutineAlertOverlay() {
 
   const snoozeBlock = async (block: PendingBlock, minutes: number) => {
     const until = new Date(Date.now() + minutes * 60_000).toISOString();
-    await supabase.from('routine_blocks').update({ snooze_until: until }).eq('id', block.id);
+    const sync = syncRef.current;
+    const { error } = await supabase.from('routine_blocks').update({ snooze_until: until }).eq('id', block.id);
+    if (error) { toast.error('Não foi possível adiar a atividade'); sync?.refresh(); return; }
+    sync?.reconcileMutation(rows => rows.map(row => row.id === block.id ? { ...row, snooze_until: until } : row));
     setPending(prev => prev.filter(p => p.id !== block.id));
     toast.info(`⏰ Adiado ${minutes} min`);
   };
