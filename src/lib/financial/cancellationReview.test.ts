@@ -52,3 +52,9 @@ test('reversal refuses unknown principal, adjustments, shared allocations, absen
  for(const delta of [{principalKnown:false},{conciliated:true},{hasAdjustments:true},{sharedAllocation:true},{cash:'99.99'}])assert.equal(previewReversal({...fact,...delta},refund).state,'review');
  for(const delta of [{amount:'80.01'},{amount:'1.001'},{cashConfirmed:false},{evidenceRef:''},{date:'2026-11-30'}])assert.equal(previewReversal(fact,{...refund,...delta}).state,'review');
 });
+
+test('prior commercial refund consumes cash but not reopened principal',()=>{
+ const x=previewReversal({...fact,reversedPrincipal:'0.00',reversedCash:'20.00'},{...refund,kind:'settlement_reversal',amount:'80.00'});
+ if(x.state==='preview'){assert.equal(x.principalReopenedCents,8000);assert.equal(x.remainingReversibleCashCents,0);}else assert.fail('expected remaining cash cap');
+ assert.equal(previewReversal({...fact,reversedPrincipal:'30.00',reversedCash:'20.00'},refund).state,'review');
+});
