@@ -17,7 +17,7 @@ if(diagnostic && (liveEnabled || !partnerKey || !callbackUrl ||
  throw Error('invalid_push_verify_diagnostic_configuration');
 }
 
-// Diagnostic mode records only bounded metadata and never acknowledges a delivery.
+// The temporary Verify window accepts only the signed technical probe, never an order event.
 async function inspectVerify(req){
  if(req.method!=='POST')return {status:405,body:''};
  if(Date.now()>=diagnosticUntil)return {status:503,body:''};
@@ -57,7 +57,8 @@ async function inspectVerify(req){
  console.log(JSON.stringify({event:'shopee_verify_diagnostic',method:'POST',headerNames,
   length,shape,code,hasData,hasShopId,hasTimestamp,signatureValid,
   elapsedMs:Math.round(performance.now()-started)}));
- return {status:422,body:''};
+ const verifiedProbe=signatureValid && code===0 && hasData && !hasShopId && !hasTimestamp;
+ return {status:verifiedProbe && Date.now()<diagnosticUntil ? 204 : 422,body:''};
 }
 
 const handle=makeLivePushPublicHandler({
