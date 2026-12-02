@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { clearCrmNextAction, completeCrmNextAction, CRM_TASK_SOURCE, setCrmNextAction } from '@/lib/crm/nextAction';
 import { clearCrmReactivation, CRM_REACTIVATION_SOURCE, setCrmReactivation } from '@/lib/crm/reactivation';
+import { hasConfirmedCrmTask, type CrmTaskReadbackExpectation } from '@/lib/crm/attendanceCommandSafety';
 
 interface Task {
   id: string;
@@ -45,6 +46,18 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
   const [loading, setLoading] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [taskKind, setTaskKind] = useState<TaskKind>('next_action');
+  type Receipt = { expected: CrmTaskReadbackExpectation; status: 'writing'|'reading'|'confirmed'|'uncertain'; startedAt: number; elapsedMs?: number };
+  const receiptsRef = useRef<Record<string, Receipt>>({});
+  const [receipts, setReceipts] = useState<Record<string, Receipt>>({});
+  const currentContactRef = useRef(contactId);
+  currentContactRef.current = contactId;
+  const readSequence = useRef(0);
+  const receipt = receipts[contactId];
+  const blocked = Boolean(receipt && receipt.status !== 'confirmed');
+  const putReceipt = (id: string, value: Receipt) => {
+    receiptsRef.current = { ...receiptsRef.current, [id]: value };
+    setReceipts(receiptsRef.current);
+  };
 
   // form state
   const [title, setTitle] = useState('');
@@ -53,8 +66,9 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
   const [assignee, setAssignee] = useState<string>('');
 
   const fetchTasks = useCallback(async () => {
+    const sequence = ++readSequence.current;
     setLoading(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('tasks')
       .select('id, title, status, scheduled_date, scheduled_time, due_date, assigned_to, contact_id, source, created_at')
       .eq('contact_id', contactId)
@@ -62,11 +76,16 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
       .is('deleted_at', null)
       .order('scheduled_date', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: false });
-    setTasks((data || []) as Task[]);
+    if (currentContactRef.current !== contactId || readSequence.current !== sequence) return null;
     setLoading(false);
+    if (error) { toast.warning('Não foi possível conferir as obrigações.'); return null; }
+    const rows = (data || []) as Task[];
+    setTasks(rows);
+    return rows;
   }, [contactId]);
 
   useEffect(() => {
+    setTasks([]); setShowForm(false); setTitle(''); setDate(undefined); setTime(''); setAssignee(''); setTaskKind('next_action');
     fetchTasks();
     supabase.from('app_users').select('id, name').eq('is_active', true).order('name').then(({ data }) => {
       setUsers((data || []) as AppUser[]);
@@ -94,11 +113,25 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
     setShowForm(true);
   };
 
+  const verifyReceipt = async (id: string, current: Receipt) => {
+    const rows = await fetchTasks();
+    if (receiptsRef.current[id] !== current || currentContactRef.current !== id) return;
+    if (current.status === 'reading' && hasConfirmedCrmTask(current.expected, rows)) {
+      putReceipt(id, { ...current, status: 'confirmed', elapsedMs: Math.round(performance.now() - current.startedAt) });
+      toast.success('Obrigação gravada e conferida na lista oficial.');
+    }
+  };
   const createTask = async () => {
+    const previous = receiptsRef.current[contactId];
+    if (previous && previous.status !== 'confirmed') return;
     if (!title.trim()) { toast.error('Informe um título'); return; }
     if (!date) { toast.error('Defina a data da próxima ação'); return; }
     const dueAt = new Date(`${format(date, 'yyyy-MM-dd')}T${time || '09:00'}:00`);
     if (Number.isNaN(dueAt.getTime())) { toast.error('Data inválida'); return; }
+    const id = contactId;
+    const expected: CrmTaskReadbackExpectation = { contactId: id, source: taskKind === 'reactivation' ? CRM_REACTIVATION_SOURCE : CRM_TASK_SOURCE, title: title.trim(), day: format(dueAt,'yyyy-MM-dd'), time: format(dueAt,'HH:mm') };
+    const attempt: Receipt = { expected, status:'writing', startedAt: performance.now() };
+    putReceipt(id, attempt);
     try {
       if (taskKind === 'reactivation') {
         await setCrmReactivation(contactId, { title: title.trim(), dueAt: dueAt.toISOString() });
@@ -106,15 +139,23 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
         await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString() });
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Erro ao criar a próxima ação');
+      console.error(error);
+      putReceipt(id, { ...attempt, status:'uncertain' });
+      if (currentContactRef.current === id) {
+        toast.error('Não foi possível confirmar toda a gravação. Confira a obrigação sem repetir.');
+        void fetchTasks();
+      }
       return;
     }
-    toast.success(taskKind === 'reactivation' ? 'Reativação comercial programada' : 'Próxima ação CRM criada');
+    const reading: Receipt = { ...attempt, status:'reading' };
+    putReceipt(id, reading);
+    if (currentContactRef.current !== id) return;
     resetForm();
-    fetchTasks();
+    await verifyReceipt(id, reading);
   };
 
   const toggleDone = async (task: Task) => {
+    if (receiptsRef.current[contactId] && receiptsRef.current[contactId].status !== 'confirmed') return;
     if (task.source === CRM_TASK_SOURCE && !task.status.includes('concl')) {
       await completeCrmNextAction(contactId);
       fetchTasks();
@@ -131,6 +172,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
   };
 
   const deleteTask = async (task: Task) => {
+    if (receiptsRef.current[contactId] && receiptsRef.current[contactId].status !== 'confirmed') return;
     if (task.source === CRM_REACTIVATION_SOURCE) await clearCrmReactivation(contactId);
     else await clearCrmNextAction(contactId);
     fetchTasks();
@@ -151,15 +193,24 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
             </Badge>
           )}
         </div>
-        {!showForm && (
+        {!showForm && !blocked && (
           <Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => { setTaskKind('next_action'); setShowForm(true); }}>
             <Plus className="h-3 w-3" /> Nova
           </Button>
         )}
       </div>
 
+      {receipt && (
+        <div role="status" className="rounded-md border p-2 text-xs space-y-1">
+          <p className="font-medium">{receipt.status === 'writing' ? 'Gravando obrigação…' : receipt.status === 'reading' ? 'Gravação retornada · leitura pendente' : receipt.status === 'confirmed' ? 'Obrigação conferida' : 'Efeito incerto · não repetir'}</p>
+          <p>{receipt.expected.title} · {receipt.expected.day.split('-').reverse().join('/')} às {receipt.expected.time}</p>
+          {receipt.status === 'confirmed' && <p className="text-muted-foreground">Confirmação em {receipt.elapsedMs} ms.</p>}
+          {receipt.status === 'uncertain' && <p>Confira os dados oficiais e solicite reconciliação antes de gravar novamente.</p>}
+          {(receipt.status === 'reading' || receipt.status === 'uncertain') && <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void verifyReceipt(contactId, receipt)}>Conferir lista (sem gravar)</Button>}
+        </div>
+      )}
       {/* Presets */}
-      {!showForm && (
+      {!showForm && !blocked && (
         <>
           <div className="flex flex-wrap gap-1.5">
             {PRESETS.map(p => (
@@ -229,7 +280,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
             <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={resetForm}>
               <X className="h-3 w-3 mr-1" /> Cancelar
             </Button>
-            <Button size="sm" className="h-7 text-xs" onClick={createTask} disabled={!title.trim()}>
+            <Button size="sm" className="h-7 text-xs" onClick={createTask} disabled={!title.trim() || blocked}>
               {taskKind === 'reactivation' ? 'Programar reativação' : 'Criar próxima ação'}
             </Button>
           </div>
@@ -253,7 +304,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
                 overdue && "border-destructive/50 bg-destructive/5",
                 isDone && "opacity-60"
               )}>
-                <Checkbox checked={isDone} onCheckedChange={() => toggleDone(t)} className="mt-0.5" />
+                <Checkbox checked={isDone} disabled={blocked} onCheckedChange={() => toggleDone(t)} className="mt-0.5" />
                 <div className="flex-1 min-w-0">
                   <p className={cn("font-medium", isDone && "line-through")}>{t.title}</p>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[10px] text-muted-foreground">
@@ -275,7 +326,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
                     )}
                   </div>
                 </div>
-                <Button size="icon" variant="ghost" className="h-6 w-6 opacity-0 group-hover:opacity-100" onClick={() => deleteTask(t)} title={t.source === CRM_REACTIVATION_SOURCE ? 'Cancelar reativação' : 'Cancelar próxima ação'}>
+                <Button size="icon" variant="ghost" className="h-6 w-6 opacity-0 group-hover:opacity-100" disabled={blocked} onClick={() => deleteTask(t)} title={t.source === CRM_REACTIVATION_SOURCE ? 'Cancelar reativação' : 'Cancelar próxima ação'}>
                   <Trash2 className="h-3 w-3" />
                 </Button>
               </div>
