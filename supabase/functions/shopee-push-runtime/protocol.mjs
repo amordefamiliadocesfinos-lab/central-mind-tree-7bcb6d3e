@@ -19,10 +19,15 @@ export function signRuntimeCall({role,secret,action,args,now=Date.now(),id=rando
  const ts=String(Math.floor(now/1000)),body=Buffer.from(JSON.stringify({action,args}));
  return {body,headers:{'content-type':'application/json','x-push-role':role,'x-push-timestamp':ts,'x-push-request-id':id,'x-push-signature':mac(secret,role,ts,id,body)}};
 }
+/** @typedef {{role:'dispatch'|'worker',id:string,timestamp:number,action:string,args:unknown}} RuntimeCall */
+/** @typedef {{enabled?:Partial<Record<'dispatch'|'worker',boolean>>,secrets?:Partial<Record<'dispatch'|'worker',string|undefined>>,execute?:(call:RuntimeCall)=>Promise<unknown>,now?:()=>number}} RuntimeGatewayOptions */
+/** @typedef {{body?:Buffer,role?:string|null,timestamp?:string|null,id?:string|null,signature?:string|null}} RuntimeRequest */
+/** @param {RuntimeGatewayOptions} [options] */
 export function makeRuntimeGateway({enabled={},secrets={},execute,now=Date.now}={}){
- return async({body,role,timestamp,id,signature}={})=>{
+ /** @param {RuntimeRequest} [request] */
+ return async function handle({body,role,timestamp,id,signature}={}){
   const response=(status,value={})=>({status,body:value});
-  if(!Object.hasOwn(actions,role)||enabled[role]!==true||!strongSecret(secrets[role])||
+  if((role!=='dispatch'&&role!=='worker')||enabled[role]!==true||!strongSecret(secrets[role])||
     secrets.dispatch===secrets.worker||typeof execute!=='function')return response(503);
   if(!Buffer.isBuffer(body)||body.length>2048||!uuid(id)||!key(signature)||typeof timestamp!=='string'||!/^[1-9][0-9]{0,11}$/.test(timestamp)||Math.abs(Math.floor(now()/1000)-Number(timestamp))>60)return response(401);
   if(!timingSafeEqual(Buffer.from(signature,'hex'),Buffer.from(mac(secrets[role],role,timestamp,id,body),'hex')))return response(401);
