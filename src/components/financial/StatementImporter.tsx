@@ -44,8 +44,6 @@ export interface ParsedRow {
   candidateCount?: number;
   candidates?: StatementCandidate[];
   chosenCandidate?: string;
-  candidateEntry?: { id: string; description: string; remaining: number; dueDate: string };
-  candidateMovement?: { id: string; description: string; notes?: string | null; movementDate: string };
 }
 
 interface StatementImporterProps {
@@ -521,6 +519,14 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     const rangeStart = minDate ? format(addDays(parseISO(minDate), -7), 'yyyy-MM-dd') : null;
     const rangeEnd = maxDate ? format(addDays(parseISO(maxDate), 7), 'yyyy-MM-dd') : null;
     const paged=async(q:any)=>({data:await readFinancialPages<any>((from,to)=>q.order('id').range(from,to)),error:null});
+    const hashLookup=async(table:'financial_entries'|'financial_movements')=>{
+      const unique=[...new Set(hashes)],data:any[]=[];
+      for(let i=0;i<unique.length;i+=50){
+        const result=await paged((supabase as any).from(table).select('id,import_hash',{count:'exact'}).in('import_hash',unique.slice(i,i+50)));
+        data.push(...result.data);
+      }
+      return {data,error:null};
+    };
     const [existingByRange, existingByHash, movementByRange, movementByHash, historyRes] = await (Promise.all([
       minDate && maxDate
         ? paged(supabase
@@ -531,10 +537,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             .gte('due_date', rangeStart!)
             .lte('due_date', rangeEnd!))
         : Promise.resolve({ data: [] as any[], error: null }),
-      (supabase as any)
-        .from('financial_entries')
-        .select('id, import_hash',{count:'exact'})
-        .in('import_hash', hashes.length ? [...new Set(hashes)] : ['__none__']),
+      hashLookup('financial_entries'),
       minDate && maxDate && !isCreditCard
         ? paged((supabase as any)
             .from('financial_movements')
@@ -543,10 +546,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             .gte('movement_date', rangeStart!)
             .lte('movement_date', rangeEnd!))
         : Promise.resolve({ data: [] as any[], error: null }),
-      (supabase as any)
-        .from('financial_movements')
-        .select('id, import_hash',{count:'exact'})
-        .in('import_hash', hashes.length ? [...new Set(hashes)] : ['__none__']),
+      hashLookup('financial_movements'),
       supabase
         .from('financial_entries')
         .select('description, type, category_id, contact_id, contact:contacts(id, name)')
@@ -654,7 +654,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
       if (!r.date || !isValid(parseISO(r.date)) || !Number.isFinite(r.value) || r.value <= 0 || Math.abs(r.value*100-Math.round(r.value*100))>0.000001) {
         status = 'erro';
-        statusMessage = !r.value ? 'Valor inválido' : 'Data inválida';
+        statusMessage = !r.date||!isValid(parseISO(r.date)) ? 'Data inválida' : 'Valor inválido ou fora de centavos';
       } else if ((frequency.get(r.hash)||0)>1) {
         status='erro';statusMessage='Linhas idênticas no arquivo: confira a origem e separe transações legítimas antes de importar.';
       } else if (importedHashSet.has(r.hash)) {
@@ -814,6 +814,14 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const toggleAll = (checked: boolean) =>
     setRows(prev => prev.map(r => (r.status === 'nova' ? { ...r, selected: checked } : {...r,selected:false})));
 
+  const selectedSummary=useMemo(()=>rows.filter(r=>r.selected).reduce((a,r)=>{
+    a.count++;const v=exactMoneyCents(r.value);
+    if(v===null){a.valid=false;return a;}
+    if(r.reconciliationMode==='movement')a.existing+=v;
+    else if(r.type==='entrada')a.incoming+=v;
+    else a.outgoing+=v;
+    return a;
+  },{count:0,incoming:0,outgoing:0,existing:0,valid:true}),[rows]);
   const counters = useMemo(() => {
     return rows.reduce(
       (acc, r) => {
@@ -871,6 +879,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     if(!selected.length||selected.length>300){toast({title:'Selecione de 1 a 300 linhas',variant:'destructive'});return;}
     if(selected.some(r=>['erro','ja_importada','ignorada'].includes(r.status)||(r.status==='duplicada'&&(!r.reconciliationMode||r.reconciliationMode==='new')))){
       toast({title:'Revise as correspondências antes de importar',variant:'destructive'});return;
+    }
+    if(!isCreditCard&&selected.some((a,i)=>selected.slice(i+1).some(b=>(a.reconciliationMode!=='movement'||b.reconciliationMode!=='movement')&&a.type===b.type&&exactMoneyCents(a.value)===exactMoneyCents(b.value)&&b.date>=format(addDays(parseISO(a.date),-7),'yyyy-MM-dd')&&b.date<=format(addDays(parseISO(a.date),7),'yyyy-MM-dd')))){
+      toast({title:'Linhas de mesmo valor e direção em datas próximas. Confira e processe separadamente.',variant:'destructive'});return;
     }
     // A linked order is a separate business contract; do not discard the
     // selection silently or create a second receivable.
@@ -1200,11 +1211,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             </div>
 
             {!writerReady&&<div role="status" className="text-sm text-muted-foreground">Gravação bloqueada: o escritor transacional precisa estar disponível e autorizado no Core. A conferência continua somente leitura. <Button size="sm" variant="outline" disabled={importing} onClick={()=>setWriterRefresh(n=>n+1)}>Verificar liberação</Button></div>}
+            <div className="rounded border p-2 text-sm space-y-1"><strong>{selectedSummary.count} linha(s) selecionada(s)</strong>{selectedSummary.valid&&<p>{isCreditCard?'Compras em aberto':'Entradas a registrar'}: {moneyCents(isCreditCard?selectedSummary.outgoing:selectedSummary.incoming)}{!isCreditCard&&<> · Saídas a registrar: {moneyCents(selectedSummary.outgoing)} · Movimentos existentes (sem nova movimentação): {moneyCents(selectedSummary.existing)}</>}</p>}<p className="text-xs text-muted-foreground">Prévia da seleção, não é saldo bancário nem confirmação de gravação.</p></div>
             <p className="text-xs text-muted-foreground">Seleção de até 300 linhas por lote. Conciliação não reclassifica categoria/contato da obrigação existente. Vínculo direto a pedido permanece em revisão.</p>
             {reviewRequired && <p role="alert" className="text-sm text-destructive">Resultado não confirmado. Confira o Financeiro antes de fechar e reler o arquivo.</p>}
             <div className="flex justify-end gap-2">
               <Button variant="outline" disabled={importing} onClick={handleClose}>Cancelar</Button>
-              <Button onClick={handleImport} disabled={importing || reviewRequired || !writerReady}>
+              <Button onClick={handleImport} disabled={importing || reviewRequired || !writerReady || !selectedSummary.count || !selectedSummary.valid}>
                 {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                 Importar Selecionadas
               </Button>
