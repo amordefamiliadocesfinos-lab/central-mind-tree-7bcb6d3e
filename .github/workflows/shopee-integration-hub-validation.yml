@@ -266,6 +266,17 @@ jobs:
           export PGDATABASE=push_g32_disposable
           SHOPEE_PUSH_G32_TEST=1 node --test services/integration-hub/tests/shopee-push-g32-authority-postgres.test.mjs
 
+      - name: E2.8 G3.5 four-shop integrated Push proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_g35_disposable
+          trap 'dropdb --if-exists push_g35_disposable' EXIT
+          export PGDATABASE=push_g35_disposable
+          SHOPEE_PUSH_G35_TEST=1 node --test services/integration-hub/tests/shopee-push-g35-integrated-postgres.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 
