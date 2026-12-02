@@ -1,0 +1,24 @@
+name: PE03.2 — Automation task projection
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/hooks/useAutomationRules.ts'
+      - 'tests/performance/automation-task-projection.test.mjs'
+      - '.github/workflows/performance-automation-projection.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/performance/automation-task-projection.test.mjs
+      - run: npx tsc --noEmit -p tsconfig.app.json
+      - run: npm run build
