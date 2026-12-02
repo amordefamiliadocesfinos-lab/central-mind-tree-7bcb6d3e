@@ -503,7 +503,7 @@ export default function ContatosInbox() {
     if (ids.length) {
       const { data: resultHistory } = await supabase
         .from('contact_history')
-        .select('contact_id,interaction_date,event_code,result_code:event_metadata->result_code,handoff_required:event_metadata->handoff_required,order_id:event_metadata->order_id')
+        .select<string, { contact_id: string | null; interaction_date: string | null; event_code: string | null; result_code: unknown; handoff_required: unknown; order_id: unknown }>('contact_id,interaction_date,event_code,result_code:event_metadata->result_code,handoff_required:event_metadata->handoff_required,order_id:event_metadata->order_id')
         .in('contact_id', ids)
         .not('event_metadata->>result_code', 'is', null)
         .order('interaction_date', { ascending: false })
