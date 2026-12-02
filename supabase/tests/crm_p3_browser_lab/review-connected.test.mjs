@@ -100,6 +100,7 @@ try{
  assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
  revoke();await waitText('Visualização removida');await empty();assert.equal(await page.getByRole('img',{name:'Visualização privada da primeira página'}).count(),0);restore();
  console.log('CRM_ID04_PRIVATE_PREVIEW_AND_REVOCATION_PASS');
+ await open({...conf,historical:true},ctx,a);assert.equal(await page.getByRole('heading',{name:'Análise de anexo histórico'}).count(),1);assert.match(await page.getByLabel('Interpretação documental OCR').textContent(),/Referência legada da mensagem/);
  await open(conf,ctx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await findings.textContent(),/página 1/);await page.locator('#ocr-reviewed').check();
  assert.equal(await page.getByRole('button',{name:/salvar/i}).count(),0);
  assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);

@@ -16,6 +16,7 @@ import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
 import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
 import { isRecentIdenticalCrmOutbound } from '@/lib/crm/recentReplySimilarity';
 import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, canReviewPrivateConversationAttachment } from '@/lib/crm/privateDocumentPilot';
+import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentReview';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
@@ -606,6 +607,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             const isAi = m.sender === 'ai_suggestion';
             const isMediaMessage = ['image', 'audio', 'video', 'document'].includes(m.message_type);
             const privateEntry = CRM_PRIVATE_DOCUMENT_PILOT_ENABLED && !!onDocumentEvidenceChange && conversationMeta?.channel === 'whatsapp' && !!conversationId && conversationId === m.conversation_id && (!knownConversationId || knownConversationId === conversationId) && canReviewPrivateConversationAttachment(m);
+            const historicalEntry = CRM_PRIVATE_DOCUMENT_PILOT_ENABLED && !!onDocumentEvidenceChange && conversationMeta?.channel === 'whatsapp' && !!conversationId && conversationId === m.conversation_id && (!knownConversationId || knownConversationId === conversationId) && !!historicalAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m);
             return (
               <div key={m.id} className={`flex ${isAgent ? 'justify-end' : 'justify-start'}`}>
                 <div
@@ -637,6 +639,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                     <a href={m.media_url} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-1 underline underline-offset-2">
                       <FileText className="h-4 w-4" /> {m.media_filename || 'Abrir anexo'}
                     </a>
+                  )}
+                  {historicalEntry && conversationId && (
+                    <CrmPrivateDocumentPilot key={'historical|'+contactId+'|'+conversationId+'|'+m.id}
+                      contactId={contactId} conversationId={conversationId} messageId={m.id}
+                      historical entryPoint="conversation" onDocumentEvidenceChange={onDocumentEvidenceChange} />
                   )}
                   {privateEntry && conversationId && (
                     <CrmPrivateDocumentPilot key={contactId+'|'+conversationId+'|'+m.id}

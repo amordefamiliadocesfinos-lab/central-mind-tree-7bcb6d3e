@@ -4,6 +4,7 @@ export type CrmDocumentEvidenceField = {
   label: string; value: string; page: number; line: number; source: 'pdf_text' | 'ocr';
 };
 export type CrmDocumentAssistantEvidence = CrmPrivateReviewScope & {
+  origin?: 'private_asset'|'historical_reference';
   kind: string; fields: CrmDocumentEvidenceField[]; partial: boolean;
 };
 export type CrmDocumentEvidenceChange = (scope: CrmPrivateReviewScope, evidence: CrmDocumentAssistantEvidence | null) => void;
@@ -16,7 +17,7 @@ const allowed = new Set([
 ]);
 /** Only consultive, minimal facts from a document explicitly reviewed in this session.
  * No bank/account identifiers, raw document text, fiscal IDs or writes cross this boundary. */
-export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result: unknown): CrmDocumentAssistantEvidence | null {
+export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result: unknown, origin: 'private_asset'|'historical_reference'='private_asset'): CrmDocumentAssistantEvidence | null {
   if (![scope.contactId, scope.conversationId, scope.messageId].every(uuid) || !result || typeof result !== 'object') return null;
   const r = result as Record<string, unknown>;
   if (r.authority !== 'consultivo_nao_homologado' || !safe(r.documentKind, 200) || !Array.isArray(r.hints)) return null;
@@ -28,7 +29,7 @@ export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result:
     fields.push({label:v.label,value:v.value,page:v.page,line:v.line,source:v.source});
   }
   if (!fields.length) return null;
-  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,kind:r.documentKind,fields,partial:r.partial===true};
+  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,fields,partial:r.partial===true};
 }
 export function sameCrmDocumentScope(a: CrmPrivateReviewScope | null | undefined, b: CrmPrivateReviewScope) {
   return !!a && a.contactId===b.contactId && a.conversationId===b.conversationId && a.messageId===b.messageId;
