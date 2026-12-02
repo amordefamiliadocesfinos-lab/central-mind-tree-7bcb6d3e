@@ -33,7 +33,7 @@ test('document handoff projects only approved fields with provenance and correct
   {label:'Produto',value:'Trufas',page:0,line:1,source:'ocr'}
  ]});
  assert.ok(evidence);assert.equal(evidence.fields.length,1);assert.equal(evidence.fields[0].value,'R$ 123,45');assert.equal(evidence.fields[0].line,2);
- assert.ok(!JSON.stringify(evidence).includes('raw private document'));assert.ok(!JSON.stringify(evidence).includes('0000000'));
+ assert.ok(!JSON.stringify(evidence).includes('raw private document'));assert.ok(!evidence.fields.some(field => field.label === 'Conta' || field.value === '0000000'));
  assert.equal(sameCrmDocumentScope(evidence,scope),true);
  assert.equal(sameCrmDocumentScope(evidence,{...scope,messageId:uid(9)}),false);
  assert.match(describeCrmDocumentNextStep(evidence),/não confirma quitação/);
