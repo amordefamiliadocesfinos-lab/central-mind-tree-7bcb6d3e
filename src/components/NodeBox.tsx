@@ -7,6 +7,7 @@ import { Pencil, Plus, Trash2, X, Check, Move, ListTodo, Eye } from "lucide-reac
 import { MoveNodeDialog } from "./MoveNodeDialog";
 import { TasksDialog } from "./TasksDialog";
 import { NodeEditDialog } from "./NodeEditDialog";
+import type { NodeSummary } from "@/lib/organizationalTreeSnapshot";
 
 interface Node {
   id: string;
@@ -23,27 +24,34 @@ interface NodeBoxProps {
   onDialogOpenChange?: (open: boolean) => void;
   /** Sinal externo para recomputar badges/contagens sem depender da identidade de funções (evita loop de re-render/requests). */
   refreshKey?: number;
+  summary?: NodeSummary;
 }
 
-export function NodeBox({ node, children, onNodeChange, onDialogOpenChange, refreshKey }: NodeBoxProps) {
+export function NodeBox({ node, children, onNodeChange, onDialogOpenChange, refreshKey, summary }: NodeBoxProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editedTitle, setEditedTitle] = useState(node.title);
   const [isMoveDialogOpen, setIsMoveDialogOpen] = useState(false);
   const [isTasksDialogOpen, setIsTasksDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
-  const [hasChildren, setHasChildren] = useState(false);
-  const [hasTasks, setHasTasks] = useState(false);
+  const [localHasChildren, setHasChildren] = useState(false);
+  const [localHasTasks, setHasTasks] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string | null>(null);
-  const [taskCounts, setTaskCounts] = useState({
+  const [localTaskCounts, setTaskCounts] = useState({
     estrutural: 0,
     andamento: 0,
     pendente: 0,
     concluido: 0
   });
-  const [averageProgress, setAverageProgress] = useState<number | null>(null);
+  const [localAverageProgress, setAverageProgress] = useState<number | null>(null);
   const { toast } = useToast();
+  const shared = summary !== undefined;
+  const hasChildren = summary ? summary.hasChildren : localHasChildren;
+  const hasTasks = summary ? summary.hasTasks : localHasTasks;
+  const taskCounts = summary ? summary.taskCounts : localTaskCounts;
+  const averageProgress = summary ? summary.averageProgress : localAverageProgress;
 
   useEffect(() => {
+    if (shared) return;
     let mounted = true;
     
     const checkData = async () => {
@@ -103,7 +111,7 @@ export function NodeBox({ node, children, onNodeChange, onDialogOpenChange, refr
 
     checkData();
     return () => { mounted = false; };
-  }, [node.id, refreshKey]);
+  }, [node.id, refreshKey, shared]);
 
   const colorMap = {
     roxo: { bg: "bg-node-roxo", text: "text-node-roxo-foreground" },
