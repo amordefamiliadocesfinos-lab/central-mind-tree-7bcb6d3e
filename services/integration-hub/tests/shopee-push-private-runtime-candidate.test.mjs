@@ -79,3 +79,25 @@ test('bounded dispatch batch reserves time for a complete final attempt',async()
  const r=await runBoundedDispatchBatch({maxClaims:32,clock:()=>clock,dispatch:async()=>{calls++;clock+=10000;return {result:'dispatched'};}});
  assert.deepEqual(r,{status:204,result:'budget_reached',attempted:3,dispatched:3});assert.equal(calls,3);
 });
+
+test('paced batch respects per-account interval, bounded idle retry, budget and uncertainty',async()=>{
+ let clock=0, next=0, waits=0;
+ const single=await runBoundedDispatchBatch({maxClaims:32,paceIdle:true,clock:()=>clock,
+  sleep:async ms=>{waits++;clock+=ms;},dispatch:async()=>{
+   if(clock<next)return {result:'idle'};
+   next=clock+1000;clock+=200;return {result:'dispatched'};
+  }});
+ assert.equal(single.status,204);assert.ok(single.dispatched>=20);assert.ok(single.attempted<=64);
+ assert.ok(clock<=29000);assert.ok(waits>0);
+ let calls=0;waits=0;clock=0;
+ const empty=await runBoundedDispatchBatch({maxClaims:32,paceIdle:true,clock:()=>clock,
+  sleep:async ms=>{waits++;clock+=ms;},dispatch:async()=>({result:++calls===1?'dispatched':'idle'})});
+ assert.deepEqual(empty,{status:204,result:'idle',attempted:3,dispatched:1});assert.equal(waits,1);
+ calls=0;waits=0;
+ const uncertain=await runBoundedDispatchBatch({maxClaims:32,paceIdle:true,clock:()=>clock,
+  sleep:async()=>{waits++;},dispatch:async()=>({result:++calls===1?'dispatched':'retry_scheduled'})});
+ assert.equal(uncertain.status,503);assert.equal(calls,2);assert.equal(waits,0);
+ calls=0;
+ const noWork=await runBoundedDispatchBatch({maxClaims:32,paceIdle:true,dispatch:async()=>{calls++;return {result:'idle'};}});
+ assert.equal(noWork.attempted,1);
+});
