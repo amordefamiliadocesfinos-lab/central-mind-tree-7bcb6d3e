@@ -37,7 +37,7 @@ import { useActiveUser } from '@/hooks/useActiveUser';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { MetaWindowBadge } from '@/components/crm/MetaWindowBadge';
 import { AttendanceActionBar } from '@/components/crm/AttendanceActionBar';
-import { createAttendanceWriteGate, isConfirmedAttendanceMutation } from '@/lib/crm/attendanceCommandSafety';
+import { createAttendanceWriteGate, isConfirmedAttendanceMutation, confirmCrmWriteReadback, type CrmWriteReceipt } from '@/lib/crm/attendanceCommandSafety';
 import { getConcludeAttendanceWarning, getArchiveAttendanceWarning } from '@/lib/crm/attendanceCommandPresentation';
 import { getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason, getCrmPendingActionRecovery } from '@/lib/crm/crmGlobalNavigation';
 import { registerCrmRouteGuard } from '@/lib/crm/crmRouteNavigationGuards';
@@ -210,6 +210,13 @@ export default function ContatosInbox() {
   const [summary, setSummary] = useState('');
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [attendanceBusy, setAttendanceBusy] = useState(false);
+  // R06: receipts are scoped to the contact/conversation, not to the active tab.
+  const [writeReceipts, setWriteReceipts] = useState<Record<string, CrmWriteReceipt>>({});
+  const writeReceiptsRef = useRef<Record<string, CrmWriteReceipt>>({});
+  const putWriteReceipt = (key: string, receipt: CrmWriteReceipt) => {
+    writeReceiptsRef.current = { ...writeReceiptsRef.current, [key]: receipt };
+    setWriteReceipts(writeReceiptsRef.current);
+  };
   const [sendConfirmation, setSendConfirmation] = useState(false);
   const [suggestedResultCode, setSuggestedResultCode] = useState<string | null>(null);
   const [attendanceActionRequest, setAttendanceActionRequest] = useState<{ mode: 'outcome' | 'snooze'; id: number; contextKey?: string } | null>(null);
@@ -927,6 +934,9 @@ export default function ContatosInbox() {
 
 
   const selected = items.find((i) => i.id === selectedId) || null;
+  const selectedReceiptKey = selected ? `${selected.id}|${selected.conversation_id ?? ''}` : '';
+  const selectedReceipt = writeReceipts[selectedReceiptKey];
+  const writeBlocked = Boolean(selectedReceipt && selectedReceipt.status !== 'confirmed');
   const scopedDocumentEvidence = documentEvidence?.contactId===selected?.id && documentEvidence?.conversationId===selected?.conversation_id ? documentEvidence : null;
   useEffect(() => { setDocumentEvidence(current => current && current.contactId===selected?.id && current.conversationId===selected?.conversation_id ? current : null); }, [selected?.id, selected?.conversation_id]);
   const selectedIsOutOfQueue = Boolean(selected && outOfQueueContactIds.has(selected.id));
@@ -1404,6 +1414,23 @@ export default function ContatosInbox() {
     await openConversation(next, fromActiveOperation);
   };
 
+  const checkWriteReceipt = (key: string, receipt: CrmWriteReceipt, rows: InboxItem[] | null, startedAt: number) => {
+    if (writeReceiptsRef.current[key] !== receipt) return false;
+    const row = rows?.find(item => item.id === receipt.contactId && item.conversation_id === receipt.conversationId);
+    if (!confirmCrmWriteReadback(receipt, row)) return false;
+    putWriteReceipt(key, { ...receipt, status: 'confirmed', actionTitle: receipt.kind === 'snooze' ? row?.next_action_title ?? null : receipt.actionTitle, elapsedMs: Math.round(performance.now() - startedAt) });
+    return true;
+  };
+  const refreshWriteReceipt = async () => {
+    const key = selectedReceiptKey;
+    const receipt = writeReceiptsRef.current[key];
+    if (!receipt || receipt.status === 'writing') return;
+    const startedAt = performance.now();
+    const refreshed = await load();
+    if (receipt.status === 'reading') checkWriteReceipt(key, receipt, refreshed, startedAt);
+    // Uncertain writer remains uncertain even if a matching projection exists.
+  };
+
   const registerOutcome = async (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin): Promise<boolean> => {
     if (!selected) return false;
     // CRM-COR-04: trava de integridade — o formulário precisa pertencer ao atendimento atual.
@@ -1414,11 +1441,18 @@ export default function ContatosInbox() {
       return false;
     }
     const operationContextKey = currentContextKey;
+    const previous = writeReceiptsRef.current[operationContextKey];
+    if (previous && previous.status !== 'confirmed') { toast.warning('Confira a gravação anterior antes de repetir.'); return false; }
     if (!beginAttendanceOperation(true)) return false;
+    const startedAt = performance.now();
+    const pending: CrmWriteReceipt = { contactId: selected.id, conversationId: selected.conversation_id, kind: 'result', label: resultCode, dueAt: scheduledFor ?? null, actionTitle: null, status: 'writing' };
+    putWriteReceipt(operationContextKey, pending);
     let persisted = false;
     try {
       const result = await applyCanonicalAttendanceResult({ contactId: selected.id, conversationId: selected.conversation_id, resultCode, scheduledFor, selectionOrigin });
       persisted = true;
+      const receipt: CrmWriteReceipt = { ...pending, label: result.label, dueAt: result.nextActionDate, actionTitle: result.nextActionLabel, resultCode, recordedAt: result.recordedAt, status: 'reading' };
+      putWriteReceipt(operationContextKey, receipt);
       // A gravação pertence ao contato capturado acima. Depois dela, só efeitos
       // visuais pertencentes ao mesmo contexto podem tocar a Inbox atual.
       if (selectedContextRef.current !== operationContextKey) return true;
@@ -1429,11 +1463,16 @@ export default function ContatosInbox() {
         ? `Próxima ação: ${result.nextActionLabel}${formatCrmResultNextActionDate(result.nextActionDate, scheduledFor)}`
         : 'Próxima ação: nenhuma ação comercial';
       const conversationSummary = result.conversationResolved ? 'Conversa encerrada' : 'Conversa mantida aberta';
-      toast.success('Resultado registrado', { description: `${result.label} · ${stageSummary} · ${nextActionSummary} · ${conversationSummary}` });
+      toast.message('Escritor de Resultado respondeu · conferindo leitura', { description: `${result.label} · ${stageSummary} · ${nextActionSummary} · ${conversationSummary}` });
       setSendConfirmation(false);
       setOperationalHandoff(result.handoffPending ? { resultCode, label: result.label } : null);
       const refreshedItems = await load();
-      if (refreshedItems === null) return true;
+      if (!checkWriteReceipt(operationContextKey, receipt, refreshedItems, startedAt)) {
+        toast.warning('Registro retornado pelo escritor; confirmação da fila pendente. Atualize a leitura sem repetir a gravação.');
+        return true;
+      }
+      toast.success('Resultado e estado da Próxima Ação conferidos.');
+      if (refreshedItems === null || selectedContextRef.current !== operationContextKey) return true;
       // Um Resultado classifica o fato comercial, mas não substitui resposta
       // pendente do cliente. Em sessão de fila, não avançar até que o envio
       // seja efetivamente registrado (ou a obrigação seja resolvida).
@@ -1469,7 +1508,8 @@ export default function ContatosInbox() {
       if (persisted) {
         toast.warning('Resultado registrado, mas a atualização da fila não foi concluída. Atualize a Inbox.');
       } else {
-        toast.error('Não foi possível registrar o resultado do atendimento. A escolha foi preservada para tentar novamente.');
+        putWriteReceipt(operationContextKey, { ...pending, status: 'uncertain' });
+        toast.error('Não foi possível confirmar todo o Resultado. Pode haver efeito parcial. Confira histórico e obrigação; não repita a gravação.');
       }
       return persisted;
     } finally {
@@ -1534,16 +1574,36 @@ export default function ContatosInbox() {
     }
   };
 
-  const snoozeSelected = async (when: number | string) => {
-    if (!selected || !beginAttendanceOperation(true)) return;
+  const snoozeSelected = async (when: number | string): Promise<boolean> => {
+    if (!selected) return false;
+    const key = `${selected.id}|${selected.conversation_id ?? ''}`;
+    const previous = writeReceiptsRef.current[key];
+    if (previous && previous.status !== 'confirmed') { toast.warning('Confira a gravação anterior antes de repetir.'); return false; }
+    if (!beginAttendanceOperation(true)) return false;
+    const startedAt = performance.now();
+    const pending: CrmWriteReceipt = { contactId: selected.id, conversationId: selected.conversation_id, kind: 'snooze', label: 'Adiamento', dueAt: null, actionTitle: null, status: 'writing' };
+    putWriteReceipt(key, pending);
+    let persisted = false;
     try {
-      await snoozeAttendance({ contactId: selected.id, conversationId: selected.conversation_id, when });
-      toast.success('Atendimento adiado e próxima ação atualizada.');
+      const dueAt = await snoozeAttendance({ contactId: selected.id, conversationId: selected.conversation_id, when });
+      persisted = true;
+      const receipt: CrmWriteReceipt = { ...pending, dueAt, status: 'reading' };
+      putWriteReceipt(key, receipt);
+      if (selectedContextRef.current !== key) return true;
       setSendConfirmation(false);
-      await nextAttendance(undefined, true);
+      const refreshed = await load();
+      if (!checkWriteReceipt(key, receipt, refreshed, startedAt)) {
+        toast.warning('Adiamento retornado pelo escritor; confira a leitura da obrigação sem repetir.');
+        return true;
+      }
+      toast.success('Adiamento e Próxima Ação conferidos.');
+      if (refreshed && selectedContextRef.current === key) await nextAttendance(refreshed, true);
+      return true;
     } catch (error) {
       console.error(error);
-      toast.error('Não foi possível adiar o atendimento.');
+      if (!persisted) putWriteReceipt(key, { ...pending, status: 'uncertain' });
+      toast.warning(persisted ? 'Adiamento registrado; atualização visual pendente.' : 'Efeito do adiamento incerto. Confira a obrigação e o histórico antes de qualquer nova gravação.');
+      return persisted;
     } finally { finishAttendanceOperation(); }
   };
 
@@ -2148,6 +2208,15 @@ export default function ContatosInbox() {
                 </div>
               )}
 
+              {selectedReceipt && (
+                <div role="status" className="mx-2 my-1 rounded-md border px-2 py-1.5 text-xs space-y-1">
+                  <p className="font-medium">{selectedReceipt.status === 'writing' ? 'Gravando…' : selectedReceipt.status === 'reading' ? 'Gravação retornada · leitura pendente' : selectedReceipt.status === 'confirmed' ? 'Registro conferido' : 'Efeito incerto · não repetir'}</p>
+                  <p>{selectedReceipt.label}{selectedReceipt.actionTitle ? ' · ' + selectedReceipt.actionTitle : ''}{selectedReceipt.dueAt ? ' · ' + new Date(selectedReceipt.dueAt).toLocaleString('pt-BR') : ''}</p>
+                  {selectedReceipt.status === 'confirmed' && selectedReceipt.elapsedMs !== undefined && <p className="text-muted-foreground">Confirmação: {selectedReceipt.elapsedMs} ms desde início da operação/conferência.</p>}
+                  {selectedReceipt.status === 'uncertain' && <p>Confira histórico e obrigação antes de reconciliar. Não é confirmação de falha nem de sucesso.</p>}
+                  {(selectedReceipt.status === 'reading' || selectedReceipt.status === 'uncertain') && <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void refreshWriteReceipt()}>Atualizar leitura (sem gravar)</Button>}
+                </div>
+              )}
               {activeActionMode && (
                 <div role="status" className="mx-2 my-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
                   <span><strong>{activeActionMode === 'outcome' ? 'Registro de Resultado pendente' : 'Adiamento pendente'}.</strong> Conclua ou cancele no formulário existente.</span>
@@ -2281,7 +2350,7 @@ export default function ContatosInbox() {
                           Sem fato novo — retirar da prioridade
                         </Button>
                       )}
-                    <AttendanceActionBar busy={attendanceBusy} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} presetResultCode={suggestedResultCode} openModeRequest={attendanceActionRequest} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} reviewRequest={actionReviewRequest} />
+                    <AttendanceActionBar busy={attendanceBusy} writeBlocked={writeBlocked} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} presetResultCode={suggestedResultCode} openModeRequest={attendanceActionRequest} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} reviewRequest={actionReviewRequest} />
                     {attendanceQueue.length > 0 && (
                       <div className="flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px]">
                         <span>Fila Hoje · {Math.max(1, attendanceQueue.findIndex(q => q.id === selected.id) + 1)} de {attendanceQueue.length}</span>
