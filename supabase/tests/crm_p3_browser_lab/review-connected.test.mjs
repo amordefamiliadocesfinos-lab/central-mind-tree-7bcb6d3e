@@ -58,6 +58,14 @@ try{
  context.on('request',request=>{if(!request.url().startsWith(origin+'/')&&!request.url().startsWith('blob:'))external.push(request.url())});
  const page=await context.newPage();page.on('pageerror',e=>pageErrors.push(e.message));
  await page.goto(origin);await page.waitForFunction(()=>window.reviewReady===true);
+ const textPdf=await page.evaluate(()=>window.runSyntheticTextPdf());
+ assert.equal(textPdf.workerCalls,0);assert.equal(textPdf.authorizations,3);assert.equal(textPdf.bytesCleared,true);
+ assert.equal(textPdf.result.pages,1);assert.equal(textPdf.result.textPages[0].source,'pdf_text');
+ assert.equal(textPdf.result.documentKind,'Pedido');
+ assert.match(textPdf.result.textPages[0].text,/Trufas/);
+ assert.ok(textPdf.result.hints.some(h=>h.label==='Valor total'&&h.value==='R$ 850,00'&&h.source==='pdf_text'));
+ assert.ok(textPdf.result.hints.some(h=>h.label==='Quantidade declarada'&&h.value==='1000 un'));
+ console.log('CRM_ID01_ID02_TEXT_PDF_NO_WORKER_PASS');
  const pdf=new Uint8Array(await page.evaluate(()=>window.syntheticPdf()));
  a=await identity();const b=await identity(),contact=randomUUID(),other=randomUUID(),conv=randomUUID(),message=randomUUID();
  sql("INSERT INTO public.contacts VALUES ('"+contact+"'),('"+other+"'); INSERT INTO public.service_conversations VALUES ('"+conv+"','"+contact+"'); INSERT INTO public.service_messages VALUES ('"+message+"','"+conv+"','customer');");
