@@ -1,3 +1,4 @@
+import { describeCrmDocumentNextStep, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -25,6 +26,8 @@ export interface CrmAssistantAnalysis {
 
 interface CrmAssistantCardProps {
   analyzing: boolean;
+  documentEvidence?: CrmDocumentAssistantEvidence | null;
+  onDismissDocumentEvidence?: () => void;
   analysis: CrmAssistantAnalysis | null;
   error: boolean;
   onUseResult?: (resultCode: string) => void;
@@ -36,7 +39,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, documentEvidence, onDismissDocumentEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -45,7 +48,7 @@ export function CrmAssistantCard({
     setRepurchaseDismissed(false);
     setShowRepurchaseDetails(false);
   }, [analysis?.repurchase?.reason]);
-  if (!analyzing && !analysis && !error) return null;
+  if (!analyzing && !analysis && !error && !documentEvidence) return null;
 
   const result = analysis?.result ?? null;
   const nextAction = analysis?.nextAction ?? null;
@@ -76,6 +79,17 @@ export function CrmAssistantCard({
         )}
       </div>
 
+      {documentEvidence && (
+        <section aria-label="Evidência documental" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
+          <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p></div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
+          <p className="text-muted-foreground">Fonte documental · somente nesta sessão · não é declaração do cliente.</p>
+          {documentEvidence.partial && <p role="status">Leitura parcial. Confira o original.</p>}
+          {documentEvidence.fields.map((field,i)=><div key={i} className="break-words border-t pt-1"><p><strong>{field.label}:</strong> {field.value}</p><p className="text-muted-foreground">Página {field.page}, linha {field.line} · {field.source==='pdf_text'?'Texto PDF':'OCR'}</p></div>)}
+          <p className="break-all text-muted-foreground">Mensagem: {documentEvidence.messageId}</p>
+          <p><strong>Orientação:</strong> {describeCrmDocumentNextStep(documentEvidence)}</p>
+          <p className="text-muted-foreground">Sem confirmação automática de venda, pagamento ou cadastro. A análise da conversa continua independente.</p>
+        </section>
+      )}
       {!analyzing && (
         <div className="rounded border border-dashed px-2 py-1 text-xs text-muted-foreground">
           <div className="flex items-center justify-between gap-2">
