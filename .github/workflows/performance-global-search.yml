@@ -1,0 +1,26 @@
+name: PE02.1 — Global search on demand
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/components/GlobalSearchBar.tsx'
+      - 'src/lib/globalSearchSession.ts'
+      - 'tests/performance/global-search-session.test.mjs'
+      - '.github/workflows/performance-global-search.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --experimental-strip-types --test tests/performance/global-search-session.test.mjs
+      - run: npx eslint src/components/GlobalSearchBar.tsx src/lib/globalSearchSession.ts
+      - run: npx tsc --noEmit -p tsconfig.app.json
+      - run: npm run build

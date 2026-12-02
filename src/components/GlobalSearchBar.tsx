@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "sonner";
 import { getCrmRouteBlockReason } from "@/lib/crm/crmRouteNavigationGuards";
+import { isGlobalSearchActive, startGlobalSearchSession, type SearchSessionState } from "@/lib/globalSearchSession";
 
 interface NodeItem {
   id: string;
@@ -51,13 +52,19 @@ function matchesQuery(queryTokens: string[], ...fields: (string | null)[]): bool
   return queryTokens.every((token) => normalized.includes(token));
 }
 
+type SearchData = { nodes: NodeItem[]; tasks: Task[] };
+const EMPTY_NODES: NodeItem[] = [];
+const EMPTY_TASKS: Task[] = [];
 const POSITION_KEY = "pc.searchbar.position";
+let searchChannelSequence = 0;
 
 export function GlobalSearchBar({ onNodeSelect }: GlobalSearchBarProps) {
   const isMobile = useIsMobile();
   const [query, setQuery] = useState("");
-  const [nodes, setNodes] = useState<NodeItem[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [searchState, setSearchState] = useState<SearchSessionState<SearchData>>({ status: "loading" });
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const nodes = searchState.status === "ready" ? searchState.data.nodes : EMPTY_NODES;
+  const tasks = searchState.status === "ready" ? searchState.data.tasks : EMPTY_TASKS;
   const [isOpen, setIsOpen] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const [showNodes, setShowNodes] = useState(true);
@@ -94,32 +101,42 @@ export function GlobalSearchBar({ onNodeSelect }: GlobalSearchBarProps) {
   // Keep the draggable position and all search/navigation contracts elsewhere.
   const dockedInNucleo = /^\/nucleo\/?$/.test(pathname);
 
+  const searchActive = isGlobalSearchActive(isMobile, isOpen, query);
+
   useEffect(() => {
-    const fetchData = async () => {
-      const [nodesRes, tasksRes] = await Promise.all([
-        supabase.from("nodes").select("id, title, parent_id, is_visible"),
-        supabase.from("tasks").select("id, title, description, node_id"),
-      ]);
-      if (nodesRes.data) setNodes(nodesRes.data);
-      if (tasksRes.data) setTasks(tasksRes.data);
-    };
-    fetchData();
+    if (!searchActive) {
+      setSearchState({ status: "loading" });
+      return;
+    }
 
-    const nodesChannel = supabase
-      .channel("global-search-nodes")
-      .on("postgres_changes", { event: "*", schema: "public", table: "nodes" }, fetchData)
-      .subscribe();
-
-    const tasksChannel = supabase
-      .channel("global-search-tasks")
-      .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, fetchData)
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(nodesChannel);
-      supabase.removeChannel(tasksChannel);
-    };
-  }, []);
+    return startGlobalSearchSession<SearchData>({
+      load: async (signal) => {
+        const [nodesRes, tasksRes] = await Promise.all([
+          supabase.from("nodes").select("id, title, parent_id, is_visible").abortSignal(signal),
+          supabase.from("tasks").select("id, title, description, node_id").abortSignal(signal),
+        ]);
+        if (nodesRes.error || tasksRes.error) throw new Error("Global search unavailable");
+        return { nodes: nodesRes.data ?? [], tasks: tasksRes.data ?? [] };
+      },
+      subscribe: (refresh) => {
+        const channel = supabase
+          .channel(`global-search-active-${++searchChannelSequence}`)
+          .on("postgres_changes", { event: "*", schema: "public", table: "nodes" }, refresh)
+          .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, refresh)
+          .subscribe((status) => {
+            // Reconcile the initial subscription handshake and reconnects.
+            if (status === "SUBSCRIBED") refresh();
+          });
+        const onVisible = () => { if (!document.hidden) refresh(); };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+          document.removeEventListener("visibilitychange", onVisible);
+          void supabase.removeChannel(channel);
+        };
+      },
+      onState: setSearchState,
+    });
+  }, [searchActive, searchAttempt]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -414,7 +431,14 @@ export function GlobalSearchBar({ onNodeSelect }: GlobalSearchBarProps) {
               </label>
             </div>
 
-            {results.length === 0 ? (
+            {searchState.status === "loading" ? (
+              <div role="status" className="p-4 text-center text-muted-foreground">Carregando busca...</div>
+            ) : searchState.status === "error" ? (
+              <div role="status" className="p-4 text-center text-muted-foreground">
+                Não foi possível carregar a busca.
+                <button type="button" onClick={() => setSearchAttempt((attempt) => attempt + 1)} className="ml-2 underline">Tentar novamente</button>
+              </div>
+            ) : results.length === 0 ? (
               <div className="p-4 text-center text-muted-foreground">Nenhum resultado</div>
             ) : (
               <div className="py-1">
