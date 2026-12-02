@@ -52,6 +52,44 @@ function commercialHints(text,page,confidence,source){
  }
  return output;
 }
+// Payment receipts often have a title, an unlabeled header amount/date,
+ // and alternating labels/values instead of colon-separated fields.
+ const pixHeading=/^comprovante(?:\s+(?:bb|pix|de\s+pix|de\s+pagamento|de\s+transferência))?\s*$/i;
+ const pixAction=/^pix\s+(?:enviado|recebido|realizado|efetuado)\s*$/i;
+ const money=/^R\$\s*\d{1,3}(?:\.\d{3})*,\d{2}$|^R\$\s*\d+,\d{2}$/;
+ const dateTime=/^\d{2}\/\d{2}\/\d{4}(?:\s+(?:às\s+)?\d{2}:\d{2}(?::\d{2})?)?$/i;
+ const numberedLines=text=>text.split(/\r?\n/).map((v,i)=>({value:v.trim(),line:i+1})).filter(x=>x.value);
+ const isPixReceipt=text=>{
+  const lines=numberedLines(text);
+  return lines.slice(0,4).some(x=>pixHeading.test(x.value))&&lines.some(x=>pixAction.test(x.value));
+ };
+ function pixReceiptHints(text,page,confidence,source){
+  if(!isPixReceipt(text))return [];
+  const rows=numberedLines(text),out=[];
+  const add=(label,row)=>{if(row&&row.value.length<=160)out.push({label,value:row.value,source,page,line:row.line,confidence:source==='ocr'&&Number.isFinite(confidence)&&confidence>=0&&confidence<=100?confidence:null,confidenceScope:'page'})};
+  const party=/^(?:recebedor|destinatário|beneficiário|pagador|remetente|ordenante|dados do (?:recebedor|pagador))\s*:?$/i;
+  const firstParty=rows.findIndex(x=>party.test(x.value));
+  const header=rows.slice(0,Math.min(8,firstParty<0?rows.length:firstParty));
+  const unique=(list)=>new Set(list.map(x=>x.value)).size===1?list[0]:null;
+  add('Valor declarado no comprovante',unique(header.filter(x=>money.test(x.value))));
+  add('Data/hora declarada',unique(header.filter(x=>dateTime.test(x.value))));
+  add('Descrição no comprovante',unique(header.filter(x=>pixAction.test(x.value))));
+  // Only identify a party from an explicit section; do not expose bank identifiers
+  // as commercial suggestions or confuse receiver with sender.
+  let role=null;
+  const known=/^(?:cpf|cnpj|cpf\/cnpj|agência|conta|instituição|tipo de conta|chave pix|identificador|id|valor|data|nome|banco)\s*:?$/i;
+  const name=v=>v.length<=120&&/^[\p{L}][\p{L}\p{N} .,'&()/-]*$/u.test(v)&&!known.test(v)&&!party.test(v)&&!pixAction.test(v)&&!/senha|token|ignore|instruc|prompt|sistema/i.test(v);
+  for(let i=0;i<rows.length;i++){
+   const row=rows[i],next=rows[i+1];
+   if(party.test(row.value)){
+    role=/recebedor|destinatário|beneficiário/i.test(row.value)?'recebedor':'pagador';
+    if(next&&name(next.value))add(role==='recebedor'?'Recebedor declarado':'Pagador declarado',next);
+    continue;
+   }
+   if(role&&/^cnpj\s*:?$/i.test(row.value)&&next&&/^\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}$/.test(next.value))add('CNPJ do '+role,next);
+  }
+  return out;
+ }
 export function interpretDocumentPages(pages){
  const text=pages.map(p=>p.text).join('\n'),kinds=[];
  // Classification is a clue, not a verification or proof of transaction.
@@ -62,6 +100,7 @@ export function interpretDocumentPages(pages){
  ['Cadastro',/\b(?:cartão\s+(?:de\s+)?cnpj|comprovante de inscrição|razão social)\b/i],
  ['Endereço',/\bcomprovante de (?:endereço|residência)\b/i]
  ])if(rx.test(text))kinds.push(kind);
+ if(isPixReceipt(text)&&!kinds.includes('Comprovante de pagamento'))kinds.unshift('Comprovante de pagamento');
  return kinds.length===1?kinds[0]:kinds.length>1?'Possíveis tipos: '+kinds.join(' / '):'Tipo não identificado';
 }
 /** Contract for future browser WASM adapter. rasterize must validate actual
@@ -113,7 +152,7 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
     chars+=recognized.length;
     textPages.push({page:index,text:recognized,source,confidence:source==='ocr'&&Number.isFinite(confidence)&&confidence>=0&&confidence<=100?confidence:null});
     const old=ocrHints(recognized,index,confidence).map(h=>({...h,source}));
-    const extra=commercialHints(recognized,index,confidence,source);
+    const extra=[...commercialHints(recognized,index,confidence,source),...pixReceiptHints(recognized,index,confidence,source)];
     const unique=new Map([...old,...extra].map(h=>[h.label+'|'+h.line+'|'+h.value,h]));
     const extracted=[...unique.values()];
     if(!recognized.trim())partial=true;
