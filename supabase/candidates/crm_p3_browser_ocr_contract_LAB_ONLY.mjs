@@ -76,17 +76,17 @@ function commercialHints(text,page,confidence,source){
   add('Descrição no comprovante',unique(header.filter(x=>pixAction.test(x.value))));
   // Only identify a party from an explicit section; do not expose bank identifiers
   // as commercial suggestions or confuse receiver with sender.
-  let role=null;
+  let role=null,roleAt=-1;
   const known=/^(?:cpf|cnpj|cpf\/cnpj|agência|conta|instituição|tipo de conta|chave pix|identificador|id|valor|data|nome|banco)\s*:?$/i;
   const name=v=>v.length<=120&&/^[\p{L}][\p{L}\p{N} .,'&()/-]*$/u.test(v)&&!known.test(v)&&!party.test(v)&&!pixAction.test(v)&&!/senha|token|ignore|instruc|prompt|sistema/i.test(v);
   for(let i=0;i<rows.length;i++){
    const row=rows[i],next=rows[i+1];
    if(party.test(row.value)){
-    role=/recebedor|destinatário|beneficiário/i.test(row.value)?'recebedor':'pagador';
+    role=/recebedor|destinatário|beneficiário/i.test(row.value)?'recebedor':'pagador';roleAt=i;
     if(next&&name(next.value))add(role==='recebedor'?'Recebedor declarado':'Pagador declarado',next);
     continue;
    }
-   if(role&&/^cnpj\s*:?$/i.test(row.value)&&next&&/^\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}$/.test(next.value))add('CNPJ do '+role,next);
+   if(role&&i-roleAt<=3&&/^cnpj\s*:?$/i.test(row.value)&&next&&/^\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}$/.test(next.value))add('CNPJ do '+role,next);
   }
   return out;
  }
