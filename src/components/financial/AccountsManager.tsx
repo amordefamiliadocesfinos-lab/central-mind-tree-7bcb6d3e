@@ -18,6 +18,7 @@ import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/
 import {balanceAdjustment,requirePositiveMoney} from '@/lib/financial/manualMoney';
 import {postDirectCash} from '@/lib/financial/directCashPosting';
 import {MovementReviewDialog} from './MovementReviewDialog';
+import {TransferReviewDialog} from './TransferReviewDialog';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency, cn } from '@/lib/utils';
@@ -87,6 +88,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const invoiceBusy=useRef(false);
   const [transferSubmitting,setTransferSubmitting]=useState(false);
   const [transferReview,setTransferReview]=useState(false);
+  const [transferReference,setTransferReference]=useState('');
+  const [transferAuditOpen,setTransferAuditOpen]=useState(false);
+  const [transferAuditFilter,setTransferAuditFilter]=useState('');
   const [invoiceReview,setInvoiceReview]=useState(false);
   useEffect(() => {
     if (quickTransfer) {
@@ -417,7 +421,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     if(transferBusy.current||transferReview)return;
-    const value=Number(transferForm.value);
+    let value:number;
+    try{value=requirePositiveMoney(transferForm.value)/100;}catch(e){toast({variant:'destructive',title:e instanceof Error?e.message:'Valor inválido.'});return;}
     const from=accounts.find(a=>a.id===transferForm.from_account&&a.is_active&&a.type!=='cartao');
     const to=accounts.find(a=>a.id===transferForm.to_account&&a.is_active&&a.type!=='cartao');
     if(!from||!to||from.id===to.id||!Number.isFinite(value)||value<=0||Math.abs(value*100-Math.round(value*100))>0.000001){
@@ -427,6 +432,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     try {
       const date=format(new Date(),'yyyy-MM-dd');
       const token=crypto.randomUUID();
+      setTransferReference(token);
       const notes='FIN-E3:transfer:'+token+' · '+transferForm.notes;
       const {data,error}=await supabase.from('financial_entries').insert([
         {type:'pagar',description:'Transferência para '+to.name,value,due_date:date,account_id:from.id,notes},
@@ -686,6 +692,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter('');setTransferAuditOpen(true);}}>Conferir transferências</Button>{transferReference&&<Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir última transferência</Button>}</div>
+      {transferAuditOpen&&<TransferReviewDialog initialReference={transferAuditFilter} onClose={()=>setTransferAuditOpen(false)}/>}
       {movementError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{movementError} <Button variant="outline" size="sm" onClick={fetchMovements}>Consultar novamente</Button></div>}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1462,7 +1470,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
           </DialogHeader>
 
           <form onSubmit={handleTransfer} className="space-y-4">
-            {transferReview&&<p role="alert" className="text-sm text-destructive">Confira a operação nas contas antes de reabrir o Financeiro. Não repita sem conferir.</p>}
+            {transferReview&&<div role="alert" className="text-sm text-destructive space-y-2"><p>Confira a operação nas contas antes de reabrir o Financeiro. Não repita sem conferir.</p>{transferReference&&<p className="break-all">Referência: {transferReference}</p>}<Button type="button" variant="outline" onClick={()=>{setTransferDialogOpen(false);setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir registros da operação</Button></div>}
             <div className="space-y-2">
               <Label>Conta de origem *</Label>
               <Select 
@@ -1473,7 +1481,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                   <SelectValue placeholder="Selecionar conta" />
                 </SelectTrigger>
                 <SelectContent>
-                  {accounts.map((acc) => (
+                  {accounts.filter(a=>a.is_active&&a.type!=='cartao'&&a.id!==transferForm.to_account).map((acc) => (
                     <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
                   ))}
                 </SelectContent>
@@ -1490,7 +1498,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                   <SelectValue placeholder="Selecionar conta" />
                 </SelectTrigger>
                 <SelectContent>
-                  {accounts.filter(a => a.id !== transferForm.from_account).map((acc) => (
+                  {accounts.filter(a => a.is_active&&a.type!=='cartao'&&a.id !== transferForm.from_account).map((acc) => (
                     <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
                   ))}
                 </SelectContent>
