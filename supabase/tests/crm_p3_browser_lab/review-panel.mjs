@@ -4,10 +4,10 @@ import {rasterize,createWorker} from './adapter.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function element(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport,onEvidenceChange){
- let context,active=null,version=0,poll,result=null,preview=null,destroyed=false,timings=null;
+ let context,active=null,version=0,poll,result=null,preview=null,destroyed=false,timings=null,readTimings=null,progressTick;
  const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
- const section=element('section');Object.assign(section.style,{display:'grid',gap:'10px',padding:'12px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
+ const section=element('section');Object.assign(section.style,{display:'grid',minWidth:'0',maxWidth:'100%',gap:'8px',padding:'10px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
  const historical=config?.historical===true;
  const title=element('h2',historical?'Análise de anexo histórico':'Análise documental — OCR consultivo');const notice=element('p',historical?'Referência legada da mensagem, não arquivo privado. Conteúdo consultivo; autenticidade não verificada. Nenhuma informação será salva.':'Fonte documental, não declaração do cliente. Nenhuma informação será salva no cadastro.');
  const label=element('label'),confirm=element('input');confirm.type='checkbox';confirm.id='ocr-confirm';label.append(confirm,document.createTextNode(' Conferi a finalidade e quero analisar este documento.'));
@@ -17,26 +17,27 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
 
  const status=element('p','');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  Object.assign(status.style,{padding:'8px',borderRadius:'6px',background:'rgba(100,116,139,.10)',overflowWrap:'anywhere'});
- const findings=element('div');Object.assign(findings.style,{display:'grid',gap:'8px',overflowWrap:'anywhere'});findings.setAttribute('aria-label','Informações reconhecidas');
- section.append(title,notice,label,view,start,cancel,close,status,findings);root.replaceChildren(section);
+ const elapsed=element('p','');elapsed.setAttribute('aria-hidden','true');elapsed.hidden=true;Object.assign(elapsed.style,{fontSize:'12px',fontVariantNumeric:'tabular-nums',margin:'0'});
+ const findings=element('div');Object.assign(findings.style,{display:'grid',minWidth:'0',gap:'8px',overflowWrap:'anywhere'});findings.setAttribute('aria-label','Informações reconhecidas');
+ section.append(title,notice,label,view,start,cancel,close,status,elapsed,findings);root.replaceChildren(section);
  function discardPreview(){if(preview){preview.page.close();preview.raster.close();preview=null}}
- function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;timings=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
+ function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';result=null;timings=null;readTimings=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
  function usable(){return enabled&&!destroyed&&context&&[context.assetId,context.contactId,context.conversationId,context.messageId].every(uuid)}
  function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;view.disabled=start.disabled;view.style.opacity=view.disabled?'0.65':'1';cancel.disabled=!active;close.disabled=(!result&&!preview)||!!active;cancel.hidden=!active;close.hidden=(!result&&!preview)||!!active;cancel.style.display=active?'block':'none';close.style.display=(result||preview)&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
  function setContext(next){clear(context?'Atendimento alterado. Confirme a finalidade novamente.':'Marque a confirmação para iniciar a análise.');context=next?Object.freeze({...next}):null;refresh()}
- async function request(path,ctx,signal){
+ async function request(path,ctx,signal,observeRead){
   if(!usable()||context!==ctx||signal?.aborted)throw Error('context changed');
-  if(pilot)return pilotTransport.request(path.endsWith('/read')?'read':'authorize',ctx,signal);
+  if(pilot)return pilotTransport.request(path.endsWith('/read')?'read':'authorize',ctx,signal,observeRead);
   const token=accessToken();if(typeof token!=='string'||!token)throw Error('session');
   return fetch(path,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal,headers:{authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({asset_id:ctx.assetId,contact_id:ctx.contactId,conversation_id:ctx.conversationId,message_id:ctx.messageId,purpose:'ocr'})});
  }
  async function authorize(ctx,signal){return (await request('/lab/ocr/authorize',ctx,signal)).status===204}
- async function readPrivate(ctx,signal){
-  const res=await request('/lab/ocr/read',ctx,signal);if(!res.ok||!res.body)throw Error('read denied');
-  const mime=(res.headers.get('content-type')||'').split(';')[0],reader=res.body.getReader(),chunks=[];let n=0;
+ async function readPrivate(ctx,signal,observeRead){
+  const res=await request('/lab/ocr/read',ctx,signal,observeRead);if(!res.ok||!res.body)throw Error('read denied');
+  const mime=(res.headers.get('content-type')||'').split(';')[0],reader=res.body.getReader(),chunks=[];let n=0;const bodyStarted=performance.now();
   try{while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>5242880)throw Error('limit');chunks.push(value)}
    if(n<1)throw Error('empty');const bytes=new Uint8Array(n);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.length}return {bytes,mime}
-  }finally{for(const chunk of chunks)chunk.fill(0);await reader.cancel().catch(()=>{});reader.releaseLock()}
+  }finally{for(const chunk of chunks)chunk.fill(0);await reader.cancel().catch(()=>{});reader.releaseLock();observeRead?.('Recebimento do corpo',performance.now()-bodyStarted)}
  }
  function render(r,ctx){
   findings.replaceChildren();
@@ -55,17 +56,31 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    Object.assign(pre.style,{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:'280px',overflowY:'auto',fontFamily:'inherit',fontSize:'12px',padding:'8px',background:'rgba(100,116,139,.08)'});
    details.append(pre);
   }
-  if(timings){const measured=element('details');measured.append(element('summary','Tempo por etapa'));for(const [name,ms] of Object.entries(timings))measured.append(element('p',name+': '+(ms/1000).toFixed(2)+' s'));meta.append(measured)}
+  if(timings){
+   const measured=element('details');measured.append(element('summary','Tempo por etapa'));
+   for(const [name,ms] of Object.entries(timings))measured.append(element('p',name+': '+(ms/1000).toFixed(2)+' s'));
+   if(readTimings&&Object.keys(readTimings).length){measured.append(element('p','Detalhes da leitura (já incluídos em Leitura do arquivo):'));for(const [name,ms] of Object.entries(readTimings))measured.append(element('p',name+': '+(ms/1000).toFixed(2)+' s'))}
+   meta.append(measured);
+   const main=Object.entries(timings).filter(([name])=>name!=='Total').sort((a,b)=>b[1]-a[1])[0];
+   if(main){const hint=element('button','Maior etapa: '+main[0]+' · '+(main[1]/1000).toFixed(2)+' s — ver tempos');hint.type='button';Object.assign(hint.style,{textAlign:'left',fontSize:'12px',fontWeight:'600',textDecoration:'underline'});hint.addEventListener('click',()=>{meta.open=true;measured.open=true});findings.append(hint)}
+  }
   findings.append(meta,details);
   const values=new Map();for(const h of r.hints){if(!values.has(h.label))values.set(h.label,new Set());values.get(h.label).add(h.value)}
   for(const h of r.hints){const item=element('article'),origin=element('details');origin.append(element('summary','Fonte'));origin.append(element('p',(h.source==='pdf_text'?'Texto PDF':'OCR')+' · página '+h.page+' · linha '+h.line+' · confiança da página: '+(h.confidence===null?'não informada':h.confidence.toFixed(1)+'%')));item.append(element('h3',h.label),element('p',h.value),origin);if(values.get(h.label).size>1)item.append(element('p','Valores divergentes — confira as fontes.'));findings.append(item)}
   if(r.documentItems?.length){
    const block=element('section'),heading=element('h3','Itens reconhecidos — confira com o original'),wrap=element('div'),table=element('table'),head=element('thead'),body=element('tbody'),tr=element('tr');
-   Object.assign(wrap.style,{overflowX:'auto',maxWidth:'100%'});
-   Object.assign(table.style,{borderCollapse:'collapse',width:'100%',fontSize:'12px'});
-   for(const label of ['Produto','Quantidade','Unitário','Total da linha','Origem']){const th=element('th',label);th.scope='col';Object.assign(th.style,{padding:'4px',textAlign:'left',borderBottom:'1px solid #94a3b8'});tr.append(th)}
+   Object.assign(block.style,{minWidth:'0'});
+   Object.assign(wrap.style,{overflowX:'auto',maxWidth:'100%',minWidth:'0'});wrap.tabIndex=0;wrap.setAttribute('aria-label','Tabela de itens — rolagem horizontal se necessária');
+   Object.assign(table.style,{borderCollapse:'collapse',width:'100%',minWidth:'360px',fontSize:'12px'});
+   table.setAttribute('aria-label','Itens reconhecidos no documento');
+   for(const label of ['Produto','Qtd.','Unitário','Total']){const th=element('th',label);th.scope='col';Object.assign(th.style,{padding:'4px',textAlign:'left',borderBottom:'1px solid #94a3b8'});tr.append(th)}
    head.append(tr);
-   for(const item of r.documentItems){const row=element('tr');for(const value of [item.product+(item.code?' · Cód. '+item.code:''),item.quantity+(item.unit?' '+item.unit:''),item.unitPrice,item.lineTotal,'Página '+item.page+(item.rowKind==='text'?' · linhas '+item.row+'–'+item.endLine:' · linha geométrica '+item.row)]){const td=element('td',value);Object.assign(td.style,{padding:'4px',verticalAlign:'top',borderBottom:'1px solid #94a3b833'});row.append(td)}body.append(row)}
+   for(const item of r.documentItems){
+    const row=element('tr'),product=element('td'),name=element('p',item.product),origin=element('p','Página '+item.page+(item.rowKind==='text'?' · linhas '+item.row+'–'+item.endLine:' · linha geométrica '+item.row));
+    Object.assign(product.style,{padding:'6px 4px',verticalAlign:'top',minWidth:'125px',borderBottom:'1px solid #94a3b833'});Object.assign(name.style,{fontWeight:'600',margin:'0',overflowWrap:'break-word'});Object.assign(origin.style,{fontSize:'10px',opacity:'0.75',margin:'2px 0 0'});
+    product.append(name);if(item.code){const code=element('p','Cód. '+item.code);Object.assign(code.style,{fontSize:'11px',margin:'0'});product.append(code)}product.append(origin);row.append(product);
+    for(const value of [item.quantity+(item.unit?' '+item.unit:''),item.unitPrice,item.lineTotal]){const td=element('td',value);Object.assign(td.style,{padding:'6px 4px',verticalAlign:'top',whiteSpace:'nowrap',textAlign:'right',fontVariantNumeric:'tabular-nums',borderBottom:'1px solid #94a3b833'});row.append(td)}body.append(row);
+   }
    table.append(head,body);wrap.append(table);block.append(heading,wrap,element('p','Valores declarados no PDF. Podem ser encaminhados ao Assistente após conferência explícita; não serão gravados.'));findings.append(block);
   }
   if(r.itemsPartial) findings.append(element('p','Leitura de itens parcial ou ambígua. Confira o documento original.'));
@@ -126,13 +141,16 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   if(!usable()||!confirm.checked||active)return;
   clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;discardPreview();findings.replaceChildren();
   const startedAt=performance.now(),ctx=context,id=++version,ctl=new AbortController();active=ctl;status.textContent='Autorizando leitura do documento…';refresh();
-  let stage='autorização';timings=null;const measures={};
+  let stage='autorização';timings=null;readTimings=null;const measures={},readMeasures={};
+  elapsed.hidden=false;elapsed.textContent='Tempo decorrido: 0 s';
+  progressTick=setInterval(()=>{if(id===version&&!ctl.signal.aborted)elapsed.textContent='Tempo decorrido: '+Math.floor((performance.now()-startedAt)/1000)+' s'},1000);
+  const recordRead=(name,ms)=>{if(['Validação da referência','Resposta do armazenamento','Recebimento do corpo'].includes(name)&&Number.isFinite(ms)&&ms>=0)readMeasures[name]=(readMeasures[name]??0)+ms};
   const measure=async(name,fn)=>{const start=performance.now();try{return await fn()}finally{measures[name]=(measures[name]??0)+performance.now()-start}};
   const progress=(name,message)=>{if(id===version&&!ctl.signal.aborted){stage=name;status.textContent=message}};
   try{
-   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>measure('Autorizações',()=>authorize(ctx,signal)),readPrivate:(_,__,signal)=>{progress('leitura',historical?'Carregando anexo histórico…':'Carregando documento privado…');return measure('Leitura do arquivo',()=>readPrivate(ctx,signal))},rasterize:async(...args)=>{progress('preparação','Extraindo texto do PDF ou preparando imagem…');const res=await measure('Preparação',()=>rasterize(...args));return {...res,close:()=>res.close(),page:(...p)=>measure('Rasterização',()=>res.page(...p)),...(typeof res.text==='function'?{text:(...p)=>measure('Extração textual',()=>res.text(...p))}:{}),...(typeof res.textWithItems==='function'?{textWithItems:(...p)=>measure('Extração textual',()=>res.textWithItems(...p))}:{})}},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await measure('Inicialização OCR',()=>createWorker(signal));return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return measure('Reconhecimento OCR',()=>w.recognize(...args))}}}},ctl.signal);
+   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>{progress('autorização','Validando acesso ao documento…');return measure('Autorizações',()=>authorize(ctx,signal))},readPrivate:(_,__,signal)=>{progress('leitura',historical?'Carregando anexo histórico…':'Carregando documento privado…');return measure('Leitura do arquivo',()=>readPrivate(ctx,signal,recordRead))},rasterize:async(...args)=>{progress('preparação','Preparando documento para leitura…');const res=await measure('Preparação',()=>rasterize(...args));return {...res,close:()=>res.close(),page:(...p)=>{progress('rasterização','Preparando imagem da página…');return measure('Rasterização',()=>res.page(...p))},...(typeof res.text==='function'?{text:(...p)=>{progress('extração textual','Extraindo texto do PDF…');return measure('Extração textual',()=>res.text(...p))}}:{}),...(typeof res.textWithItems==='function'?{textWithItems:(...p)=>{progress('extração textual','Extraindo texto e itens do PDF…');return measure('Extração textual',()=>res.textWithItems(...p))}}:{})}},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await measure('Inicialização OCR',()=>createWorker(signal));return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return measure('Reconhecimento OCR',()=>w.recognize(...args))}}}},ctl.signal);
    if(id!==version||context!==ctx||ctl.signal.aborted)return;
-   timings=Object.freeze({...measures,'Total':performance.now()-startedAt});result=r;render(r,ctx);status.textContent='Análise concluída em '+Math.max(0,Math.round((performance.now()-startedAt)/1000))+' s — revise as informações.';
+   timings=Object.freeze({...measures,'Total':performance.now()-startedAt});readTimings=Object.freeze({...readMeasures});result=r;render(r,ctx);status.textContent='Análise concluída em '+Math.max(0,Math.round(timings.Total/1000))+' s — revise as informações.';
    // A definitive denial clears immediately. A transient network failure hides
    // the result and gives one bounded retry, without rerunning OCR or retaining on disk.
    let checking=false,transientSince=0;
@@ -152,7 +170,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
     }finally{checking=false}
    },10000);
   }catch{if(id===version)clear('Análise indisponível na etapa de '+stage+'. Confirme novamente para tentar. Nenhum dado foi salvo.')}
-  finally{if(id===version){active=null;refresh()}}
+  finally{if(id===version){clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';active=null;refresh()}}
  });
  cancel.addEventListener('click',()=>clear('Análise cancelada. Resultado removido.'));
  close.addEventListener('click',()=>clear('Resultado removido.'));
