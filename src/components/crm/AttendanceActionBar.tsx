@@ -13,10 +13,11 @@ import { getResultConfirmationContext } from '@/lib/crm/resultConfirmationContex
 
 interface Props {
   busy?: boolean;
+  writeBlocked?: boolean;
   /** CRM-COR-01/04: identidade do atendimento (contato+conversa) dono deste formulário. */
   contextKey: string;
   onOutcome: (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin) => Promise<boolean>;
-  onSnooze: (when: number | string) => void | Promise<void>;
+  onSnooze: (when: number | string) => Promise<boolean>;
   /** F4.2: Resultado sugerido pela IA. Apenas pré-seleciona; o operador confirma. */
   presetResultCode?: string | null;
   /** Abre um fluxo já existente a partir de uma decisão contextual externa. */
@@ -29,7 +30,7 @@ interface Props {
   reviewRequest?: number;
 }
 
-export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSnooze, presetResultCode, openModeRequest, taskContextTitle, formPortalTarget, onModeChange, reviewRequest }: Props) {
+export function AttendanceActionBar({ busy = false, writeBlocked = false, contextKey, onOutcome, onSnooze, presetResultCode, openModeRequest, taskContextTitle, formPortalTarget, onModeChange, reviewRequest }: Props) {
   const [mode, setMode] = useState<'outcome' | 'snooze' | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [date, setDate] = useState('');
@@ -115,7 +116,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
   }, [mode, reviewRequest, formPortalTarget, contextKey]);
 
   const submitResult = async () => {
-    if (!resultCode || (needsReturnDate && !date) || busy || resultWriteInFlight.current) return;
+    if (!resultCode || (needsReturnDate && !date) || busy || writeBlocked || resultWriteInFlight.current) return;
     resultWriteInFlight.current = true;
     setSubmittingResult(true);
     const submittedContextKey = contextKey;
@@ -132,6 +133,18 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
       resultWriteInFlight.current = false;
       setSubmittingResult(false);
     }
+  };
+
+  const submitSnooze = async (when: number | string) => {
+    if (busy || writeBlocked || resultWriteInFlight.current) return;
+    resultWriteInFlight.current = true;
+    setSubmittingResult(true);
+    const submittedContextKey = contextKey;
+    try {
+      if (await onSnooze(when) && currentContextKeyRef.current === submittedContextKey) {
+        setMode(null); setDate(''); setTime('');
+      }
+    } finally { resultWriteInFlight.current = false; setSubmittingResult(false); }
   };
 
   const activeForm = (
@@ -224,23 +237,23 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
           )}
           {needsReturnDate && <p className="text-[11px] text-amber-700 dark:text-amber-400">Use somente quando o cliente combinou o retorno. Para planejar uma retomada interna sem acordo, use Adiar. Sem horário definido, o retorno fica acionável ao longo do dia.</p>}
           <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => { setMode(null); setResultCode(''); setDate(''); setTime(''); }}>Cancelar</Button>
-            <Button size="sm" className="h-8 text-xs" disabled={!resultCode || (needsReturnDate && !date) || busy || submittingResult} onClick={() => void submitResult()}>{submittingResult ? 'Registrando...' : 'Confirmar resultado'}</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-xs" disabled={busy || submittingResult} onClick={() => { setMode(null); setResultCode(''); setDate(''); setTime(''); }}>Cancelar</Button>
+            <Button size="sm" className="h-8 text-xs" disabled={!resultCode || (needsReturnDate && !date) || busy || writeBlocked || submittingResult} onClick={() => void submitResult()}>{submittingResult ? 'Registrando...' : 'Confirmar resultado'}</Button>
           </div>
         </div>
       )}
       {mode === 'snooze' && (
         <div className="space-y-2">
           <div className="grid grid-cols-3 gap-1.5">
-            <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={async () => { await onSnooze(1); setMode(null); }}>Amanhã</Button>
-            <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={async () => { await onSnooze(3); setMode(null); }}>3 dias</Button>
-            <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={async () => { await onSnooze(7); setMode(null); }}>7 dias</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-[11px]" disabled={busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(1)}>Amanhã</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-[11px]" disabled={busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(3)}>3 dias</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-[11px]" disabled={busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(7)}>7 dias</Button>
           </div>
           <div className="flex gap-2">
             <Input type="date" className="h-8 text-xs" value={date} min={new Date().toISOString().slice(0, 10)} onChange={event => setDate(event.target.value)} />
-            <Button size="sm" className="h-8 text-xs" disabled={!date} onClick={async () => { await onSnooze(date); setMode(null); setDate(''); }}>Confirmar</Button>
+            <Button size="sm" className="h-8 text-xs" disabled={!date || busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(date)}>Confirmar</Button>
           </div>
-          <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" onClick={() => { setMode(null); setDate(''); setTime(''); }}>Cancelar adiamento</Button>
+          <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" disabled={busy || submittingResult} onClick={() => { setMode(null); setDate(''); setTime(''); }}>Cancelar adiamento</Button>
         </div>
       )}
     </div>
@@ -249,11 +262,11 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
   return (
     <div className="rounded-lg border bg-muted/20 p-1.5 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || mode !== null} onClick={() => setMode('outcome')}>
+        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || writeBlocked || mode !== null} onClick={() => setMode('outcome')}>
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
           Registrar resultado <ChevronDown className="h-3 w-3" />
         </Button>
-        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || mode !== null} onClick={() => setMode('snooze')}>
+        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || writeBlocked || mode !== null} onClick={() => setMode('snooze')}>
           <CalendarClock className="h-3.5 w-3.5" /> Adiar
         </Button>
       </div>

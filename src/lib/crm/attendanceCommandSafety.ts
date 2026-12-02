@@ -29,3 +29,65 @@ export function createAttendanceWriteGate(): AttendanceWriteGate {
     locked() { return active; },
   };
 }
+
+/** R06 — leitura de contraprova; nenhum escritor nem nova decisão comercial. */
+export interface CrmWriteReceipt {
+  contactId: string;
+  conversationId: string;
+  kind: 'result' | 'snooze';
+  label: string;
+  dueAt: string | null;
+  actionTitle: string | null;
+  resultCode?: string;
+  recordedAt?: string;
+  status: 'writing' | 'reading' | 'confirmed' | 'uncertain';
+  elapsedMs?: number;
+}
+export interface CrmWriteSnapshot {
+  id: string;
+  conversation_id: string;
+  last_result_code: string | null;
+  last_result_at: string | null;
+  official_task_present: boolean;
+  next_action_title: string | null;
+  next_action_text: string | null;
+  next_action_date: string | null;
+  return_at: string | null;
+  attendance_state: string | null;
+}
+function sameInstant(left?: string | null, right?: string | null): boolean {
+  return Boolean(left && right && Number.isFinite(Date.parse(left)) && Date.parse(left) === Date.parse(right));
+}
+/** Só confirma uma leitura posterior ao retorno positivo do escritor. */
+export function confirmCrmWriteReadback(receipt: CrmWriteReceipt, snapshot?: CrmWriteSnapshot | null): boolean {
+  if (receipt.status !== 'reading' || !snapshot || snapshot.id !== receipt.contactId || snapshot.conversation_id !== receipt.conversationId) return false;
+  if (receipt.kind === 'snooze') {
+    return snapshot.official_task_present && Boolean(snapshot.next_action_title?.trim())
+      && sameInstant(snapshot.next_action_date, receipt.dueAt) && sameInstant(snapshot.return_at, receipt.dueAt)
+      && snapshot.attendance_state === 'retornar_em';
+  }
+  if (snapshot.last_result_code !== receipt.resultCode || !sameInstant(snapshot.last_result_at, receipt.recordedAt)) return false;
+  if (receipt.dueAt) {
+    return snapshot.official_task_present && snapshot.next_action_title === receipt.actionTitle
+      && sameInstant(snapshot.next_action_date, receipt.dueAt);
+  }
+  return !snapshot.official_task_present && !snapshot.next_action_date
+    && (snapshot.next_action_text?.trim() || null) === receipt.actionTitle;
+}
+export interface CrmTaskReadbackExpectation {
+  contactId: string;
+  source: string;
+  title: string;
+  day: string;
+  time: string;
+}
+export function hasConfirmedCrmTask(expectation: CrmTaskReadbackExpectation, rows: readonly {
+  contact_id: string | null; source: string | null; title: string; status: string;
+  scheduled_date: string | null; scheduled_time: string | null;
+}[] | null): boolean {
+  if (!rows) return false;
+  const active = rows.filter(row => row.contact_id === expectation.contactId
+    && row.source === expectation.source && ['pendente','andamento'].includes(row.status));
+  return active.length === 1 && active[0].title === expectation.title
+    && active[0].scheduled_date === expectation.day && active[0].scheduled_time?.slice(0,5) === expectation.time;
+}

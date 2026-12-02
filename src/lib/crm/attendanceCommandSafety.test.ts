@@ -1,4 +1,4 @@
-import { createAttendanceWriteGate, isConfirmedAttendanceMutation } from './attendanceCommandSafety';
+import { createAttendanceWriteGate, isConfirmedAttendanceMutation, confirmCrmWriteReadback, hasConfirmedCrmTask, type CrmWriteReceipt } from './attendanceCommandSafety';
 function assert(ok: unknown, message: string): asserts ok { if (!ok) throw Error('CRM D-01: ' + message); }
 
 assert(isConfirmedAttendanceMutation({ id: 'c-1' }, 'c-1'), 'linha efetivamente alterada');
@@ -14,3 +14,21 @@ gate.release();
 assert(!gate.locked() && gate.acquire(), 'após finalizar permite nova operação');
 gate.release();
 console.log('attendanceCommandSafety.test: OK');
+
+const due = '2026-12-03T12:00:00Z';
+const receipt: CrmWriteReceipt = { contactId:'a', conversationId:'c', kind:'result', label:'Interesse', dueAt:due, actionTitle:'Retomar', resultCode:'CRM-RES-001', recordedAt:'2026-12-02T20:00:00Z', status:'reading' };
+const snapshot = { id:'a', conversation_id:'c', last_result_code:'CRM-RES-001', last_result_at:'2026-12-02T20:00:00+00:00', official_task_present:true, next_action_title:'Retomar', next_action_text:'Retomar', next_action_date:due, return_at:due, attendance_state:'retornar_em' };
+assert(confirmCrmWriteReadback(receipt, snapshot), 'R06: Resultado e obrigação oficial correspondem ao registro');
+assert(!confirmCrmWriteReadback(receipt, {...snapshot,last_result_at:'2026-12-01T20:00:00Z'}), 'R06: mesmo código antigo não comprova nova gravação');
+assert(!confirmCrmWriteReadback(receipt, {...snapshot,conversation_id:'outra'}), 'R06: outro contexto não comprova gravação');
+assert(!confirmCrmWriteReadback(receipt, null), 'R06: leitura ausente não comprova');
+assert(!confirmCrmWriteReadback({...receipt,status:'uncertain'}, snapshot), 'R06: efeito incerto não vira sucesso por coincidência');
+assert(!confirmCrmWriteReadback(receipt, {...snapshot,official_task_present:false}), 'R06: projeção legada não prova tarefa oficial');
+assert(confirmCrmWriteReadback({...receipt,dueAt:null}, {...snapshot,official_task_present:false,next_action_date:null}), 'R06: ação sem data não fabrica tarefa');
+const snooze = {...receipt,kind:'snooze' as const};
+assert(confirmCrmWriteReadback(snooze,snapshot) && !confirmCrmWriteReadback(snooze,{...snapshot,return_at:null}), 'R06: adiamento exige tarefa e retorno coerentes');
+const expectation={contactId:'a',source:'crm_next_action',title:'Retomar',day:'2026-12-03',time:'09:00'};
+const task={contact_id:'a',source:'crm_next_action',title:'Retomar',status:'pendente',scheduled_date:'2026-12-03',scheduled_time:'09:00:00'};
+assert(hasConfirmedCrmTask(expectation,[task]), 'R06: readback oficial título/data/hora');
+assert(!hasConfirmedCrmTask(expectation,[task,task]) && !hasConfirmedCrmTask(expectation,null), 'R06: duplicidade e leitura ausente não confirmam');
+assert(!hasConfirmedCrmTask(expectation,[{...task,contact_id:'b'}]) && !hasConfirmedCrmTask(expectation,[{...task,scheduled_time:'10:00'}]), 'R06: contexto/prazo divergente não confirma');

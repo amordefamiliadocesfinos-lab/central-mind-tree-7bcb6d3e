@@ -299,6 +299,7 @@ export async function applyCanonicalAttendanceResult(input: {
 
   return {
     label: canonicalResult.label,
+    recordedAt: now,
     decision,
     stage: stageResolution,
     nextActionLabel: nextAction?.label ?? null,
@@ -415,8 +416,8 @@ export async function snoozeAttendance(input: { contactId: string; conversationI
 
   await setCrmNextAction({ contactId: input.contactId, title, dueAt: returnAt, conversationId: input.conversationId, syncConversationReturn: true });
   if (input.conversationId) {
-    const { error } = await supabase.from('service_conversations').update({ attendance_state: 'retornar_em', return_at: returnAt, needs_reply: false }).eq('id', input.conversationId);
-    if (error) throw error;
+    const { data: updated, error } = await supabase.from('service_conversations').update({ attendance_state: 'retornar_em', return_at: returnAt, needs_reply: false }).eq('id', input.conversationId).eq('contact_id', input.contactId).select('id').maybeSingle();
+    if (error || updated?.id !== input.conversationId) throw error || new Error('Adiamento sem confirmação da conversa. Confira a obrigação antes de repetir.');
   }
   const { error: historyError } = await supabase.from('contact_history').insert({
     contact_id: input.contactId, event_type: 'follow_up', interaction_type: 'follow_up', event_code: CRM_EVENT_CODES.FOLLOW_UP_SCHEDULED,
