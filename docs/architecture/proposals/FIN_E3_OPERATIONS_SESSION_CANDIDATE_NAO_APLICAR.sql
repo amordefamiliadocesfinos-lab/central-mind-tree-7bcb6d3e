@@ -1,0 +1,120 @@
+-- Laboratory only. Reuse atomic transfer/invoice writers and real-session helper.
+-- No production migration, seed, automatic approval, or change to legacy permissions.
+BEGIN;
+CREATE SCHEMA fin_e3_operations_private;
+REVOKE ALL ON SCHEMA fin_e3_operations_private FROM PUBLIC,anon,authenticated,service_role;
+CREATE TABLE fin_e3_operations_private.requests(
+ id uuid PRIMARY KEY, actor_id uuid NOT NULL REFERENCES auth.users(id), session_id uuid NOT NULL,
+ kind text NOT NULL CHECK(kind IN('transfer','invoice')), payload jsonb NOT NULL,
+ payload_hash text NOT NULL CHECK(payload_hash ~ '^[a-f0-9]{64}$'),
+ requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ request_expires_at timestamptz NOT NULL DEFAULT(clock_timestamp()+interval '24 hours'),
+ approved_at timestamptz, approved_until timestamptz, decision_ref text,
+ CHECK((approved_at IS NULL AND approved_until IS NULL AND decision_ref IS NULL)
+ OR (approved_at IS NOT NULL AND approved_until=approved_at+interval '1 hour' AND nullif(btrim(decision_ref),'') IS NOT NULL))
+);
+ALTER TABLE fin_e3_operations_private.requests ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_e3_operations_private.requests FROM PUBLIC,anon,authenticated,service_role;
+
+-- Canonicalize only supported operation fields; monetary values must be exact.
+CREATE FUNCTION fin_e3_operations_private.normalize_payload(p_kind text,p_payload jsonb)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $normalize$
+DECLARE x record; items jsonb; n integer; total numeric;
+BEGIN
+ IF p_payload IS NULL OR jsonb_typeof(p_payload)<>'object' OR octet_length(p_payload::text)>150000 THEN RAISE EXCEPTION 'invalid operation payload'; END IF;
+ IF p_kind='transfer' THEN
+  SELECT * INTO x FROM jsonb_to_record(p_payload) AS v(source_id uuid,target_id uuid,value numeric,movement_date date,note text);
+  IF x.source_id IS NULL OR x.target_id IS NULL OR x.source_id=x.target_id OR x.movement_date IS NULL
+  OR x.value IS NULL OR x.value::text IN('NaN','Infinity','-Infinity') OR x.value<=0 OR x.value<>round(x.value,2)
+  OR x.value*100>9007199254740991 OR length(coalesce(x.note,''))>1000 THEN RAISE EXCEPTION 'invalid transfer'; END IF;
+  IF (SELECT count(*) FROM public.financial_accounts a WHERE a.id IN(x.source_id,x.target_id) AND a.is_active AND a.type IN('caixa','banco'))<>2 THEN RAISE EXCEPTION 'invalid transfer accounts'; END IF;
+  RETURN jsonb_build_object('source_id',x.source_id,'target_id',x.target_id,'value',round(x.value,2),'movement_date',x.movement_date,'note',coalesce(x.note,''));
+ ELSIF p_kind='invoice' THEN
+  SELECT * INTO x FROM jsonb_to_record(p_payload) AS v(card_id uuid,source_id uuid,movement_date date,period_start date,period_end date,items jsonb);
+  IF x.card_id IS NULL OR x.source_id IS NULL OR x.card_id=x.source_id OR x.movement_date IS NULL OR x.period_start IS NULL OR x.period_end IS NULL OR x.period_start>x.period_end OR x.items IS NULL OR jsonb_typeof(x.items)<>'array' THEN RAISE EXCEPTION 'invalid invoice'; END IF;
+  n:=jsonb_array_length(x.items);
+  IF n NOT BETWEEN 1 AND 500 THEN RAISE EXCEPTION 'invalid invoice items'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM public.financial_accounts a WHERE a.id=x.card_id AND a.is_active AND a.type='cartao') OR NOT EXISTS(SELECT 1 FROM public.financial_accounts a WHERE a.id=x.source_id AND a.is_active AND a.type IN('caixa','banco')) THEN RAISE EXCEPTION 'invalid invoice accounts'; END IF;
+  IF EXISTS(SELECT 1 FROM jsonb_to_recordset(x.items) v(id uuid,value numeric,paid numeric,due_date date) WHERE v.id IS NULL OR v.value IS NULL OR v.paid IS NULL OR v.value::text IN('NaN','Infinity','-Infinity') OR v.paid::text IN('NaN','Infinity','-Infinity') OR v.value<=v.paid OR v.paid<0 OR v.value<>round(v.value,2) OR v.paid<>round(v.paid,2) OR v.value*100>9007199254740991 OR v.due_date IS NULL OR v.due_date NOT BETWEEN x.period_start AND x.period_end) THEN RAISE EXCEPTION 'invalid invoice item'; END IF;
+  IF (SELECT count(DISTINCT v.id) FROM jsonb_to_recordset(x.items) v(id uuid))<>n THEN RAISE EXCEPTION 'duplicate invoice items'; END IF;
+  SELECT jsonb_agg(jsonb_build_object('id',v.id,'value',round(v.value,2),'paid',round(v.paid,2),'due_date',v.due_date) ORDER BY v.id),sum(v.value-v.paid) INTO items,total FROM jsonb_to_recordset(x.items) v(id uuid,value numeric,paid numeric,due_date date);
+  IF total*100>9007199254740991 THEN RAISE EXCEPTION 'invoice total outside safe precision'; END IF;
+  RETURN jsonb_build_object('card_id',x.card_id,'source_id',x.source_id,'movement_date',x.movement_date,'period_start',x.period_start,'period_end',x.period_end,'items',items);
+ END IF;
+ RAISE EXCEPTION 'unsupported operation';
+END $normalize$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.normalize_payload(text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION fin_e3_operations_private.request_operation(p_request uuid,p_kind text,p_payload jsonb)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $request$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; actor uuid:=auth.uid(); sess uuid; canonical jsonb; h text;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation administrator required'; END IF;
+ IF p_request IS NULL THEN RAISE EXCEPTION 'operation request required'; END IF;
+ sess:=(auth.jwt()->>'session_id')::uuid;
+ canonical:=fin_e3_operations_private.normalize_payload(p_kind,p_payload);
+ h:=encode(sha256(convert_to(p_kind||'|'||canonical::text,'UTF8')),'hex');
+ PERFORM pg_advisory_xact_lock(hashtextextended('FIN-E3:operation-request:'||p_request::text,0));
+ SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request;
+ IF q.id IS NULL THEN
+  INSERT INTO fin_e3_operations_private.requests(id,actor_id,session_id,kind,payload,payload_hash)
+  VALUES(p_request,actor,sess,p_kind,canonical,h) RETURNING * INTO q;
+ ELSIF q.actor_id IS DISTINCT FROM actor OR q.session_id IS DISTINCT FROM sess OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM h OR q.payload IS DISTINCT FROM canonical THEN RAISE EXCEPTION 'operation request conflict'; END IF;
+ RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
+END $request$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.request_operation(uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION fin_e3_operations_private.approve_operation(p_request uuid,p_actor uuid,p_session uuid,p_kind text,p_hash text,p_decision text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $approve$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; t timestamptz;
+BEGIN
+ IF current_user<>'postgres' OR session_user<>'postgres' OR auth.uid() IS NOT NULL THEN RAISE EXCEPTION 'trusted administration required'; END IF;
+ IF nullif(btrim(p_decision),'') IS NULL OR length(p_decision)>500 THEN RAISE EXCEPTION 'explicit owner decision required'; END IF;
+ SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request FOR UPDATE;
+ IF q.id IS NULL OR q.actor_id IS DISTINCT FROM p_actor OR q.session_id IS DISTINCT FROM p_session OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM p_hash THEN RAISE EXCEPTION 'operation approval scope mismatch'; END IF;
+ IF q.approved_at IS NOT NULL THEN
+  IF q.decision_ref IS DISTINCT FROM p_decision THEN RAISE EXCEPTION 'operation approval conflict'; END IF;
+  RETURN jsonb_build_object('request_id',q.id,'expires_at',q.approved_until,'replayed',true);
+ END IF;
+ t:=clock_timestamp();
+ IF q.request_expires_at<=t
+ OR NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=q.actor_id AND u.is_anonymous IS FALSE)
+ OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=q.session_id AND s.user_id=q.actor_id AND (s.not_after IS NULL OR s.not_after>t))
+ OR (SELECT count(*) FROM public.app_users a WHERE a.auth_user_id=q.actor_id AND a.is_active)<>1
+ OR NOT EXISTS(SELECT 1 FROM public.app_users a WHERE a.auth_user_id=q.actor_id AND a.is_active AND a.role='Administrador' AND a.access_model='legacy')
+ THEN RAISE EXCEPTION 'operation request no longer eligible'; END IF;
+ IF fin_e3_operations_private.normalize_payload(q.kind,q.payload) IS DISTINCT FROM q.payload THEN RAISE EXCEPTION 'operation payload changed'; END IF;
+ UPDATE fin_e3_operations_private.requests SET approved_at=t,approved_until=t+interval '1 hour',decision_ref=p_decision WHERE id=q.id;
+ RETURN jsonb_build_object('request_id',q.id,'expires_at',t+interval '1 hour','replayed',false);
+END $approve$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.approve_operation(uuid,uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION fin_e3_operations_private.apply_operation(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $apply$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; result jsonb; x record;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation administrator required'; END IF;
+ SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id' FOR SHARE;
+ IF q.id IS NULL OR q.approved_until IS NULL OR q.approved_until<=clock_timestamp() OR nullif(btrim(q.decision_ref),'') IS NULL THEN RAISE EXCEPTION 'protected operation approval required'; END IF;
+ -- Serialize against current legacy writers; reject contention rather than waiting.
+ LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+ IF fin_e3_operations_private.normalize_payload(q.kind,q.payload) IS DISTINCT FROM q.payload THEN RAISE EXCEPTION 'operation payload changed'; END IF;
+ IF q.kind='transfer' THEN
+  SELECT * INTO x FROM jsonb_to_record(q.payload) v(source_id uuid,target_id uuid,value numeric,movement_date date,note text);
+  result:=public.fin_e3_transfer_candidate(q.id,x.source_id,x.target_id,x.value,x.movement_date,x.note);
+ ELSIF q.kind='invoice' THEN
+  SELECT * INTO x FROM jsonb_to_record(q.payload) v(card_id uuid,source_id uuid,movement_date date,period_start date,period_end date,items jsonb);
+  result:=public.fin_e3_invoice_candidate(q.id,x.card_id,x.source_id,x.movement_date,x.period_start,x.period_end,x.items);
+ ELSE RAISE EXCEPTION 'unsupported operation'; END IF;
+ RETURN result||jsonb_build_object('contract','fin-e3-operation-v1','request_id',q.id,'kind',q.kind);
+END $apply$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.apply_operation(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT USAGE ON SCHEMA fin_e3_operations_private TO authenticated;
+GRANT EXECUTE ON FUNCTION fin_e3_operations_private.request_operation(uuid,text,jsonb),fin_e3_operations_private.apply_operation(uuid) TO authenticated;
+CREATE FUNCTION public.fin_e3_request_operation_v1(p_request uuid,p_kind text,p_payload jsonb)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$ SELECT fin_e3_operations_private.request_operation(p_request,p_kind,p_payload) $$;
+CREATE FUNCTION public.fin_e3_apply_operation_v1(p_request uuid)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$ SELECT fin_e3_operations_private.apply_operation(p_request) $$;
+REVOKE ALL ON FUNCTION public.fin_e3_request_operation_v1(uuid,text,jsonb),public.fin_e3_apply_operation_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.fin_e3_request_operation_v1(uuid,text,jsonb),public.fin_e3_apply_operation_v1(uuid) TO authenticated;
+COMMIT;
