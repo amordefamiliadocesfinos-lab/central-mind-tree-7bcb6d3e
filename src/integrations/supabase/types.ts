@@ -16699,6 +16699,17 @@ export type Database = {
         Args: { p_receipt: string }
         Returns: boolean
       }
+      crm_private_document_manage_contact_access: {
+        Args: {
+          p_action: string
+          p_actor: string
+          p_contact: string
+          p_conversation: string
+          p_instance: string
+          p_session: string
+        }
+        Returns: Json
+      }
       crm_private_document_protected_sender: {
         Args: { p_instance: string; p_sender: string }
         Returns: boolean
