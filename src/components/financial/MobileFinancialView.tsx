@@ -36,6 +36,8 @@ import { ShopeeReceiptAssistDialog } from './ShopeeReceiptAssistDialog';
 import { GlobalFinancialSearchDialog } from './GlobalFinancialSearchDialog';
 import {EntryTemplatePicker} from './EntryTemplatePicker';
 import { PaymentDialog } from './PaymentDialog';
+import { AdvancedPaymentDialog } from './AdvancedPaymentDialog';
+import { ContactPicker } from './FinancialEntryForm';
 import { MarketplaceSettlementDialog } from './MarketplaceSettlementDialog';
 import {
   FinancialDashboard, AccountsManager, CategoriesManager, ContactsManager, InvoicesManager,
@@ -104,11 +106,13 @@ export function MobileFinancialView({
   const [editing, setEditing] = useState<FinancialEntry | null>(null);
   const purchaseProtected = Boolean(editing?.purchase_order_id);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | null>(null);
+  const [advancedEntry,setAdvancedEntry]=useState<FinancialEntry|null>(null);
+  const [linkedContact,setLinkedContact]=useState<{id:string;name:string}|undefined>();
   const [formType, setFormType] = useState<'pagar' | 'receber'>('receber');
 
   // Quick form
   const [form, setForm] = useState({
-    contact_name: '',
+
     value: '',
     due_date: format(new Date(), 'yyyy-MM-dd'),
     description: '',
@@ -121,7 +125,7 @@ export function MobileFinancialView({
   const resetForm = () => {
     setFormError('');setNeedsReview(false);
     setForm({
-      contact_name: '',
+
       value: '',
       due_date: format(new Date(), 'yyyy-MM-dd'),
       description: '',
@@ -131,6 +135,7 @@ export function MobileFinancialView({
       sales_channel: '', marketplace_account: '',
     });
     setEditing(null);
+    setLinkedContact(undefined);
   };
 
   const openCreate = (type: 'pagar' | 'receber') => {
@@ -142,9 +147,10 @@ export function MobileFinancialView({
   const openEdit = (entry: FinancialEntry) => {
     setFormError('');setNeedsReview(false);
     setEditing(entry);
+    setLinkedContact(entry.contact?.id?entry.contact:entry.contact_id?{id:entry.contact_id,name:'Contato já vinculado (nome indisponível)'}:undefined);
     setFormType(entry.type);
     setForm({
-      contact_name: entry.contact?.name || '',
+
       value: String(entry.value),
       due_date: entry.due_date?.slice(0, 10) || format(new Date(), 'yyyy-MM-dd'),
       description: entry.description || '',
@@ -165,6 +171,7 @@ export function MobileFinancialView({
     const payload: any = {
       type: formType,
       description: form.description,
+      contact_id: linkedContact?.id || null,
       value,
       due_date: form.due_date,
       issue_date: form.due_date,
@@ -515,6 +522,11 @@ export function MobileFinancialView({
               />
             </div>
 
+            <div className="space-y-1.5">
+              <Label className="text-xs">{formType==='pagar'?'Fornecedor':'Cliente'} vinculado</Label>
+              <ContactPicker type={formType} value={linkedContact} onChange={setLinkedContact}/>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
                 <Label className="text-xs">Vencimento</Label>
@@ -580,12 +592,16 @@ export function MobileFinancialView({
           onOpenChange={(o) => !o && setPaymentEntry(null)}
           entry={paymentEntry}
           accounts={accounts}
+          onAdvanced={()=>{setAdvancedEntry(paymentEntry);setPaymentEntry(null);}}
           onConfirm={async (value, accountId, notes, paymentDate) => {
             await onRegisterPayment(paymentEntry.id, value, accountId, notes, paymentDate);
             setPaymentEntry(null);
           }}
         />
       )}
+      {advancedEntry&&<AdvancedPaymentDialog open={!!advancedEntry} onOpenChange={v=>{if(!v)setAdvancedEntry(null);}}
+        entries={[advancedEntry]} accounts={accounts} categories={categories} isPartial={false}
+        onConfirm={onRegisterPayment} onUpdateEntry={onUpdateEntry}/>}
     </div>
   );
 }
