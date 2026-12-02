@@ -22,7 +22,7 @@ export function CrmOperationalDocumentAccess({contactId,conversationId,contactNa
  async function activate(){
   if(!permitted||!session?.access_token||!confirmed||!/^55[0-9]{10,11}$/.test(sender)||active.current)return;
   const ctl=new AbortController();active.current=ctl;setBusy(true);setResult('idle');
-  const timer=setTimeout(()=>ctl.abort(),20000);
+  const timer=setTimeout(()=>{if(active.current===ctl){setResult('unavailable');ctl.abort()}},20000);
   try{
    const base=new URL(import.meta.env.VITE_SUPABASE_URL);
    if(base.protocol!=='https:'||! /^[a-z0-9]+\.supabase\.co$/.test(base.hostname)||base.port||base.username||base.password||base.pathname!=='/'||base.search||base.hash)throw Error('project');
