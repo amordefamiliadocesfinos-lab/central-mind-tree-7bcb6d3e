@@ -4,23 +4,24 @@ import {rasterize,createWorker} from './adapter.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function element(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport,onEvidenceChange){
- let context,active=null,version=0,poll,result=null,destroyed=false;
+ let context,active=null,version=0,poll,result=null,preview=null,destroyed=false;
  const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
  const section=element('section');Object.assign(section.style,{display:'grid',gap:'10px',padding:'12px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
  const title=element('h2','Análise documental — OCR consultivo');const notice=element('p','Fonte documental, não declaração do cliente. Nenhuma informação será salva no cadastro.');
  const label=element('label'),confirm=element('input');confirm.type='checkbox';confirm.id='ocr-confirm';label.append(confirm,document.createTextNode(' Conferi a finalidade e quero analisar este documento.'));
  Object.assign(title.style,{fontSize:'14px',fontWeight:'700'});Object.assign(label.style,{display:'flex',gap:'8px',alignItems:'flex-start',cursor:'pointer'});Object.assign(confirm.style,{appearance:'auto',width:'18px',height:'18px',flexShrink:'0',marginTop:'2px',accentColor:'#2563eb'});
- const start=element('button','Analisar documento'),cancel=element('button','Cancelar análise'),close=element('button','Fechar resultado');
- for(const b of [start,cancel,close]){b.type='button';Object.assign(b.style,{display:'block',width:'100%',padding:'10px 12px',minHeight:'40px',border:'1px solid #94a3b8',borderRadius:'8px',fontWeight:'600',textAlign:'center',cursor:'pointer'});}
+ const view=element('button','Visualizar primeira página'),start=element('button','Analisar documento'),cancel=element('button','Cancelar análise'),close=element('button','Fechar resultado');
+ for(const b of [view,start,cancel,close]){b.type='button';Object.assign(b.style,{display:'block',width:'100%',padding:'10px 12px',minHeight:'40px',border:'1px solid #94a3b8',borderRadius:'8px',fontWeight:'600',textAlign:'center',cursor:'pointer'});}
 
  const status=element('p','');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
  Object.assign(status.style,{padding:'8px',borderRadius:'6px',background:'rgba(100,116,139,.10)',overflowWrap:'anywhere'});
  const findings=element('div');Object.assign(findings.style,{display:'grid',gap:'8px',overflowWrap:'anywhere'});findings.setAttribute('aria-label','Informações reconhecidas');
- section.append(title,notice,label,start,cancel,close,status,findings);root.replaceChildren(section);
- function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
+ section.append(title,notice,label,view,start,cancel,close,status,findings);root.replaceChildren(section);
+ function discardPreview(){if(preview){preview.page.close();preview.raster.close();preview=null}}
+ function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
  function usable(){return enabled&&!destroyed&&context&&[context.assetId,context.contactId,context.conversationId,context.messageId].every(uuid)}
- function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;cancel.disabled=!active;close.disabled=!result||!!active;cancel.hidden=!active;close.hidden=!result||!!active;cancel.style.display=active?'block':'none';close.style.display=result&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
+ function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;view.disabled=start.disabled;view.style.opacity=view.disabled?'0.65':'1';cancel.disabled=!active;close.disabled=(!result&&!preview)||!!active;cancel.hidden=!active;close.hidden=(!result&&!preview)||!!active;cancel.style.display=active?'block':'none';close.style.display=(result||preview)&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
  function setContext(next){clear(context?'Atendimento alterado. Confirme a finalidade novamente.':'Marque a confirmação para iniciar a análise.');context=next?Object.freeze({...next}):null;refresh()}
  async function request(path,ctx,signal){
   if(!usable()||context!==ctx||signal?.aborted)throw Error('context changed');
@@ -75,9 +76,41 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   }
  }
  confirm.addEventListener('change',()=>{status.textContent=confirm.checked?'Documento pronto para análise. Clique no botão azul.':'Marque a confirmação para iniciar a análise.';refresh()});
+ view.addEventListener('click',async()=>{
+  if(!usable()||!confirm.checked||active)return;
+  clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;discardPreview();findings.replaceChildren();
+  const ctx=context,id=++version,ctl=new AbortController();active=ctl;
+  const timer=setTimeout(()=>ctl.abort(),30000);let file,raster,page;
+  const current=()=>id===version&&context===ctx&&!ctl.signal.aborted&&!destroyed;
+  status.textContent='Carregando visualização privada…';refresh();
+  try{
+   if(!await authorize(ctx,ctl.signal)||!current())throw Error('authorization');
+   file=await readPrivate(ctx,ctl.signal);
+   if(!current())throw Error('cancelled');
+   const limits={bytes:5242880,pagePixels:12000000,chars:20000};
+   raster=await rasterize(file.bytes,file.mime,limits,ctl.signal);
+   if(!current())throw Error('cancelled');
+   page=await raster.page(1,ctl.signal);
+   if(!current()||!await authorize(ctx,ctl.signal)||!current())throw Error('authorization');
+   const count=raster.pageCount;
+   Object.assign(page.image.style,{display:'block',maxWidth:'100%',height:'auto',borderRadius:'4px'});
+   page.image.setAttribute('role','img');page.image.setAttribute('aria-label','Visualização privada da primeira página');
+   findings.append(element('p','Visualização da primeira página de '+count+'. Nenhuma informação salva.'),page.image);
+   preview={page,raster};page=null;raster=null;
+   status.textContent='Visualização disponível — primeira página.';
+   let checking=false;
+   poll=setInterval(async()=>{
+    if(checking||id!==version)return;checking=true;
+    try{if(!await authorize(ctx,AbortSignal.timeout(8000))&&id===version)clear('Autorização indisponível. Visualização removida.')}
+    catch{if(id===version)clear('Autorização indisponível. Visualização removida.')}
+    finally{checking=false}
+   },10000);
+  }catch{if(id===version)clear('Visualização indisponível. Confira o acesso ou tente novamente.')}
+  finally{clearTimeout(timer);page?.close();raster?.close();file?.bytes.fill(0);if(id===version){active=null;refresh()}}
+ });
  start.addEventListener('click',async()=>{
   if(!usable()||!confirm.checked||active)return;
-  clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;findings.replaceChildren();
+  clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;discardPreview();findings.replaceChildren();
   const startedAt=performance.now(),ctx=context,id=++version,ctl=new AbortController();active=ctl;status.textContent='Autorizando leitura do documento…';refresh();
   let stage='autorização';
   const progress=(name,message)=>{if(id===version&&!ctl.signal.aborted){stage=name;status.textContent=message}};
