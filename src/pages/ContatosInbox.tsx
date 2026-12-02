@@ -184,7 +184,7 @@ export default function ContatosInbox() {
     if (!evidence) { setDocumentEvidence(current => sameCrmDocumentScope(current,scope) ? null : current); return; }
     if (scope.contactId !== selectedId || !sameCrmDocumentScope(evidence,scope)) return;
     setDocumentEvidence(evidence);
-    if (guardProfileExit()) { setLeadPanelOpen(true); if(isMobile)setMobileProfileOpen(true); setContextTab('assistant'); }
+    if (guardProfileExit()) { if(isMobile)setMobileProfileOpen(false); else { setLeadPanelOpen(true); setContextTab('assistant'); } }
   }, [selectedId, guardProfileExit, isMobile]);
   const onProfileSaved = useCallback((updated: Contact) => {
     setLeadContact(current => current?.id === updated.id ? updated : current);
@@ -1809,7 +1809,7 @@ export default function ContatosInbox() {
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </Button>
-                  <ContactAvatar name={selected.name} photoUrl={selected.photo_url} size="md" editable onPhotoChange={updateSelectedPhoto} onDocumentEvidenceChange={onDocumentEvidenceChange} />
+                  <ContactAvatar name={selected.name} photoUrl={selected.photo_url} size="md" editable onPhotoChange={updateSelectedPhoto} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium" title={selected.name}>{selected.name}</div>
                     <div className="truncate text-[11px] text-muted-foreground" title={[selected.whatsapp || selected.phone || 'Sem telefone', getCrmStageLabel(selected.funnel_status), selected.platform_name || selected.channel || 'Canal não informado'].join(' · ')}>
@@ -2220,7 +2220,7 @@ export default function ContatosInbox() {
                 <p className="text-xs text-muted-foreground">As sugestões aparecem aqui ao solicitar uma análise da conversa.</p>
               </div>
               <div className={cn('space-y-3 p-3', contextTab !== 'lead' && 'hidden')} role="region" aria-label="Ficha do contato">
-                <ContactProfileOverview contact={leadContact} conversationId={selected.conversation_id} onSaved={onProfileSaved} onEditingChange={onProfileEditingChange} onPhotoChange={updateSelectedPhoto} />
+                <ContactProfileOverview contact={leadContact} conversationId={selected.conversation_id} onSaved={onProfileSaved} onEditingChange={onProfileEditingChange} onPhotoChange={updateSelectedPhoto} onDocumentEvidenceChange={onDocumentEvidenceChange} />
                 <InboxNoteBlock contactId={selected.id} conversationId={selected.conversation_id} onSaved={load} onRegisterSale={() => setSaleOpen(true)} />
 
               </div>
