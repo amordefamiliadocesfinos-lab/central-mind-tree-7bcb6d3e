@@ -11,6 +11,16 @@ export async function privateReviewCandidate(request,config,ports){
   if(!token?.startsWith('Bearer ')||token.length>8192)return deny();
   const bytes=await readBounded(new Response(request.body),signal,1024);
   const b=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));bytes.fill(0);
+  if(b?.action==='contact_access_status'||b?.action==='revoke_contact_access'){
+   const revoke=b.action==='revoke_contact_access';
+   const keys=revoke?'action,confirmed,contact_id,conversation_id':'action,contact_id,conversation_id';
+   if(config.serverCandidate!==true||typeof config.operationalInstance!=='string'||!/^[0-9]{1,64}$/.test(config.operationalInstance)||Object.keys(b).sort().join(',')!==keys||(revoke&&b.confirmed!==true)||!uuid(b.contact_id)||!uuid(b.conversation_id))return deny();
+   const actor=await ports.authenticate(token,signal);
+   if(signal.aborted||!actor||!uuid(actor.userId)||!uuid(actor.sessionId))return deny();
+   const state=await ports.rpc('crm_private_document_manage_contact_access',{p_actor:actor.userId,p_session:actor.sessionId,p_instance:config.operationalInstance,p_contact:b.contact_id,p_conversation:b.conversation_id,p_action:revoke?'revoke':'status'},signal);
+   if(signal.aborted||!state||!['not_linked','protected','blocked'].includes(state.binding)||!['active','none','revoked','expired_or_partial'].includes(state.access))return deny();
+   return Response.json({binding:state.binding,access:state.access,valid_until:typeof state.valid_until==='string'?state.valid_until:null,suggested_sender:typeof state.suggested_sender==='string'&&/^55[0-9]{10,11}$/.test(state.suggested_sender)?state.suggested_sender:null,can_revoke:state.can_revoke===true},{headers:{'Cache-Control':'no-store'}});
+  }
   if(b?.action==='activate_contact'){
    if(config.serverCandidate!==true||typeof config.operationalInstance!=='string'||!/^[0-9]{1,64}$/.test(config.operationalInstance)||Object.keys(b).sort().join(',')!=='action,confirmed,contact_id,conversation_id,sender_id'||b.confirmed!==true||!uuid(b.contact_id)||!uuid(b.conversation_id)||typeof b.sender_id!=='string'||!/^55[0-9]{10,11}$/.test(b.sender_id))return deny();
    const actor=await ports.authenticate(token,signal);if(signal.aborted||!actor||!uuid(actor.userId)||!uuid(actor.sessionId))return deny();
