@@ -16636,6 +16636,17 @@ export type Database = {
         Args: { p_items: Json; p_order: Json }
         Returns: Json
       }
+      crm_private_document_activate_contact: {
+        Args: {
+          p_actor: string
+          p_contact: string
+          p_conversation: string
+          p_instance: string
+          p_sender: string
+          p_session: string
+        }
+        Returns: boolean
+      }
       crm_private_document_bind_inbound: {
         Args: {
           p_contact: string
