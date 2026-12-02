@@ -35,10 +35,13 @@ test('worker early delivery retry, then durable result and duplicate receipt via
   throw Error('unexpected');
  }});
  const fetchImpl=async(url,opt)=>{assert.ok(url.endsWith('/shopee-push-runtime'));const h=opt.headers;const r=await g({body:opt.body,role:h['x-push-role'],timestamp:h['x-push-timestamp'],id:h['x-push-request-id'],signature:h['x-push-signature']});return new Response(JSON.stringify(r.body),{status:r.status});};
- const w=makePrivatePushRuntime({role:'worker',enabled:true,secret:worker,fetchImpl});
+ const metrics=[];const w=makePrivatePushRuntime({role:'worker',enabled:true,secret:worker,fetchImpl,observe:x=>metrics.push(x)});
  assert.equal(await call(w,'shadow',task),503);dispatched=true;
  assert.equal(await call(w,'shadow',task),204);assert.equal(await call(w,'shadow',task),204);
  assert.equal(calls.filter(x=>x==='finish').length,1);assert.equal(await call(w,'dispatch',{}),404);
+ assert.deepEqual(metrics.map(x=>x.result),['retry_required','acknowledged','acknowledged']);
+ assert.ok(metrics.every(x=>x.role==='worker'&&x.operation==='shadow'&&x.elapsedMs>=0));
+ assert.ok(!JSON.stringify(metrics).includes(key));assert.ok(!JSON.stringify(metrics).includes(worker));
 });
 test('dispatcher composes signed Core claim, Cloud Tasks receipt and fenced finish',async()=>{
  let finishes=0,claims=0,queued=0;

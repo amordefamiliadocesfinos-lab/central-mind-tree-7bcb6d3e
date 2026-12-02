@@ -100,5 +100,37 @@ test('G3.2 restricted Core dispatch and worker authority (disposable)',{skip:pro
  assert.equal(q('SELECT count(*) FROM shopee_push_private.runtime_request;'),'4');
  denied('SET ROLE service_role; DELETE FROM shopee_push_private.runtime_request;',/permission denied/);
  console.log('G3.3 atomic replay, role separation and receipt proof complete');
+ // G3.4 administrative snapshot, recovery and bounded retention on same disposable database.
+ q(readFileSync(new URL('../../../supabase/proposals/E2_8_G34_SHOPEE_PUSH_MONITOR_RETENTION_UNAPPLIED.sql',import.meta.url),'utf8'));
+ const idle='00000000-0000-4000-8000-000000000103',m='c'.repeat(64),u='d'.repeat(64);
+ q("INSERT INTO public.channel_accounts(id,is_active) VALUES('"+idle+"',true); INSERT INTO shopee_push_private.accept_scope VALUES('"+idle+"',103);");
+ assert.equal(JSON.parse(s(accept(m,101))).status,'stored');
+ assert.equal(JSON.parse(s(accept(u,102))).status,'stored');
+ q("UPDATE shopee_push_private.outbox SET dispatch_state='dispatched',dispatched_at=now()-interval '6 minutes' WHERE event_key='"+m+"'; DELETE FROM shopee_push_private.accept_scope WHERE account_id='"+b+"';");
+ const snap=JSON.parse(q('SELECT shopee_push_private.monitor_snapshot();'));
+ assert.equal(snap.accounts.length,3);const aa=snap.accounts.find(x=>x.shopId===101),bb=snap.accounts.find(x=>x.shopId===102),cc=snap.accounts.find(x=>x.shopId===103);
+ assert.equal(aa.receivedTotal,2);assert.equal(aa.shadowCompleted,1);assert.equal(aa.workerMissingOverdue,1);
+ assert.equal(bb.allowlisted,false);assert.equal(bb.scopeDivergent,1);assert.equal(cc.receivedTotal,0);
+ assert.equal(cc.oldestUnfinishedSeconds,null);assert.equal(cc.p95ReceiveShadowSeconds24h,null);
+ assert.ok(!JSON.stringify(snap).includes('FIXTURE1'));assert.ok(!JSON.stringify(snap).includes(m));
+ assert.equal(snap.replayLedger.total,4);
+ const recovery=JSON.parse(q("SELECT coalesce(jsonb_agg(to_jsonb(r)),'[]'::jsonb) FROM shopee_push_private.monitor_recovery(20) r;"));
+ assert.equal(recovery.length,2);assert.equal(recovery.find(x=>x.event_key===m).reason,'worker_receipt_missing');assert.equal(recovery.find(x=>x.event_key===u).reason,'scope_divergence');
+ assert.equal(q('SELECT count(*) FROM shopee_push_private.monitor_recovery(0);'),'0');
+ for(const role of ['anon','authenticated','service_role'])for(const call of ['monitor_snapshot()','monitor_recovery(20)','prune_runtime_receipts(1)'])
+  denied('SET ROLE '+role+'; SELECT shopee_push_private.'+call+';',/permission denied/);
+ q("UPDATE shopee_push_private.runtime_request SET recorded_at=now()-interval '8 days',request_ts=1 WHERE request_id IN ('"+id1+"','"+id2+"');");
+ q("INSERT INTO shopee_push_private.runtime_request(request_id,caller_role,request_ts,action,args,result,recorded_at) VALUES ('00000000-0000-4000-8000-000000000305','worker',1,'claim',jsonb_build_object('key','"+m+"'),'null'::jsonb,now()-interval '8 days'),('00000000-0000-4000-8000-000000000306','dispatch',1,'claim','{}',NULL,now()-interval '8 days');");
+ denied('SELECT shopee_push_private.prune_runtime_receipts(501);',/push_prune_limit_invalid/);
+ assert.equal(q('SELECT shopee_push_private.prune_runtime_receipts(1);'),'1');
+ assert.equal(q('SELECT shopee_push_private.prune_runtime_receipts(500);'),'1');
+ assert.equal(q('SELECT shopee_push_private.prune_runtime_receipts(500);'),'0');
+ assert.equal(q('SELECT count(*) FROM shopee_push_private.runtime_request;'),'4');
+ assert.equal(q('SELECT count(*) FROM shopee_push_private.inbox;'),'4');
+ assert.equal(q('SELECT count(*) FROM shopee_push_private.outbox;'),'4');
+ assert.equal(q("SELECT count(*) FROM shopee_push_private.shadow_work WHERE status='completed';"),'2');
+ denied('SET ROLE service_role; '+rpc('dispatch',id1,'claim',{},1),/push_runtime_invalid/);
+ console.log('G3.4 monitoring, bounded recovery and retention proof complete');
+
  console.log('G3.2 scoped Core authority, fencing and durable receipt proof complete');
 });

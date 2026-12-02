@@ -4,7 +4,7 @@ const role=process.env.SHOPEE_PUSH_RUNTIME_ROLE;
 const enabled=process.env.SHOPEE_PUSH_RUNTIME_ENABLED==='true';
 const port=Number(process.env.PORT??8080);
 if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('invalid_port');
-const handle=makePrivatePushRuntime({role,enabled,secret:process.env.SHOPEE_PUSH_RUNTIME_SECRET,queueConfig:{
+const handle=makePrivatePushRuntime({role,enabled,observe:record=>console.log(JSON.stringify(record)),secret:process.env.SHOPEE_PUSH_RUNTIME_SECRET,queueConfig:{
  project:process.env.SHOPEE_PUSH_TASKS_PROJECT,region:process.env.SHOPEE_PUSH_TASKS_REGION,queue:process.env.SHOPEE_PUSH_TASKS_QUEUE,
  workerUrl:process.env.SHOPEE_PUSH_WORKER_URL,invokerEmail:process.env.SHOPEE_PUSH_TASKS_INVOKER
 }});

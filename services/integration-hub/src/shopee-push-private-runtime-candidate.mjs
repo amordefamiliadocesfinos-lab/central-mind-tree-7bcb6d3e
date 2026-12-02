@@ -27,20 +27,24 @@ export async function metadataToken({signal}={}){
  if(typeof data.access_token!=='string'||data.token_type!=='Bearer')throw Error('metadata_unconfirmed');
  return data.access_token;
 }
-export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fetchImpl=fetch,getAccessToken=metadataToken}={}){
+export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fetchImpl=fetch,getAccessToken=metadataToken,observe=()=>{},now=Date.now}={}){
  const path=role==='dispatch'?'/internal/shopee/push/dispatch':role==='worker'?'/internal/shopee/push/shadow':null;
  if(!path)throw Error('invalid_runtime_role');
+ const report=(operation,result,started)=>{
+  try{const elapsed=now()-started;observe({event:'shopee_push_runtime',role,operation,result,elapsedMs:Number.isFinite(elapsed)?Math.max(0,Math.round(elapsed)):null});}catch{}
+ };
  let execute;
  if(enabled===true){
   const rpc=makeRuntimeClient({role,secret,fetchImpl});
   if(role==='dispatch'){
    const adapter=makeCloudTasksPushAdapter({...queueConfig,enabled:true,getAccessToken,fetchImpl});
    const dispatch=makePushDispatcher({enabled:true,...adapter,claim:()=>rpc('claim'),finish:(key,generation,outcome)=>rpc('finish',{key,generation,outcome})});
-   execute=async()=>{const r=await dispatch();return ['dispatched','idle'].includes(r.result)?204:503;};
+   execute=async()=>{const started=now();const r=await dispatch();report('dispatch',r.result,started);return ['dispatched','idle'].includes(r.result)?204:503;};
   }else{
    const shadow=makeD11PushShadow({enabled:true,readEvent:key=>rpc('event',{key}),readAdmission:key=>rpc('admission',{key})});
    const worker=makePushShadowWorker({enabled:true,claim:key=>rpc('claim',{key}),assess:shadow,finish:(key,generation,code)=>rpc('finish',{key,generation,code})});
-   execute=makePushTaskDelivery({enabled:true,worker,readReceipt:key=>rpc('receipt',{key})});
+   const deliver=makePushTaskDelivery({enabled:true,worker,readReceipt:key=>rpc('receipt',{key})});
+   execute=async value=>{const started=now();const status=await deliver(value);report('shadow',status===204?'acknowledged':status===400?'invalid_task':'retry_required',started);return status;};
   }
  }
  let busy=false;
