@@ -19,14 +19,16 @@ async function scannedPdf(){
  return concat(chunks);
 }
 // A real text-layer PDF, built locally without additional dependencies.
-function textualPdf(pix=false){
+function textualPdf(pix=false,items=false){
  const chunks=[encode('%PDF-1.4\n')],offsets=[0];let size=chunks[0].length;
  const obj=(n,content)=>{offsets[n]=size;const data=concat([encode(n+' 0 obj\n'),content,encode('\nendobj\n')]);chunks.push(data);size+=data.length};
  obj(1,encode('<< /Type /Catalog /Pages 2 0 R >>'));
  obj(2,encode('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'));
  obj(3,encode('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>'));
  obj(4,encode('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'));
- const commands=encode(pix?'BT /F1 14 Tf 40 350 Td (Comprovante BB) Tj 0 -25 Td (R$ 123,45) Tj 0 -25 Td (02/12/2026 10:00:00) Tj 0 -25 Td (Pix Enviado) Tj 0 -25 Td (Recebedor) Tj 0 -25 Td (Empresa Ficticia) Tj 0 -25 Td (CNPJ) Tj 0 -25 Td (00.000.000/0001-00) Tj 0 -25 Td (Conta) Tj 0 -25 Td (000000000) Tj ET\n':'BT /F1 14 Tf 40 350 Td (Pedido 123) Tj 0 -25 Td (Produto: Trufas) Tj 0 -25 Td (Quantidade: 1000 un) Tj 0 -25 Td (Valor total: R$ 850,00) Tj ET\n');
+ const tableRows=[['Produto','Quantidade','Valor unitario','Valor total'],['Embalagem A','100 un','R$ 2,50','R$ 250,00'],['Embalagem B','200','R$ 1,50','R$ 300,00']];
+ const tableCommands='BT /F1 10 Tf 1 0 0 1 40 360 Tm (Pedido 123) Tj '+tableRows.flatMap((row,i)=>row.map((cell,j)=>'1 0 0 1 '+[40,220,320,440][j]+' '+(330-i*22)+' Tm ('+cell+') Tj')).join(' ')+' 1 0 0 1 40 245 Tm (Total) Tj 1 0 0 1 440 245 Tm (R$ 550,00) Tj ET\n';
+ const commands=encode(items?tableCommands:pix?'BT /F1 14 Tf 40 350 Td (Comprovante BB) Tj 0 -25 Td (R$ 123,45) Tj 0 -25 Td (02/12/2026 10:00:00) Tj 0 -25 Td (Pix Enviado) Tj 0 -25 Td (Recebedor) Tj 0 -25 Td (Empresa Ficticia) Tj 0 -25 Td (CNPJ) Tj 0 -25 Td (00.000.000/0001-00) Tj 0 -25 Td (Conta) Tj 0 -25 Td (000000000) Tj ET\n':'BT /F1 14 Tf 40 350 Td (Pedido 123) Tj 0 -25 Td (Produto: Trufas) Tj 0 -25 Td (Quantidade: 1000 un) Tj 0 -25 Td (Valor total: R$ 850,00) Tj ET\n');
  obj(5,concat([encode('<< /Length '+commands.length+' >>\nstream\n'),commands,encode('endstream')]));
  const xref=size;chunks.push(encode('xref\n0 6\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'));
  return concat(chunks);
@@ -38,8 +40,8 @@ window.runSyntheticOcr=async(mime)=>{
  const result=await reviewPrivateOcr({assetId:id(1),contactId:id(2),conversationId:id(3),confirmed:true},{labOnly:true,enabled:true},ports);
  return {hints:result.hints,pages:result.pages,partial:result.partial,source:result.source,bytesCleared:bytes.every(n=>n===0)};
 };
-window.runSyntheticTextPdf=async(pix=false)=>{
- const bytes=textualPdf(pix);let workerCalls=0,authorizations=0;
+window.runSyntheticTextPdf=async(pix=false,items=false)=>{
+ const bytes=textualPdf(pix,items);let workerCalls=0,authorizations=0;
  const result=await reviewPrivateOcr({assetId:id(1),contactId:id(2),conversationId:id(3),confirmed:true},{labOnly:true,enabled:true},{
   authorize:async()=>{authorizations++;return true},readPrivate:async()=>({bytes,mime:'application/pdf'}),rasterize,
   createWorker:async()=>{workerCalls++;throw Error('Text PDF must not initialize OCR')}
