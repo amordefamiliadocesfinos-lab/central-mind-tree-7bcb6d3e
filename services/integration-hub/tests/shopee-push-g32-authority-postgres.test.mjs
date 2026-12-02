@@ -104,8 +104,8 @@ test('G3.2 restricted Core dispatch and worker authority (disposable)',{skip:pro
  q(readFileSync(new URL('../../../supabase/proposals/E2_8_G34_SHOPEE_PUSH_MONITOR_RETENTION_UNAPPLIED.sql',import.meta.url),'utf8'));
  const idle='00000000-0000-4000-8000-000000000103',m='c'.repeat(64),u='d'.repeat(64);
  q("INSERT INTO public.channel_accounts(id,is_active) VALUES('"+idle+"',true); INSERT INTO shopee_push_private.accept_scope VALUES('"+idle+"',103);");
- assert.equal(JSON.parse(s(accept(m,101))).status,'stored');
- assert.equal(JSON.parse(s(accept(u,102))).status,'stored');
+ assert.equal(JSON.parse(s(accept(m,101).replace(',100,101)',',102,103)'))).status,'stored');
+ assert.equal(JSON.parse(s(accept(u,102).replace(',100,101)',',102,103)'))).status,'stored');
  q("UPDATE shopee_push_private.outbox SET dispatch_state='dispatched',dispatched_at=now()-interval '6 minutes' WHERE event_key='"+m+"'; DELETE FROM shopee_push_private.accept_scope WHERE account_id='"+b+"';");
  const snap=JSON.parse(q('SELECT shopee_push_private.monitor_snapshot();'));
  assert.equal(snap.accounts.length,3);const aa=snap.accounts.find(x=>x.shopId===101),bb=snap.accounts.find(x=>x.shopId===102),cc=snap.accounts.find(x=>x.shopId===103);
