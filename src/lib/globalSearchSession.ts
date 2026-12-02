@@ -46,6 +46,7 @@ export function startGlobalSearchSession<T>({
         const data = await Promise.race([load(request.signal), timeout]);
         if (!stopped) onState({ status: "ready", data });
       } catch {
+        request.abort();
         if (!stopped) onState({ status: "error" });
       } finally {
         clearTimeout(timer);
