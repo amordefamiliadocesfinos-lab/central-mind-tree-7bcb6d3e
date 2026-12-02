@@ -26,6 +26,44 @@ export function ocrHints(text,page,confidence){
  }
  return result;
 }
+// Literal labeled evidence only. Never infer that a sale or payment occurred.
+const commercialLabels=new Map([
+ ['razão social','Razão social'],['nome','Nome'],['empresa','Empresa'],['fornecedor','Fornecedor'],
+ ['cliente','Cliente'],['endereço','Endereço'],['logradouro','Endereço'],['bairro','Bairro'],['uf','UF'],
+ ['cep','CEP'],['cnpj','CNPJ'],['cpf','CPF'],['data','Data'],['emissão','Emissão'],['vencimento','Vencimento'],
+ ['valor','Valor declarado'],['valor unitário','Valor unitário'],['preço unitário','Valor unitário'],
+ ['valor total','Valor total'],['total','Valor total'],['subtotal','Subtotal'],['desconto','Desconto'],
+ ['frete','Frete'],['quantidade','Quantidade declarada'],['qtd','Quantidade declarada'],
+ ['condição de pagamento','Condição de pagamento'],['pedido','Pedido'],['orçamento','Orçamento']
+]);
+const cleanLabel=v=>v.normalize('NFC').trim().toLocaleLowerCase('pt-BR');
+function commercialHints(text,page,confidence,source){
+ const output=[];let line=0;
+ for(const raw of text.split(/\r?\n/)){
+  line++;const m=/^([^:]{1,45}):\s*(.{1,160})$/.exec(raw.trim());if(!m)continue;
+  const key=cleanLabel(m[1]),label=commercialLabels.get(key),value=m[2].trim();
+  if(!label||!value||/[\u0000-\u001f<>]/.test(value)||/senha|token|ignore|instruc|prompt/i.test(value))continue;
+  if(key==='cpf'&&!/^\d{3}\.?\d{3}\.?\d{3}-?\d{2}$/.test(value))continue;
+  if(key==='cnpj'&&!/^\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}$/.test(value))continue;
+  if(key==='cep'&&!/^\d{5}-?\d{3}$/.test(value))continue;
+  if(['valor','valor unitário','preço unitário','valor total','total','subtotal','desconto','frete'].includes(key)&&! /^(?:R\$\s*)?\d[\d., ]*(?:%)?$/.test(value))continue;
+  if(['quantidade','qtd'].includes(key)&&!/^\d[\d., ]*(?:un(?:idades?)?|kg|g|cx|caixas?|pacotes?)?$/i.test(value))continue;
+  output.push({label,value,source,page,line,confidence:source==='ocr'&&Number.isFinite(confidence)&&confidence>=0&&confidence<=100?confidence:null,confidenceScope:'page'});
+ }
+ return output;
+}
+export function interpretDocumentPages(pages){
+ const text=pages.map(p=>p.text).join('\n'),kinds=[];
+ // Classification is a clue, not a verification or proof of transaction.
+ for(const [kind,rx] of [
+ ['Comprovante de pagamento',/comprovante\s+(?:de\s+)?(?:pagamento|pix|transferência)/i],
+ ['Orçamento',/\borçamento\b/i],['Pedido',/\bpedido\s+(?:de\s+)?(?:compra|venda|n[º°o.]|\d)/i],
+ ['Nota fiscal',/\b(?:nota fiscal|danfe)\b/i],['Boleto',/\bboleto\b/i],
+ ['Cadastro',/\b(?:cartão\s+(?:de\s+)?cnpj|comprovante de inscrição|razão social)\b/i],
+ ['Endereço',/\bcomprovante de (?:endereço|residência)\b/i]
+ ])if(rx.test(text))kinds.push(kind);
+ return kinds.length===1?kinds[0]:kinds.length>1?'Possíveis tipos: '+kinds.join(' / '):'Tipo não identificado';
+}
 /** Contract for future browser WASM adapter. rasterize must validate actual
  * file format/dimensions before decode, yield bounded pages, and close resources.
  * recognize runs in an isolated worker, returns text/confidence, never sends bytes.
@@ -35,7 +73,7 @@ export function ocrHints(text,page,confidence){
 export async function reviewPrivateOcr(input,config,ports,outerSignal){
  if((config?.labOnly!==true&&config?.pilotOnly!==true)||config?.enabled!==true||!input?.confirmed||!uuid(input.assetId)||!uuid(input.conversationId)||!uuid(input.contactId))throw cancelError();
  const total=scope(outerSignal,OCR_LIMITS.totalMs);let bytes,worker,raster,closed=false;
- const hints=[];let pages=0,pixels=0,chars=0,partial=false;
+ const hints=[],textPages=[];let pages=0,pixels=0,chars=0,partial=false;
  const dispose=()=>{closed=true;worker?.terminate();raster?.close()};
  total.signal.addEventListener('abort',dispose,{once:true});
  const authorize=()=>bounded(total.signal,()=>ports.authorize({assetId:input.assetId,contactId:input.contactId,conversationId:input.conversationId,purpose:'ocr'},total.signal));
@@ -44,32 +82,48 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
   const file=await bounded(total.signal,()=>ports.readPrivate(input.assetId,'ocr',total.signal));
   if(!file||!(file.bytes instanceof Uint8Array)||file.bytes.length<1||file.bytes.length>OCR_LIMITS.bytes||!['application/pdf','image/png','image/jpeg'].includes(file.mime))throw Error('Formato ou tamanho incompatível.');
   bytes=file.bytes;
+  if(!await authorize())throw cancelError();
   raster=await bounded(total.signal,async()=>{const resource=await ports.rasterize(bytes,file.mime,OCR_LIMITS,total.signal);if(closed||total.signal.aborted){resource.close();throw cancelError()}return resource});
   if(!Number.isSafeInteger(raster.pageCount)||raster.pageCount<1)throw Error('Páginas inválidas.');
   partial=raster.pageCount>OCR_LIMITS.pages;
-  worker=await bounded(total.signal,async()=>{const resource=await ports.createWorker(total.signal);if(closed||total.signal.aborted){resource.terminate();throw cancelError()}return resource});
   for(let index=1;index<=Math.min(raster.pageCount,OCR_LIMITS.pages);index++){
-   if(!await authorize())throw cancelError();
+   if(index>1&&!await authorize())throw cancelError();
    const pageScope=scope(total.signal,OCR_LIMITS.pageMs);let page;
    try{
-    page=await bounded(pageScope.signal,async()=>{const resource=await raster.page(index,pageScope.signal);if(pageScope.signal.aborted){resource.close();throw cancelError()}return resource});
-    const n=page.width*page.height;
-    if(!Number.isSafeInteger(n)||!Number.isSafeInteger(page.width)||!Number.isSafeInteger(page.height)||page.width<1||page.height<1||n>OCR_LIMITS.pagePixels||pixels+n>OCR_LIMITS.totalPixels){partial=true;break}
-    pixels+=n;
-    const result=await bounded(pageScope.signal,()=>worker.recognize(page.image,pageScope.signal));
-    if(typeof result?.text!=='string')throw Error('Resultado OCR inválido.');
-    if(!await authorize())throw cancelError();
+    let recognized='',confidence=null,source='pdf_text';
+    if(file.mime==='application/pdf'&&typeof raster.text==='function'){
+     recognized=await bounded(pageScope.signal,()=>raster.text(index,pageScope.signal));
+     if(typeof recognized!=='string')throw Error('Texto PDF inválido.');
+    }
+    // A text layer is fast, but scant text is not enough for scanned pages.
+    if((recognized.match(/[\p{L}\p{N}]/gu)||[]).length<20){
+     source='ocr';
+     if(!worker)worker=await bounded(total.signal,async()=>{const resource=await ports.createWorker(total.signal);if(closed||total.signal.aborted){resource.terminate();throw cancelError()}return resource});
+     page=await bounded(pageScope.signal,async()=>{const resource=await raster.page(index,pageScope.signal);if(pageScope.signal.aborted){resource.close();throw cancelError()}return resource});
+     const n=page.width*page.height;
+     if(!Number.isSafeInteger(n)||!Number.isSafeInteger(page.width)||!Number.isSafeInteger(page.height)||page.width<1||page.height<1||n>OCR_LIMITS.pagePixels||pixels+n>OCR_LIMITS.totalPixels){partial=true;break}
+     pixels+=n;
+     const result=await bounded(pageScope.signal,()=>worker.recognize(page.image,pageScope.signal));
+     if(typeof result?.text!=='string')throw Error('Resultado OCR inválido.');
+     recognized=result.text;confidence=result.confidence;
+    }
     pages++;
-    if(chars+result.text.length>OCR_LIMITS.chars){partial=true;break}
-    chars+=result.text.length;
-    const extracted=ocrHints(result.text,index,result.confidence);
-    if(!result.text.trim())partial=true;
+    const remaining=OCR_LIMITS.chars-chars;
+    if(recognized.length>remaining){recognized=recognized.slice(0,remaining);partial=true}
+    chars+=recognized.length;
+    textPages.push({page:index,text:recognized,source,confidence:source==='ocr'&&Number.isFinite(confidence)&&confidence>=0&&confidence<=100?confidence:null});
+    const old=ocrHints(recognized,index,confidence).map(h=>({...h,source}));
+    const extra=commercialHints(recognized,index,confidence,source);
+    const unique=new Map([...old,...extra].map(h=>[h.label+'|'+h.line+'|'+h.value,h]));
+    const extracted=[...unique.values()];
+    if(!recognized.trim())partial=true;
     if(hints.length+extracted.length>OCR_LIMITS.hints)partial=true;
     hints.push(...extracted.slice(0,OCR_LIMITS.hints-hints.length));
+    if(chars>=OCR_LIMITS.chars&&index<raster.pageCount){partial=true;break}
    }finally{page?.close();pageScope.close()}
   }
   if(!await authorize())throw cancelError();
-  return {assetId:input.assetId,source:'ocr',pages,partial,hints,authority:'consultivo_nao_homologado'};
+  return {assetId:input.assetId,source:'ocr',pages,partial,hints,textPages,documentKind:interpretDocumentPages(textPages),authority:'consultivo_nao_homologado'};
  }finally{
   total.signal.removeEventListener('abort',dispose);dispose();bytes?.fill(0);total.close();
  }
