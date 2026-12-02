@@ -28,7 +28,7 @@ export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result:
     fields.push({label:v.label,value:v.value,page:v.page,line:v.line,source:v.source});
   }
   if (!fields.length) return null;
-  return {...scope,kind:r.documentKind,fields,partial:r.partial===true};
+  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,kind:r.documentKind,fields,partial:r.partial===true};
 }
 export function sameCrmDocumentScope(a: CrmPrivateReviewScope | null | undefined, b: CrmPrivateReviewScope) {
   return !!a && a.contactId===b.contactId && a.conversationId===b.conversationId && a.messageId===b.messageId;
