@@ -1,0 +1,48 @@
+name: Shopee C4 paced disposable capacity
+on:
+  push:
+    branches: [feat/shopee-e28-c4-paced-core-proof]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'services/integration-hub/src/shopee-push-private-runtime-candidate.mjs'
+      - 'services/integration-hub/tests/shopee-push-private-runtime-candidate.test.mjs'
+      - 'services/integration-hub/tests/shopee-push-c4-paced-postgres.test.mjs'
+      - '.github/workflows/shopee-c4-paced-disposable.yml'
+permissions:
+  contents: read
+jobs:
+  paced-disposable:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-only-local-fixture
+          POSTGRES_DB: push_c4_disposable
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d push_c4_disposable"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: postgres
+      PGPASSWORD: ci-only-local-fixture
+      PGDATABASE: push_c4_disposable
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pacing, default-off, fail-closed and adapter regression
+        run: node --test services/integration-hub/tests/shopee-push-private-runtime-candidate.test.mjs services/integration-hub/tests/shopee-push-cloud-tasks-candidate.test.mjs
+      - name: Real-clock four-shop burst on disposable PostgreSQL (modeled transport)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          SHOPEE_PUSH_C4_TEST=1 node --test services/integration-hub/tests/shopee-push-c4-paced-postgres.test.mjs

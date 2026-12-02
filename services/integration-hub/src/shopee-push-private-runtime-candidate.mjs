@@ -29,15 +29,24 @@ export async function metadataToken({signal}={}){
 }
 // One bounded serial batch. Existing Core fairness/leases and task identity stay authoritative.
 // Per dispatch attempt: claim + enqueue + lookup + finish, each capped at 4s.
-export async function runBoundedDispatchBatch({dispatch,maxClaims=1,clock=()=>performance.now()}={}){
+export async function runBoundedDispatchBatch({dispatch,maxClaims=1,clock=()=>performance.now(),paceIdle=false,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  if(typeof dispatch!=='function'||!Number.isSafeInteger(maxClaims)||maxClaims<1||maxClaims>32)throw Error('invalid_dispatch_batch');
- const start=clock();let attempted=0,dispatched=0;
- while(attempted<maxClaims){
+ // A claim can be temporarily idle because SQL paces each account by 1s.
+ // Retry once per idle streak only after progress, never after uncertainty.
+ const paced=paceIdle===true&&maxClaims>1;
+ const maxAttempts=paced?maxClaims*2:maxClaims;
+ const start=clock();let attempted=0,dispatched=0,waited=false;
+ while(attempted<maxAttempts&&dispatched<maxClaims){
   // Reserve the complete worst-case attempt plus margin; no new claim near deadline.
   if(clock()-start>=28000)return {status:204,result:'budget_reached',attempted,dispatched};
   const r=await dispatch();attempted++;
-  if(r?.result==='dispatched'){dispatched++;continue;}
-  if(r?.result==='idle')return {status:204,result:'idle',attempted,dispatched};
+  if(r?.result==='dispatched'){dispatched++;waited=false;continue;}
+  if(r?.result==='idle'){
+   if(paced&&dispatched>0&&!waited&&attempted<maxAttempts&&clock()-start+1000<28000){
+    waited=true;await sleep(1000);continue;
+   }
+   return {status:204,result:'idle',attempted,dispatched};
+  }
   return {status:503,result:'dispatch_unconfirmed',attempted,dispatched};
  }
  return {status:204,result:'limit_reached',attempted,dispatched};
@@ -56,7 +65,7 @@ export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fe
    if(!Number.isSafeInteger(maxClaims)||maxClaims<1||maxClaims>32)throw Error('invalid_dispatch_batch');
    const adapter=makeCloudTasksPushAdapter({...queueConfig,enabled:true,getAccessToken,fetchImpl,timeoutMs:4000});
    const dispatch=makePushDispatcher({enabled:true,...adapter,claim:()=>rpc('claim'),finish:(key,generation,outcome)=>rpc('finish',{key,generation,outcome})});
-   execute=async()=>{const started=now();const r=await runBoundedDispatchBatch({dispatch:async()=>{const t=now();const outcome=await dispatch();report('dispatch',outcome.result,t);return outcome;},maxClaims});report('dispatch_batch',r.result,started);return r.status;};
+   execute=async()=>{const started=now();const r=await runBoundedDispatchBatch({dispatch:async()=>{const t=now();const outcome=await dispatch();report('dispatch',outcome.result,t);return outcome;},maxClaims,paceIdle:maxClaims>1});report('dispatch_batch',r.result,started);return r.status;};
   }else{
    const shadow=makeD11PushShadow({enabled:true,readEvent:key=>rpc('event',{key}),readAdmission:key=>rpc('admission',{key})});
    const worker=makePushShadowWorker({enabled:true,claim:key=>rpc('claim',{key}),assess:shadow,finish:(key,generation,code)=>rpc('finish',{key,generation,code})});
