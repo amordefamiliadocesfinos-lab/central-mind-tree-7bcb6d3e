@@ -9,7 +9,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
  const section=element('section');Object.assign(section.style,{display:'grid',gap:'10px',padding:'12px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
  const title=element('h2','Análise documental — OCR consultivo');const notice=element('p','Fonte documental, não declaração do cliente. Nenhuma informação será salva no cadastro.');
- const label=element('label'),confirm=element('input');confirm.type='checkbox';label.append(confirm,document.createTextNode(' Conferi a finalidade e quero analisar este documento.'));
+ const label=element('label'),confirm=element('input');confirm.type='checkbox';confirm.id='ocr-confirm';label.append(confirm,document.createTextNode(' Conferi a finalidade e quero analisar este documento.'));
  Object.assign(title.style,{fontSize:'14px',fontWeight:'700'});Object.assign(label.style,{display:'flex',gap:'8px',alignItems:'flex-start',cursor:'pointer'});Object.assign(confirm.style,{appearance:'auto',width:'18px',height:'18px',flexShrink:'0',marginTop:'2px',accentColor:'#2563eb'});
  const start=element('button','Analisar documento'),cancel=element('button','Cancelar análise'),close=element('button','Fechar resultado');
  for(const b of [start,cancel,close]){b.type='button';Object.assign(b.style,{display:'block',width:'100%',padding:'10px 12px',minHeight:'40px',border:'1px solid #94a3b8',borderRadius:'8px',fontWeight:'600',textAlign:'center',cursor:'pointer'});}
@@ -20,7 +20,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  section.append(title,notice,label,start,cancel,close,status,findings);root.replaceChildren(section);
  function clear(message){version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
  function usable(){return enabled&&!destroyed&&context&&[context.assetId,context.contactId,context.conversationId,context.messageId].every(uuid)}
- function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;cancel.disabled=!active;close.disabled=!result||!!active;cancel.hidden=!active;close.hidden=!result||!!active;start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
+ function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;cancel.disabled=!active;close.disabled=!result||!!active;cancel.hidden=!active;close.hidden=!result||!!active;cancel.style.display=active?'block':'none';close.style.display=result&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
  function setContext(next){clear(context?'Atendimento alterado. Confirme a finalidade novamente.':'Marque a confirmação para iniciar a análise.');context=next?Object.freeze({...next}):null;refresh()}
  async function request(path,ctx,signal){
   if(!usable()||context!==ctx||signal?.aborted)throw Error('context changed');
@@ -41,7 +41,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   if(!r.hints.length)findings.append(element('p','Nenhum campo reconhecido. Isso não prova ausência de informação.'));
   const values=new Map();for(const h of r.hints){if(!values.has(h.label))values.set(h.label,new Set());values.get(h.label).add(h.value)}
   for(const h of r.hints){const item=element('article');item.append(element('h3',h.label),element('p',h.value),element('p','OCR · página '+h.page+' · linha '+h.line+' · confiança da página: '+(h.confidence===null?'não informada':h.confidence.toFixed(1)+'%')));if(values.get(h.label).size>1)item.append(element('p','Valores divergentes — confira as fontes.'));findings.append(item)}
-  const reviewed=element('input');reviewed.type='checkbox';const reviewLabel=element('label');reviewLabel.append(reviewed,document.createTextNode(' Conferi o resultado (somente nesta sessão).'));findings.append(reviewLabel);
+  const reviewed=element('input');reviewed.type='checkbox';reviewed.id='ocr-reviewed';const reviewLabel=element('label');reviewLabel.append(reviewed,document.createTextNode(' Conferi o resultado (somente nesta sessão).'));findings.append(reviewLabel);
  }
  confirm.addEventListener('change',()=>{status.textContent=confirm.checked?'Documento pronto para análise. Clique no botão azul.':'Marque a confirmação para iniciar a análise.';refresh()});
  start.addEventListener('click',async()=>{
