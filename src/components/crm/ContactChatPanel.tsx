@@ -15,6 +15,7 @@ import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
 import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
 import { isRecentIdenticalCrmOutbound } from '@/lib/crm/recentReplySimilarity';
+import { recentCommercialReferences } from '@/lib/crm/recentCommercialReference';
 import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, canReviewPrivateConversationAttachment } from '@/lib/crm/privateDocumentPilot';
 import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentReview';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
@@ -364,6 +365,9 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
 
   // B3: orientação visual não impeditiva, sem envio nem tarefa.
   const recentIdenticalReply = isRecentIdenticalCrmOutbound(text, messages);
+  // R02: use only the current loaded conversation; never display an old contact's context.
+  const commercialReferences = !loading && conversationId && (!knownConversationId || knownConversationId === conversationId)
+    ? recentCommercialReferences(messages, conversationId, text) : [];
 
   const handleSend = async () => {
     if (!conversationId || (!text.trim() && !attachment)) return;
@@ -857,6 +861,18 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             <span className="text-[10px] text-muted-foreground">{(attachment.size / 1024 / 1024).toFixed(1)} MB</span>
             <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setAttachment(null)} aria-label="Remover anexo"><X className="h-3 w-3" /></Button>
           </div>
+        )}
+        {commercialReferences.length > 0 && (
+          <details className="rounded-md border border-amber-200 bg-amber-50/50 px-2 py-1 text-[11px] dark:border-amber-900 dark:bg-amber-950/20" open={commercialReferences.length === 1 ? true : undefined}>
+            <summary className="cursor-pointer font-medium">Referências comerciais já enviadas · confira antes de editar ou enviar</summary>
+            <p className="text-muted-foreground">Trechos da conversa atual; menções não equivalem a compromisso confirmado. Alterações legítimas continuam permitidas.</p>
+            {commercialReferences.map(({ message, kinds }) => (
+              <div key={message.id} className="mt-1 border-t pt-1">
+                <p className="font-medium">{kinds.join(' · ')} · Operador · {format(parseISO(message.created_at!), 'dd/MM/yyyy HH:mm', { locale: ptBR })}</p>
+                <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words">{message.content}</p>
+              </div>
+            ))}
+          </details>
         )}
         {recentIdenticalReply && !attachment && (
           <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
