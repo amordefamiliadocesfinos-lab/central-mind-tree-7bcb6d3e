@@ -12,7 +12,7 @@ export function createPrivateDocumentPorts(config,fetcher=fetch){
  const json=async(res,signal)=>{let bytes;try{if(res.status===204)return null;bytes=await readBounded(res,signal,32768);return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}finally{bytes?.fill(0);if(res.body&&!res.body.locked)await res.body.cancel().catch(()=>{})}};
  const rpc=async(name,body,signal)=>{
   const actual=mappings[name]??name;
-  if(!/^crm_private_document_(resolve_scope|resolve|bind_inbound|inbound_current|receipt|reserve|record_upload_intent|commit_upload|recovery_intent|reconcile|stage_prelink|recover_prelink)$/.test(actual))throw Error('invalid_rpc');
+  if(!/^crm_private_document_(resolve_scope|resolve|bind_inbound|inbound_current|receipt|reserve|record_upload_intent|commit_upload|recovery_intent|reconcile|stage_prelink|recover_prelink|activate_contact)$/.test(actual))throw Error('invalid_rpc');
   return json(await request('/rest/v1/rpc/'+actual,{method:'POST',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal);
  };
  const keyPath=key=>{if(!uuid(key))throw Error('invalid_object_key');return '/storage/v1/object/crm-documents-private/'+key};
