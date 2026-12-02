@@ -32,7 +32,8 @@ BEGIN
  INTO n,live,revoked,expiry FROM crm_private_documents.access_grants g
  WHERE g.auth_user_id=p_actor AND g.contact_id=p_contact AND g.purpose IN ('read','ocr');
  -- Suggestions only. Reuse ID06A's exact validation; activation still requires explicit confirmation.
- IF binding_state<>'not_linked' OR sender IS NULL OR sender !~ '^55[0-9]{10,11}$'
+ IF binding_state='blocked' OR revoked>0 OR sender IS NULL OR sender !~ '^55[0-9]{10,11}$'
+ OR EXISTS(SELECT 1 FROM crm_private_documents.provider_contact_authority a WHERE a.instance=p_instance AND (a.sender_id=sender OR a.conversation_id=p_conversation) AND (a.contact_id<>p_contact OR a.conversation_id<>p_conversation OR a.sender_id<>sender OR a.revoked_at IS NOT NULL))
  OR (SELECT count(*) FROM public.service_conversations c WHERE c.channel='whatsapp' AND c.contact_handle=sender)<>1
  OR (SELECT count(*) FROM public.contacts x WHERE x.phone_normalized=sender)<>1
  OR NOT EXISTS(SELECT 1 FROM public.contacts x WHERE x.id=p_contact AND x.phone_normalized=sender AND x.is_active)
