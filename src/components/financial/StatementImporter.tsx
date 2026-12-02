@@ -16,10 +16,14 @@ import { Upload, FileText, Trash2, Loader2, AlertTriangle, CheckCircle2, XCircle
 import { addDays, format, parse as parseDate, isValid, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
 import { buildUnverifiedStatementPreview } from '@/lib/financial/statementPreview';
+import {readFinancialPages} from '@/lib/financial/readFinancialPages';
+import {moneyCents as exactMoneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,type CardEntry,type CardPaymentGroup,type CardNearbyEntry} from '@/lib/financial/cardStatementReview';
 
 export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'ignorada' | 'erro';
 
+type StatementCandidate={id:string;entryId:string;mode:'entry'|'movement';description:string;date:string;value:string;accountId:string|null;eligible:boolean;reason:string};
+const decimalSource=(v:unknown)=>String(v).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
 export interface ParsedRow {
   id: string;
   selected: boolean;
@@ -38,6 +42,8 @@ export interface ParsedRow {
   externalId?: string;
   reconciliationMode?: 'new' | 'entry' | 'movement';
   candidateCount?: number;
+  candidates?: StatementCandidate[];
+  chosenCandidate?: string;
   candidateEntry?: { id: string; description: string; remaining: number; dueDate: string };
   candidateMovement?: { id: string; description: string; notes?: string | null; movementDate: string };
 }
@@ -453,11 +459,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     return()=>{active=false;};
   },[open,originType,accountId,cardStatusRefresh]);
   const [writerReady,setWriterReady]=useState(false);
+  const [writerRefresh,setWriterRefresh]=useState(0);
   useEffect(()=>{
     let active=true;setWriterReady(false);
     if(open) void Promise.resolve((supabase.rpc as any)('fin_e3_statement_writer_status_v1')).then(({data,error})=>{if(active)setWriterReady(!error&&data?.contract==='fin-e3-statement-v1'&&data?.ready===true);},()=>{if(active)setWriterReady(false);});
     return ()=>{active=false;};
-  },[open]);
+  },[open,writerRefresh]);
   const submitting=useRef(false);
   const [reviewRequired,setReviewRequired]=useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -513,34 +520,33 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
     const rangeStart = minDate ? format(addDays(parseISO(minDate), -7), 'yyyy-MM-dd') : null;
     const rangeEnd = maxDate ? format(addDays(parseISO(maxDate), 7), 'yyyy-MM-dd') : null;
+    const paged=async(q:any)=>({data:await readFinancialPages<any>((from,to)=>q.order('id').range(from,to)),error:null});
     const [existingByRange, existingByHash, movementByRange, movementByHash, historyRes] = await (Promise.all([
       minDate && maxDate
-        ? supabase
+        ? paged(supabase
             .from('financial_entries')
-            .select('id, type, value, value_paid, due_date, description, import_hash, account_id', {count:'exact'})
+            .select('id,type,value:value::text,value_paid:value_paid::text,due_date,description,import_hash,account_id,is_conciliated', {count:'exact'})
             .eq('lifecycle_status','active')
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('due_date', rangeStart!)
-            .lte('due_date', rangeEnd!)
+            .lte('due_date', rangeEnd!))
         : Promise.resolve({ data: [] as any[], error: null }),
       (supabase as any)
         .from('financial_entries')
-        .select('id, import_hash')
-        .in('import_hash', hashes.length ? hashes : ['__none__']),
+        .select('id, import_hash',{count:'exact'})
+        .in('import_hash', hashes.length ? [...new Set(hashes)] : ['__none__']),
       minDate && maxDate && !isCreditCard
-        ? (supabase as any)
+        ? paged((supabase as any)
             .from('financial_movements')
-            .select('id, account_id, value, movement_date, notes, import_hash, entry:financial_entries!inner(type, description,lifecycle_status)', {count:'exact'})
-            .eq('entry.lifecycle_status','active')
-            .eq('account_id', accountId)
-            .is('import_hash', null)
+            .select('id,entry_id,account_id,value:value::text,movement_date,notes,import_hash,entry:financial_entries!inner(id,type,description,lifecycle_status,account_id,is_conciliated,value:value::text,value_paid:value_paid::text)', {count:'exact'})
+            .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('movement_date', rangeStart!)
-            .lte('movement_date', rangeEnd!)
+            .lte('movement_date', rangeEnd!))
         : Promise.resolve({ data: [] as any[], error: null }),
       (supabase as any)
         .from('financial_movements')
-        .select('id, import_hash')
-        .in('import_hash', hashes.length ? hashes : ['__none__']),
+        .select('id, import_hash',{count:'exact'})
+        .in('import_hash', hashes.length ? [...new Set(hashes)] : ['__none__']),
       supabase
         .from('financial_entries')
         .select('description, type, category_id, contact_id, contact:contacts(id, name)')
@@ -644,8 +650,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       let status: RowStatus = 'nova';
       let statusMessage: string | undefined;
       let candidateCount = 0;
-      let possible: any;
-      let possibleMovement: any;
+      let candidates:StatementCandidate[]=[];
 
       if (!r.date || !isValid(parseISO(r.date)) || !Number.isFinite(r.value) || r.value <= 0 || Math.abs(r.value*100-Math.round(r.value*100))>0.000001) {
         status = 'erro';
@@ -659,41 +664,34 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         const dbType = r.type === 'entrada' ? 'receber' : 'pagar';
         const entryCandidates = existingList.filter(e =>
           e.type === dbType &&
-          Number(e.value) - Number(e.value_paid || 0) + 0.005 >= r.value &&
-          Math.abs(parseISO(e.due_date).getTime() - parseISO(r.date).getTime()) <= 7 * 24 * 60 * 60 * 1000
+          (Number(e.value)===r.value || Number(e.value)-Number(e.value_paid||0)+0.005>=r.value) &&
+          e.due_date>=format(addDays(parseISO(r.date),-7),'yyyy-MM-dd') &&
+          e.due_date<=format(addDays(parseISO(r.date),7),'yyyy-MM-dd')
         );
         const movementCandidates = movementList.filter(m => {
           const entry = Array.isArray(m.entry) ? m.entry[0] : m.entry;
           return entry?.type === dbType &&
-            Math.abs(Number(m.value) - r.value) < 0.005 &&
-            Math.abs(parseISO(m.movement_date).getTime() - parseISO(r.date).getTime()) <= 7 * 24 * 60 * 60 * 1000;
+            Math.abs(Number(m.value)-r.value)<0.005 &&
+            m.movement_date>=format(addDays(parseISO(r.date),-7),'yyyy-MM-dd') &&
+            m.movement_date<=format(addDays(parseISO(r.date),7),'yyyy-MM-dd');
         });
-        candidateCount = entryCandidates.length + movementCandidates.length;
-        possible = candidateCount === 1 ? entryCandidates[0] : undefined;
-        possibleMovement = candidateCount === 1 ? movementCandidates[0] : undefined;
-        if (candidateCount > 0) {
-          status = 'duplicada';
-          statusMessage = candidateCount > 1 ? 'Existem múltiplas correspondências possíveis' : 'Possível lançamento correspondente';
+        const amount=exactMoneyCents(r.value);
+        candidates=entryCandidates.map(e=>{
+          const remaining=remainingCents(decimalSource(e.value),decimalSource(e.value_paid));
+          const eligible=!isCreditCard&&!e.is_conciliated&&remaining!==null&&amount!==null&&amount<=remaining&&movementCandidates.length===0;
+          return {id:e.id,entryId:e.id,mode:'entry' as const,description:e.description||'Obrigação existente',date:e.due_date,value:String(e.value),accountId:e.account_id,eligible,reason:eligible?'Baixa em obrigação existente; saldo em aberto '+moneyCents(remaining):movementCandidates.length?'Há possível movimento prévio: não gerar outra baixa.':'Obrigação já conciliada ou saldo incompatível.'};
+        });
+        for(const m of movementCandidates){
+          const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
+          const remaining=remainingCents(decimalSource(e?.value),decimalSource(e?.value_paid));
+          const eligible=!isCreditCard&&!m.import_hash&&m.account_id===accountId&&m.movement_date===r.date&&amount!==null&&exactMoneyCents(decimalSource(m.value))===amount&&e?.lifecycle_status==='active'&&!e?.is_conciliated&&(!e?.account_id||e.account_id===accountId)&&remaining!==null;
+          candidates.push({id:m.id,entryId:m.entry_id,mode:'movement',description:e?.description||'Movimento existente',date:m.movement_date,value:String(m.value),accountId:m.account_id,eligible,reason:eligible?'Associar evidência ao movimento, sem criar nova movimentação.':m.import_hash?'Movimento já possui identificador de importação.':'Data, conta, valor ou estado incompatível com associação.'});
         }
-      }
-
-      if (possible) {
-        r.candidateEntry = {
-          id: possible.id,
-          description: possible.description || 'Lançamento existente',
-          remaining: Number(possible.value) - Number(possible.value_paid || 0),
-          dueDate: possible.due_date,
-        };
-      } else if (possibleMovement) {
-        const entry = Array.isArray(possibleMovement.entry) ? possibleMovement.entry[0] : possibleMovement.entry;
-        status = 'duplicada';
-        statusMessage = 'Possível movimento correspondente';
-        r.candidateMovement = {
-          id: possibleMovement.id,
-          description: entry?.description || 'Movimento existente',
-          notes: possibleMovement.notes,
-          movementDate: possibleMovement.movement_date,
-        };
+        candidateCount=candidates.length;
+        if(candidateCount>0){
+          status='duplicada';
+          statusMessage=candidateCount>1?'Múltiplas correspondências: selecione apenas após conferir.':'Possível registro correspondente';
+        }
       }
 
       const historical = suggestFor(r.description, r.type);
@@ -703,11 +701,11 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         ...r,
         status,
         statusMessage,
-        candidateCount,
+        candidateCount,candidates,
         categoryId,
         contactId: historical.contactId,
         contactName: historical.contactName,
-        selected: status === 'nova' || status === 'duplicada',
+        selected: status === 'nova',
         reconciliationMode: 'new',
         ...(status === 'ja_importada' || status === 'erro' ? { selected: false } : {}),
       };
@@ -867,6 +865,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const handleImport = async () => {
     if(submitting.current||readingRef.current||reviewRequired||blockedPreview||!writerReady)return;
     const selected=rows.filter(r=>r.selected);
+    const linked=selected.filter(r=>r.reconciliationMode==='entry'||r.reconciliationMode==='movement');
+    const targets=linked.map(r=>r.candidates?.find(c=>c.eligible&&c.id===r.chosenCandidate&&c.mode===r.reconciliationMode)?.entryId);
+    if(targets.some(t=>!t)||new Set(targets).size!==targets.length){toast({title:'Confira os vínculos: uma obrigação por lote, sem repetir o mesmo destino.',variant:'destructive'});return;}
     if(!selected.length||selected.length>300){toast({title:'Selecione de 1 a 300 linhas',variant:'destructive'});return;}
     if(selected.some(r=>['erro','ja_importada','ignorada'].includes(r.status)||(r.status==='duplicada'&&(!r.reconciliationMode||r.reconciliationMode==='new')))){
       toast({title:'Revise as correspondências antes de importar',variant:'destructive'});return;
@@ -882,11 +883,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       const payload=await Promise.all(selected.map(async r=>{
         const mode=r.reconciliationMode||'new';
         if(!Number.isFinite(r.value)||r.value<=0||!Number.isSafeInteger(Math.round(r.value*100))||Math.abs(r.value*100-Math.round(r.value*100))>0.000001)throw Error('Valor fora de centavos verificáveis.');
-        if(mode==='entry'&&!r.candidateEntry||mode==='movement'&&!r.candidateMovement)throw Error('Correspondência indisponível. Releia o arquivo.');
+        const candidate=r.candidates?.find(c=>c.id===r.chosenCandidate&&c.mode===mode&&c.eligible);
+        if(mode!=='new'&&!candidate)throw Error('Correspondência indisponível. Releia o arquivo.');
         if(isCreditCard&&(mode!=='new'||r.type!=='saida'))throw Error('Cartão: somente nova obrigação de compra.');
         return {mode,type:r.type==='entrada'?'receber':'pagar',value:r.value.toFixed(2),movement_date:r.date,hash:await sha256(computeHashKey(accountId,r)),
           description:r.description||'Importado do extrato',category_id:r.categoryId||null,contact_id:r.contactId||null,external_id:r.externalId||null,
-          entry_id:mode==='entry'?r.candidateEntry!.id:null,movement_id:mode==='movement'?r.candidateMovement!.id:null,order_id:null};
+          entry_id:mode==='entry'?candidate!.id:null,movement_id:mode==='movement'?candidate!.id:null,order_id:null};
       }));
       if(new Set(payload.map(r=>r.hash)).size!==payload.length)throw Error('Linhas repetidas na seleção.');
       submitted=true;
@@ -1164,32 +1166,25 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                         />
                       </TableCell>
                       <TableCell>
-                        {r.candidateCount && r.candidateCount > 1 ? (
-                          <div className="space-y-1">
-                            <p className="text-xs font-medium text-amber-700 dark:text-amber-400">Existem múltiplas correspondências possíveis</p>
-                            <span className="text-xs text-muted-foreground">Revise a correspondência antes de importar; não crie outra receita ou despesa.</span>
-                          </div>
-                        ) : r.candidateEntry || r.candidateMovement ? (
-                          <div className="space-y-1">
-                            <Select
-                              value={r.reconciliationMode || 'new'}
-                              onValueChange={(v: 'new' | 'entry' | 'movement') => updateRow(r.id, { reconciliationMode: v, selected: false })}
-                            >
-                              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="new">Não conciliar ainda</SelectItem>
-                                {r.candidateEntry && <SelectItem value="entry">Vincular ao existente</SelectItem>}
-                                {r.candidateMovement && <SelectItem value="movement">Confirmar movimento existente</SelectItem>}
+                        {r.status==='duplicada' ? (
+                          <div className="space-y-2 min-w-[260px]">
+                            <p className="text-xs font-medium">{r.candidateCount} possível(is) correspondência(s)</p>
+                            <Select disabled={importing||reviewRequired||!r.candidates?.some(c=>c.eligible)} value={r.chosenCandidate||'none'} onValueChange={id=>{
+                              const c=r.candidates?.find(x=>x.id===id&&x.eligible);
+                              updateRow(r.id,{chosenCandidate:c?.id,reconciliationMode:c?.mode||'new',selected:false});
+                            }}>
+                              <SelectTrigger><SelectValue placeholder="Escolher após conferir"/></SelectTrigger>
+                              <SelectContent><SelectItem value="none">Não conciliar ainda</SelectItem>
+                                {r.candidates?.filter(c=>c.eligible).map(c=><SelectItem key={c.id} value={c.id}>{c.mode==='entry'?'Obrigação':'Movimento'} · {c.description} · {c.date}</SelectItem>)}
                               </SelectContent>
                             </Select>
-                            <p className="text-xs text-muted-foreground">
-                              {r.candidateEntry
-                                ? `${r.candidateEntry.description} · saldo ${r.candidateEntry.remaining.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} · ${format(parseISO(r.candidateEntry.dueDate), 'dd/MM/yyyy')}`
-                                : `${r.candidateMovement?.description} · ${format(parseISO(r.candidateMovement!.movementDate), 'dd/MM/yyyy')}`}
-                            </p>
+                            <details className="text-xs"><summary className="cursor-pointer">Ver registros e motivos de bloqueio</summary>
+                              {r.candidates?.map(c=><div key={c.id} className="border-t py-1 break-words"><p>{c.mode==='entry'?'Obrigação':'Movimento'} · {c.description}</p><p>{c.date} · R$ {c.value} · {accounts.find(a=>a.id===c.accountId)?.name||'Conta não identificada'}</p><p>{c.reason}</p><p className="break-all text-muted-foreground">Ref. {c.id}</p></div>)}
+                            </details>
+                            <p className="text-xs text-muted-foreground">Escolha explicitamente e marque a linha. O Core ainda revalida toda a operação.</p>
                           </div>
                         ) : (
-                          <span className="text-xs text-muted-foreground">Criar novo lançamento</span>
+                          <span className="text-xs text-muted-foreground">{r.status==='nova'?'Criar novo lançamento':r.statusMessage||'Não disponível'}</span>
                         )}
                       </TableCell>
                       <TableCell>{statusBadge(r)}</TableCell>
@@ -1204,7 +1199,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               </Table>
             </div>
 
-            {!writerReady&&<p role="status" className="text-sm text-muted-foreground">Gravação bloqueada: o escritor transacional precisa estar disponível e autorizado no Core. A conferência continua somente leitura.</p>}
+            {!writerReady&&<div role="status" className="text-sm text-muted-foreground">Gravação bloqueada: o escritor transacional precisa estar disponível e autorizado no Core. A conferência continua somente leitura. <Button size="sm" variant="outline" disabled={importing} onClick={()=>setWriterRefresh(n=>n+1)}>Verificar liberação</Button></div>}
             <p className="text-xs text-muted-foreground">Seleção de até 300 linhas por lote. Conciliação não reclassifica categoria/contato da obrigação existente. Vínculo direto a pedido permanece em revisão.</p>
             {reviewRequired && <p role="alert" className="text-sm text-destructive">Resultado não confirmado. Confira o Financeiro antes de fechar e reler o arquivo.</p>}
             <div className="flex justify-end gap-2">
