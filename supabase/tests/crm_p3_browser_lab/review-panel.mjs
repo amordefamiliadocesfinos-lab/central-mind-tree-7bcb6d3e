@@ -56,7 +56,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    result=r;render(r,ctx);status.textContent='Análise concluída — revise as informações.';
    let checking=false;
    poll=setInterval(async()=>{if(checking||id!==version)return;checking=true;try{if(!await authorize(ctx,AbortSignal.timeout(3000))&&id===version)clear('Autorização indisponível. Resultado removido.')}catch{if(id===version)clear('Autorização indisponível. Resultado removido.')}finally{checking=false}},1500);
-  }catch{if(id===version)clear('Não foi possível concluir a análise na etapa de '+stage+'. Confirme novamente para tentar. Nenhum dado foi salvo.')}
+  }catch{if(id===version)clear('Análise indisponível na etapa de '+stage+'. Confirme novamente para tentar. Nenhum dado foi salvo.')}
   finally{if(id===version){active=null;refresh()}}
  });
  cancel.addEventListener('click',()=>clear('Análise cancelada. Resultado removido.'));
