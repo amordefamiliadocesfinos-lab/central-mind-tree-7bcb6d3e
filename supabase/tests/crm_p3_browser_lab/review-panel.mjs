@@ -65,7 +65,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    Object.assign(table.style,{borderCollapse:'collapse',width:'100%',fontSize:'12px'});
    for(const label of ['Produto','Quantidade','Unitário','Total da linha','Origem']){const th=element('th',label);th.scope='col';Object.assign(th.style,{padding:'4px',textAlign:'left',borderBottom:'1px solid #94a3b8'});tr.append(th)}
    head.append(tr);
-   for(const item of r.documentItems){const row=element('tr');for(const value of [item.product,item.quantity,item.unitPrice,item.lineTotal,'Página '+item.page+' · linha geométrica '+item.row]){const td=element('td',value);Object.assign(td.style,{padding:'4px',verticalAlign:'top',borderBottom:'1px solid #94a3b833'});row.append(td)}body.append(row)}
+   for(const item of r.documentItems){const row=element('tr');for(const value of [item.product+(item.code?' · Cód. '+item.code:''),item.quantity+(item.unit?' '+item.unit:''),item.unitPrice,item.lineTotal,'Página '+item.page+(item.rowKind==='text'?' · linhas '+item.row+'–'+item.endLine:' · linha geométrica '+item.row)]){const td=element('td',value);Object.assign(td.style,{padding:'4px',verticalAlign:'top',borderBottom:'1px solid #94a3b833'});row.append(td)}body.append(row)}
    table.append(head,body);wrap.append(table);block.append(heading,wrap,element('p','Valores declarados no PDF. Não foram recalculados nem enviados ao Assistente.'));findings.append(block);
   }
   if(r.itemsPartial) findings.append(element('p','Leitura de itens parcial ou ambígua. Confira o documento original.'));
