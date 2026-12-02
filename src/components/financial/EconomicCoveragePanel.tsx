@@ -8,19 +8,23 @@ import {Link} from 'react-router-dom';
 import {Button} from '@/components/ui/button';
 
 const money=(v:number|null)=>v===null?'Não apurado':formatCurrency(v);
+type FrozenPrediction=PredictionSource & {commercial_presentation_id:string|null;created_at:string};
+const completeAmount=(v:any):number|null=>v?.completeness==='COMPLETE'&&typeof v.amount==='number'&&Number.isFinite(v.amount)?v.amount:null;
 export function EconomicCoveragePanel(){
  const [report,setReport]=useState<ReturnType<typeof economicDecisionCoverage>|null>(null);
+ const [frozen,setFrozen]=useState<FrozenPrediction[]>([]);
+ const [predictionPage,setPredictionPage]=useState(0);
  const [error,setError]=useState(''),[revision,setRevision]=useState(0),[page,setPage]=useState(0),[channel,setChannel]=useState<string|null>(null);
  const [filter,setFilter]=useState<'all'|'reviewed'|'missing'>('all');
  useEffect(()=>{
-  const controller=new AbortController();setReport(null);setError('');setPage(0);setChannel(null);
+  const controller=new AbortController();setReport(null);setFrozen([]);setPredictionPage(0);setError('');setPage(0);setChannel(null);
   const db=supabase as any;
   const all=(q:any)=>readFinancialPages<any>((from,to)=>q.order('id').range(from,to).abortSignal(controller.signal),controller.signal);
   Promise.all([
    all(db.from('orders').select('id,order_number,channel,status,deleted_at,total_value:total_value::text',{count:'exact'}).is('deleted_at',null).neq('status','cancelado')),
    all(db.from('economic_prediction_reconciliations').select('id,order_id,prediction_snapshot_id,status,created_at,comparison_snapshot,observed_snapshot',{count:'exact'})),
-   all(db.from('economic_prediction_snapshots').select('id,product_id,variant_id,marketplace,channel_account_id,effective_at,result_snapshot',{count:'exact'}))
-  ]).then(([orders,reviews,predictions])=>{if(!controller.signal.aborted)setReport(economicDecisionCoverage(orders as EconomicOrderSource[],reviews,predictions as PredictionSource[]));}).catch(()=>{if(!controller.signal.aborted)setError('Consulta econômica incompleta ou fontes indisponíveis.');});
+   all(db.from('economic_prediction_snapshots').select('id,product_id,variant_id,marketplace,channel_account_id,commercial_presentation_id,created_at,effective_at,result_snapshot',{count:'exact'}))
+  ]).then(([orders,reviews,predictions])=>{if(!controller.signal.aborted){const next=economicDecisionCoverage(orders as EconomicOrderSource[],reviews,predictions as PredictionSource[]);setReport(next);setFrozen([...(predictions as FrozenPrediction[])].sort((a,b)=>b.created_at.localeCompare(a.created_at)||a.id.localeCompare(b.id)));}}).catch(()=>{if(!controller.signal.aborted)setError('Consulta econômica incompleta ou fontes indisponíveis.');});
   return()=>controller.abort();
  },[revision]);
  const rows=(report?.rows??[]).filter(r=>(channel===null||channel===(r.order.channel||'Sem canal informado'))&&(filter==='all'||(filter==='reviewed'?!!r.review:!r.review))).sort((a,b)=>(a.order.order_number||a.order.id).localeCompare(b.order.order_number||b.order.id));
@@ -44,6 +48,18 @@ export function EconomicCoveragePanel(){
  <p className="text-xs">Margem e lucro realizados: não apurados. Não atribuir custos por produto a partir do total do pedido.</p></details>)}
  {rows.length>size&&<div className="flex justify-between items-center"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span>{page+1} / {Math.ceil(rows.length/size)}</span><Button size="sm" variant="outline" disabled={(page+1)*size>=rows.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}
  </>}
+ {report&&<details className="rounded border p-3 space-y-2">
+ <summary className="font-medium cursor-pointer">Previsões congeladas por produto, apresentação e conta ({frozen.length})</summary>
+ <p className="text-xs text-muted-foreground">Valores da simulação original, não de vendas realizadas. Previsões incompletas ficam como não apuradas; não somar nem escalar para pedidos.</p>
+ {!frozen.length&&<p>Nenhuma previsão congelada visível.</p>}
+ {frozen.slice(predictionPage*size,(predictionPage+1)*size).map(p=><details key={p.id} className="rounded border p-2 text-sm">
+ <summary>{p.marketplace} · vigência {p.effective_at}</summary>
+ <p>Margem de contribuição prevista: {money(completeAmount(p.result_snapshot?.economic?.contribution))}</p>
+ <p>Resultado estrutural previsto: {money(completeAmount(p.result_snapshot?.economic?.structural))}</p>
+ <p className="text-xs break-all">Produto {p.product_id||'Não informado'} · Variante {p.variant_id||'Não informada'} · Apresentação {p.commercial_presentation_id||'Não informada'} · Conta {p.channel_account_id||'Não informada'} · Snapshot {p.id}</p>
+ </details>)}
+ {frozen.length>size&&<div className="flex justify-between items-center"><Button size="sm" variant="outline" disabled={!predictionPage} onClick={()=>setPredictionPage(p=>p-1)}>Anterior</Button><span>{predictionPage+1} / {Math.ceil(frozen.length/size)}</span><Button size="sm" variant="outline" disabled={(predictionPage+1)*size>=frozen.length} onClick={()=>setPredictionPage(p=>p+1)}>Próxima</Button></div>}
+ </details>}
  <SalesCostCoveragePanel/>
  </section>;
 }
