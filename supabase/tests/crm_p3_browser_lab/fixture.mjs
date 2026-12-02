@@ -18,12 +18,33 @@ async function scannedPdf(){
  const xref=size;chunks.push(encode('xref\n0 6\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'));
  return concat(chunks);
 }
+// A real text-layer PDF, built locally without additional dependencies.
+function textualPdf(){
+ const chunks=[encode('%PDF-1.4\n')],offsets=[0];let size=chunks[0].length;
+ const obj=(n,content)=>{offsets[n]=size;const data=concat([encode(n+' 0 obj\n'),content,encode('\nendobj\n')]);chunks.push(data);size+=data.length};
+ obj(1,encode('<< /Type /Catalog /Pages 2 0 R >>'));
+ obj(2,encode('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'));
+ obj(3,encode('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>'));
+ obj(4,encode('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'));
+ const commands=encode('BT /F1 14 Tf 40 350 Td (Pedido 123) Tj 0 -25 Td (Produto: Trufas) Tj 0 -25 Td (Quantidade: 1000 un) Tj 0 -25 Td (Valor total: R$ 850,00) Tj ET\n');
+ obj(5,concat([encode('<< /Length '+commands.length+' >>\nstream\n'),commands,encode('endstream')]));
+ const xref=size;chunks.push(encode('xref\n0 6\n0000000000 65535 f \n'+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'));
+ return concat(chunks);
+}
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
 window.runSyntheticOcr=async(mime)=>{
  const bytes=mime==='application/pdf'?await scannedPdf():await image(mime);
  const ports={authorize:async()=>true,readPrivate:async()=>({bytes,mime}),rasterize,createWorker};
  const result=await reviewPrivateOcr({assetId:id(1),contactId:id(2),conversationId:id(3),confirmed:true},{labOnly:true,enabled:true},ports);
  return {hints:result.hints,pages:result.pages,partial:result.partial,source:result.source,bytesCleared:bytes.every(n=>n===0)};
+};
+window.runSyntheticTextPdf=async()=>{
+ const bytes=textualPdf();let workerCalls=0,authorizations=0;
+ const result=await reviewPrivateOcr({assetId:id(1),contactId:id(2),conversationId:id(3),confirmed:true},{labOnly:true,enabled:true},{
+  authorize:async()=>{authorizations++;return true},readPrivate:async()=>({bytes,mime:'application/pdf'}),rasterize,
+  createWorker:async()=>{workerCalls++;throw Error('Text PDF must not initialize OCR')}
+ });
+ return {workerCalls,authorizations,result,bytesCleared:bytes.every(n=>n===0)};
 };
 window.rejectOversize=async()=>{
  const bytes=await image('image/png');new DataView(bytes.buffer).setUint32(16,100000);
