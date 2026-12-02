@@ -21,6 +21,7 @@ export interface CrmAssistantAnalysis {
   reply: CrmReplySuggestion | null;
   replyPresentation?: CrmAssistantReplyPresentation | null;
   postSale: PostSaleEligibilitySignal | null;
+  postSaleReview?: string | null;
   repurchase: RepurchaseSignal | null;
 }
 
@@ -60,6 +61,7 @@ export function CrmAssistantCard({
   const reply = analysis?.reply ?? null;
   const replyPresentation = analysis?.replyPresentation ?? null;
   const postSale = analysis?.postSale ?? null;
+  const postSaleReview = analysis?.postSaleReview ?? null;
   const repurchase = !repurchaseDismissed ? analysis?.repurchase ?? null : null;
   const tentativeResult = result?.tentativeCode ? result : null;
   const nextActionReason = nextAction?.aiExplanation || nextAction?.reason || null;
@@ -71,7 +73,7 @@ export function CrmAssistantCard({
   // Ex.: F2-B bloqueia preço/estoque/frete sem fonte viva e devolve reply=null
   // com um motivo útil. F2-F também preserva hipótese de baixa confiança apenas
   // para leitura, sem permitir que ela dirija ação operacional.
-  const hasAnything = Boolean(result?.code || tentativeResult || nextAction || reply?.reply || reply?.reason || postSale || repurchase);
+  const hasAnything = Boolean(result?.code || tentativeResult || nextAction || reply?.reply || reply?.reason || postSale || postSaleReview || repurchase);
 
   return (
     <div className="rounded-md border bg-muted/30 px-3 py-3 text-sm leading-relaxed space-y-2">
@@ -222,13 +224,19 @@ export function CrmAssistantCard({
             </div>
           )}
 
-          {postSale && (
+          {postSaleReview && (
+            <div role="status" className="rounded border border-amber-200 bg-amber-50/70 p-2 text-amber-950 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-100">
+              <div className="font-medium">Entrega a conferir antes do pós-venda</div>
+              <p className="mt-0.5">{postSaleReview}</p>
+            </div>
+          )}
+          {postSale && !postSaleReview && (
             <div className="rounded border border-sky-200 bg-sky-50/70 px-2 py-1.5 text-sky-950 dark:border-sky-900 dark:bg-sky-950/20 dark:text-sky-100">
               <div className="font-medium">Pós-venda elegível</div>
               <p className="mt-0.5 text-sky-900/80 dark:text-sky-200/80">{postSale.reason}</p>
               {postSale.deliveryDate && (
                 <p className="mt-1 text-xs text-sky-900/75 dark:text-sky-200/75">
-                  Entrega registrada em {new Date(`${postSale.deliveryDate}T12:00:00`).toLocaleDateString('pt-BR')} · acompanhamento sugerido, sem ação automática.
+                  Data de entrega registrada: {new Date(`${postSale.deliveryDate}T12:00:00`).toLocaleDateString('pt-BR')} · não confirma recebimento pelo cliente. Acompanhamento sugerido, sem ação automática.
                 </p>
               )}
               {onPreparePostSale && (

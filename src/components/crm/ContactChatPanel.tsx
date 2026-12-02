@@ -27,7 +27,7 @@ import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
 import { buildCrmCommunicationDecision, DEFAULT_BUILDING_COMMUNICATION_PROFILE } from '@/lib/crm/communication';
 import { calculateRepurchaseSignal, hasFutureCrmReactivation, loadRepurchaseOrders } from '@/lib/crm/repurchase';
 import { loadPostSaleEligibility } from '@/lib/crm/postSale';
-import { evaluatePostSaleApproach } from '@/lib/crm/postSaleApproach';
+import { evaluatePostSaleApproach, getPostSaleDeliveryReview } from '@/lib/crm/postSaleApproach';
 import { resolveCrmLifecycleOpportunity } from '@/lib/crm/lifecycleOpportunity';
 import { clearPostSaleOrderContext, setPostSaleOrderContext } from '@/lib/crm/postSaleOrderContext';
 import { CRM_EXTERNAL_WHATSAPP_NOTICE, getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from '@/lib/crm/whatsappOperational';
@@ -527,7 +527,13 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       const eligibleRepurchase = hasFutureCrmReactivation(context) ? null : repurchase.status === 'none' ? null : repurchase;
       // F3-C — aplica a precedência já congelada na F3-B antes da apresentação:
       // recompra explícita > pós-venda elegível > recompra provável > nenhum sinal.
-      const lifecycle = resolveCrmLifecycleOpportunity(postSale, eligibleRepurchase);
+      const postSaleReview = getPostSaleDeliveryReview(postSale, context.messages);
+      // Uma ocorrência de entrega exige conferência antes de sugerir abordagem
+      // proativa; recompra explícita ainda pertence ao fluxo iniciado pelo cliente.
+      const lifecycle = resolveCrmLifecycleOpportunity(
+        postSaleReview ? null : postSale,
+        postSaleReview && eligibleRepurchase?.status !== 'explicit' ? null : eligibleRepurchase,
+      );
       const visiblePostSale = lifecycle.kind === 'post_sale' ? lifecycle.postSale : null;
       const visibleRepurchase = lifecycle.kind === 'repurchase' ? lifecycle.repurchase : null;
 
@@ -558,7 +564,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       }
 
       if (!isCurrent()) return;
-      setAnalysis({ result: suggestion, nextAction: recommendation, reply, replyPresentation: summarizeCrmAssistantReply(context, reply), postSale: visiblePostSale, repurchase: visibleRepurchase });
+      setAnalysis({ result: suggestion, nextAction: recommendation, reply, replyPresentation: summarizeCrmAssistantReply(context, reply), postSale: visiblePostSale, postSaleReview, repurchase: visibleRepurchase });
       // Carimbo do contexto usado: qualquer mudança posterior invalida a análise.
       setAnalyzedAt(contextStamp);
       if (isCrmAiPerformanceLoggingEnabled()) {
@@ -719,6 +725,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                 needsReply: context.conversation?.needsReply ?? false,
                 lastInboundAt: context.conversation?.lastInboundAt ?? null,
                 lastOutboundAt: context.conversation?.lastOutboundAt ?? null,
+                messages: context.messages,
               });
               if (!authorization.allowed) {
                 toast.message(authorization.reason);
