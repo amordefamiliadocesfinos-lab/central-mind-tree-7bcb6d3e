@@ -2,6 +2,7 @@ import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeRepl
 import type { CrmAiContext } from './aiContext';
 import { isRecentIdenticalCrmOutbound } from './recentReplySimilarity';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
+import { recentCommercialReferences } from './recentCommercialReference';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.4 — Resposta sugerida: ${message}`);
@@ -72,6 +73,34 @@ async function run() {
   const absent = withOpenOccurrenceGuidance({ ...open, operational: { ...open.operational!, obligation: null } }, baseSuggestion);
   assert(absent.reason.includes('Nenhuma obrigação retornada') && absent.reason.includes('não comprova tratamento concluído'),
     'R01: ausência de obrigação não é resolução');
+
+  // R02: references preserve source, not automatic commitments or send decisions.
+  const reference = (id: string, content: string, overrides = {}) => ({
+    id, content, conversation_id: 'conv1', sender: 'agent', source: 'crm',
+    message_type: 'text', delivery_status: 'sent', created_at: '2026-12-02T15:00:00Z', ...overrides,
+  });
+  const refs = [
+    reference('1', 'A entrega será terça-feira.', { created_at: '2026-12-02T14:00:00Z' }),
+    reference('2', '120 trufas por R$ 200.'),
+    reference('3', 'Entrega sexta-feira?', { sender: 'customer' }),
+    reference('4', 'Entrega amanhã.', { conversation_id: 'other' }),
+    reference('5', 'Entrega hoje.', { delivery_status: 'failed' }),
+    reference('6', 'Entrega hoje.', { sender: 'ai_suggestion' }),
+    reference('7', 'Entrega hoje.', { message_type: 'audio' }),
+  ];
+  const references = recentCommercialReferences(refs, 'conv1', 'Posso mudar para quarta-feira?');
+  assert(references.length === 2 && references.some(r => r.message.id === '1' && r.kinds.includes('data/prazo'))
+    && references.some(r => r.message.id === '2' && r.kinds.includes('quantidade') && r.kinds.includes('valor/condição')),
+    'R02: data, preço e quantidade com fonte original; excluir inbound, falhas, mídia, outra conversa e IA');
+  assert(recentCommercialReferences(refs, 'conv1', '  ').length === 0
+    && recentCommercialReferences(refs, null, 'Resposta').length === 0
+    && recentCommercialReferences([], 'conv1', 'Resposta').length === 0,
+    'R02: sem fonte/draft não fabricar compromisso');
+  const revised = recentCommercialReferences([...refs, reference('8', 'A entrega mudou para sexta-feira.', { created_at: '2026-12-02T16:00:00Z' })], 'conv1', 'Confirmado');
+  assert(revised.some(r => r.message.id === '8') && !revised.some(r => r.message.id === '1'),
+    'R02: alteração legítima mais recente substitui referência anterior da categoria');
+  assert(recentCommercialReferences([reference('9', 'Bom dia!')], 'conv1', 'Olá').length === 0,
+    'R02: mensagem sem condição comercial não gera referência');
 
   // CRM B2 — transparência consultiva, sem mutação/ação.
   const objective = summarizeCrmAssistantReply(context({}, [inbound('Como faço para comprar?')]), { intent: 'answer' });
