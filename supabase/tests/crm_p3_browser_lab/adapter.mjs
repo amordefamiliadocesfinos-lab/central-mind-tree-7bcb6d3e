@@ -74,6 +74,10 @@ export async function rasterize(bytes,mime,limits,signal){
 }
 export async function createWorker(signal){
  ensure(signal);
+ // Load the pinned same-origin library only for pages requiring OCR.
+ if(!globalThis.Tesseract)await import('./ocr/tesseract.min.js');
+ ensure(signal);
+ if(typeof globalThis.Tesseract?.createWorker!=='function')throw Error('OCR local indisponível');
  const worker=await globalThis.Tesseract.createWorker(['por','eng'],1,{
   workerPath:local('./ocr/worker.min.js'),corePath:local('./ocr/core'),langPath:local('./ocr/lang'),workerBlobURL:false,cacheMethod:'none',gzip:true,legacyCore:false,legacyLang:false,
  });
