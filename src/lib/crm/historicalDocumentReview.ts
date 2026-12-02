@@ -25,6 +25,24 @@ export function historicalAttachmentReference(projectUrl:string, m:HistoricalAtt
 }
 const same=(a:CrmPrivateReviewScope,b:CrmPrivateReviewScope)=>a.contactId===b.contactId&&a.conversationId===b.conversationId&&a.messageId===b.messageId;
 const deny=()=>new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
+/** Keep the authenticated user and final session checks around two independent,
+ * exactly scoped RLS reads. Neither result alone authorizes an attachment. */
+export async function verifyHistoricalScope(scope:CrmPrivateReviewScope,signal:AbortSignal,ports:{
+ getActor:()=>Promise<string|null>;
+ readConversation:(scope:CrmPrivateReviewScope,signal:AbortSignal)=>Promise<boolean>;
+ readMessage:(scope:CrmPrivateReviewScope,signal:AbortSignal)=>Promise<HistoricalAttachment|null>;
+ getSessionActor:()=>Promise<string|null>;
+}):Promise<(HistoricalAttachment&{actorId:string})|null>{
+ if(signal.aborted||!Object.values(scope).every(uuid))return null;
+ const actorId=await ports.getActor();
+ if(!actorId||!uuid(actorId)||signal.aborted)return null;
+ const [conversation,message]=await Promise.all([ports.readConversation(scope,signal),ports.readMessage(scope,signal)]);
+ if(!conversation||!message||signal.aborted)return null;
+ const sessionActor=await ports.getSessionActor();
+ if(sessionActor!==actorId||signal.aborted)return null;
+ return {...message,actorId};
+}
+type HistoricalReadTiming=(name:'Validação da referência'|'Resposta do armazenamento',ms:number)=>void;
 /** Browser consultive transport for already accessible legacy references only.
  * verify uses authenticated CRM RLS reads of the exact conversation/message.
  * assetId is a local correlation key equal to messageId, not a private DB asset.
@@ -50,12 +68,16 @@ export function createHistoricalDocumentTransport(options:{
    const next=await current(scope,signal);if(!next)return null;
    reference=next;return {...fixed,assetId:fixed.messageId};
   },
-  async request(mode:CrmPrivateReviewMode,ctx:CrmPrivateReviewContext,signal:AbortSignal):Promise<Response>{
+  async request(mode:CrmPrivateReviewMode,ctx:CrmPrivateReviewContext,signal:AbortSignal,observeRead?:HistoricalReadTiming):Promise<Response>{
    if(!reference||ctx.assetId!==fixed.messageId||!['read','authorize'].includes(mode))return deny();
-   const ref=await current(ctx,signal);if(!ref)return deny();
+   const verifyStarted=performance.now();
+   const ref=await current(ctx,signal);if(mode==='read')observeRead?.('Validação da referência',performance.now()-verifyStarted);
+   if(!ref)return deny();
    if(mode==='authorize')return new Response(null,{status:204});
    // The historical reference is already public in the legacy system; never attach session credentials.
+   const fetchStarted=performance.now();
    const response=await (options.request??fetch)(ref.url,{method:'GET',signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
+   observeRead?.('Resposta do armazenamento',performance.now()-fetchStarted);
    const mime=response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
    const length=Number(response.headers.get('content-length'));
    if(!response.ok||!response.body||mime!==ref.mime||length>5242880||signal.aborted){await response.body?.cancel().catch(()=>{});return deny()}
