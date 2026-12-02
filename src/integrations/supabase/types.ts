@@ -16815,6 +16815,10 @@ export type Database = {
         Args: { p_account: string; p_file_name: string; p_rows: Json }
         Returns: Json
       }
+      fin_e3_request_card_authorization_v1: {
+        Args: { p_account: string }
+        Returns: Json
+      }
       finalize_order_separation: { Args: { p_order_id: string }; Returns: Json }
       finalize_order_separation_unguarded_01b: {
         Args: { p_order_id: string }
