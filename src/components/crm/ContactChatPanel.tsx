@@ -15,6 +15,7 @@ import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
 import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
 import { isRecentIdenticalCrmOutbound } from '@/lib/crm/recentReplySimilarity';
+import type { CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
 import { getFollowUpCycleLabel, getFollowUpLimitNotice, type FollowUpCycleState } from '@/lib/crm/followUpCycle';
 import { loadFollowUpCycle, registerFollowUpAttemptIfReal } from '@/lib/crm/followUpTracking';
@@ -59,6 +60,8 @@ interface ContactChatPanelProps {
   heightClassName?: string;
   /** A apresentação da IA pode ficar no painel contextual sem mover seus estados. */
   assistantPortalTarget?: HTMLElement | null;
+  documentEvidence?: CrmDocumentAssistantEvidence | null;
+  onDismissDocumentEvidence?: () => void;
   onAssistantRequested?: () => void;
   onMessageSent?: (content: string) => void | Promise<void>;
   /** C1-B: atualizar a fila após QUALQUER envio confirmado, sem criar Resultado. */
@@ -86,7 +89,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownCommercialOptOut, heightClassName, assistantPortalTarget, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, onDismissDocumentEvidence, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -668,6 +671,8 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
         <CrmAssistantPortal target={assistantPortalTarget}>
           <CrmAssistantCard
           analyzing={analyzing}
+          documentEvidence={documentEvidence?.contactId===contactId && documentEvidence.conversationId===conversationId ? documentEvidence : null}
+          onDismissDocumentEvidence={onDismissDocumentEvidence}
           analysis={analysis}
           error={analysisError}
           onUseResult={onUseSuggestedResult ? (code) => { onUseSuggestedResult(code); dismissAnalysis(); } : undefined}
