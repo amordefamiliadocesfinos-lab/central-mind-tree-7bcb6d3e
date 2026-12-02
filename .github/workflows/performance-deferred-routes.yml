@@ -1,0 +1,40 @@
+name: PE04.1 — Deferred route build
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/App.tsx'
+      - 'tests/performance/deferred-routes.test.mjs'
+      - 'tests/performance/measure-app-static-closure.mjs'
+      - '.github/workflows/performance-deferred-routes.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PE04_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/performance/deferred-routes.test.mjs
+      - run: npx tsc --noEmit -p tsconfig.app.json
+      - name: Build baseline with only App restored
+        run: |
+          cp src/App.tsx "$RUNNER_TEMP/PE04-App.tsx"
+          trap 'cp "$RUNNER_TEMP/PE04-App.tsx" src/App.tsx' EXIT
+          git show "$PE04_BASE_SHA:src/App.tsx" > src/App.tsx
+          npm run build
+          node tests/performance/measure-app-static-closure.mjs baseline "$RUNNER_TEMP/pe04-baseline.json"
+      - name: Build candidate and measure actual static dependency reduction
+        run: |
+          rm -rf dist
+          npm run build
+          node tests/performance/measure-app-static-closure.mjs candidate "$RUNNER_TEMP/pe04-baseline.json"
