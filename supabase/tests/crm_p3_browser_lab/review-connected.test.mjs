@@ -66,6 +66,17 @@ try{
  assert.ok(textPdf.result.hints.some(h=>h.label==='Valor total'&&h.value==='R$ 850,00'&&h.source==='pdf_text'));
  assert.ok(textPdf.result.hints.some(h=>h.label==='Quantidade declarada'&&h.value==='1000 un'));
  console.log('CRM_ID01_ID02_TEXT_PDF_NO_WORKER_PASS');
+ const pix=await page.evaluate(()=>window.runSyntheticTextPdf(true));
+ assert.equal(pix.workerCalls,0);assert.equal(pix.result.documentKind,'Comprovante de pagamento');
+ const pixHints=new Map(pix.result.hints.map(h=>[h.label,h.value]));
+ assert.equal(pixHints.get('Valor declarado no comprovante'),'R$ 123,45');
+ assert.equal(pixHints.get('Data/hora declarada'),'02/12/2026 10:00:00');
+ assert.equal(pixHints.get('Descrição no comprovante'),'Pix Enviado');
+ assert.equal(pixHints.get('Recebedor declarado'),'Empresa Ficticia');
+ assert.equal(pixHints.get('CNPJ do recebedor'),'00.000.000/0001-00');
+ assert.ok(!pix.result.hints.some(h=>h.label==='Conta'||h.label==='Agência'||h.value==='000000000'));
+ assert.equal(pix.bytesCleared,true);
+ console.log('CRM_ID02_PIX_MULTILINE_EVIDENCE_PASS');
  const pdf=new Uint8Array(await page.evaluate(()=>window.syntheticPdf()));
  a=await identity();const b=await identity(),contact=randomUUID(),other=randomUUID(),conv=randomUUID(),message=randomUUID();
  sql("INSERT INTO public.contacts VALUES ('"+contact+"'),('"+other+"'); INSERT INTO public.service_conversations VALUES ('"+conv+"','"+contact+"'); INSERT INTO public.service_messages VALUES ('"+message+"','"+conv+"','customer');");
