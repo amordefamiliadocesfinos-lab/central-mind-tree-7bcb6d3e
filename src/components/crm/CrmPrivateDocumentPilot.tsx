@@ -3,11 +3,15 @@ import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, createCrmPrivateReviewTransport, type CrmPrivateReviewScope } from '@/lib/crm/privateDocumentPilot';
 
+import { projectCrmDocumentEvidence, type CrmDocumentEvidenceChange } from '@/lib/crm/privateDocumentAssistantEvidence';
+
 type MountedReview = { destroy:()=>void };
 
 // Integration point only. No assets, endpoint calls, or UI when hard-off.
 // Production activation requires a separate P4 decision and server authorization.
-export function CrmPrivateDocumentPilot({contactId,conversationId,messageId}:CrmPrivateReviewScope) {
+export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDocumentEvidenceChange}:CrmPrivateReviewScope & {onDocumentEvidenceChange?: CrmDocumentEvidenceChange}) {
+  const evidenceCallback=useRef(onDocumentEvidenceChange);
+  evidenceCallback.current=onDocumentEvidenceChange;
   const root=useRef<HTMLDivElement>(null);
   const [open,setOpen]=useState(false);
   const [available,setAvailable]=useState(false);
@@ -39,7 +43,10 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId}:Crm
     const path='/crm-ocr-v1/panel-entry.mjs';
     void import(/* @vite-ignore */ path).then(module=>{
       if(ctl.signal.aborted)return;
-      mounted.current=module.mountPilotDocumentReview(host,ctx,api);
+      mounted.current=module.mountPilotDocumentReview(host,ctx,api,evidenceCallback.current ? (result:unknown)=>{
+        const evidence=result===null?null:projectCrmDocumentEvidence(ctx,result);
+        evidenceCallback.current?.({contactId,conversationId,messageId},evidence);
+      }:undefined);
     }).catch(()=>{if(!ctl.signal.aborted)setError(true)});
     return ()=>{ctl.abort();mounted.current?.destroy();mounted.current=null;host.replaceChildren()};
   },[open,contextVersion,contactId,conversationId,messageId]);
