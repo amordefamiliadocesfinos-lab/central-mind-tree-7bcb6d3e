@@ -4,7 +4,7 @@ import {supabase} from '@/integrations/supabase/client';
 import {Button} from '@/components/ui/button';
 import {formatCurrency} from '@/lib/utils';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
-import {salesCostCoverage,type SalesCostOrder,type SalesFreight,type SalesCostLink} from '@/lib/financial/commercialEvidence';
+import {salesCostCoverage,reviewCostAttributions,type CostAttribution,type SalesCostOrder,type SalesFreight,type SalesCostLink} from '@/lib/financial/commercialEvidence';
 import {ORDER_LOGISTICS_EXPENSE_MARKER} from '@/lib/financial/orderLogisticsExpense';
 
 export function SalesCostCoveragePanel(){
@@ -12,9 +12,12 @@ export function SalesCostCoveragePanel(){
  const [report,setReport]=useState<ReturnType<typeof salesCostCoverage>|null>(null);
  const [revision,setRevision]=useState(0),[page,setPage]=useState(0),[channel,setChannel]=useState<string|null>(null);
  const [checked,setChecked]=useState('');
+ const [attributions,setAttributions]=useState<ReturnType<typeof reviewCostAttributions>>([]);
+ const [attributionFilter,setAttributionFilter]=useState<'all'|'review'|'eligible'>('review');
+ const [attributionPage,setAttributionPage]=useState(0);
  useEffect(()=>{
   if(!open)return;
-  const controller=new AbortController();setLoading(true);setError('');setReport(null);setPage(0);
+  const controller=new AbortController();setLoading(true);setError('');setReport(null);setPage(0);setAttributions([]);setAttributionPage(0);
   Promise.all([
    readFinancialPages<SalesCostOrder>(async(from,to)=>{
     const r=await supabase.from('orders').select('id,order_number,channel,status,deleted_at',{count:'exact'}).is('deleted_at',null).neq('status','cancelado').order('id').range(from,to).abortSignal(controller.signal);
@@ -28,17 +31,18 @@ export function SalesCostCoveragePanel(){
     const r=await supabase.from('marketplace_settlement_orders').select('id,order_id',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal);
     return {...r,data:r.data as unknown as SalesCostLink[]|null};
    },controller.signal),
-   readFinancialPages<SalesCostLink>(async(from,to)=>{
-    const r=await supabase.from('economic_financial_attributions').select('id,order_id',{count:'exact'}).eq('block','B6').in('subcategory',['B6.1','B6.2','B6.3']).order('id').range(from,to).abortSignal(controller.signal);
-    return {...r,data:r.data as unknown as SalesCostLink[]|null};
+   readFinancialPages<CostAttribution>(async(from,to)=>{
+    const r=await (supabase.from as any)('economic_financial_attributions').select('id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id)',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal);
+    return {...r,data:r.data as unknown as CostAttribution[]|null};
    },controller.signal)
   ]).then(([orders,freight,settlement,financial])=>{
-   if(!controller.signal.aborted){setReport(salesCostCoverage(orders,freight,settlement,financial));setChecked(new Date().toLocaleString('pt-BR'));setChannel(null);}
+   if(!controller.signal.aborted){const logisticsIds=[...new Set([...freight.map(f=>f.id),...financial.filter(a=>a.financial_entry?.notes?.toLowerCase().includes(ORDER_LOGISTICS_EXPENSE_MARKER.toLowerCase())).map(a=>a.financial_entry_id)])];const reviewed=reviewCostAttributions(financial,logisticsIds);setReport(salesCostCoverage(orders,freight,settlement,financial.filter(a=>a.block==='B6'&&['B6.1','B6.2','B6.3'].includes(a.subcategory))));setAttributions(reviewed);setChecked(new Date().toLocaleString('pt-BR'));setChannel(null);}
   }).catch(()=>{if(!controller.signal.aborted)setError('Consulta incompleta ou fontes inacessíveis. Nenhuma cobertura foi presumida.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();
  },[open,revision]);
  const rows=(report?.rows||[]).filter(r=>(channel===null||channel===(r.order.channel||'Sem canal informado'))&&(r.freightCount>0||r.settlementCount>0||r.financialCount>0)).sort((a,b)=>(a.order.order_number||a.order.id).localeCompare(b.order.order_number||b.order.id));
  const size=20;
+ const attributionRows=attributions.filter(a=>attributionFilter==='all'||(attributionFilter==='eligible'?a.eligible:!a.eligible));
  const money=(v:number|null)=>v===null?'Não apurado':formatCurrency(v);
  return <section className="border-t pt-3 space-y-2">
  <h4 className="font-semibold">Custos das vendas — fontes atuais por canal</h4>
@@ -53,6 +57,15 @@ export function SalesCostCoveragePanel(){
  {!rows.length&&<p className="text-sm">Nenhum pedido com essas fontes no recorte visível.</p>}
  {rows.slice(page*size,(page+1)*size).map(r=><div key={r.order.id} className="rounded border p-2 text-sm space-y-1"><Link className="underline font-medium" to={'/operacoes?tab=orders&orderId='+encodeURIComponent(r.order.id)}>{r.order.order_number||r.order.id}</Link><p>{r.order.channel||'Sem canal'} · {r.order.status}</p><p>Frete registrado: {money(r.freight?.cost??null)} · baixa: {money(r.freight?.paid??null)} · sem marca de conciliação: {r.unconfirmed}</p>{r.freightCount>0&&!r.freight&&<p className="text-destructive">Valores de frete inconsistentes — revisar origem.</p>}<p>Vínculos de repasse: {r.settlementCount} · atribuições B6: {r.financialCount}</p><p className="text-xs break-all text-muted-foreground">{r.freightIds.length?'Obrigações FIN-F17: '+r.freightIds.join(', '):'Sem obrigação FIN-F17 vinculada.'}</p></div>)}
  {rows.length>size&&<div className="flex justify-between items-center"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span>{page+1} / {Math.ceil(rows.length/size)}</span><Button size="sm" variant="outline" disabled={(page+1)*size>=rows.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}
+ <div className="rounded border p-3 space-y-2">
+ <h4 className="font-semibold">Atribuições financeiras e perdas — B6/B7</h4>
+ <p className="text-xs text-muted-foreground">Todos os vínculos visíveis, inclusive fora do recorte de pedidos. Conferência da origem e dos valores atribuídos; não comprova a integralidade do custo nem o caixa realizado. Tributos permanecem fora do cálculo.</p>
+ <p className="text-sm">{attributions.length} atribuições · {attributions.filter(a=>a.eligible).length} compatíveis com a revisão · {attributions.filter(a=>!a.eligible).length} a revisar ou fora do recorte.</p>
+ <div className="flex flex-wrap gap-1">{([['review','Revisar'],['eligible','Compatíveis'],['all','Todas']] as const).map(([id,label])=><Button key={id} size="sm" variant={attributionFilter===id?'default':'outline'} aria-pressed={attributionFilter===id} onClick={()=>{setAttributionFilter(id);setAttributionPage(0);}}>{label}</Button>)}</div>
+ {!attributionRows.length&&<p className="text-sm">Nenhuma atribuição no filtro.</p>}
+ {attributionRows.slice(attributionPage*size,(attributionPage+1)*size).map(({row:a,eligible,reason})=><div key={a.id} className="border-t py-2 text-sm space-y-1"><strong>{a.block} · {a.subcategory} · {a.effect}</strong><p>Valor atribuído: R$ {a.allocated_value??'Não informado'} · obrigação: R$ {a.financial_entry?.value??'Não visível'}</p><p className={eligible?'text-muted-foreground':'text-destructive'}>{reason??'Compatível com a conferência local; cobertura integral não comprovada.'}</p>{a.order_id&&<Link className="underline" to={'/operacoes?tab=orders&orderId='+encodeURIComponent(a.order_id)}>Abrir pedido</Link>}<p className="text-xs break-all">Origem financeira: {a.financial_entry_id} · Incidente: {a.incident_id??'Não informado'} · Atribuição: {a.id}</p></div>)}
+ {attributionRows.length>size&&<div className="flex justify-between"><Button size="sm" variant="outline" disabled={!attributionPage} onClick={()=>setAttributionPage(p=>p-1)}>Anterior</Button><span>{attributionPage+1} / {Math.ceil(attributionRows.length/size)}</span><Button size="sm" variant="outline" disabled={(attributionPage+1)*size>=attributionRows.length} onClick={()=>setAttributionPage(p=>p+1)}>Próxima</Button></div>}
+ </div>
  </>}
  </section>;
 }
