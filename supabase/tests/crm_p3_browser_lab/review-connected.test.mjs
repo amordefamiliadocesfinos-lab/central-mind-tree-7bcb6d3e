@@ -74,6 +74,11 @@ try{
  assert.deepEqual(tablePdf.result.documentItems.map(x=>[x.product,x.quantity,x.unitPrice,x.lineTotal,x.page]),[['Embalagem A','100 un','R$ 2,50','R$ 250,00',1],['Embalagem B','200','R$ 1,50','R$ 300,00',1]]);
  assert.ok(tablePdf.result.documentItems.every(x=>x.source==='pdf_text'&&x.row>0));
  console.log('CRM_DOCUMENT_ITEMS_REAL_TEXT_PDF_PASS');
+ const numberedPdf=await page.evaluate(()=>window.runSyntheticTextPdf(false,'numbered'));
+ assert.equal(numberedPdf.workerCalls,0);assert.equal(numberedPdf.result.itemsPartial,false);
+ assert.deepEqual(numberedPdf.result.documentItems.map(x=>[x.product,x.code,x.unit,x.quantity,x.unitPrice,x.lineTotal]),[['Embalagem de exemplo longa','COD001','PCT','100,00','7,7805','778,05'],['Caixa de exemplo','COD002','CX','60,00','7,7805','466,83']]);
+ assert.ok(numberedPdf.result.documentItems.every(x=>x.page===1&&x.rowKind==='text'&&x.endLine>=x.row));
+ console.log('CRM_DOCUMENT_ITEMS_NUMBERED_MULTILINE_PASS');
  const pix=await page.evaluate(()=>window.runSyntheticTextPdf(true));
  assert.equal(pix.workerCalls,0);assert.equal(pix.result.documentKind,'Comprovante de pagamento');
  const pixHints=new Map(pix.result.hints.map(h=>[h.label,h.value]));
