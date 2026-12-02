@@ -84,7 +84,8 @@ test('component gates network lifecycle and preserves search contracts', () => {
   const source=readFileSync(new URL('../../src/components/GlobalSearchBar.tsx',import.meta.url),'utf8');
   assert.match(source,/const searchActive = isGlobalSearchActive\(isMobile, isOpen, query\)/);
   assert.match(source,/if \(!searchActive\)[\s\S]*?return;[\s\S]*?return startGlobalSearchSession/);
-  assert.equal((source.match(/\.channel\("global-search-active"\)/g)||[]).length,1);
+  assert.equal((source.match(/\.channel\(`global-search-active-\$\{\+\+searchChannelSequence\}`\)/g)||[]).length,1);
+  assert.match(source,/if \(status === "SUBSCRIBED"\) refresh\(\)/);
   assert.equal((source.match(/\.abortSignal\(signal\)/g)||[]).length,2);
   assert.match(source,/removeChannel\(channel\)/);
   assert.match(source,/matchesQuery\(queryTokens, task.title, task.description\)/);
