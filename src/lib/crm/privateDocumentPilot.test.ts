@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
 import {createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -22,4 +23,19 @@ test('reject invalid project, context, missing token and response URL',async()=>
  await assert.rejects(()=>createCrmPrivateReviewTransport({...defaults,enabled:true,request:disabled}).resolve({...scope,messageId:'arbitrary-url'},signal));
  const api=createCrmPrivateReviewTransport({...defaults,enabled:true,request:async()=>Response.json({asset_id:uid(4),url:'https://example.org/file'})});
  assert.equal(await api.resolve(scope,signal),null);
+});
+
+test('document handoff projects only approved fields with provenance and correct scope',()=>{
+ const evidence=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Comprovante de pagamento',partial:false,textPages:[{text:'raw private document'}],hints:[
+  {label:'Valor declarado no comprovante',value:'R$ 123,45',page:1,line:2,source:'pdf_text'},
+  {label:'Conta',value:'0000000',page:1,line:5,source:'pdf_text'},
+  {label:'CNPJ do recebedor',value:'00.000.000/0001-00',page:1,line:4,source:'pdf_text'},
+  {label:'Produto',value:'Trufas',page:0,line:1,source:'ocr'}
+ ]});
+ assert.ok(evidence);assert.equal(evidence.fields.length,1);assert.equal(evidence.fields[0].value,'R$ 123,45');assert.equal(evidence.fields[0].line,2);
+ assert.ok(!JSON.stringify(evidence).includes('raw private document'));assert.ok(!JSON.stringify(evidence).includes('0000000'));
+ assert.equal(sameCrmDocumentScope(evidence,scope),true);
+ assert.equal(sameCrmDocumentScope(evidence,{...scope,messageId:uid(9)}),false);
+ assert.match(describeCrmDocumentNextStep(evidence),/não confirma quitação/);
+ assert.equal(projectCrmDocumentEvidence(scope,{authority:'verified',documentKind:'Pedido',hints:[]}),null);
 });
