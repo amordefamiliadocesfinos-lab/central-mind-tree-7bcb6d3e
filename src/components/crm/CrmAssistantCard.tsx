@@ -72,7 +72,7 @@ export function CrmAssistantCard({
     <div className="rounded-md border bg-muted/30 px-3 py-3 text-sm leading-relaxed space-y-2">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Assistente CRM</span>
-        {!analyzing && (
+        {!analyzing && (analysis || error) && (
           <button type="button" onClick={onDismiss} className="text-xs text-muted-foreground hover:text-foreground">
             Ignorar
           </button>
@@ -90,7 +90,7 @@ export function CrmAssistantCard({
           <p className="text-muted-foreground">Sem confirmação automática de venda, pagamento ou cadastro. A análise da conversa continua independente.</p>
         </section>
       )}
-      {!analyzing && (
+      {!analyzing && (analysis || error) && (
         <div className="rounded border border-dashed px-2 py-1 text-xs text-muted-foreground">
           <div className="flex items-center justify-between gap-2">
             <span>Perfil de comunicação · Em construção</span>
