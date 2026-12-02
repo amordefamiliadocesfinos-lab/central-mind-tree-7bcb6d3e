@@ -79,6 +79,8 @@ const STATUS_DASHED: Record<Task["status"], boolean> = {
   concluído: false,
 };
 
+let connectionsChannelSequence = 0;
+
 export function NodeConnectionsOverlay({ linesMode }: NodeConnectionsOverlayProps) {
   const [nodes, setNodes] = useState<Node[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -130,22 +132,6 @@ export function NodeConnectionsOverlay({ linesMode }: NodeConnectionsOverlayProp
     }
   }, []);
 
-  const fetchData = async () => {
-    const [nodesResult, tasksResult] = await Promise.all([
-      supabase.from("nodes").select("*").eq("is_visible", true),
-      supabase.from("tasks").select("id, node_id, dependency_id, status"),
-    ]);
-
-    if (!nodesResult.error && nodesResult.data) {
-      setNodes(nodesResult.data as Node[]);
-    }
-    if (!tasksResult.error && tasksResult.data) {
-      setTasks(tasksResult.data as Task[]);
-    }
-
-    setTimeout(calculateNodePositions, 100);
-  };
-
   // Handle node hover detection
   const handleMouseMove = useCallback((e: MouseEvent) => {
     const target = e.target as HTMLElement;
@@ -159,26 +145,61 @@ export function NodeConnectionsOverlay({ linesMode }: NodeConnectionsOverlayProp
     }
   }, []);
 
+  const connectionsActive = linesMode !== "off";
   useEffect(() => {
-    if (linesMode !== "off") {
-      fetchData();
+    if (!connectionsActive) {
+      setNodes([]);
+      setTasks([]);
+      setNodePositions(new Map());
+      setHoveredNodeId(null);
+      return;
     }
 
-    const nodesChannel = supabase
-      .channel('node-connections-nodes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'nodes' }, fetchData)
-      .subscribe();
+    let active = true;
+    let running = false;
+    let queued = false;
+    const controller = new AbortController();
 
-    const tasksChannel = supabase
-      .channel('node-connections-tasks')
+    const fetchData = async () => {
+      if (!active) return;
+      if (running) { queued = true; return; }
+      running = true;
+      try {
+        const [nodesResult, tasksResult] = await Promise.all([
+          supabase.from("nodes").select("*").eq("is_visible", true).abortSignal(controller.signal),
+          supabase.from("tasks").select("id, node_id, dependency_id, status").abortSignal(controller.signal),
+        ]);
+        if (!active) return;
+        if (!nodesResult.error && nodesResult.data) setNodes(nodesResult.data as Node[]);
+        if (!tasksResult.error && tasksResult.data) setTasks(tasksResult.data as Task[]);
+      } catch {
+        // Keep the last successful snapshot; the next event or return retries.
+      } finally {
+        running = false;
+        if (active && queued) {
+          queued = false;
+          void fetchData();
+        }
+      }
+    };
+
+    void fetchData();
+    const channel = supabase
+      .channel(`node-connections-active-${++connectionsChannelSequence}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'nodes' }, fetchData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, fetchData)
-      .subscribe();
+      .subscribe(status => { if (status === 'SUBSCRIBED') void fetchData(); });
+    const onVisible = () => { if (!document.hidden) void fetchData(); };
+    document.addEventListener('visibilitychange', onVisible);
 
     return () => {
-      supabase.removeChannel(nodesChannel);
-      supabase.removeChannel(tasksChannel);
+      active = false;
+      queued = false;
+      controller.abort();
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
     };
-  }, [linesMode]);
+  }, [connectionsActive]);
 
   useEffect(() => {
     if (linesMode === "off") return;
