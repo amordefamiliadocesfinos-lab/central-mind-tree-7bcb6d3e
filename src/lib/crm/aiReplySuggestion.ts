@@ -214,7 +214,54 @@ function canUsePendingFactualKnowledge(options: SuggestCrmReplyOptions | undefin
   return !decision || (decision.shouldReply && !['closed', 'awaiting_counterparty'].includes(decision.decisionState));
 }
 
+/**
+ * CRM11 R01 — ocorrência vigente não se encerra por silêncio ou resposta.
+ * Reutiliza somente o Resultado registrado e a projeção já lida da obrigação.
+ * Acrescenta orientação local ao card existente; não altera texto a enviar,
+ * prioridade, recomendação canônica, tarefa, data nem qualquer escritor.
+ * Último Resultado diferente de 024 não prova que ocorrências antigas fecharam.
+ */
+export function withOpenOccurrenceGuidance(
+  context: CrmAiContext,
+  suggestion: CrmReplySuggestion,
+): CrmReplySuggestion {
+  if (context.lastResult?.code !== 'CRM-RES-024') return suggestion;
+  const projection = context.operational;
+  const sameContext = Boolean(projection && context.contact
+    && projection.contactId === context.contact.id
+    && projection.conversationId === (context.conversation?.id ?? null)
+    && projection.lastResultCode === 'CRM-RES-024');
+  const obligation = sameContext ? projection?.obligation : null;
+  let detail = 'Obrigação atual não confirmada neste contexto. Confira a ficha antes de criar ou alterar acompanhamento.';
+  if (sameContext && obligation) {
+    const source = obligation.source === 'official_task'
+      ? 'Obrigação oficial ativa'
+      : 'Referência na ficha (não comprova tarefa oficial ativa)';
+    const title = obligation.title?.trim();
+    const date = obligation.dueAt ? new Date(obligation.dueAt) : null;
+    const due = date && Number.isFinite(date.getTime())
+      ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(date)
+      : obligation.dueAt ? 'prazo não verificável' : 'sem data registrada';
+    detail = source + (title ? ': ' + title : '') + ' · ' + due + '. Confira o acompanhamento existente antes de modificar.';
+  } else if (sameContext) {
+    detail = 'Nenhuma obrigação retornada na projeção atual. Confira a ficha; ausência de dado não comprova tratamento concluído.';
+  }
+  const note = 'Ocorrência em acompanhamento — último Resultado registrado: Problema identificado. '
+    + 'Resposta enviada ou ausência de nova mensagem não comprova resolução. '
+    + 'Se houver nova informação sobre quantidade, lote ou comprovante, revise o tratamento interno sem presumir novo Resultado. '
+    + detail;
+  return { ...suggestion, reason: [suggestion.reason, note].filter(Boolean).join(' '), rationale: [suggestion.rationale, note].filter(Boolean).join(' ') };
+}
+
 export async function suggestCrmReplyFromContext(
+  context: CrmAiContext,
+  options?: SuggestCrmReplyOptions,
+): Promise<CrmReplySuggestion> {
+  const suggestion = await suggestCrmReplyCore(context, options);
+  return withOpenOccurrenceGuidance(context, suggestion);
+}
+
+async function suggestCrmReplyCore(
   context: CrmAiContext,
   options?: SuggestCrmReplyOptions,
 ): Promise<CrmReplySuggestion> {
