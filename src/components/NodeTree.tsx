@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { NodeBox } from "./NodeBox";
 import { useToast } from "@/hooks/use-toast";
+import type { TreeSnapshot } from "@/lib/organizationalTreeSnapshot";
 
 interface Node {
   id: string;
@@ -17,10 +18,13 @@ interface NodeTreeProps {
   onDialogOpenChange?: (open: boolean) => void;
   /** Sinal externo para forçar refetch (ex: botão Atualizar). */
   refreshKey?: number;
+  snapshot?: TreeSnapshot;
 }
 
-export function NodeTree({ parentId, onNodeChange, onDialogOpenChange, refreshKey }: NodeTreeProps) {
-  const [nodes, setNodes] = useState<Node[]>([]);
+export function NodeTree({ parentId, onNodeChange, onDialogOpenChange, refreshKey, snapshot }: NodeTreeProps) {
+  const [localNodes, setNodes] = useState<Node[]>([]);
+  const shared = snapshot !== undefined;
+  const nodes = snapshot ? (parentId ? snapshot.childrenByParent.get(parentId) ?? [] : []) : localNodes;
   const { toast } = useToast();
 
   const fetchChildren = async () => {
@@ -44,6 +48,7 @@ export function NodeTree({ parentId, onNodeChange, onDialogOpenChange, refreshKe
   };
 
   useEffect(() => {
+    if (shared) return;
     fetchChildren();
 
     // Configurar realtime para atualizações automáticas
@@ -67,10 +72,10 @@ export function NodeTree({ parentId, onNodeChange, onDialogOpenChange, refreshKe
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [parentId, refreshKey]);
+  }, [parentId, refreshKey, shared]);
 
   const handleNodeChange = () => {
-    fetchChildren();
+    if (!shared) fetchChildren();
     onNodeChange();
   };
 
@@ -85,12 +90,14 @@ export function NodeTree({ parentId, onNodeChange, onDialogOpenChange, refreshKe
           onNodeChange={handleNodeChange}
           onDialogOpenChange={onDialogOpenChange}
           refreshKey={refreshKey}
+          summary={snapshot?.summaryById.get(node.id)}
         >
           <NodeTree 
             parentId={node.id} 
             onNodeChange={onNodeChange}
             onDialogOpenChange={onDialogOpenChange}
             refreshKey={refreshKey}
+            snapshot={snapshot}
           />
         </NodeBox>
       ))}
