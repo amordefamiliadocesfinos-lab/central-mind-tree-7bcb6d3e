@@ -11,6 +11,8 @@ on:
       - 'supabase/tests/crm_p3_browser_lab/package-lock.json'
       - 'supabase/tests/crm_p3_browser_lab/panel-entry.mjs'
       - 'supabase/tests/crm_p3_browser_lab/review-panel.mjs'
+      - 'supabase/tests/crm_p3_browser_lab/adapter.mjs'
+      - 'supabase/candidates/crm_p3_browser_ocr_contract_LAB_ONLY.mjs'
       - '.github/workflows/crm-private-review-pilot-preparation.yml'
 permissions:
   contents: read
