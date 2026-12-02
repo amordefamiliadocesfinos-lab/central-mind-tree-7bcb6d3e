@@ -42,7 +42,22 @@ export async function rasterize(bytes,mime,limits,signal){
  signal?.addEventListener('abort',close,{once:true});
  try{
   const pdf=await task.promise;ensure(signal);
-  return {pageCount:pdf.numPages,async page(i,s){
+  return {pageCount:pdf.numPages,async text(i,s){
+   ensure(s);const page=await pdf.getPage(i);
+   try{
+    const content=await page.getTextContent();ensure(s);
+    let out='',previousY=null;
+    for(const item of content.items){
+     if(typeof item.str!=='string')continue;
+     const y=item.transform?.[5];
+     if(previousY!==null&&Number.isFinite(y)&&Math.abs(y-previousY)>3&&!out.endsWith('\n'))out+='\n';
+     out+=item.str+(item.hasEOL?'\n':' ');
+     previousY=Number.isFinite(y)?y:previousY;
+     if(out.length>limits.chars)break;
+    }
+    return out.trim();
+   }finally{page.cleanup()}
+  },async page(i,s){
    ensure(s);const page=await pdf.getPage(i);let c,render;
    const cancel=()=>render?.cancel();s?.addEventListener('abort',cancel,{once:true});
    try{
