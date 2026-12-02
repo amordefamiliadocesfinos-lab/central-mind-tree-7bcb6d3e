@@ -15,7 +15,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { Upload, FileText, Trash2, Loader2, AlertTriangle, CheckCircle2, XCircle, Sparkles, User, Package, X, Info } from 'lucide-react';
 import { addDays, format, parse as parseDate, isValid, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
-import { buildUnverifiedStatementPreview } from '@/lib/financial/statementPreview';
+import { buildUnverifiedStatementPreview,buildLegacyStatementComparison,movementMetadataMissing } from '@/lib/financial/statementPreview';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {moneyCents as exactMoneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,type CardEntry,type CardPaymentGroup,type CardNearbyEntry} from '@/lib/financial/cardStatementReview';
@@ -781,6 +781,36 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           return;
         }
       }
+      // When the Core has not installed movement import metadata, offer a
+      // separate, non-submittable comparison instead of treating missing hashes as absent.
+      if(!isCreditCard){
+        const probe=await (supabase as any).from('financial_movements').select('import_hash,import_source,import_external_id,imported_at').limit(1);
+        if(probe.error){
+          if(!movementMetadataMissing(probe.error))throw Error('Não foi possível consultar os metadados dos movimentos.');
+          if(parsed.length>300)throw Error('Limite de 300 linhas para conferência integral.');
+          const hashed=await Promise.all(parsed.map(async r=>({...r,hash:await sha256(computeHashKey(accountId,r))})));
+          const hashes=[...new Set(hashed.map(r=>r.hash))];
+          const entries:{id:string;import_hash:string|null}[]=[];
+          for(let i=0;i<hashes.length;i+=50){
+            entries.push(...await readFinancialPages<{id:string;import_hash:string|null}>(async(from,to)=>
+              supabase.from('financial_entries').select('id,import_hash',{count:'exact'}).in('import_hash',hashes.slice(i,i+50)).order('id').range(from,to)));
+          }
+          const dates=[...new Set(hashed.filter(r=>r.date&&isValid(parseISO(r.date))).map(r=>r.date))];
+          type Observed={id:string;account_id:string|null;movement_date:string;value:string;entry:{type:string;lifecycle_status:string}|null};
+          const movements:Observed[]=[];
+          for(let i=0;i<dates.length;i+=50){
+            movements.push(...await readFinancialPages<Observed>(async(from,to)=>{
+              const q=await supabase.from('financial_movements')
+                .select('id,account_id,movement_date,value:value::text,entry:financial_entries!inner(type,lifecycle_status)',{count:'exact'})
+                .eq('account_id',accountId).in('movement_date',dates.slice(i,i+50)).order('id').range(from,to);
+              return {...q,data:q.data as unknown as Observed[]|null};
+            }));
+          }
+          const comparison=buildLegacyStatementComparison(hashed,entries,movements,accountId);
+          setBlockedPreview(buildUnverifiedStatementPreview(parsed,'Metadados de conciliação ainda não implantados. Conferência de registros existentes, sem autorização de gravação.',300,comparison));
+          return;
+        }
+      }
       const classified = await classifyRows(parsed);
       // Ja importadas ficam desmarcadas por padrão; duplicadas com aviso mas selecionadas para decisão do usuário
       classified.forEach(r => {
@@ -978,7 +1008,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 </SelectTrigger>
                 <SelectContent>
                   {filteredAccounts.map(a => (
-                    <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+                    <SelectItem key={a.id} value={a.id}>{a.name}{!isCreditCard&&a.type==='caixa'?' — Caixa':!isCreditCard&&a.type==='banco'?' — Banco':''}</SelectItem>
                   ))}
                   {filteredAccounts.length === 0 && (
                     <div className="p-3 text-sm text-muted-foreground">
@@ -987,6 +1017,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                   )}
                 </SelectContent>
               </Select>
+              {!isCreditCard&&!filteredAccounts.some(a=>a.type==='banco')&&<p role="status" className="text-xs text-muted-foreground">Nenhuma conta bancária ativa cadastrada. Para extratos de banco, cadastre a conta real em Caixas/Bancos; não utilize Caixa Principal como substituta sem confirmar a origem.</p>}
             </div>
 
             <div className="space-y-2">
@@ -1020,12 +1051,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             <div role="alert" className="rounded border border-amber-500 p-3 space-y-1">
               <strong>Prévia do arquivo — importação bloqueada</strong>
               <p className="text-sm">{blockedPreview.reason}</p>
-              <p className="text-xs text-muted-foreground">Linhas extraídas, sem confirmação de duplicidade, conta de origem ou conciliação. Nenhuma gravação foi iniciada. Confira com o arquivo original; a extração não certifica todas as transações.</p>
+              <p className="text-xs text-muted-foreground">{blockedPreview.comparison?'Comparação somente de registros observados na conta selecionada. Não confirma origem do arquivo, ausência de duplicidade ou conciliação. Nenhuma gravação foi iniciada.':'Linhas extraídas, sem confirmação de duplicidade, conta de origem ou conciliação. Nenhuma gravação foi iniciada. Confira com o arquivo original; a extração não certifica todas as transações.'}</p>
             </div>
             <p className="text-sm break-words">{file?.name} · Conta selecionada: {filteredAccounts.find(a=>a.id===accountId)?.name||'Não identificada'} · {blockedPreview.count} linhas extraídas</p>
             {blockedPreview.count>blockedPreview.lines.length&&<p className="text-xs">Exibindo somente as primeiras {blockedPreview.lines.length} linhas.</p>}
-            <div className="border rounded overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Data extraída</TableHead><TableHead>Descrição</TableHead><TableHead>Tipo extraído</TableHead><TableHead>Valor extraído</TableHead></TableRow></TableHeader><TableBody>
-            {blockedPreview.lines.map((line,i)=><TableRow key={line.id+':'+i}><TableCell>{line.date||'Não identificada'}</TableCell><TableCell className="min-w-40 break-words">{line.description||'Sem descrição'}</TableCell><TableCell>{line.type==='entrada'?'Entrada':'Saída'}</TableCell><TableCell>{Number.isFinite(line.value)?line.value.toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:12}):'Inválido'}</TableCell></TableRow>)}
+            <div className="border rounded overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Data extraída</TableHead><TableHead>Descrição</TableHead><TableHead>Tipo extraído</TableHead><TableHead>Valor extraído</TableHead>{blockedPreview.comparison&&<TableHead>Registros observados</TableHead>}</TableRow></TableHeader><TableBody>
+            {blockedPreview.lines.map((line,i)=><TableRow key={line.id+':'+i}><TableCell>{line.date||'Não identificada'}</TableCell><TableCell className="min-w-40 break-words">{line.description||'Sem descrição'}</TableCell><TableCell>{line.type==='entrada'?'Entrada':'Saída'}</TableCell><TableCell>{Number.isFinite(line.value)?line.value.toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:12}):'Inválido'}</TableCell>{blockedPreview.comparison&&<TableCell className="min-w-48 text-xs">{blockedPreview.comparison[i]?.evidence||'Não confirmado'}</TableCell>}</TableRow>)}
             </TableBody></Table></div>
             <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={handleClose}>Fechar</Button><Button onClick={()=>setBlockedPreview(null)}>Voltar à seleção do arquivo</Button></div>
           </section>
