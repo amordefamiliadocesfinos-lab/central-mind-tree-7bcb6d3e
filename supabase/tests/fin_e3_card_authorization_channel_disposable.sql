@@ -42,3 +42,44 @@ BEGIN
  PERFORM set_config('fin_fixture.session','',true);
  RAISE NOTICE 'PASS authenticated request, separate protected approval, exact scope, expiration, replay and unchanged financial facts';
 END $channel$;
+
+-- Bank pilot extension: same disposable identity/session and atomic writer.
+\ir ../../docs/architecture/proposals/FIN_E3_BANK_SESSION_PILOT_CANDIDATE_NAO_APLICAR.sql
+DO $bank$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; card uuid:='00000000-0000-0000-0000-000000000013'; actor uuid; sess uuid:=gen_random_uuid(); other_sess uuid:=gen_random_uuid(); e uuid; m uuid; d date:='2027-11-01'; h text; q uuid; res jsonb; approval jsonb; ne bigint; nm bigint; balances jsonb;
+BEGIN
+ SELECT auth_user_id INTO STRICT actor FROM public.app_users WHERE role='Administrador' AND access_model='legacy' AND is_active AND auth_user_id IN(SELECT id FROM auth.users WHERE NOT is_anonymous);
+ INSERT INTO auth.sessions VALUES(sess,actor,now()+interval '2 hours'),(other_sess,actor,now()+interval '2 hours');
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id) VALUES('receber','Fixture bank fact',63.19,d,b) RETURNING id INTO e;
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,63.19,d) RETURNING id INTO m;
+ UPDATE public.financial_entries SET payment_date=d WHERE id=e;
+ h:=fin_e3_card_private.statement_hash(b,d,63.19,'receber','Fixture bank fact','BANK-1');
+ SELECT count(*) INTO ne FROM public.financial_entries;SELECT count(*) INTO nm FROM public.financial_movements;
+ SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ PERFORM set_config('fin_fixture.jwt_role','authenticated',true);
+ PERFORM set_config('fin_fixture.actor',actor::text,true);PERFORM set_config('fin_fixture.session',sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.fin_e3_request_bank_evidence_v1(card,m,d,'receber',63.19,'Fixture bank fact','BANK-1','fixture.ofx');RAISE EXCEPTION 'unexpected wrong account';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'bank movement outside pilot scope' THEN RAISE;END IF;END;
+ res:=public.fin_e3_request_bank_evidence_v1(b,m,d,'receber',63.19,'Fixture bank fact','BANK-1','fixture.ofx');q:=(res->>'request_id')::uuid;
+ IF q IS NULL OR (public.fin_e3_request_bank_evidence_v1(b,m,d,'receber',63.19,'Fixture bank fact','BANK-1','fixture.ofx')->>'request_id')::uuid IS DISTINCT FROM q THEN RAISE EXCEPTION 'bank request replay'; END IF;
+ BEGIN PERFORM public.fin_e3_apply_bank_evidence_v1(q);RAISE EXCEPTION 'unexpected write';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected bank approval required' THEN RAISE;END IF;END;
+ BEGIN PERFORM fin_e3_pilot_private.approve_bank_evidence(q,actor,b,m,h,'self');RAISE EXCEPTION 'unexpected approval';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.actor','',true);
+ BEGIN PERFORM fin_e3_pilot_private.approve_bank_evidence(q,actor,card,m,h,'fixture decision');RAISE EXCEPTION 'unexpected wrong scope';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'bank request scope mismatch' THEN RAISE;END IF;END;
+ approval:=fin_e3_pilot_private.approve_bank_evidence(q,actor,b,m,h,'fixture decision');
+ res:=fin_e3_pilot_private.approve_bank_evidence(q,actor,b,m,h,'fixture decision');
+ IF (res->>'replayed')::boolean IS DISTINCT FROM true OR res->>'expires_at' IS DISTINCT FROM approval->>'expires_at' THEN RAISE EXCEPTION 'approval replay extended authority'; END IF;
+ PERFORM set_config('fin_fixture.actor',actor::text,true);PERFORM set_config('fin_fixture.session',other_sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.fin_e3_apply_bank_evidence_v1(q);RAISE EXCEPTION 'unexpected foreign session';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected bank approval required' THEN RAISE;END IF;END;
+ EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.session',sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';res:=public.fin_e3_apply_bank_evidence_v1(q);
+ IF res->>'contract'<>'fin-e3-bank-pilot-v1' OR (res->'rows'->0->>'movement_id')::uuid IS DISTINCT FROM m THEN RAISE EXCEPTION 'bank pilot result mismatch';END IF;
+ res:=public.fin_e3_apply_bank_evidence_v1(q);
+ IF (res->'rows'->0->>'replayed')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'bank pilot replay failed';END IF;
+ EXECUTE 'RESET ROLE';
+ IF (SELECT count(*) FROM public.financial_entries)<>ne OR (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances OR NOT EXISTS(SELECT 1 FROM public.financial_movements WHERE id=m AND import_hash=h AND value=63.19) OR NOT EXISTS(SELECT 1 FROM public.financial_entries WHERE id=e AND value_paid=63.19 AND is_conciliated) THEN RAISE EXCEPTION 'bank pilot changed facts'; END IF;
+ IF has_function_privilege('authenticated','fin_e3_pilot_private.approve_bank_evidence(uuid,uuid,uuid,uuid,text,text)','EXECUTE') OR has_table_privilege('authenticated','fin_e3_pilot_private.bank_requests','INSERT,UPDATE,SELECT') OR has_function_privilege('anon','public.fin_e3_apply_bank_evidence_v1(uuid)','EXECUTE') OR has_function_privilege('service_role','public.fin_e3_apply_bank_evidence_v1(uuid)','EXECUTE') THEN RAISE EXCEPTION 'bank pilot ACL leak';END IF;
+ PERFORM set_config('fin_fixture.actor','',true);PERFORM set_config('fin_fixture.session','',true);
+ RAISE NOTICE 'PASS bank session-bound request, owner approval, wrong scope, foreign session, replay, no new cash facts';
+END $bank$;
