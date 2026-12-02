@@ -69,6 +69,11 @@ try{
  assert.equal(await page.evaluate(()=>typeof globalThis.Tesseract),'undefined');
  console.log('CRM_ID01_ID02_TEXT_PDF_NO_WORKER_PASS');
  console.log('CRM_PRODUCTIVITY_TEXT_PDF_NO_EAGER_OCR_PASS');
+ const tablePdf=await page.evaluate(()=>window.runSyntheticTextPdf(false,true));
+ assert.equal(tablePdf.workerCalls,0);assert.equal(tablePdf.bytesCleared,true);assert.equal(tablePdf.result.itemsPartial,false);
+ assert.deepEqual(tablePdf.result.documentItems.map(x=>[x.product,x.quantity,x.unitPrice,x.lineTotal,x.page]),[['Embalagem A','100 un','R$ 2,50','R$ 250,00',1],['Embalagem B','200','R$ 1,50','R$ 300,00',1]]);
+ assert.ok(tablePdf.result.documentItems.every(x=>x.source==='pdf_text'&&x.row>0));
+ console.log('CRM_DOCUMENT_ITEMS_REAL_TEXT_PDF_PASS');
  const pix=await page.evaluate(()=>window.runSyntheticTextPdf(true));
  assert.equal(pix.workerCalls,0);assert.equal(pix.result.documentKind,'Comprovante de pagamento');
  const pixHints=new Map(pix.result.hints.map(h=>[h.label,h.value]));
