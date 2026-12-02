@@ -49,3 +49,42 @@ export function getCrmSocialContextReviewHint(
   }
   return `A última interação é uma ${type} e as mensagens recebidas examinadas desde a última resposta são sociais. Confira o histórico completo e as obrigações oficiais; só o operador pode confirmar ausência de fato novo.`;
 }
+
+/** R03: a prévia não é a conversa inteira. Apenas sinal de revisão do cartão.
+ * Nunca reclassifica P0–P4, não conclui atendimento e não cria Resultado.
+ * Não carrega mensagens adicionais, não consulta links, nem classifica por
+ * emoji quando há texto comercial junto. Contexto integral segue no fluxo F3.
+ */
+export function getCrmQueuePreviewReviewHint(input: {
+  preview: string | null;
+  needsReply: boolean;
+  lastInboundAt: string | null;
+  lastOutboundAt: string | null;
+  lastMessageAt: string | null;
+}): string | null {
+  if (!input.needsReply) return null;
+  const inbound = Date.parse(input.lastInboundAt ?? '');
+  const outbound = Date.parse(input.lastOutboundAt ?? '');
+  const latest = Date.parse(input.lastMessageAt ?? '');
+  if (!Number.isFinite(inbound) || !Number.isFinite(latest) || latest !== inbound
+    || (Number.isFinite(outbound) && outbound >= inbound)) return null;
+  const preview = input.preview?.trim() ?? '';
+  if (!preview) return null;
+  const normalized = preview.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
+  if (/^\[(?:figurinha|sticker|reacao|reaction)\]$/.test(normalized)
+    || /^(?:[\p{Extended_Pictographic}\uFE0F\u200D\p{Emoji_Modifier}\s])+$/u.test(preview)
+    || /^(?:obrigad[oa](?: pela atencao)?|tchau|ate mais|ate logo|boa noite|bom dia|ok|valeu)[.! ]*$/.test(normalized)) {
+    return 'Possível interação social — conferir mensagens anteriores antes de decidir.';
+  }
+  if (/^(?:\[(?:mensagem automatica|resposta automatica)\]|(?:mensagem|resposta) automatica(?:[.: -]|$))/.test(normalized)) {
+    return 'Possível resposta automática — conferir contexto e obrigação.';
+  }
+  if (/\b(?:ganhe dinheiro|ganhar dinheiro|renda extra|ganhe r\$)\b/.test(normalized)
+    && /https?:\/\/|www\./i.test(preview)) {
+    return 'Possível spam — conferir sem abrir o link.';
+  }
+  if (/\b(?:assunto pessoal|conversa pessoal|mensagem pessoal)\b/.test(normalized)) {
+    return 'Possível assunto pessoal — conferir contexto.';
+  }
+  return null;
+}

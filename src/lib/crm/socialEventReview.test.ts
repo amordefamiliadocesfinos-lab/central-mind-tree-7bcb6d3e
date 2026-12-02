@@ -1,4 +1,4 @@
-import { getCrmSocialEventReviewHint, getCrmSocialContextReviewHint } from './socialEventReview';
+import { getCrmSocialEventReviewHint, getCrmSocialContextReviewHint, getCrmQueuePreviewReviewHint } from './socialEventReview';
 
 function check(value: unknown, message: string) {
   if (!value) throw new Error('CRM F3 evento social: ' + message);
@@ -38,3 +38,18 @@ check(getCrmSocialContextReviewHint([{direction:'outbound',message_type:'unsuppo
   'mensagem não suportada enviada não deve criar revisão inbound');
 check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'audio'}]) === null,
   'áudio recebido permanece em fluxo normal, não tratar como não suportado');
+
+const inboundAt = '2026-12-02T19:00:00Z';
+const previewInput = { needsReply: true, lastInboundAt: inboundAt, lastMessageAt: inboundAt, lastOutboundAt: '2026-12-02T18:00:00Z' };
+const hint = (preview: string) => getCrmQueuePreviewReviewHint({ ...previewInput, preview });
+check(hint('[Figurinha]')?.includes('mensagens anteriores'), 'R03: figurinha não dispensa contexto comercial anterior');
+check(hint('😊🙏')?.includes('Possível interação social'), 'R03: emoji isolado é somente sinal');
+check(hint('Obrigado! Quero 120 trufas 😊') === null, 'R03: mensagem comercial com emoji mantém fluxo normal');
+check(hint('Obrigada!')?.includes('Possível interação social'), 'R03: encerramento curto exige revisão');
+check(hint('Resposta automática: recebemos seu pedido')?.includes('conferir contexto e obrigação'), 'R03: resposta automática não encerra obrigação');
+check(hint('Ganhe dinheiro https://example.invalid')?.includes('Possível spam'), 'R03: sinal explícito de spam');
+check(hint('É um assunto pessoal')?.includes('Possível assunto pessoal'), 'R03: assunto pessoal explicitamente mencionado');
+check(hint('Oi, gostaria de falar com você') === null && hint('') === null, 'R03: ambiguidade não inventa motivo');
+check(getCrmQueuePreviewReviewHint({ ...previewInput, preview: '😊', lastOutboundAt: inboundAt }) === null, 'R03: direção ambígua não recebe rótulo');
+check(getCrmQueuePreviewReviewHint({ ...previewInput, preview: '😊', lastMessageAt: null }) === null, 'R03: sem tempo verificável não presumir inbound');
+check(getCrmQueuePreviewReviewHint({ ...previewInput, preview: '😊', needsReply: false }) === null, 'R03: não abrir pendência nova');

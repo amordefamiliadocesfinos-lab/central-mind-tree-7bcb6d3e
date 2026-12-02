@@ -52,7 +52,7 @@ import { readCrmInboxFilterSession, writeCrmInboxFilterSession } from '@/lib/crm
 import { indexCrmOperationalTasks, projectCrmOperationalState, toCrmOperationalPriorityInput, type CrmOperationalSource } from '@/lib/crm/operationalProjection';
 import { getCrmInboxOrientation, getCrmOrientationShortcut, prepareCrmSupervisedAction } from '@/lib/crm/inboxOrientation';
 import { getCrmPostResultGuidance, type CrmPostResultGuidance } from '@/lib/crm/postResultGuidance';
-import { getCrmSocialContextReviewHint } from '@/lib/crm/socialEventReview';
+import { getCrmSocialContextReviewHint, getCrmQueuePreviewReviewHint } from '@/lib/crm/socialEventReview';
 import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
 import { evaluateCrmHandoffEvidence, type CrmOrderLookup, type CrmReferencedOrder } from '@/lib/crm/handoffEvidence';
 import { evaluateCrmOperationalActionEvidence, type CrmOrderSeparationEvidenceRow, type CrmSeparationLookup } from '@/lib/crm/handoffOperationalAction';
@@ -1741,6 +1741,13 @@ export default function ContatosInbox() {
             <div className="divide-y">
               {prioritized.map(({ item, priority }) => {
                 const priorityTone = getCrmInboxPriorityTone(priority);
+                const previewReview = getCrmQueuePreviewReviewHint({
+                  preview: item.last_summary,
+                  needsReply: item.needs_reply,
+                  lastInboundAt: item.last_inbound_at,
+                  lastOutboundAt: item.last_outbound_at,
+                  lastMessageAt: item.last_message_at,
+                });
                 const isSelected = selectedId === item.id;
                 return (
                 <button
@@ -1764,6 +1771,11 @@ export default function ContatosInbox() {
                     <p className="mt-0.5 line-clamp-1 text-[11px] leading-4 text-slate-600 dark:text-slate-300" title={item.last_summary || 'Sem interações'}>
                       {item.last_summary || 'Sem interações'}
                     </p>
+                    {previewReview && (
+                      <p className="mt-0.5 text-[10px] leading-4 font-medium text-amber-800 dark:text-amber-300" title="Sinal baseado apenas na prévia. A prioridade e as obrigações continuam inalteradas.">
+                        {previewReview}
+                      </p>
+                    )}
                     {/* Primeiro: identidade comercial/canal; depois: demanda operacional e janela Meta. */}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1">
                       <Badge variant="outline" className={cn('h-5 px-1.5 text-[10px] font-semibold', getCrmInboxBadgeToneClass(getCrmInboxStageTone(item.funnel_status)))}>
