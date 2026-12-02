@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, createCrmPrivateReviewTransport, type CrmPrivateReviewScope } from '@/lib/crm/privateDocumentPilot';
 
-import { createHistoricalDocumentTransport } from '@/lib/crm/historicalDocumentReview';
+import { createHistoricalDocumentTransport, verifyHistoricalScope } from '@/lib/crm/historicalDocumentReview';
 import { projectCrmDocumentEvidence, type CrmDocumentEvidenceChange } from '@/lib/crm/privateDocumentAssistantEvidence';
 
 type MountedReview = { destroy:()=>void };
@@ -29,17 +29,18 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
     const ctl=new AbortController();
     setAvailable(false);setOpen(false);setError(false);setLookup('checking');context.current=null;
     const scope={contactId,conversationId,messageId};
-    const api=historical?createHistoricalDocumentTransport({projectUrl:import.meta.env.VITE_SUPABASE_URL,scope,verify:async(s,signal)=>{
-      const {data:auth,error:authError}=await supabase.auth.getUser();
-      if(authError||!auth.user||signal.aborted)return null;
-      const {data:conversation,error:conversationError}=await supabase.from('service_conversations').select('id,contact_id,channel').eq('id',s.conversationId).eq('contact_id',s.contactId).eq('channel','whatsapp').abortSignal(signal).maybeSingle();
-      if(conversationError||!conversation||signal.aborted)return null;
-      const {data:message,error:messageError}=await supabase.from('service_messages').select('sender,message_type,media_url,media_mime_type').eq('id',s.messageId).eq('conversation_id',s.conversationId).eq('sender','customer').abortSignal(signal).maybeSingle();
-      if(messageError||!message||signal.aborted)return null;
-      const {data:session,error:sessionError}=await supabase.auth.getSession();
-      if(sessionError||session.session?.user.id!==auth.user.id||signal.aborted)return null;
-      return {...message,actorId:auth.user.id};
-    }}):createCrmPrivateReviewTransport({enabled:true,projectUrl:import.meta.env.VITE_SUPABASE_URL,publishableKey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,getToken:async()=>{
+    const api=historical?createHistoricalDocumentTransport({projectUrl:import.meta.env.VITE_SUPABASE_URL,scope,verify:(s,signal)=>verifyHistoricalScope(s,signal,{
+      getActor:async()=>{const {data,error}=await supabase.auth.getUser();return error?null:data.user?.id??null},
+      readConversation:async(s,signal)=>{
+        const {data,error}=await supabase.from('service_conversations').select('id,contact_id,channel').eq('id',s.conversationId).eq('contact_id',s.contactId).eq('channel','whatsapp').abortSignal(signal).maybeSingle();
+        return !error&&!!data;
+      },
+      readMessage:async(s,signal)=>{
+        const {data,error}=await supabase.from('service_messages').select('sender,message_type,media_url,media_mime_type').eq('id',s.messageId).eq('conversation_id',s.conversationId).eq('sender','customer').abortSignal(signal).maybeSingle();
+        return error?null:data;
+      },
+      getSessionActor:async()=>{const {data,error}=await supabase.auth.getSession();return error?null:data.session?.user.id??null}
+    })}):createCrmPrivateReviewTransport({enabled:true,projectUrl:import.meta.env.VITE_SUPABASE_URL,publishableKey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,getToken:async()=>{
       const {data,error}=await supabase.auth.getSession();return error?null:data.session?.access_token??null;
     }});
     transport.current=api;
