@@ -8,7 +8,8 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
  const section=element('section');Object.assign(section.style,{display:'grid',gap:'10px',padding:'12px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
- const title=element('h2','Análise documental — OCR consultivo');const notice=element('p','Fonte documental, não declaração do cliente. Nenhuma informação será salva no cadastro.');
+ const historical=config?.historical===true;
+ const title=element('h2',historical?'Análise de anexo histórico':'Análise documental — OCR consultivo');const notice=element('p',historical?'Referência legada da mensagem, não arquivo privado. Conteúdo consultivo; autenticidade não verificada. Nenhuma informação será salva.':'Fonte documental, não declaração do cliente. Nenhuma informação será salva no cadastro.');
  const label=element('label'),confirm=element('input');confirm.type='checkbox';confirm.id='ocr-confirm';label.append(confirm,document.createTextNode(' Conferi a finalidade e quero analisar este documento.'));
  Object.assign(title.style,{fontSize:'14px',fontWeight:'700'});Object.assign(label.style,{display:'flex',gap:'8px',alignItems:'flex-start',cursor:'pointer'});Object.assign(confirm.style,{appearance:'auto',width:'18px',height:'18px',flexShrink:'0',marginTop:'2px',accentColor:'#2563eb'});
  const view=element('button','Visualizar primeira página'),start=element('button','Analisar documento'),cancel=element('button','Cancelar análise'),close=element('button','Fechar resultado');
@@ -82,7 +83,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   const ctx=context,id=++version,ctl=new AbortController();active=ctl;
   const timer=setTimeout(()=>ctl.abort(),30000);let file,raster,page;
   const current=()=>id===version&&context===ctx&&!ctl.signal.aborted&&!destroyed;
-  status.textContent='Carregando visualização privada…';refresh();
+  status.textContent=historical?'Carregando visualização histórica…':'Carregando visualização privada…';refresh();
   try{
    if(!await authorize(ctx,ctl.signal)||!current())throw Error('authorization');
    file=await readPrivate(ctx,ctl.signal);
@@ -94,7 +95,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    if(!current()||!await authorize(ctx,ctl.signal)||!current())throw Error('authorization');
    const count=raster.pageCount;
    Object.assign(page.image.style,{display:'block',maxWidth:'100%',height:'auto',borderRadius:'4px'});
-   page.image.setAttribute('role','img');page.image.setAttribute('aria-label','Visualização privada da primeira página');
+   page.image.setAttribute('role','img');page.image.setAttribute('aria-label',historical?'Visualização histórica da primeira página':'Visualização privada da primeira página');
    findings.append(element('p','Visualização da primeira página de '+count+'. Nenhuma informação salva.'),page.image);
    preview={page,raster};page=null;raster=null;
    status.textContent='Visualização disponível — primeira página.';
@@ -115,7 +116,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   let stage='autorização';
   const progress=(name,message)=>{if(id===version&&!ctl.signal.aborted){stage=name;status.textContent=message}};
   try{
-   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>authorize(ctx,signal),readPrivate:(_,__,signal)=>{progress('leitura','Carregando documento privado…');return readPrivate(ctx,signal)},rasterize:(...args)=>{progress('preparação','Extraindo texto do PDF ou preparando imagem…');return rasterize(...args)},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await createWorker(signal);return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return w.recognize(...args)}}}},ctl.signal);
+   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>authorize(ctx,signal),readPrivate:(_,__,signal)=>{progress('leitura',historical?'Carregando anexo histórico…':'Carregando documento privado…');return readPrivate(ctx,signal)},rasterize:(...args)=>{progress('preparação','Extraindo texto do PDF ou preparando imagem…');return rasterize(...args)},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await createWorker(signal);return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return w.recognize(...args)}}}},ctl.signal);
    if(id!==version||context!==ctx||ctl.signal.aborted)return;
    result=r;render(r,ctx);status.textContent='Análise concluída em '+Math.max(0,Math.round((performance.now()-startedAt)/1000))+' s — revise as informações.';
    // A definitive denial clears immediately. A transient network failure hides
