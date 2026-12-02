@@ -61,7 +61,7 @@ test('provider failure, oversized response and malformed response remain unconfi
  }
 });
 test('timeout remains unconfirmed and credential errors are sanitized',async()=>{
- const a=makeCloudTasksPushAdapter({...config,timeoutMs:100,fetchImpl:async(_url,{signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('private fixture')),{once:true}))});
+ const a=makeCloudTasksPushAdapter({...config,timeoutMs:100,fetchImpl:async(_url,{signal})=>new Promise((_,reject)=>{const keepAlive=setTimeout(()=>reject(Error('fixture timeout')),1000);signal.addEventListener('abort',()=>{clearTimeout(keepAlive);reject(Error('private fixture'));},{once:true});})});
  await assert.rejects(a.enqueue(task),/^Error: push_queue_unconfirmed$/);
  const b=makeCloudTasksPushAdapter({...config,getAccessToken:async()=>{throw Error('private fixture');}});
  await assert.rejects(b.enqueue(task),/^Error: push_queue_unconfirmed$/);
