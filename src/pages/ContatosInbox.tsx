@@ -498,7 +498,7 @@ export default function ContatosInbox() {
     if (ids.length) {
       const { data: resultHistory } = await supabase
         .from('contact_history')
-        .select('contact_id,interaction_date,event_code,event_metadata')
+        .select('contact_id,interaction_date,event_code,result_code:event_metadata->result_code,handoff_required:event_metadata->handoff_required,order_id:event_metadata->order_id')
         .in('contact_id', ids)
         .not('event_metadata->>result_code', 'is', null)
         .order('interaction_date', { ascending: false })
@@ -522,7 +522,7 @@ export default function ContatosInbox() {
         const contactId = row.contact_id as string;
         if (!contactId || lastResultByContact.has(contactId) || row.event_code === 'stage_changed') continue;
         if (row.interaction_date) lastResultByContact.set(contactId, row.interaction_date as string);
-        const metadata = row.event_metadata as { result_code?: string; handoff_required?: boolean; order_id?: string } | null;
+        const metadata = row as { result_code?: string; handoff_required?: boolean; order_id?: string };
         if (metadata?.result_code) lastResultCodeByContact.set(contactId, metadata.result_code);
         lastHandoffByContact.set(contactId, typeof metadata?.handoff_required === 'boolean' ? metadata.handoff_required : null);
         if (typeof metadata?.order_id === 'string' && metadata.order_id.trim()) {
