@@ -141,7 +141,7 @@ END $status$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.operation_status(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION fin_e3_operations_private.operation_status(uuid) TO authenticated;
 CREATE FUNCTION public.fin_e3_operation_status_v1(p_request uuid)
-RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $ SELECT fin_e3_operations_private.operation_status(p_request) $;
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $wrapper$ SELECT fin_e3_operations_private.operation_status(p_request) $wrapper$;
 REVOKE ALL ON FUNCTION public.fin_e3_operation_status_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.fin_e3_operation_status_v1(uuid) TO authenticated;
 COMMIT;
