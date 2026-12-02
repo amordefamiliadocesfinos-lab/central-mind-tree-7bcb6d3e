@@ -58,6 +58,7 @@ try{
  context.on('request',request=>{if(!request.url().startsWith(origin+'/')&&!request.url().startsWith('blob:'))external.push(request.url())});
  const page=await context.newPage();page.on('pageerror',e=>pageErrors.push(e.message));
  await page.goto(origin);await page.waitForFunction(()=>window.reviewReady===true);
+ assert.equal(await page.evaluate(()=>typeof globalThis.Tesseract),'undefined');
  const textPdf=await page.evaluate(()=>window.runSyntheticTextPdf());
  assert.equal(textPdf.workerCalls,0);assert.equal(textPdf.authorizations,3);assert.equal(textPdf.bytesCleared,true);
  assert.equal(textPdf.result.pages,1);assert.equal(textPdf.result.textPages[0].source,'pdf_text');
@@ -65,7 +66,9 @@ try{
  assert.match(textPdf.result.textPages[0].text,/Trufas/);
  assert.ok(textPdf.result.hints.some(h=>h.label==='Valor total'&&h.value==='R$ 850,00'&&h.source==='pdf_text'));
  assert.ok(textPdf.result.hints.some(h=>h.label==='Quantidade declarada'&&h.value==='1000 un'));
+ assert.equal(await page.evaluate(()=>typeof globalThis.Tesseract),'undefined');
  console.log('CRM_ID01_ID02_TEXT_PDF_NO_WORKER_PASS');
+ console.log('CRM_PRODUCTIVITY_TEXT_PDF_NO_EAGER_OCR_PASS');
  const pix=await page.evaluate(()=>window.runSyntheticTextPdf(true));
  assert.equal(pix.workerCalls,0);assert.equal(pix.result.documentKind,'Comprovante de pagamento');
  const pixHints=new Map(pix.result.hints.map(h=>[h.label,h.value]));
@@ -101,7 +104,15 @@ try{
  revoke();await waitText('Visualização removida');await empty();assert.equal(await page.getByRole('img',{name:'Visualização privada da primeira página'}).count(),0);restore();
  console.log('CRM_ID04_PRIVATE_PREVIEW_AND_REVOCATION_PASS');
  await open({...conf,historical:true},ctx,a);assert.equal(await page.getByRole('heading',{name:'Análise de anexo histórico'}).count(),1);assert.match(await page.getByLabel('Interpretação documental OCR').textContent(),/Referência legada da mensagem/);
- await open(conf,ctx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await findings.textContent(),/página 1/);await page.locator('#ocr-reviewed').check();
+ await open(conf,ctx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await findings.textContent(),/página 1/);
+ assert.equal(await page.evaluate(()=>typeof globalThis.Tesseract?.createWorker),'function');
+ const originDetails=findings.locator('details').filter({has:page.getByText('Origem e detalhes da leitura',{exact:true})});
+ assert.equal(await originDetails.count(),1);assert.equal(await originDetails.evaluate(e=>e.open),false);
+ await originDetails.locator('summary').first().click();
+ const times=originDetails.locator('details');assert.equal(await times.count(),1);await times.locator('summary').click();
+ assert.match(await times.innerText(),/Autorizações: \d+\.\d{2} s/);assert.match(await times.innerText(),/Reconhecimento OCR: \d+\.\d{2} s/);assert.match(await times.innerText(),/Total: \d+\.\d{2} s/);
+ console.log('CRM_PRODUCTIVITY_STAGE_TIMINGS_AND_COMPACT_ORIGIN_PASS');
+ await page.locator('#ocr-reviewed').check();
  assert.equal(await page.getByRole('button',{name:/salvar/i}).count(),0);
  assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
  await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).click();

@@ -4,7 +4,7 @@ import {rasterize,createWorker} from './adapter.mjs';
 const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 function element(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport,onEvidenceChange){
- let context,active=null,version=0,poll,result=null,preview=null,destroyed=false;
+ let context,active=null,version=0,poll,result=null,preview=null,destroyed=false,timings=null;
  const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
  const section=element('section');Object.assign(section.style,{display:'grid',gap:'10px',padding:'12px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
@@ -20,7 +20,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  const findings=element('div');Object.assign(findings.style,{display:'grid',gap:'8px',overflowWrap:'anywhere'});findings.setAttribute('aria-label','Informações reconhecidas');
  section.append(title,notice,label,view,start,cancel,close,status,findings);root.replaceChildren(section);
  function discardPreview(){if(preview){preview.page.close();preview.raster.close();preview=null}}
- function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
+ function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;result=null;timings=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
  function usable(){return enabled&&!destroyed&&context&&[context.assetId,context.contactId,context.conversationId,context.messageId].every(uuid)}
  function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;view.disabled=start.disabled;view.style.opacity=view.disabled?'0.65':'1';cancel.disabled=!active;close.disabled=(!result&&!preview)||!!active;cancel.hidden=!active;close.hidden=(!result&&!preview)||!!active;cancel.style.display=active?'block':'none';close.style.display=(result||preview)&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
  function setContext(next){clear(context?'Atendimento alterado. Confirme a finalidade novamente.':'Marque a confirmação para iniciar a análise.');context=next?Object.freeze({...next}):null;refresh()}
@@ -39,9 +39,11 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   }finally{for(const chunk of chunks)chunk.fill(0);await reader.cancel().catch(()=>{});reader.releaseLock()}
  }
  function render(r,ctx){
-  findings.replaceChildren();findings.append(element('p','Mensagem: '+ctx.messageId),element('p','Páginas examinadas: '+r.pages+(r.partial?' — leitura parcial':'')+'.'));
-  findings.append(element('p','Tipo provável: '+r.documentKind+'. Classificação indicativa, não confirmação de operação.'));
-  findings.append(element('p','Leitura: '+r.textPages.map(p=>'página '+p.page+' — '+(p.source==='pdf_text'?'texto incorporado':'OCR')).join('; ')+'.'));
+  findings.replaceChildren();
+  const meta=element('details'),metaTitle=element('summary','Origem e detalhes da leitura');meta.append(metaTitle,element('p','Mensagem: '+ctx.messageId),element('p','Páginas examinadas: '+r.pages+(r.partial?' — leitura parcial':'')+'.'));
+  findings.append(element('p','Tipo provável: '+r.documentKind+(r.partial?' · leitura parcial':'')));
+  findings.append(element('p','Classificação indicativa, não confirmação de operação.'));
+  meta.append(element('p','Leitura: '+r.textPages.map(p=>'página '+p.page+' — '+(p.source==='pdf_text'?'texto incorporado':'OCR')).join('; ')+'.'));
   if(r.textPages.some(p=>p.source==='pdf_text'))findings.append(element('p','Páginas com texto incorporado: imagens e elementos gráficos não foram interpretados.'));
   if(!r.hints.length)findings.append(element('p','Nenhum campo estruturado reconhecido. Confira o texto abaixo.'));
   const details=element('details'),summary=element('summary','Ver texto reconhecido');
@@ -53,9 +55,10 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    Object.assign(pre.style,{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:'280px',overflowY:'auto',fontFamily:'inherit',fontSize:'12px',padding:'8px',background:'rgba(100,116,139,.08)'});
    details.append(pre);
   }
-  findings.append(details);
+  if(timings){const measured=element('details');measured.append(element('summary','Tempo por etapa'));for(const [name,ms] of Object.entries(timings))measured.append(element('p',name+': '+(ms/1000).toFixed(2)+' s'));meta.append(measured)}
+  findings.append(meta,details);
   const values=new Map();for(const h of r.hints){if(!values.has(h.label))values.set(h.label,new Set());values.get(h.label).add(h.value)}
-  for(const h of r.hints){const item=element('article');item.append(element('h3',h.label),element('p',h.value),element('p',(h.source==='pdf_text'?'Texto PDF':'OCR')+' · página '+h.page+' · linha '+h.line+' · confiança da página: '+(h.confidence===null?'não informada':h.confidence.toFixed(1)+'%')));if(values.get(h.label).size>1)item.append(element('p','Valores divergentes — confira as fontes.'));findings.append(item)}
+  for(const h of r.hints){const item=element('article'),origin=element('details');origin.append(element('summary','Fonte'));origin.append(element('p',(h.source==='pdf_text'?'Texto PDF':'OCR')+' · página '+h.page+' · linha '+h.line+' · confiança da página: '+(h.confidence===null?'não informada':h.confidence.toFixed(1)+'%')));item.append(element('h3',h.label),element('p',h.value),origin);if(values.get(h.label).size>1)item.append(element('p','Valores divergentes — confira as fontes.'));findings.append(item)}
   const reviewed=element('input');reviewed.type='checkbox';reviewed.id='ocr-reviewed';const reviewLabel=element('label');reviewLabel.append(reviewed,document.createTextNode(' Conferi o resultado (somente nesta sessão).'));findings.append(reviewLabel);
   if(typeof onEvidenceChange==='function'&&r.hints.length){
    const use=element('button','Usar informações no Assistente CRM');use.type='button';use.disabled=true;
@@ -113,12 +116,13 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   if(!usable()||!confirm.checked||active)return;
   clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;discardPreview();findings.replaceChildren();
   const startedAt=performance.now(),ctx=context,id=++version,ctl=new AbortController();active=ctl;status.textContent='Autorizando leitura do documento…';refresh();
-  let stage='autorização';
+  let stage='autorização';timings=null;const measures={};
+  const measure=async(name,fn)=>{const start=performance.now();try{return await fn()}finally{measures[name]=(measures[name]??0)+performance.now()-start}};
   const progress=(name,message)=>{if(id===version&&!ctl.signal.aborted){stage=name;status.textContent=message}};
   try{
-   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>authorize(ctx,signal),readPrivate:(_,__,signal)=>{progress('leitura',historical?'Carregando anexo histórico…':'Carregando documento privado…');return readPrivate(ctx,signal)},rasterize:(...args)=>{progress('preparação','Extraindo texto do PDF ou preparando imagem…');return rasterize(...args)},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await createWorker(signal);return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return w.recognize(...args)}}}},ctl.signal);
+   const r=await reviewPrivateOcr({...ctx,confirmed:true},{labOnly:!pilot,pilotOnly:pilot,enabled:true},{authorize:(_,signal)=>measure('Autorizações',()=>authorize(ctx,signal)),readPrivate:(_,__,signal)=>{progress('leitura',historical?'Carregando anexo histórico…':'Carregando documento privado…');return measure('Leitura do arquivo',()=>readPrivate(ctx,signal))},rasterize:async(...args)=>{progress('preparação','Extraindo texto do PDF ou preparando imagem…');const res=await measure('Preparação',()=>rasterize(...args));return {...res,close:()=>res.close(),page:(...p)=>measure('Rasterização',()=>res.page(...p)),...(typeof res.text==='function'?{text:(...p)=>measure('Extração textual',()=>res.text(...p))}:{})}},createWorker:async(signal)=>{progress('motor OCR','Carregando motor OCR local…');const w=await measure('Inicialização OCR',()=>createWorker(signal));return {terminate:()=>w.terminate(),recognize:(...args)=>{progress('reconhecimento','Reconhecendo texto…');return measure('Reconhecimento OCR',()=>w.recognize(...args))}}}},ctl.signal);
    if(id!==version||context!==ctx||ctl.signal.aborted)return;
-   result=r;render(r,ctx);status.textContent='Análise concluída em '+Math.max(0,Math.round((performance.now()-startedAt)/1000))+' s — revise as informações.';
+   timings=Object.freeze({...measures,'Total':performance.now()-startedAt});result=r;render(r,ctx);status.textContent='Análise concluída em '+Math.max(0,Math.round((performance.now()-startedAt)/1000))+' s — revise as informações.';
    // A definitive denial clears immediately. A transient network failure hides
    // the result and gives one bounded retry, without rerunning OCR or retaining on disk.
    let checking=false,transientSince=0;
