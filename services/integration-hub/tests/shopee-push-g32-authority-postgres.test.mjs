@@ -76,5 +76,29 @@ test('G3.2 restricted Core dispatch and worker authority (disposable)',{skip:pro
  assert.equal(q("SELECT count(*) FROM shopee_push_private.inbox;"),'2');
  assert.equal(q("SELECT count(*) FROM shopee_push_private.outbox;"),'2');
  assert.equal(q("SELECT count(*) FROM shopee_push_private.shadow_work WHERE status='completed';"),'1');
+ // G3.3 replay proof on the same disposable schema and roles.
+ q(readFileSync(new URL('../../../supabase/proposals/E2_8_G33_SHOPEE_PUSH_RUNTIME_REPLAY_UNAPPLIED.sql',import.meta.url),'utf8'));
+ for(const [op,clause] of [['SELECT','USING (true)'],['INSERT','WITH CHECK (true)'],['UPDATE','USING (true) WITH CHECK (true)']])
+  q('CREATE POLICY fixture_replay_'+op.toLowerCase()+' ON shopee_push_private.runtime_request FOR '+op+' TO service_role '+clause+';');
+ q("INSERT INTO shopee_push_private.accept_scope VALUES('"+b+"',102); UPDATE shopee_push_private.dispatch_account SET next_dispatch_at=clock_timestamp()-interval '1 second';");
+ const ts=Number(q('SELECT floor(extract(epoch FROM clock_timestamp()))::bigint;'));
+ const id1='00000000-0000-4000-8000-000000000301',id2='00000000-0000-4000-8000-000000000302',id3='00000000-0000-4000-8000-000000000303',id4='00000000-0000-4000-8000-000000000304';
+ const rpc=(role,id,action,args,stamp=ts)=>"SELECT public.shopee_push_runtime_call('"+role+"','"+id+"',"+stamp+",'"+action+"','"+JSON.stringify(args)+"'::jsonb);";
+ const dcall=rpc('dispatch',id1,'claim',{});
+ const first=JSON.parse(s(dcall));assert.equal(first.eventKey,j);assert.equal(first.generation,2);
+ assert.deepEqual(JSON.parse(s(dcall)),first);
+ assert.equal(q("SELECT generation FROM shopee_push_private.outbox WHERE event_key='"+j+"';"),'2');
+ denied('SET ROLE service_role; '+rpc('dispatch',id1,'finish',{key:j,generation:2,outcome:'accepted'}),/push_runtime_replay_conflict/);
+ denied('SET ROLE service_role; '+rpc('dispatch',id2,'event',{key:j}),/push_runtime_invalid/);
+ denied('SET ROLE service_role; '+rpc('worker',id2,'claim',{key:j},ts-121),/push_runtime_invalid/);
+ denied('SET ROLE authenticated; '+dcall,/permission denied/);
+ const fin=rpc('dispatch',id2,'finish',{key:j,generation:2,outcome:'accepted'});
+ assert.equal(s(fin),'true');assert.equal(s(fin),'true');
+ const wc=rpc('worker',id3,'claim',{key:j});assert.equal(s(wc),'1');assert.equal(s(wc),'1');
+ const wf=rpc('worker',id4,'finish',{key:j,generation:1,code:'shadow_not_admitted'});assert.equal(s(wf),'true');assert.equal(s(wf),'true');
+ assert.deepEqual(JSON.parse(s(rpc('worker',id4,'receipt',{key:j}))),{eventKey:j,status:'completed'});
+ assert.equal(q('SELECT count(*) FROM shopee_push_private.runtime_request;'),'4');
+ denied('SET ROLE service_role; DELETE FROM shopee_push_private.runtime_request;',/permission denied/);
+ console.log('G3.3 atomic replay, role separation and receipt proof complete');
  console.log('G3.2 scoped Core authority, fencing and durable receipt proof complete');
 });

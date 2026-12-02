@@ -1,4 +1,5 @@
 // G3.3 shared protocol; no generic RPC forwarding.
+import {Buffer} from 'node:buffer';
 import {createHash,createHmac,timingSafeEqual,randomUUID} from 'node:crypto';
 const actions=Object.freeze({dispatch:Object.freeze({claim:[],finish:['key','generation','outcome']}),worker:Object.freeze({claim:['key'],event:['key'],admission:['key'],finish:['key','generation','code'],receipt:['key']})});
 const outcomes=new Set(['accepted','retry','review']);

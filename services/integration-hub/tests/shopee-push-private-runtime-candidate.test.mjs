@@ -40,3 +40,19 @@ test('worker early delivery retry, then durable result and duplicate receipt via
  assert.equal(await call(w,'shadow',task),204);assert.equal(await call(w,'shadow',task),204);
  assert.equal(calls.filter(x=>x==='finish').length,1);assert.equal(await call(w,'dispatch',{}),404);
 });
+test('dispatcher composes signed Core claim, Cloud Tasks receipt and fenced finish',async()=>{
+ let finishes=0,claims=0,queued=0;
+ const g=makeRuntimeGateway({enabled:{dispatch:true},secrets:{dispatch,worker},execute:async x=>{
+  assert.equal(x.role,'dispatch');
+  if(x.action==='claim'){claims++;return {eventKey:key,generation:2,attempt:1};}
+  if(x.action==='finish'){assert.deepEqual(x.args,{key,generation:2,outcome:'accepted'});finishes++;return true;}
+  throw Error('unexpected');
+ }});
+ const queueConfig={project:'fixture-project',region:'southamerica-east1',queue:'fixture-push',workerUrl:'https://fixture-worker.run.app/internal/shopee/push/shadow',invokerEmail:'fixture-invoker@fixture-project.iam.gserviceaccount.com'};
+ const fetchImpl=async(url,opt)=>{
+  if(url.startsWith('https://cloudtasks.googleapis.com/')){queued++;assert.equal(opt.headers.authorization,'Bearer fixture-token');return new Response(JSON.stringify(JSON.parse(opt.body).task));}
+  const h=opt.headers;const r=await g({body:opt.body,role:h['x-push-role'],timestamp:h['x-push-timestamp'],id:h['x-push-request-id'],signature:h['x-push-signature']});return new Response(JSON.stringify(r.body),{status:r.status});
+ };
+ const d=makePrivatePushRuntime({role:'dispatch',enabled:true,secret:dispatch,queueConfig,fetchImpl,getAccessToken:async()=> 'fixture-token'});
+ assert.equal(await call(d,'dispatch',{}),204);assert.equal(claims,1);assert.equal(queued,1);assert.equal(finishes,1);
+});
