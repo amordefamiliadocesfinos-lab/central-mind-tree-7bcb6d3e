@@ -130,7 +130,7 @@ export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, 
             />
           </details>
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          {onAdvanced && <Button type="button" variant="link" disabled={loading} onClick={onAdvanced}>Opções avançadas de baixa</Button>}
+          {onAdvanced && <Button type="button" variant="link" disabled={loading||needsReview} onClick={onAdvanced}>Opções avançadas de baixa</Button>}
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={loading} onClick={() => onOpenChange(false)}>

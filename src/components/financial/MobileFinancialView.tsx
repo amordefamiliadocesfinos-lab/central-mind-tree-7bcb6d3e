@@ -1,6 +1,9 @@
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
+import {StatementImporter} from './StatementImporter';
+import {UncategorizedReviewDialog} from './UncategorizedReviewDialog';
+import {FinancialIntegrityDialog} from './FinancialIntegrityDialog';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useMemo, useState, useRef } from 'react';
@@ -33,6 +36,8 @@ import { ShopeeReceiptAssistDialog } from './ShopeeReceiptAssistDialog';
 import { GlobalFinancialSearchDialog } from './GlobalFinancialSearchDialog';
 import {EntryTemplatePicker} from './EntryTemplatePicker';
 import { PaymentDialog } from './PaymentDialog';
+import { AdvancedPaymentDialog } from './AdvancedPaymentDialog';
+import { ContactPicker } from './FinancialEntryForm';
 import { MarketplaceSettlementDialog } from './MarketplaceSettlementDialog';
 import {
   FinancialDashboard, AccountsManager, CategoriesManager, ContactsManager, InvoicesManager,
@@ -81,6 +86,9 @@ export function MobileFinancialView({
   const [receiptAssistOpen,setReceiptAssistOpen]=useState(false);
   const [receiptInitial,setReceiptInitial]=useState<{shop:string;date:string;amount:string}|null>(null);
   const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
+  const [importerOpen,setImporterOpen]=useState(false);
+  const [categoryReviewOpen,setCategoryReviewOpen]=useState(false);
+  const [integrityOpen,setIntegrityOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [section, setSection] = useState<Section>('resumo');
   const [subSection, setSubSection] = useState<SubSection | null>(null);
@@ -98,11 +106,13 @@ export function MobileFinancialView({
   const [editing, setEditing] = useState<FinancialEntry | null>(null);
   const purchaseProtected = Boolean(editing?.purchase_order_id);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | null>(null);
+  const [advancedEntry,setAdvancedEntry]=useState<FinancialEntry|null>(null);
+  const [linkedContact,setLinkedContact]=useState<{id:string;name:string}|undefined>();
   const [formType, setFormType] = useState<'pagar' | 'receber'>('receber');
 
   // Quick form
   const [form, setForm] = useState({
-    contact_name: '',
+
     value: '',
     due_date: format(new Date(), 'yyyy-MM-dd'),
     description: '',
@@ -115,7 +125,7 @@ export function MobileFinancialView({
   const resetForm = () => {
     setFormError('');setNeedsReview(false);
     setForm({
-      contact_name: '',
+
       value: '',
       due_date: format(new Date(), 'yyyy-MM-dd'),
       description: '',
@@ -125,6 +135,7 @@ export function MobileFinancialView({
       sales_channel: '', marketplace_account: '',
     });
     setEditing(null);
+    setLinkedContact(undefined);
   };
 
   const openCreate = (type: 'pagar' | 'receber') => {
@@ -136,9 +147,10 @@ export function MobileFinancialView({
   const openEdit = (entry: FinancialEntry) => {
     setFormError('');setNeedsReview(false);
     setEditing(entry);
+    setLinkedContact(entry.contact?.id?entry.contact:entry.contact_id?{id:entry.contact_id,name:'Contato já vinculado (nome indisponível)'}:undefined);
     setFormType(entry.type);
     setForm({
-      contact_name: entry.contact?.name || '',
+
       value: String(entry.value),
       due_date: entry.due_date?.slice(0, 10) || format(new Date(), 'yyyy-MM-dd'),
       description: entry.description || '',
@@ -159,6 +171,7 @@ export function MobileFinancialView({
     const payload: any = {
       type: formType,
       description: form.description,
+      contact_id: linkedContact?.id || null,
       value,
       due_date: form.due_date,
       issue_date: form.due_date,
@@ -207,18 +220,20 @@ export function MobileFinancialView({
   const cash = useRealizedCash(filters, entries);
   // Totals
   const totals = useMemo(() => {
-    let entradas = 0, saidas = 0, recebido = 0, pago = 0;
+    let entradas = 0, saidas = 0, recebido = 0, pago = 0, receberAberto=0, pagarAberto=0;
     for (const e of entries) {
       if (e.type === 'receber') {
         entradas += e.value;
         recebido += e.value_paid;
+        receberAberto += Math.max(0, e.value-e.value_paid);
       } else {
         saidas += e.value;
         pago += e.value_paid;
+        pagarAberto += Math.max(0, e.value-e.value_paid);
       }
     }
     return {
-      entradas, saidas, recebido, pago,
+      entradas, saidas, recebido, pago, receberAberto, pagarAberto,
       resultado: entradas - saidas,
       saldo: recebido - pago,
     };
@@ -307,6 +322,9 @@ export function MobileFinancialView({
       {(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
       {/* Section content */}
       {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
+      {importerOpen&&<StatementImporter open={importerOpen} onOpenChange={setImporterOpen} accounts={accounts} categories={categories} onImported={onRefreshEntries}/>}
+      {categoryReviewOpen&&<UncategorizedReviewDialog open={categoryReviewOpen} onOpenChange={setCategoryReviewOpen} categories={categories} onChanged={onRefreshEntries}/>}
+      {integrityOpen&&<FinancialIntegrityDialog open={integrityOpen} onOpenChange={setIntegrityOpen} onChanged={onRefreshEntries}/>}
       {section==='resumo'&&<div className="px-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>}
       {section === 'resumo' && (
         <>
@@ -324,7 +342,13 @@ export function MobileFinancialView({
       )}
 
       {section === 'mais' && (
-        <MaisView onOpen={setSubSection} />
+        <><MaisView onOpen={setSubSection} />
+          <section aria-label="Conferência financeira" className="px-3 space-y-2">
+            <h3 className="text-sm font-semibold">Importação e conferência</h3>
+            <Button variant="outline" className="w-full justify-start" onClick={()=>setImporterOpen(true)}>Importar extrato / fatura</Button>
+            <Button variant="outline" className="w-full justify-start" onClick={()=>setCategoryReviewOpen(true)}>Revisar lançamentos sem categoria</Button>
+            <Button variant="outline" className="w-full justify-start" onClick={()=>setIntegrityOpen(true)}>Revisar integridade e integrações</Button>
+          </section></>
       )}
 
       {!loading&&!readError&&(section === 'receber' || section === 'pagar' || section === 'resumo') && (
@@ -334,11 +358,11 @@ export function MobileFinancialView({
             <div className="px-3 pt-3 grid grid-cols-2 gap-2">
               <MiniStat
                 label={section === 'receber' ? 'A receber' : 'A pagar'}
-                value={section === 'receber' ? totals.entradas - totals.recebido : totals.saidas - totals.pago}
+                value={section === 'receber' ? totals.receberAberto : totals.pagarAberto}
                 tone={section === 'receber' ? 'positive' : 'negative'}
               />
               <MiniStat
-                label={section === 'receber' ? 'Recebido' : 'Pago'}
+                label={section === 'receber' ? 'Recebido acumulado' : 'Pago acumulado'}
                 value={section === 'receber' ? totals.recebido : totals.pago}
                 tone="muted"
               />
@@ -498,6 +522,11 @@ export function MobileFinancialView({
               />
             </div>
 
+            <div className="space-y-1.5">
+              <Label className="text-xs">{formType==='pagar'?'Fornecedor':'Cliente'} vinculado</Label>
+              <ContactPicker type={formType} value={linkedContact} onChange={setLinkedContact}/>
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1.5">
                 <Label className="text-xs">Vencimento</Label>
@@ -563,12 +592,16 @@ export function MobileFinancialView({
           onOpenChange={(o) => !o && setPaymentEntry(null)}
           entry={paymentEntry}
           accounts={accounts}
+          onAdvanced={()=>{setAdvancedEntry(paymentEntry);setPaymentEntry(null);}}
           onConfirm={async (value, accountId, notes, paymentDate) => {
             await onRegisterPayment(paymentEntry.id, value, accountId, notes, paymentDate);
             setPaymentEntry(null);
           }}
         />
       )}
+      {advancedEntry&&<AdvancedPaymentDialog open={!!advancedEntry} onOpenChange={v=>{if(!v)setAdvancedEntry(null);}}
+        entries={[advancedEntry]} accounts={accounts} categories={categories} isPartial={false}
+        onConfirm={onRegisterPayment} onUpdateEntry={onUpdateEntry}/>}
     </div>
   );
 }
