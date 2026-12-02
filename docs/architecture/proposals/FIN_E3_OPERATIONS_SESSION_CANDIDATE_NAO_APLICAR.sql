@@ -10,6 +10,8 @@ CREATE TABLE fin_e3_operations_private.requests(
  requested_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  request_expires_at timestamptz NOT NULL DEFAULT(clock_timestamp()+interval '24 hours'),
  approved_at timestamptz, approved_until timestamptz, decision_ref text,
+ completed_at timestamptz, receipt jsonb,
+ CHECK ((completed_at IS NULL AND receipt IS NULL) OR (completed_at IS NOT NULL AND receipt IS NOT NULL AND jsonb_typeof(receipt)='object' AND approved_at IS NOT NULL)),
  CHECK((approved_at IS NULL AND approved_until IS NULL AND decision_ref IS NULL)
  OR (approved_at IS NOT NULL AND approved_until=approved_at+interval '1 hour' AND nullif(btrim(decision_ref),'') IS NOT NULL))
 );
@@ -60,7 +62,7 @@ BEGIN
   INSERT INTO fin_e3_operations_private.requests(id,actor_id,session_id,kind,payload,payload_hash)
   VALUES(p_request,actor,sess,p_kind,canonical,h) RETURNING * INTO q;
  ELSIF q.actor_id IS DISTINCT FROM actor OR q.session_id IS DISTINCT FROM sess OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM h OR q.payload IS DISTINCT FROM canonical THEN RAISE EXCEPTION 'operation request conflict'; END IF;
- RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
+ RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
 END $request$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.request_operation(uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
@@ -94,7 +96,7 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_te
 DECLARE q fin_e3_operations_private.requests%ROWTYPE; result jsonb; x record;
 BEGIN
  IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation administrator required'; END IF;
- SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id' FOR SHARE;
+ SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id' FOR UPDATE NOWAIT;
  IF q.id IS NULL OR q.approved_until IS NULL OR q.approved_until<=clock_timestamp() OR nullif(btrim(q.decision_ref),'') IS NULL THEN RAISE EXCEPTION 'protected operation approval required'; END IF;
  -- Serialize against current legacy writers; reject contention rather than waiting.
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
@@ -106,7 +108,12 @@ BEGIN
   SELECT * INTO x FROM jsonb_to_record(q.payload) v(card_id uuid,source_id uuid,movement_date date,period_start date,period_end date,items jsonb);
   result:=public.fin_e3_invoice_candidate(q.id,x.card_id,x.source_id,x.movement_date,x.period_start,x.period_end,x.items);
  ELSE RAISE EXCEPTION 'unsupported operation'; END IF;
- RETURN result||jsonb_build_object('contract','fin-e3-operation-v1','request_id',q.id,'kind',q.kind);
+ result:=result||jsonb_build_object('contract','fin-e3-operation-v1','request_id',q.id,'kind',q.kind);
+ -- Persist the historical receipt in the same transaction as the writer; never overwrite on replay.
+ IF q.completed_at IS NULL THEN
+  UPDATE fin_e3_operations_private.requests SET completed_at=clock_timestamp(),receipt=result WHERE id=q.id;
+ END IF;
+ RETURN result;
 END $apply$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.apply_operation(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT USAGE ON SCHEMA fin_e3_operations_private TO authenticated;
@@ -117,4 +124,24 @@ CREATE FUNCTION public.fin_e3_apply_operation_v1(p_request uuid)
 RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$ SELECT fin_e3_operations_private.apply_operation(p_request) $$;
 REVOKE ALL ON FUNCTION public.fin_e3_request_operation_v1(uuid,text,jsonb),public.fin_e3_apply_operation_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.fin_e3_request_operation_v1(uuid,text,jsonb),public.fin_e3_apply_operation_v1(uuid) TO authenticated;
+-- Read-only recovery of the exact request, including after approval expiry.
+-- A historical receipt does not certify the current balances or later corrections.
+CREATE FUNCTION fin_e3_operations_private.operation_status(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $status$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation administrator required'; END IF;
+ SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id';
+ IF q.id IS NULL THEN RAISE EXCEPTION 'operation request unavailable'; END IF;
+ RETURN jsonb_build_object('contract','fin-e3-operation-status-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,
+  'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.approved_until>statement_timestamp() THEN 'approved'
+  WHEN q.approved_at IS NULL AND q.request_expires_at>statement_timestamp() THEN 'pending' ELSE 'expired' END,
+  'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'completed_at',q.completed_at,'receipt',q.receipt);
+END $status$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.operation_status(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION fin_e3_operations_private.operation_status(uuid) TO authenticated;
+CREATE FUNCTION public.fin_e3_operation_status_v1(p_request uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $ SELECT fin_e3_operations_private.operation_status(p_request) $;
+REVOKE ALL ON FUNCTION public.fin_e3_operation_status_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.fin_e3_operation_status_v1(uuid) TO authenticated;
 COMMIT;
