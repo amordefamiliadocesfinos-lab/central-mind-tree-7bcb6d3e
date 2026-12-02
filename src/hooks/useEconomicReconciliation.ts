@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import {directOrderCash} from '@/lib/financial/economicCashEvidence';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
-import {logisticsEvidence,attributedFee,attributedFinancialCost} from '@/lib/financial/commercialEvidence';
+import {logisticsEvidence,attributedFee,attributedOrderCost,type CostAttribution} from '@/lib/financial/commercialEvidence';
 import { supabase } from '@/integrations/supabase/client';
 import { reconcileEconomicPrediction } from '@/lib/economic-engine/reconciliation';
 import { reconcileGeneralEconomicSnapshot, type ObservedEconomicBlock } from '@/lib/economic-engine/generalReconciliation';
@@ -149,11 +149,9 @@ export function useEconomicReconciliation() {
     setError(null);
 
     try {
-      const { data: settlementLinks, error: settlementError } = await db
-        .from('marketplace_settlement_orders')
-        .select('id,settlement_id,order_id,gross_value,fee_value,net_value,created_at,settlement:marketplace_settlements(id,marketplace,marketplace_account,channel_account_id,settlement_date,gross_value,fee_value,net_value,status)')
-        .eq('order_id', order.id);
-      if (settlementError) throw settlementError;
+      const settlementLinks=await readFinancialPages<any>((from,to)=>db.from('marketplace_settlement_orders')
+        .select('id,settlement_id,order_id,gross_value,fee_value,net_value,created_at,settlement:marketplace_settlements(id,marketplace,marketplace_account,channel_account_id,settlement_date,gross_value,fee_value,net_value,status)',{count:'exact'})
+        .eq('order_id',order.id).order('id').range(from,to));
 
       const normalizedLinks = (settlementLinks ?? []) as any[];
       normalizedLinks.sort((a, b) => {
@@ -165,31 +163,24 @@ export function useEconomicReconciliation() {
 
       let settlementOrderCount: number | null = null;
       if (settlementLink?.settlement_id) {
-        const { data: settlementOrders, error: settlementCountError } = await db
-          .from('marketplace_settlement_orders')
-          .select('id')
-          .eq('settlement_id', settlementLink.settlement_id);
-        if (settlementCountError) throw settlementCountError;
-        settlementOrderCount = (settlementOrders ?? []).length;
+        const settlementOrders=await readFinancialPages<any>((from,to)=>db.from('marketplace_settlement_orders').select('id',{count:'exact'}).eq('settlement_id',settlementLink.settlement_id).order('id').range(from,to));
+        settlementOrderCount=settlementOrders.length;
       }
 
       const directEntries=await readFinancialPages<any>((from,to)=>db.from('financial_entries')
         .select('id,type,value,value_paid:value_paid::text,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status',{count:'exact'})
         .eq('type','receber').eq('order_id',order.id).order('id').range(from,to));
-      const { data: logisticsEntries, error: logisticsEntriesError } = await db
-        .from('financial_entries')
-        .select('id,value,value_paid,is_conciliated,payment_date,created_at')
-        .eq('type', 'pagar')
-        .eq('order_id', order.id)
-        .ilike('notes', '%' + ORDER_LOGISTICS_EXPENSE_MARKER + '%')
-        .eq('lifecycle_status', 'active');
-      if (logisticsEntriesError) throw logisticsEntriesError;
+      const logisticsEntries=await readFinancialPages<any>((from,to)=>db.from('financial_entries').select('id,value,value_paid,is_conciliated,payment_date,created_at',{count:'exact'}).eq('type','pagar').eq('order_id',order.id).ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%').eq('lifecycle_status','active').order('id').range(from,to));
 
-      const { data: economicAttributions, error: economicAttributionsError } = await db
-        .from('economic_financial_attributions')
-        .select('id,block,subcategory,effect,allocated_value,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value,type,lifecycle_status)')
-        .eq('order_id', order.id);
-      if (economicAttributionsError) throw economicAttributionsError;
+      const attributionColumns='id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id)';
+      const economicAttributions=await readFinancialPages<CostAttribution>((from,to)=>db.from('economic_financial_attributions').select(attributionColumns,{count:'exact'}).eq('order_id',order.id).order('id').range(from,to));
+      const sourceIds=[...new Set(economicAttributions.map(r=>r.financial_entry_id))];
+      const allAttributions:CostAttribution[]=[];
+      for(let i=0;i<sourceIds.length;i+=50){
+        allAttributions.push(...await readFinancialPages<CostAttribution>((from,to)=>db.from('economic_financial_attributions').select(attributionColumns,{count:'exact'}).in('financial_entry_id',sourceIds.slice(i,i+50)).order('id').range(from,to)));
+      }
+      if(economicAttributions.some(r=>!allAttributions.some(a=>a.id===r.id&&a.order_id===r.order_id&&String(a.allocated_value)===String(r.allocated_value))))throw Error('Atribuições alteradas durante a leitura; consulte novamente.');
+      const logisticsSourceIds=[...new Set([...logisticsEntries.map(e=>e.id),...allAttributions.filter(r=>r.financial_entry?.notes?.toLowerCase().includes(ORDER_LOGISTICS_EXPENSE_MARKER.toLowerCase())).map(r=>r.financial_entry_id)])];
 
       const linkedRows=await readFinancialPages<any>((from,to)=>db.from('financial_order_links')
         .select('id,allocated_value,financial_entry:financial_entries(id,type,value,value_paid,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status)',{count:'exact'})
@@ -293,23 +284,10 @@ export function useEconomicReconciliation() {
       if(logistics) observedEconomicBlocks.push({block:'B4',amount:logistics.cost,source:'financial_entries',sourceIds:logistics.ids,notes:['Obrigação logística registrada; pago: '+logistics.paid+'. Não comprova custo integral do pedido.']});
       const fee=attributedFee(settlementLink,settlement,settlementOrderCount,order.channel_account_id,normalizedLinks.length>1);
       if(fee!==null) observedEconomicBlocks.push({block:'B5',amount:fee,source:'marketplace_settlement',sourceIds:[settlementLink.id],notes:['Taxa registrada atribuível ao pedido e conta comercial; não comprova extrato bancário.']});
-      const financial=attributedFinancialCost(economicAttributions??[],(logisticsEntries??[]).map((e:any)=>e.id));
+      const financial=attributedOrderCost(allAttributions,logisticsSourceIds,order.id,'B6');
       if(financial) observedEconomicBlocks.push({block:'B6',amount:financial.amount,source:'economic_financial_attributions',sourceIds:financial.ids,notes:['Subtotal financeiro atribuído; tributos fora deste ciclo.']});
-      for (const block of ['B7'] as const) {
-        const rows = (economicAttributions ?? []).filter((row: any) => row.block === block);
-        if (rows.length === 0) continue;
-        const amount = rows.reduce((sum: number, row: any) => {
-          const value = Number(row.allocated_value || 0);
-          return sum + (row.effect === 'RECOVERY' || row.effect === 'BENEFIT' ? -value : value);
-        }, 0);
-        observedEconomicBlocks.push({
-          block,
-          amount,
-          source: 'economic_financial_attributions',
-          sourceIds: rows.map((row: any) => row.id),
-          notes: ['Valor econômico explicitamente atribuído a partir de fatos financeiros.'],
-        });
-      }
+      const incidents=attributedOrderCost(allAttributions,logisticsSourceIds,order.id,'B7');
+      if(incidents) observedEconomicBlocks.push({block:'B7',amount:incidents.amount,source:'economic_financial_attributions',sourceIds:incidents.ids,notes:['Subtotal de ocorrências com vínculo de incidente e obrigação ativa. Não comprova impacto integral.']});
 
       const economicComparison = predictedEconomic
         ? reconcileGeneralEconomicSnapshot(predictedEconomic, observedEconomicBlocks)

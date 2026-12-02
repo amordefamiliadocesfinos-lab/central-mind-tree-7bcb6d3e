@@ -5,6 +5,9 @@ import type {ProjectionEntry} from '@/lib/financial/cashProjection';
 import {format} from 'date-fns';
 import {supabase} from '@/integrations/supabase/client';
 import {Button} from '@/components/ui/button';
+import {Link} from 'react-router-dom';
+import {financialOriginLinks} from '@/lib/financial/originLinks';
+import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {formatCurrency} from '@/lib/utils';
 import {strategicPosition,type PositionAccount} from '@/lib/financial/strategicPosition';
 export function StrategicPositionPanel({refreshToken}:{refreshToken:unknown}){
@@ -15,21 +18,20 @@ export function StrategicPositionPanel({refreshToken}:{refreshToken:unknown}){
  const [checked,setChecked]=useState('');
  const [loading,setLoading]=useState(true);
  const [view,setView]=useState<'pagar'|'receber'>('pagar');
+ const [bucket,setBucket]=useState<'all'|'overdue'|'today'|'future'>('all');
+ const [accountFilter,setAccountFilter]=useState<string|null>(null);
+ const [page,setPage]=useState(0);
  useEffect(()=>{
-  const controller=new AbortController();setReport(null);setProjectionSource(null);setError('');setLoading(true);
-  async function read<T>(table:string,columns:string,filter:string,value:string):Promise<T[]>{
-   const rows:T[]=[];let expected:number|null=null;
-   for(let offset=0;;offset+=500){
-    const {data,error,count}=await (supabase.from as any)(table).select(columns,{count:'exact'}).eq(filter,value).order('id').range(offset,offset+499).abortSignal(controller.signal);
-    if(error||!data||count===null||(expected!==null&&expected!==count))throw Error('Leitura incompleta ou alterada.');
-    expected=count;rows.push(...data);
-    if(rows.length===count)return rows;
-    if(data.length!==500||rows.length>count)throw Error('Leitura incompleta.');
-   }
+  const controller=new AbortController();setReport(null);setProjectionSource(null);setError('');setLoading(true);setPage(0);setAccountFilter(null);
+  function read<T extends {id:string}>(table:string,columns:string,filter:string,value:string):Promise<T[]>{
+   return readFinancialPages<T>((from,to)=>(supabase.from as any)(table).select(columns,{count:'exact'}).eq(filter,value).order('id').range(from,to).abortSignal(controller.signal),controller.signal);
   }
-  Promise.all([read<PositionAccount>('financial_accounts','id,name,type,current_balance:current_balance::text,is_active','is_active','true'),read<ProjectionEntry>('financial_entries','id,type,value:value::text,value_paid:value_paid::text,due_date,description,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)','lifecycle_status','active')]).then(([a,e])=>{if(!controller.signal.aborted){const today=format(new Date(),'yyyy-MM-dd');setReport(strategicPosition(a,e,today));setProjectionSource({accounts:a,entries:e,today});setChecked(new Date().toLocaleString('pt-BR'));}}).catch(e=>{if(!controller.signal.aborted)setError(e.message||'Falha na consulta.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+  Promise.all([read<PositionAccount>('financial_accounts','id,name,type,current_balance:current_balance::text,is_active','is_active','true'),read<ProjectionEntry>('financial_entries','id,type,value:value::text,value_paid:value_paid::text,due_date,account_id,description,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)','lifecycle_status','active')]).then(([a,e])=>{if(!controller.signal.aborted){const today=format(new Date(),'yyyy-MM-dd');setReport(strategicPosition(a,e,today));setProjectionSource({accounts:a,entries:e,today});setChecked(new Date().toLocaleString('pt-BR'));}}).catch(e=>{if(!controller.signal.aborted)setError(e.message||'Falha na consulta.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();
  },[revision,refreshToken]);
+ const details=(report?.openDetails??[]).filter(e=>e.type===view&&(bucket==='all'||e.bucket===bucket)&&(accountFilter===null||e.accountKey===accountFilter));
+ const sources=new Map(projectionSource?.entries.map(e=>[e.id,e])??[]);
+ const selectedAccount=report?.obligationGroups.find(g=>g.key===accountFilter);
  return <section className="rounded-lg border p-3 space-y-3"><div className="flex items-center justify-between gap-2"><h3 className="font-semibold">Posição financeira atual</h3><Button variant="outline" size="sm" disabled={loading} onClick={()=>setRevision(r=>r+1)}>Atualizar</Button></div>
  <p className="text-xs text-muted-foreground">Todas as contas e obrigações ativas visíveis, independente do período e filtros do painel. Saldos registrados, não confirmados por extrato.</p>
  {loading&&<p role="status">Consultando posição atual…</p>}{error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -40,9 +42,17 @@ export function StrategicPositionPanel({refreshToken}:{refreshToken:unknown}){
  {!report.cashAccountCount&&<p role="alert" className="text-sm text-destructive">Nenhuma conta de caixa ou banco visível. Não é possível afirmar disponibilidade de caixa.</p>}
  <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th className="text-left p-1">Conta</th><th className="text-left p-1">Tipo</th><th className="text-right p-1">Saldo registrado</th></tr></thead><tbody>{report.accountDetails.map(a=><tr key={a.id} className="border-t"><td className="p-1">{a.name}</td><td className="p-1">{a.type==='cartao'?'Cartão (fora do caixa)':a.type==='banco'?'Banco':'Caixa'}</td><td className="p-1 text-right tabular-nums">{formatCurrency(a.balance)}</td></tr>)}</tbody></table></div>
  <h3 className="font-semibold">Compromissos por vencimento</h3>
- <div className="flex gap-2">{(['pagar','receber'] as const).map(type=><Button key={type} size="sm" variant={view===type?'default':'outline'} aria-pressed={view===type} onClick={()=>setView(type)}>{type==='pagar'?'A pagar':'A receber'}</Button>)}</div>
+ <div className="flex gap-2">{(['pagar','receber'] as const).map(type=><Button key={type} size="sm" variant={view===type?'default':'outline'} aria-pressed={view===type} onClick={()=>{setView(type);setPage(0);}}>{type==='pagar'?'A pagar':'A receber'}</Button>)}</div>
  <p className="text-xs text-muted-foreground">Fonte: obrigações ativas, valor menos baixa acumulada legada; apenas saldo positivo, sem compensar excesso pago em outros registros. Vencimentos comparados à data da consulta. Não comprova recuperabilidade ou quitação bancária.</p>
- <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{([{key:'overdue',label:'Vencidos'},{key:'today',label:'Hoje'},{key:'future',label:'Futuros'}] as const).map(x=><div key={x.key} className="rounded border p-2"><p className="text-xs text-muted-foreground">{x.label}</p><strong>{formatCurrency(report.aging[view][x.key].value)}</strong><p className="text-xs">{report.aging[view][x.key].count} obrigação(ões)</p></div>)}</div>
+ <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{([{key:'overdue',label:'Vencidos'},{key:'today',label:'Hoje'},{key:'future',label:'Futuros'}] as const).map(x=><button key={x.key} type="button" className={'rounded border p-2 text-left '+(bucket===x.key?'border-primary bg-muted':'')} aria-pressed={bucket===x.key} onClick={()=>{setBucket(bucket===x.key?'all':x.key);setPage(0);}}><p className="text-xs text-muted-foreground">{x.label}</p><strong>{formatCurrency(report.aging[view][x.key].value)}</strong><p className="text-xs">{report.aging[view][x.key].count} obrigação(ões) · conferir</p></button>)}</div>
+ <h3 className="font-semibold">Obrigações abertas por conta vinculada</h3>
+ <p className="text-xs text-muted-foreground">Conta da obrigação, não conta de pagamento confirmado. Obrigações de cartão aparecem no passivo registrado sem adicionar novamente o saldo do cartão. Contas ausentes/inativas ficam explícitas.</p>
+ <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{['Conta vinculada','A pagar','A receber','A pagar até hoje','A receber até hoje'].map(h=><th key={h} className="p-1">{h}</th>)}</tr></thead><tbody>{report.obligationGroups.map(g=><tr key={g.key} className="border-t"><td className="p-1"><button type="button" className="text-left underline" aria-pressed={accountFilter===g.key} onClick={()=>{setAccountFilter(accountFilter===g.key?null:g.key);setPage(0);}}>{g.name}{g.kind==='cartao'?' (cartão)':''}</button><p className="text-xs text-muted-foreground">{g.count} obrigação(ões)</p></td><td className="p-1">{formatCurrency(g.payable)}</td><td className="p-1">{formatCurrency(g.receivable)}</td><td className="p-1">{formatCurrency(g.duePayable)}</td><td className="p-1">{formatCurrency(g.dueReceivable)}</td></tr>)}</tbody></table></div>
+ <div className="rounded border p-2 space-y-2"><div className="flex flex-wrap justify-between gap-1"><strong className="text-sm">{view==='pagar'?'A pagar':'A receber'} · {details.length} obrigação(ões)</strong><Button variant="outline" size="sm" onClick={()=>{setBucket('all');setAccountFilter(null);setPage(0);}}>Limpar recorte</Button></div>
+ <p className="text-xs text-muted-foreground">Recorte: {bucket==='all'?'Todos os vencimentos':bucket==='overdue'?'Vencidos':bucket==='today'?'Hoje':'Futuros'} · {selectedAccount?.name??'Todas as contas'}. O filtro detalha a composição sem alterar os totais do painel.</p>
+ {!details.length&&<p className="text-sm">Nenhuma obrigação aberta neste recorte.</p>}
+ {details.slice(page*15,(page+1)*15).map(e=>{const source=sources.get(e.id);return <div key={e.id} className="border-t py-2 text-sm space-y-1"><p className="flex flex-wrap justify-between gap-2"><strong>{source?.description||'Obrigação registrada'}</strong><strong>{formatCurrency(e.remaining)}</strong></p><p className="text-xs">Vencimento: {e.dueDate.split('-').reverse().join('/')} · saldo exato: R$ {e.exactRemaining}</p><p className="text-xs break-all text-muted-foreground">Obrigação: {e.id}</p><div className="flex flex-wrap gap-1">{source&&financialOriginLinks(source).map(l=><Button key={l.to} size="sm" variant="outline" asChild><Link to={l.to}>{l.label}</Link></Button>)}</div></div>;})}
+ {details.length>15&&<div className="flex justify-between items-center"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs">{page+1} / {Math.ceil(details.length/15)}</span><Button size="sm" variant="outline" disabled={(page+1)*15>=details.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}</div>
  </section>}
  {report&&<div className="border-t pt-3 space-y-3">
  <h3 className="font-semibold">Panorama patrimonial financeiro — FIN-F16</h3>

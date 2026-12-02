@@ -1,7 +1,8 @@
 import type {ProjectionEntry} from './cashProjection';
 
 export type ScenarioEvent={id:string;type:'receber'|'pagar';description:string;amount:string;date:string};
-export type Scenario={receiptDelay:number;events:ScenarioEvent[]};
+export type ReceiptRecovery={entryId:string;date:string};
+export type Scenario={receiptDelay:number;events:ScenarioEvent[];recoveries?:ReceiptRecovery[]};
 
 function date(value:string){
  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))throw Error('Data inválida no cenário.');
@@ -18,7 +19,20 @@ export function scenarioEntries(entries:ProjectionEntry[],today:string,scenario:
  date(today);
  if(!Number.isInteger(scenario.receiptDelay)||scenario.receiptDelay<0||scenario.receiptDelay>90)throw Error('Atraso deve ser de 0 a 90 dias inteiros.');
  const ids=new Set(entries.map(e=>e.id));
+ if(ids.size!==entries.length)throw Error('Obrigação duplicada na base.');
+ const recoveryDates=new Map<string,string>();
+ const byId=new Map(entries.map(e=>[e.id,e]));
+ for(const recovery of scenario.recoveries??[]){
+   const e=byId.get(recovery.entryId);
+   date(recovery.date);
+   if(!e||e.type!=='receber'||e.due_date>=today||recovery.date<today||recoveryDates.has(recovery.entryId))throw Error('Recuperação exige um recebível vencido identificado, uma data futura ou atual e uma única hipótese por obrigação.');
+   recoveryDates.set(recovery.entryId,recovery.date);
+ }
  const result=entries.map(e=>{
+   const recovery=recoveryDates.get(e.id);
+   // A recovery replaces the assumed date of this existing receivable only.
+   // It must not also pass through the generic delay or create a second entry.
+   if(recovery)return {...e,due_date:recovery};
    if(e.type!=='receber'||e.due_date<today||scenario.receiptDelay===0)return {...e};
    // Existing overdue receipts remain excluded; never assume collection.
    return {...e,due_date:shifted(e.due_date,scenario.receiptDelay)};

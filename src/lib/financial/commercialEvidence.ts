@@ -39,3 +39,51 @@ export function salesCostCoverage(orders:SalesCostOrder[],freight:SalesFreight[]
   withSettlement:group.filter(r=>r.settlementCount>0).length,withFinancial:group.filter(r=>r.financialCount>0).length
  })),excludedFreight:freight.filter(f=>!eligible.some(o=>o.id===f.order_id)).length};
 }
+
+// Evaluate explicitly registered financial allocations at their original grain.
+// This is a conservative source review, not proof of actual cash or full cost.
+type AttributionEntry={value:string|number;type:string;lifecycle_status:string;notes?:string|null};
+export type CostAttribution={id:string;financial_entry_id:string;order_id:string|null;incident_id:string|null;block:string;subcategory:string;effect:string;allocated_value:string|number|null;financial_entry:AttributionEntry|null;incident?:{id:string}|null};
+const sourceUnits=(v:unknown)=>{
+ if(typeof v!=='number'&&typeof v!=='string')return null;
+ const s=String(v);
+ if(!/^\d+(?:\.\d+)?$/.test(s))return null;
+ const [w,f='']=s.split('.');
+ return {units:BigInt(w+f),scale:f.length};
+};
+export function reviewCostAttributions(rows:CostAttribution[],logisticsIds:string[]){
+ const ids=new Set<string>();
+ const byEntry=new Map<string,CostAttribution[]>();
+ for(const r of rows){
+  if(!r.id||ids.has(r.id))throw Error('Atribuição duplicada ou sem identidade.');
+  ids.add(r.id);const g=byEntry.get(r.financial_entry_id)??[];g.push(r);byEntry.set(r.financial_entry_id,g);
+ }
+ const invalid=new Map<string,string>();
+ for(const [id,g] of byEntry){
+  const principal=sourceUnits(g[0].financial_entry?.value);
+  const values=g.map(r=>sourceUnits(r.allocated_value));
+  if(!id||!principal||values.some(v=>v===null)){invalid.set(id,'Valor ou obrigação de origem indisponível');continue;}
+  const scale=Math.max(principal.scale,...values.map(v=>v!.scale));
+  const units=(v:NonNullable<ReturnType<typeof sourceUnits>>)=>v.units*10n**BigInt(scale-v.scale);
+  if(values.reduce((sum,v)=>sum+units(v!),0n)>units(principal)){invalid.set(id,'Atribuições excedem a obrigação');continue;}
+  if(logisticsIds.includes(id)){invalid.set(id,'Origem logística B4: evitar dupla contagem');continue;}
+  if(new Set(g.map(r=>r.block)).size>1){invalid.set(id,'Origem compartilhada entre blocos: revisar atribuição');continue;}
+ }
+ return rows.map(r=>{
+  const entry=r.financial_entry;
+  const value=sourceUnits(r.allocated_value);
+  const reason=invalid.get(r.financial_entry_id)??(!entry||entry.lifecycle_status!=='active'?'Obrigação ausente ou inativa':!['COST','RECOVERY','BENEFIT'].includes(r.effect)||(r.effect==='COST'?entry.type!=='pagar':entry.type!=='receber')?'Efeito incompatível com a obrigação':r.block==='B6'?(!r.order_id?'Pedido não identificado':!['B6.1','B6.2','B6.3'].includes(r.subcategory)?'Tributo ou natureza fora do recorte financeiro':null):r.block==='B7'?(!r.incident_id||r.incident?.id!==r.incident_id?'Incidente não confirmado':!/^B7\.[1-7]$/.test(r.subcategory)?'Natureza da perda a revisar':null):'Bloco fora do recorte');
+  return {row:r,eligible:!reason&&value!==null,reason:reason??(value===null?'Valor inválido':null)};
+ });
+}
+// The complete set of allocations for each source is required, including other orders.
+export function attributedOrderCost(rows:CostAttribution[],logisticsIds:string[],orderId:string,block:'B6'|'B7'){
+ const reviewed=reviewCostAttributions(rows,logisticsIds).filter(x=>x.row.order_id===orderId&&x.row.block===block&&(block!=='B6'||['B6.1','B6.2','B6.3'].includes(x.row.subcategory)));
+ if(!reviewed.length||reviewed.some(x=>!x.eligible))return null;
+ const values=reviewed.map(x=>sourceUnits(x.row.allocated_value)!);
+ const scale=Math.max(2,...values.map(v=>v.scale));
+ const total=values.reduce((sum,v,i)=>sum+v.units*10n**BigInt(scale-v.scale)*(reviewed[i].row.effect==='COST'?1n:-1n),0n);
+ const amount=Number(total)/10**scale;
+ if(!Number.isFinite(amount))return null;
+ return {amount,ids:reviewed.map(x=>x.row.id)};
+}
