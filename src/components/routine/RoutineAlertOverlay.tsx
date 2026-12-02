@@ -82,6 +82,7 @@ export function RoutineAlertOverlay() {
   });
   const [hidden, setHidden] = useState<boolean>(() => localStorage.getItem(HIDDEN_KEY) === 'true');
   const alertedRef = useRef<Set<string>>(new Set());
+  const pendingOwnerRef = useRef<string | null | undefined>(undefined);
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
   const syncRef = useRef<ReturnType<typeof startRoutineAlertSync<PendingBlock>> | null>(null);
@@ -110,6 +111,7 @@ export function RoutineAlertOverlay() {
   const setDismissed = (m: Record<string, string>) => localStorage.setItem(DISMISSED_KEY, JSON.stringify(m));
 
   useEffect(() => {
+    pendingOwnerRef.current = undefined;
     setPending([]);
     if (userLoading) return;
 
@@ -139,6 +141,7 @@ export function RoutineAlertOverlay() {
         });
         if (dirty) localStorage.setItem(DISMISSED_KEY, JSON.stringify(dismissed));
         const due = selectDueRoutineBlocks(rows, today, now, activeUserId, dismissed);
+        pendingOwnerRef.current = activeUserId;
         setPending(due);
         if (soundRef.current) {
           due.forEach(b => {
@@ -255,7 +258,7 @@ export function RoutineAlertOverlay() {
     setPending(prev => prev.filter(p => p.id !== block.id));
   };
 
-  if (pending.length === 0 || hidden) return null;
+  if (userLoading || pendingOwnerRef.current !== activeUserId || pending.length === 0 || hidden) return null;
 
   const minimizeAll = () => {
     setHidden(true);
