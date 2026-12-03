@@ -88,7 +88,7 @@ BEGIN
    IF claimed<>1 THEN RAISE EXCEPTION 'operation scope already claimed; review required'; END IF;
   END LOOP;
  ELSIF q.actor_id IS DISTINCT FROM actor OR q.session_id IS DISTINCT FROM sess OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM h OR q.payload IS DISTINCT FROM canonical THEN RAISE EXCEPTION 'operation request conflict'; END IF;
- RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.closed_at IS NOT NULL THEN 'expired' WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
+ RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.closed_at IS NOT NULL THEN 'closed' WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
 END $request$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.request_operation(uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
@@ -173,9 +173,9 @@ BEGIN
  SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id';
  IF q.id IS NULL THEN RAISE EXCEPTION 'operation request unavailable'; END IF;
  RETURN jsonb_build_object('contract','fin-e3-operation-status-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,
-  'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.closed_at IS NOT NULL THEN 'expired' WHEN q.approved_until>statement_timestamp() THEN 'approved'
+  'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.closed_at IS NOT NULL THEN 'closed' WHEN q.approved_until>statement_timestamp() THEN 'approved'
   WHEN q.approved_at IS NULL AND q.request_expires_at>statement_timestamp() THEN 'pending' ELSE 'expired' END,
-  'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'completed_at',q.completed_at,'receipt',q.receipt);
+  'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'completed_at',q.completed_at,'receipt',q.receipt,'closed_at',q.closed_at);
 END $status$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.operation_status(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION fin_e3_operations_private.operation_status(uuid) TO authenticated;
