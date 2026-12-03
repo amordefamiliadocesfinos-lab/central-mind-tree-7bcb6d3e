@@ -24,14 +24,23 @@ try{
  context.on('request',request=>{if(!request.url().startsWith(origin+'/')&&!request.url().startsWith('blob:'))external.push(request.url())});
  const page=await context.newPage();page.on('pageerror',e=>pageErrors.push(e.message));
  await page.goto(origin);await page.waitForFunction(()=>window.labReady===true);
- const results=[];
+ const results=[];let coldModelRequests=0;
  for(const mime of ['image/png','image/jpeg','application/pdf']){
-  const result=await page.evaluate(m=>window.runSyntheticOcr(m),mime);
+  const before=requests.filter(x=>x.endsWith('.traineddata.gz')).length;
+  const started=performance.now();const result=await page.evaluate(m=>window.runSyntheticOcr(m),mime);
+  const modelRequests=requests.filter(x=>x.endsWith('.traineddata.gz')).length-before;
+  if(mime==='image/png'){coldModelRequests=modelRequests;assert.equal(modelRequests,2,'cold model downloads')}
+  else assert.equal(modelRequests,0,'warm model reuse without HTTP cache');
+  console.log('CRM_IMG01_STATIC_MODELS_'+(mime==='image/png'?'COLD':'WARM')+'_PASS',mime,'modelRequests='+modelRequests,'elapsedMs='+Math.round(performance.now()-started));
   const hints=Object.fromEntries(result.hints.map(h=>[h.label,h.value]));
   assert.equal(hints['Cidade'],'Itapema',mime);assert.equal(hints['Produto'],'Trufas',mime);assert.equal(result.pages,1);assert.equal(result.source,'ocr');assert.equal(result.bytesCleared,true);
   assert.ok(result.hints.every(h=>h.source==='ocr'&&h.confidence>=0&&h.confidence<=100));
   results.push({mime,hints:result.hints,pages:result.pages,partial:result.partial});console.log('CRM_BROWSER_OCR_PASS',mime);
  }
+ assert.equal(coldModelRequests,2);
+ const modelKeys=await page.evaluate(async()=>{const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('keyval-store');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});try{return await new Promise((resolve,reject)=>{const req=db.transaction('keyval').objectStore('keyval').getAllKeys();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}finally{db.close()}});
+ assert.deepEqual(modelKeys.sort(),['crm-ocr-v1-tess6.0.1-core6.1.2-best-int4.0.0-por-eng1.0.0/eng.traineddata','crm-ocr-v1-tess6.0.1-core6.1.2-best-int4.0.0-por-eng1.0.0/por.traineddata']);
+ console.log('CRM_IMG01_STATIC_MODELS_ONLY_PASS');
  assert.equal(await page.evaluate(()=>window.rejectOversize()),true);
  assert.equal(external.length,0,'external request detected');assert.equal(pageErrors.length,0,'browser error '+pageErrors.join('; '));
  assert.ok(requests.some(x=>x.includes('/ocr/core/')));for(const lang of ['por','eng'])assert.ok(requests.includes('/ocr/lang/'+lang+'.traineddata.gz'));

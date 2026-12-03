@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {privateReviewCandidate} from '../functions/_shared/crm/private-documents/review-gateway.mjs';
 import assert from 'node:assert/strict';
 import {privateRead,privateInbound,readBounded,validateDocument,MAX_BYTES} from '../candidates/crm_p3_private_adapters_LAB_ONLY.mjs';
 const uid=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -59,4 +60,12 @@ test('image formats opt-in and structural screening',()=>{
  const oversized=png.slice();new DataView(oversized.buffer).setUint32(16,12000001);
  assert.throws(()=>validateDocument(oversized,'image/png',imageConfig));
  assert.throws(()=>validateDocument(new Uint8Array([255,216,255,217]),'image/jpeg',imageConfig));
+});
+
+test('private review timings only on successful read, identical auth/scope/asset/storage calls',async()=>{
+ const calls=[];let denyFinal=false;let resolves=0;
+ const ports={authenticate:async()=>{calls.push('auth');return {userId:uid(2),sessionId:uid(3)}},rpc:async()=>{calls.push('scope');return uid(1)},resolve:async()=>{calls.push('asset');return ++resolves===2&&denyFinal?null:asset},storageDownload:async()=>{calls.push('storage');return response()}};
+ const request=()=>req({action:'read',asset_id:uid(1),contact_id:uid(13),conversation_id:uid(12),message_id:uid(11),purpose:'ocr'});
+ const r=await privateReviewCandidate(request(),conf,ports);assert.equal(r.status,200);assert.deepEqual(calls,['auth','scope','auth','scope','asset','storage','scope','asset']);assert.deepEqual(new Uint8Array(await r.arrayBuffer()),data);assert.equal(r.headers.get('Cache-Control'),'no-store, private');assert.match(r.headers.get('Server-Timing'),/^crm_auth;dur=\d+\.\d{2}, crm_scope;dur=\d+\.\d{2}, crm_asset;dur=\d+\.\d{2}, crm_storage;dur=\d+\.\d{2}$/);
+ denyFinal=true;resolves=0;const denied=await privateReviewCandidate(request(),conf,ports);assert.equal(denied.status,404);assert.equal(denied.headers.get('Server-Timing'),null);
 });

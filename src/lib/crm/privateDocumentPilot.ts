@@ -16,7 +16,12 @@ export function createCrmPrivateReviewTransport(options:{enabled:boolean;project
     if(action==='read')observeRead?.('Sessão local',performance.now()-sessionStart);
     if(signal.aborted||typeof token!=='string'||!token||token.length>8192||!options.publishableKey)throw Error('Sessão indisponível');
     const requestStart=performance.now();const response=await fetcher(new URL('/functions/v1/crm-private-document-review',project),{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal,headers:{Authorization:'Bearer '+token,apikey:options.publishableKey,'Content-Type':'application/json'},body:JSON.stringify({action,contact_id:scope.contactId,conversation_id:scope.conversationId,message_id:scope.messageId,purpose:'ocr',...(action==='resolve'?{}:{asset_id:asset})})});
-    if(action==='read')observeRead?.('Resposta do serviço privado',performance.now()-requestStart);return response;
+    if(action==='read'){
+      observeRead?.('Resposta do serviço privado',performance.now()-requestStart);
+      if(response.ok){const labels:Record<string,string>={crm_auth:'Serviço: autenticação',crm_scope:'Serviço: validação de escopo',crm_asset:'Serviço: autorização do ativo',crm_storage:'Serviço: resposta do armazenamento'};const seen=new Set<string>();
+        for(const part of (response.headers.get('Server-Timing')??'').split(',')){const m=part.trim().match(/^(crm_auth|crm_scope|crm_asset|crm_storage);dur=(\d{1,5}(?:\.\d{1,2})?)$/);if(m&&!seen.has(m[1])&&Number(m[2])<=15000){seen.add(m[1]);observeRead?.(labels[m[1]],Number(m[2]));}}
+      }
+    }return response;
   }
   return {
     async resolve(scope:CrmPrivateReviewScope,signal:AbortSignal):Promise<CrmPrivateReviewContext|null>{
