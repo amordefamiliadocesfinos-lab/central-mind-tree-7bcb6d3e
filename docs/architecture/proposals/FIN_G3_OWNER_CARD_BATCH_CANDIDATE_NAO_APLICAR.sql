@@ -97,17 +97,21 @@ DECLARE actor uuid:=auth.uid(); sess uuid; g fin_e3_card_private.owner_card_scop
 BEGIN
  IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'owner session required'; END IF;
  sess:=(auth.jwt()->>'session_id')::uuid;
+ -- One outstanding review per actor/session across every card, not just this card.
+ PERFORM pg_advisory_xact_lock(hashtextextended('FIN-G3-owner-batch:'||actor::text||':'||sess::text,0));
+ t:=clock_timestamp();
  SELECT * INTO g FROM fin_e3_card_private.owner_card_scopes WHERE owner_id=actor AND account_id=p_account AND enabled AND valid_until>t FOR SHARE;
  IF g.owner_id IS NULL OR NOT EXISTS(SELECT 1 FROM public.financial_accounts a WHERE a.id=p_account AND a.is_active AND a.type='cartao') THEN RAISE EXCEPTION 'owner card scope required'; END IF;
  IF p_id IS NULL OR p_file_name IS NULL OR length(p_file_name)>255 OR right(lower(p_file_name),4)<>'.ofx' OR p_rows IS NULL OR jsonb_typeof(p_rows)<>'array' THEN RAISE EXCEPTION 'invalid card batch'; END IF;
  IF jsonb_array_length(p_rows) NOT BETWEEN 1 AND 300 OR octet_length(p_rows::text)>500000 THEN RAISE EXCEPTION 'invalid card batch size'; END IF;
- PERFORM pg_advisory_xact_lock(hashtextextended('FIN-G3-owner-batch:'||actor::text||':'||sess::text||':'||p_account::text,0));
+
  SELECT * INTO q FROM fin_e3_card_private.owner_card_batches WHERE id=p_id FOR UPDATE;
  IF q.id IS NOT NULL THEN
   IF q.owner_id IS DISTINCT FROM actor OR q.session_id IS DISTINCT FROM sess OR q.account_id IS DISTINCT FROM p_account OR q.file_name IS DISTINCT FROM p_file_name OR q.rows IS DISTINCT FROM p_rows OR q.authority_ref IS DISTINCT FROM g.authority_ref THEN RAISE EXCEPTION 'owner batch conflict'; END IF;
   IF q.expires_at<=t OR q.receipt IS NOT NULL THEN RAISE EXCEPTION 'owner batch closed'; END IF;
  ELSE
-  IF (SELECT count(*) FROM fin_e3_card_private.owner_card_batches WHERE owner_id=actor AND session_id=sess AND account_id=p_account AND requested_at>t-interval '5 minutes')>=10 THEN RAISE EXCEPTION 'too many pending batches'; END IF;
+  IF EXISTS(SELECT 1 FROM fin_e3_card_private.owner_card_batches z WHERE z.owner_id=actor AND z.session_id=sess AND z.receipt IS NULL AND z.expires_at>t) THEN RAISE EXCEPTION 'another owner batch pending'; END IF;
+  IF (SELECT count(*) FROM fin_e3_card_private.owner_card_batches WHERE owner_id=actor AND session_id=sess AND requested_at>t-interval '5 minutes')>=10 THEN RAISE EXCEPTION 'too many pending batches'; END IF;
   INSERT INTO fin_e3_card_private.owner_card_batches(id,owner_id,session_id,account_id,file_name,rows,authority_ref,requested_at,expires_at)
   VALUES(p_id,actor,sess,p_account,p_file_name,p_rows,g.authority_ref,t,least(g.valid_until,t+interval '10 minutes')) RETURNING * INTO q;
  END IF;
@@ -119,6 +123,8 @@ DECLARE actor uuid:=auth.uid(); sess uuid; q fin_e3_card_private.owner_card_batc
 BEGIN
  IF fin_e3_card_private.session_admin() IS DISTINCT FROM true OR p_confirm IS DISTINCT FROM true THEN RAISE EXCEPTION 'explicit owner confirmation required'; END IF;
  sess:=(auth.jwt()->>'session_id')::uuid;
+ -- Same per-session serialization as preparation; a second batch cannot compete for a proof.
+ PERFORM pg_advisory_xact_lock(hashtextextended('FIN-G3-owner-batch:'||actor::text||':'||sess::text,0));
  -- Scope first, then batch: same lock ordering as preparation.
  SELECT * INTO q FROM fin_e3_card_private.owner_card_batches WHERE id=p_id AND owner_id=actor AND session_id=sess;
  IF q.id IS NULL THEN RAISE EXCEPTION 'owner batch unavailable'; END IF;
@@ -135,6 +141,10 @@ BEGIN
  SELECT max((v->>'timestamp')::bigint) INTO proof FROM jsonb_array_elements(amr) v WHERE v->>'method'='totp' AND v->>'timestamp' ~ '^[0-9]{1,12}$';
  IF proof IS NULL OR proof<=extract(epoch FROM q.requested_at) OR proof>extract(epoch FROM t) OR proof<=extract(epoch FROM t)-300 THEN RAISE EXCEPTION 'fresh owner authentication required'; END IF;
  IF EXISTS(SELECT 1 FROM fin_e3_card_private.owner_card_batches z WHERE z.owner_id=actor AND z.session_id=sess AND z.mfa_epoch=proof) THEN RAISE EXCEPTION 'owner authentication already used'; END IF;
+ -- Defense in depth against competing live requests, including imported historical test rows.
+ IF EXISTS(SELECT 1 FROM fin_e3_card_private.owner_card_batches z WHERE z.owner_id=actor AND z.session_id=sess AND z.id<>q.id AND z.receipt IS NULL AND z.expires_at>t) THEN RAISE EXCEPTION 'another owner batch pending'; END IF;
+ -- NOTE: TOTP AMR is session-level, not an operation-specific attestation. This candidate
+ -- remains laboratory-only until independent review establishes an isolated confirmation channel.
  -- Atomic: reserve the proof and write the exact stored batch; any failure rolls back.
  UPDATE fin_e3_card_private.owner_card_batches SET mfa_epoch=proof,decided_at=t,receipt=jsonb_build_object('pending',true) WHERE id=q.id;
  result:=fin_e3_card_private.owner_batch_write(q.account_id,q.file_name,q.rows);
