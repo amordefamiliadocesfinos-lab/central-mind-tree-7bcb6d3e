@@ -8,7 +8,8 @@ ALTER TABLE public.financial_entries ADD COLUMN purchase_installment_number inte
 CREATE TABLE public.contacts(id uuid PRIMARY KEY,lifetime_value numeric DEFAULT 0,paid_orders_count integer DEFAULT 0,last_payment_date date,client_classification text,updated_at timestamptz DEFAULT now());
 CREATE TABLE public.orders(id uuid PRIMARY KEY,contact_id uuid REFERENCES public.contacts,channel_account_id uuid REFERENCES public.channel_accounts,channel text,marketplace_account text);
 CREATE TABLE public.production_closings(id uuid PRIMARY KEY,status text NOT NULL,closed_at timestamptz);
-CREATE TABLE public.production_closing_financial_entries(closing_id uuid REFERENCES public.production_closings,financial_entry_id uuid REFERENCES public.financial_entries);
+-- Extend the earlier E3 fixture, without replacing its existing relation.
+ALTER TABLE public.production_closing_financial_entries ADD COLUMN closing_id uuid REFERENCES public.production_closings;
 CREATE OR REPLACE FUNCTION public.recalculate_contact_payment_metrics(p_contact_id uuid)
  RETURNS void
  LANGUAGE plpgsql
@@ -272,7 +273,7 @@ BEGIN
  INSERT INTO public.orders VALUES(ord,contact,'00000000-0000-0000-0000-000000000021','shopee','Loja A');
  INSERT INTO public.production_closings VALUES(closing,'a_pagar',NULL);
  INSERT INTO public.financial_entries(id,type,description,value,due_date,account_id,purchase_order_id,purchase_installment_number) VALUES(e,'pagar','Fixture linked purchase',31.27,d,card,purchase,1);
- INSERT INTO public.production_closing_financial_entries VALUES(closing,e);
+ INSERT INTO public.production_closing_financial_entries(closing_id,financial_entry_id) VALUES(closing,e);
  INSERT INTO public.financial_entries(id,type,description,value,due_date,account_id,order_id) VALUES(sale,'receber','Fixture linked sale',20,d,b,ord);
  IF NOT EXISTS(SELECT 1 FROM public.financial_entries WHERE id=sale AND channel_account_id='00000000-0000-0000-0000-000000000021' AND platform_id='00000000-0000-0000-0000-000000000020' AND sales_channel='shopee' AND marketplace_account='Loja A') THEN RAISE EXCEPTION 'channel inheritance mismatch';END IF;
  SELECT current_balance INTO ba FROM public.financial_accounts WHERE id=a;
