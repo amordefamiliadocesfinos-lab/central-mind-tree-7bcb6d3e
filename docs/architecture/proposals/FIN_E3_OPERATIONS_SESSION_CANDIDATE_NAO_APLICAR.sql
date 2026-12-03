@@ -11,6 +11,8 @@ CREATE TABLE fin_e3_operations_private.requests(
  request_expires_at timestamptz NOT NULL DEFAULT(clock_timestamp()+interval '24 hours'),
  approved_at timestamptz, approved_until timestamptz, decision_ref text,
  completed_at timestamptz, receipt jsonb,
+ closed_at timestamptz, closure_ref text,
+ CHECK ((closed_at IS NULL AND closure_ref IS NULL) OR (closed_at IS NOT NULL AND nullif(btrim(closure_ref),'') IS NOT NULL AND completed_at IS NULL)),
  CHECK ((completed_at IS NULL AND receipt IS NULL) OR (completed_at IS NOT NULL AND receipt IS NOT NULL AND jsonb_typeof(receipt)='object' AND approved_at IS NOT NULL)),
  CHECK((approved_at IS NULL AND approved_until IS NULL AND decision_ref IS NULL)
  OR (approved_at IS NOT NULL AND approved_until=approved_at+interval '1 hour' AND nullif(btrim(decision_ref),'') IS NOT NULL))
@@ -24,6 +26,13 @@ CREATE TABLE fin_e3_operations_private.operation_claims(
 );
 ALTER TABLE fin_e3_operations_private.operation_claims ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON fin_e3_operations_private.operation_claims FROM PUBLIC,anon,authenticated,service_role;
+CREATE TABLE fin_e3_operations_private.claim_resolutions(
+ request_id uuid PRIMARY KEY REFERENCES fin_e3_operations_private.requests(id),
+ resolved_at timestamptz NOT NULL, decision_ref text NOT NULL,
+ released_keys text[] NOT NULL CHECK(cardinality(released_keys)>0)
+);
+ALTER TABLE fin_e3_operations_private.claim_resolutions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_e3_operations_private.claim_resolutions FROM PUBLIC,anon,authenticated,service_role;
 
 -- Canonicalize only supported operation fields; monetary values must be exact.
 CREATE FUNCTION fin_e3_operations_private.normalize_payload(p_kind text,p_payload jsonb)
@@ -79,7 +88,7 @@ BEGIN
    IF claimed<>1 THEN RAISE EXCEPTION 'operation scope already claimed; review required'; END IF;
   END LOOP;
  ELSIF q.actor_id IS DISTINCT FROM actor OR q.session_id IS DISTINCT FROM sess OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM h OR q.payload IS DISTINCT FROM canonical THEN RAISE EXCEPTION 'operation request conflict'; END IF;
- RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
+ RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.closed_at IS NOT NULL THEN 'expired' WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
 END $request$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.request_operation(uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
 
@@ -91,7 +100,7 @@ BEGIN
  IF current_user<>'postgres' OR session_user<>'postgres' OR auth.uid() IS NOT NULL THEN RAISE EXCEPTION 'trusted administration required'; END IF;
  SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request;
  IF q.id IS NULL THEN RAISE EXCEPTION 'operation request unavailable'; END IF;
- RETURN jsonb_build_object('contract','fin-e3-owner-review-v1','request_id',q.id,'actor_id',q.actor_id,'session_id',q.session_id,'kind',q.kind,'payload',q.payload,'payload_hash',q.payload_hash,'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'decision_ref',q.decision_ref,'completed_at',q.completed_at,'receipt',q.receipt);
+ RETURN jsonb_build_object('contract','fin-e3-owner-review-v1','request_id',q.id,'actor_id',q.actor_id,'session_id',q.session_id,'kind',q.kind,'payload',q.payload,'payload_hash',q.payload_hash,'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'decision_ref',q.decision_ref,'completed_at',q.completed_at,'receipt',q.receipt,'closed_at',q.closed_at,'closure_ref',q.closure_ref);
 END $review$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.review_operation(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
@@ -103,6 +112,7 @@ BEGIN
  IF nullif(btrim(p_decision),'') IS NULL OR length(p_decision)>500 THEN RAISE EXCEPTION 'explicit owner decision required'; END IF;
  SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request FOR UPDATE;
  IF q.id IS NULL OR q.actor_id IS DISTINCT FROM p_actor OR q.session_id IS DISTINCT FROM p_session OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM p_hash THEN RAISE EXCEPTION 'operation approval scope mismatch'; END IF;
+ IF q.closed_at IS NOT NULL THEN RAISE EXCEPTION 'operation closed'; END IF;
  IF q.approved_at IS NOT NULL THEN
   IF q.decision_ref IS DISTINCT FROM p_decision THEN RAISE EXCEPTION 'operation approval conflict'; END IF;
   RETURN jsonb_build_object('request_id',q.id,'expires_at',q.approved_until,'replayed',true);
@@ -126,7 +136,7 @@ DECLARE q fin_e3_operations_private.requests%ROWTYPE; result jsonb; x record;
 BEGIN
  IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation administrator required'; END IF;
  SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id' FOR UPDATE NOWAIT;
- IF q.id IS NULL OR q.approved_until IS NULL OR q.approved_until<=clock_timestamp() OR nullif(btrim(q.decision_ref),'') IS NULL THEN RAISE EXCEPTION 'protected operation approval required'; END IF;
+ IF q.id IS NULL OR q.closed_at IS NOT NULL OR q.approved_until IS NULL OR q.approved_until<=clock_timestamp() OR nullif(btrim(q.decision_ref),'') IS NULL THEN RAISE EXCEPTION 'protected operation approval required'; END IF;
  -- Serialize against current legacy writers; reject contention rather than waiting.
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
  IF fin_e3_operations_private.normalize_payload(q.kind,q.payload) IS DISTINCT FROM q.payload THEN RAISE EXCEPTION 'operation payload changed'; END IF;
@@ -163,7 +173,7 @@ BEGIN
  SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id';
  IF q.id IS NULL THEN RAISE EXCEPTION 'operation request unavailable'; END IF;
  RETURN jsonb_build_object('contract','fin-e3-operation-status-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,
-  'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.approved_until>statement_timestamp() THEN 'approved'
+  'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.closed_at IS NOT NULL THEN 'expired' WHEN q.approved_until>statement_timestamp() THEN 'approved'
   WHEN q.approved_at IS NULL AND q.request_expires_at>statement_timestamp() THEN 'pending' ELSE 'expired' END,
   'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'completed_at',q.completed_at,'receipt',q.receipt);
 END $status$;
@@ -173,4 +183,36 @@ CREATE FUNCTION public.fin_e3_operation_status_v1(p_request uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $wrapper$ SELECT fin_e3_operations_private.operation_status(p_request) $wrapper$;
 REVOKE ALL ON FUNCTION public.fin_e3_operation_status_v1(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.fin_e3_operation_status_v1(uuid) TO authenticated;
+-- Release only an explicitly reviewed, never-executed request. The same row lock
+-- excludes approval/apply while closing; a closed request can never execute.
+-- No release of completed operations or inference from missing receipts.
+CREATE FUNCTION fin_e3_operations_private.close_unexecuted_operation(p_request uuid,p_actor uuid,p_session uuid,p_kind text,p_hash text,p_decision text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $close$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; keys text[]; t timestamptz; expected integer;
+BEGIN
+ IF current_user<>'postgres' OR session_user<>'postgres' OR auth.uid() IS NOT NULL THEN RAISE EXCEPTION 'trusted administration required'; END IF;
+ IF nullif(btrim(p_decision),'') IS NULL OR length(p_decision)>500 THEN RAISE EXCEPTION 'explicit owner decision required'; END IF;
+ SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request FOR UPDATE NOWAIT;
+ IF q.id IS NULL OR q.actor_id IS DISTINCT FROM p_actor OR q.session_id IS DISTINCT FROM p_session OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM p_hash THEN RAISE EXCEPTION 'operation closure scope mismatch'; END IF;
+ IF q.closed_at IS NOT NULL THEN
+  IF q.closure_ref IS DISTINCT FROM p_decision THEN RAISE EXCEPTION 'operation closure conflict'; END IF;
+  RETURN jsonb_build_object('request_id',q.id,'closed_at',q.closed_at,'replayed',true);
+ END IF;
+ IF q.completed_at IS NOT NULL OR q.receipt IS NOT NULL THEN RAISE EXCEPTION 'executed operation cannot be released'; END IF;
+ -- Approved requests are intentionally excluded: absence of a receipt alone
+ -- is not proof against legacy writes or a lost operational confirmation.
+ IF q.approved_at IS NOT NULL THEN RAISE EXCEPTION 'approved operation requires separate reconciliation'; END IF;
+ LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+ IF EXISTS(SELECT 1 FROM public.financial_entries WHERE notes LIKE 'FIN-E3:transfer:'||q.id::text||' · %')
+ OR EXISTS(SELECT 1 FROM public.financial_movements WHERE notes LIKE 'FIN-E3:transfer:'||q.id::text||' · %' OR notes LIKE 'FIN-E3:invoice:'||q.id::text||' · %') THEN RAISE EXCEPTION 'operation evidence requires reconciliation'; END IF;
+ expected:=CASE WHEN q.kind='transfer' THEN 1 ELSE jsonb_array_length(q.payload->'items') END;
+ SELECT array_agg(claim_key ORDER BY claim_key) INTO keys FROM fin_e3_operations_private.operation_claims WHERE request_id=q.id;
+ IF coalesce(cardinality(keys),0)<>expected THEN RAISE EXCEPTION 'operation claim scope mismatch'; END IF;
+ t:=clock_timestamp();
+ UPDATE fin_e3_operations_private.requests SET closed_at=t,closure_ref=p_decision WHERE id=q.id;
+ INSERT INTO fin_e3_operations_private.claim_resolutions VALUES(q.id,t,p_decision,keys);
+ DELETE FROM fin_e3_operations_private.operation_claims WHERE request_id=q.id;
+ RETURN jsonb_build_object('request_id',q.id,'closed_at',t,'replayed',false);
+END $close$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.close_unexecuted_operation(uuid,uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
 COMMIT;
