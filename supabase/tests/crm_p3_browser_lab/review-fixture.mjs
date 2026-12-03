@@ -3,7 +3,7 @@ import {scannedPdf,image} from './fixture.mjs';
 let panel,token='',documentEvidence=null;
 window.readDocumentEvidence=()=>documentEvidence;
 window.syntheticPdf=async()=>Array.from(await scannedPdf());
-window.syntheticImage=async(mime)=>Array.from(await image(mime));
+window.syntheticImage=async(mime,variant)=>Array.from(await image(mime,variant));
 window.openReview=(config,ctx,jwt)=>{panel?.destroy();token=jwt;panel=mountDocumentReview(document.getElementById('review'),config,ctx,()=>token,undefined,value=>{documentEvidence=value})};
 window.switchReview=ctx=>panel.setContext(ctx);
 window.closeReview=()=>{panel?.destroy();token=''};

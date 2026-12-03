@@ -193,10 +193,20 @@ export function interpretDocumentPages(pages){
  * authorize must call the trusted backend, not a checkbox or display role.
  * Result is consultive and transient; no writer, fetch, storage, or DOM here.
  */
-export async function reviewPrivateOcr(input,config,ports,outerSignal){
+// Image-only consultive triage; page confidence is an engine estimate, not field accuracy.
+ // The provisional 60/100 threshold withholds suggestions, never declares a photo or verifies a document.
+ const IMAGE_CONFIDENCE_MIN=60;
+ function assessImageReading(text,confidence,hintCount,page){
+  const score=Number.isFinite(confidence)&&confidence>=0&&confidence<=100?confidence:null;
+  const characters=(text.match(/[\p{L}\p{N}]/gu)||[]).length;
+  const status=!characters?'no_text':score===null||score<IMAGE_CONFIDENCE_MIN?'uncertain':hintCount?'review_fields':'text_without_fields';
+  const contrast=Number.isFinite(page?.sampledToneRange)&&page.sampledToneRange>=0&&page.sampledToneRange<=255?page.sampledToneRange:null;
+  return {status,confidence:score,width:page.width,height:page.height,sampledToneRange:contrast,withheld:status==='uncertain'?hintCount:0};
+ }
+ export async function reviewPrivateOcr(input,config,ports,outerSignal){
  if((config?.labOnly!==true&&config?.pilotOnly!==true)||config?.enabled!==true||!input?.confirmed||!uuid(input.assetId)||!uuid(input.conversationId)||!uuid(input.contactId))throw cancelError();
  const total=scope(outerSignal,OCR_LIMITS.totalMs);let bytes,worker,raster,closed=false;
- const hints=[],textPages=[],documentItems=[];let pages=0,pixels=0,chars=0,partial=false,itemsPartial=false;
+ const hints=[],textPages=[],documentItems=[];let imageQuality=null,pages=0,pixels=0,chars=0,partial=false,itemsPartial=false;
  const dispose=()=>{closed=true;worker?.terminate();raster?.close()};
  total.signal.addEventListener('abort',dispose,{once:true});
  const authorize=()=>bounded(total.signal,()=>ports.authorize({assetId:input.assetId,contactId:input.contactId,conversationId:input.conversationId,purpose:'ocr'},total.signal));
@@ -251,7 +261,11 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
     const old=ocrHints(recognized,index,confidence).map(h=>({...h,source}));
     const extra=[...commercialHints(recognized,index,confidence,source),...pixReceiptHints(recognized,index,confidence,source)];
     const unique=new Map([...old,...extra].map(h=>[h.label+'|'+h.line+'|'+h.value,h]));
-    const extracted=[...unique.values()];
+    let extracted=[...unique.values()];
+    if(file.mime==='image/png'||file.mime==='image/jpeg'){
+     imageQuality=assessImageReading(recognized,confidence,extracted.length,page);
+     if(imageQuality.status==='uncertain'||imageQuality.status==='no_text')extracted=[];
+    }
     if(!recognized.trim())partial=true;
     if(hints.length+extracted.length>OCR_LIMITS.hints)partial=true;
     hints.push(...extracted.slice(0,OCR_LIMITS.hints-hints.length));
@@ -259,7 +273,7 @@ export async function reviewPrivateOcr(input,config,ports,outerSignal){
    }finally{page?.close();pageScope.close()}
   }
   if(!await authorize())throw cancelError();
-  return {assetId:input.assetId,source:'ocr',pages,partial,hints,textPages,documentItems,itemsPartial:itemsPartial||partial,documentKind:interpretDocumentPages(textPages),authority:'consultivo_nao_homologado'};
+  return {assetId:input.assetId,source:'ocr',pages,partial,hints,textPages,documentItems,itemsPartial:itemsPartial||partial,documentKind:imageQuality&&['uncertain','no_text'].includes(imageQuality.status)?'Tipo não identificado':interpretDocumentPages(textPages),...(imageQuality?{imageQuality}:{}),authority:'consultivo_nao_homologado'};
  }finally{
   total.signal.removeEventListener('abort',dispose);dispose();bytes?.fill(0);total.close();
  }

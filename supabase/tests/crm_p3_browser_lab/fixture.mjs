@@ -2,9 +2,10 @@ import {reviewPrivateOcr} from './contract.mjs';
 import {rasterize,createWorker} from './adapter.mjs';
 const encode=s=>new TextEncoder().encode(s);
 const concat=chunks=>{const out=new Uint8Array(chunks.reduce((n,b)=>n+b.length,0));let i=0;for(const b of chunks){out.set(b,i);i+=b.length}return out};
-async function image(mime){
+async function image(mime,variant='document'){
  const c=document.createElement('canvas');c.width=1200;c.height=450;const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.font='48px sans-serif';ctx.fillStyle='black';
- ['Nome fantasia: Loja Exemplo','Cidade: Itapema','Produto: Trufas','Quantidade: 30'].forEach((s,i)=>ctx.fillText(s,50,75+i*80));
+ if(variant==='low_contrast')ctx.fillStyle='#d8d8d8';
+ if(variant!=='blank')['Nome fantasia: Loja Exemplo','Cidade: Itapema','Produto: Trufas','Quantidade: 30'].forEach((s,i)=>ctx.fillText(s,50,75+i*80));
  const blob=await new Promise(resolve=>c.toBlob(resolve,mime,0.95));c.width=0;c.height=0;return new Uint8Array(await blob.arrayBuffer());
 }
 async function scannedPdf(){
@@ -36,11 +37,11 @@ function textualPdf(pix=false,items=false){
  return concat(chunks);
 }
 const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
-window.runSyntheticOcr=async(mime)=>{
- const bytes=mime==='application/pdf'?await scannedPdf():await image(mime);
+window.runSyntheticOcr=async(mime,variant='document')=>{
+ const bytes=mime==='application/pdf'?await scannedPdf():await image(mime,variant);
  const ports={authorize:async()=>true,readPrivate:async()=>({bytes,mime}),rasterize,createWorker};
  const result=await reviewPrivateOcr({assetId:id(1),contactId:id(2),conversationId:id(3),confirmed:true},{labOnly:true,enabled:true},ports);
- return {hints:result.hints,pages:result.pages,partial:result.partial,source:result.source,bytesCleared:bytes.every(n=>n===0)};
+ return {hints:result.hints,pages:result.pages,partial:result.partial,source:result.source,imageQuality:result.imageQuality,bytesCleared:bytes.every(n=>n===0)};
 };
 window.syntheticTablePdf=()=>Array.from(textualPdf(false,'numbered'));
 window.runSyntheticTextPdf=async(pix=false,items=false)=>{
