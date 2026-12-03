@@ -17,7 +17,7 @@ test('inconsistent amounts do not become a refund or deletion instruction',()=>{
  assert.equal(r.classification,'inconsistente');
 });
 
-import {operationStatusView,readOperationRequest} from './protectedOperationView.ts';
+import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference} from './protectedOperationView.ts';
 import {previewReversal,type ReversalFact,type ReversalInput} from './reversalPreviewCandidate.ts';
 const now=Date.parse('2026-12-02T23:00:00Z');
 const identity={requestId:'request-1',kind:'transfer' as const,payloadHash:'a'.repeat(64)};
@@ -64,4 +64,27 @@ test('protected request acknowledgement supplies matching identity, never execut
  assert.deepEqual(readOperationRequest(ack,identity.requestId,identity.kind),identity);
  assert.deepEqual(readOperationRequest({...ack,state:'executed'},identity.requestId,identity.kind),identity);
  for(const delta of [{request_id:'other'},{kind:'invoice'},{payload_hash:'bad'},{state:'unknown'},{expires_at:'invalid'}])assert.throws(()=>readOperationRequest({...ack,...delta},identity.requestId,identity.kind));
+});
+
+test('protected request recovery retains unresolved identity before dispatch, no automatic retry or clearing',()=>{
+ const m=new Map<string,string>();const storage={getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v);},removeItem:(k:string)=>{m.delete(k);}};
+ const id={...identity,requestId:'11111111-1111-4111-8111-111111111111'};
+ reserveProtectedReference(storage,'transfer',id.requestId);
+ assert.deepEqual(readProtectedReference(storage,'transfer'),{requestId:id.requestId,kind:'transfer',payloadHash:null});
+ assert.equal(recoveredOperationIdentity(storage,'transfer'),null);
+ assert.throws(()=>reserveProtectedReference(storage,'transfer','22222222-2222-4222-8222-222222222222'));
+ assert.throws(()=>releaseExecutedReference(storage,'transfer',null,now,true));
+ acknowledgeProtectedReference(storage,id);assert.deepEqual(recoveredOperationIdentity(storage,'transfer'),id);
+ assert.throws(()=>acknowledgeProtectedReference(storage,{...id,payloadHash:'b'.repeat(64)}));
+ const receipt={contract:'fin-e3-operation-v1',request_id:id.requestId,kind:'transfer',debit:'d',credit:'c',replayed:false};
+ const executed={...status,request_id:id.requestId,state:'executed',completed_at:'2026-12-02T22:00:00Z',receipt};
+ assert.throws(()=>releaseExecutedReference(storage,'transfer',executed,now,false));
+ assert.throws(()=>releaseExecutedReference(storage,'transfer',{...executed,payload_hash:'b'.repeat(64)},now,true));
+ releaseExecutedReference(storage,'transfer',executed,now,true);assert.equal(readProtectedReference(storage,'transfer'),null);
+});
+test('storage failure is closed before request dispatch',()=>{
+ const unavailable={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+ assert.throws(()=>reserveProtectedReference(unavailable,'invoice','11111111-1111-4111-8111-111111111111'));
+ const corrupt={...unavailable,getItem:()=>'{invalid'};
+ assert.throws(()=>readProtectedReference(corrupt,'invoice'));
 });
