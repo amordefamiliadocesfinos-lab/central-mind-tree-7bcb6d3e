@@ -99,18 +99,32 @@ BEGIN
  INSERT INTO auth.mfa_factors(user_id,factor_type,status) VALUES(actor,'totp','verified');
  EXECUTE 'SET LOCAL ROLE authenticated';
  IF (public.fin_g3_owner_card_status_candidate_v1(bank)->>'ready')::boolean IS DISTINCT FROM false THEN RAISE EXCEPTION 'wrong account ready'; END IF;
+ res:=public.fin_g3_owner_card_prepare_candidate_v1(expired,card,'fixture.ofx',p);
+ BEGIN PERFORM public.fin_g3_owner_card_prepare_candidate_v1(competing,card,'fixture.ofx',p); RAISE EXCEPTION 'unexpected competing batch'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'another owner batch pending' THEN RAISE; END IF; END;
+ EXECUTE 'RESET ROLE';
+ UPDATE fin_e3_card_private.owner_card_batches SET expires_at=clock_timestamp()-interval '1 second' WHERE id=expired;
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(expired,true); RAISE EXCEPTION 'unexpected expired batch'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'owner batch expired' THEN RAISE; END IF; END;
+ PERFORM public.fin_g3_owner_card_prepare_candidate_v1(invalid,card,'fixture.ofx',jsonb_build_array((p->0)||jsonb_build_object('hash','tampered')));
+ EXECUTE 'RESET ROLE';
+ UPDATE fin_e3_card_private.owner_card_batches SET requested_at=clock_timestamp()-interval '30 seconds' WHERE id=invalid;
+ epoch:=floor(extract(epoch FROM clock_timestamp()))::bigint;
+ PERFORM set_config('fin_fixture.aal','aal2',true); PERFORM set_config('fin_fixture.amr',jsonb_build_array(jsonb_build_object('method','totp','timestamp',epoch))::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(invalid,true); RAISE EXCEPTION 'unexpected invalid identity'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid card purchase identity' THEN RAISE; END IF; END;
+ EXECUTE 'RESET ROLE';
+ UPDATE fin_e3_card_private.owner_card_batches SET expires_at=clock_timestamp()-interval '1 second' WHERE id=invalid;
+ PERFORM set_config('fin_fixture.aal','aal1',true); PERFORM set_config('fin_fixture.amr','[]',true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
  res:=public.fin_g3_owner_card_prepare_candidate_v1(req,card,'fixture.ofx',p);
  IF res->'rows' IS DISTINCT FROM p THEN RAISE EXCEPTION 'batch payload mismatch'; END IF;
+ IF public.fin_g3_owner_card_prepare_candidate_v1(req,card,'fixture.ofx',p) IS DISTINCT FROM res THEN RAISE EXCEPTION 'same batch prepare replay mismatch'; END IF;
  BEGIN PERFORM public.fin_g3_owner_card_prepare_candidate_v1(req,card,'altered.ofx',p); RAISE EXCEPTION 'unexpected altered batch'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'owner batch conflict' THEN RAISE; END IF; END;
- PERFORM public.fin_g3_owner_card_prepare_candidate_v1(competing,card,'fixture.ofx',p);
- PERFORM public.fin_g3_owner_card_prepare_candidate_v1(expired,card,'fixture.ofx',p);
- PERFORM public.fin_g3_owner_card_prepare_candidate_v1(invalid,card,'fixture.ofx',jsonb_build_array((p->0)||jsonb_build_object('hash','tampered')));
-
+ BEGIN PERFORM public.fin_g3_owner_card_prepare_candidate_v1(competing,card,'fixture.ofx',p); RAISE EXCEPTION 'unexpected competing batch'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'another owner batch pending' THEN RAISE; END IF; END;
  BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(req,true); RAISE EXCEPTION 'unexpected approval without MFA'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'fresh owner authentication required' THEN RAISE; END IF; END;
  BEGIN PERFORM fin_e3_card_private.owner_batch_write(card,'fixture.ofx',p); RAISE EXCEPTION 'unexpected direct private write'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  EXECUTE 'RESET ROLE';
- UPDATE fin_e3_card_private.owner_card_batches SET requested_at=clock_timestamp()-interval '30 seconds' WHERE id IN(req,competing,expired,invalid);
- UPDATE fin_e3_card_private.owner_card_batches SET expires_at=clock_timestamp()-interval '1 second' WHERE id=expired;
+ UPDATE fin_e3_card_private.owner_card_batches SET requested_at=clock_timestamp()-interval '30 seconds' WHERE id=req;
  epoch:=floor(extract(epoch FROM clock_timestamp()))::bigint;
  PERFORM set_config('fin_fixture.aal','aal2',true); PERFORM set_config('fin_fixture.amr',jsonb_build_array(jsonb_build_object('method','totp','timestamp',epoch))::text,true);
  PERFORM set_config('fin_fixture.session',foreign_sess::text,true);
@@ -118,9 +132,13 @@ BEGIN
  BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(req,true); RAISE EXCEPTION 'unexpected foreign session'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'owner batch unavailable' THEN RAISE; END IF; END;
  EXECUTE 'RESET ROLE'; PERFORM set_config('fin_fixture.session',sess::text,true);
  EXECUTE 'SET LOCAL ROLE authenticated';
- BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(expired,true); RAISE EXCEPTION 'unexpected expired batch'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'owner batch expired' THEN RAISE; END IF; END;
- BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(invalid,true); RAISE EXCEPTION 'unexpected invalid identity'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid card purchase identity' THEN RAISE; END IF; END;
  first_result:=public.fin_g3_owner_card_confirm_candidate_v1(req,true);
+ PERFORM public.fin_g3_owner_card_prepare_candidate_v1(competing,card,'fixture.ofx',p);
+ BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(competing,true); RAISE EXCEPTION 'unexpected new batch using stale proof'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'fresh owner authentication required' THEN RAISE; END IF; END;
+ EXECUTE 'RESET ROLE';
+ -- Synthetic timestamp tests the consumed-proof check independently of the fresh-proof check.
+ UPDATE fin_e3_card_private.owner_card_batches SET requested_at=clock_timestamp()-interval '30 seconds' WHERE id=competing;
+ EXECUTE 'SET LOCAL ROLE authenticated';
  BEGIN PERFORM public.fin_g3_owner_card_confirm_candidate_v1(competing,true); RAISE EXCEPTION 'unexpected second batch with consumed proof'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'owner authentication already used' THEN RAISE; END IF; END;
  IF (first_result->>'new_count')::int<>1 OR first_result->>'authorization'<>'owner-batch' THEN RAISE EXCEPTION 'owner batch result mismatch'; END IF;
  IF public.fin_g3_owner_card_confirm_candidate_v1(req,true) IS DISTINCT FROM first_result THEN RAISE EXCEPTION 'owner receipt replay mismatch'; END IF;
@@ -136,6 +154,7 @@ BEGIN
  PERFORM set_config('fin_fixture.actor','',true); PERFORM set_config('fin_fixture.session','',true);
  RAISE NOTICE 'PASS candidate owner batch: no default grant, exact scope and session, MFA, replay, revocation, G3 unchanged, zero cash effects';
  RAISE NOTICE 'PASS candidate negative probes: altered request, expired batch, tampered identity, consumed proof, failed confirmation rollback';
+ RAISE NOTICE 'PASS candidate single pending batch: competing preparations refused, exact request replay, stale proof rejected';
 END $owner_batch$;
 
 ROLLBACK;
