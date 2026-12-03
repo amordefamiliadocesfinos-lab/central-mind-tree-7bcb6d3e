@@ -17,6 +17,13 @@ CREATE TABLE fin_e3_operations_private.requests(
 );
 ALTER TABLE fin_e3_operations_private.requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON fin_e3_operations_private.requests FROM PUBLIC,anon,authenticated,service_role;
+-- Durable collision claims across actors and sessions. Conservative: even expired
+-- or completed claims require separate evidence-based resolution; never recycle.
+CREATE TABLE fin_e3_operations_private.operation_claims(
+ claim_key text PRIMARY KEY, request_id uuid NOT NULL REFERENCES fin_e3_operations_private.requests(id)
+);
+ALTER TABLE fin_e3_operations_private.operation_claims ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_e3_operations_private.operation_claims FROM PUBLIC,anon,authenticated,service_role;
 
 -- Canonicalize only supported operation fields; monetary values must be exact.
 CREATE FUNCTION fin_e3_operations_private.normalize_payload(p_kind text,p_payload jsonb)
@@ -49,7 +56,7 @@ REVOKE ALL ON FUNCTION fin_e3_operations_private.normalize_payload(text,jsonb) F
 
 CREATE FUNCTION fin_e3_operations_private.request_operation(p_request uuid,p_kind text,p_payload jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $request$
-DECLARE q fin_e3_operations_private.requests%ROWTYPE; actor uuid:=auth.uid(); sess uuid; canonical jsonb; h text;
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; actor uuid:=auth.uid(); sess uuid; canonical jsonb; h text; claim text; claimed integer;
 BEGIN
  IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation administrator required'; END IF;
  IF p_request IS NULL THEN RAISE EXCEPTION 'operation request required'; END IF;
@@ -61,10 +68,32 @@ BEGIN
  IF q.id IS NULL THEN
   INSERT INTO fin_e3_operations_private.requests(id,actor_id,session_id,kind,payload,payload_hash)
   VALUES(p_request,actor,sess,p_kind,canonical,h) RETURNING * INTO q;
+  -- Sorted unique claims are acquired in the same transaction. A conflict
+  -- aborts the entire request, even if another device uses a fresh UUID.
+  FOR claim IN SELECT k FROM (
+   SELECT 'transfer:'||encode(sha256(convert_to((canonical-'note')::text,'UTF8')),'hex') AS k WHERE p_kind='transfer'
+   UNION ALL SELECT 'invoice-entry:'||(v->>'id') FROM jsonb_array_elements(CASE WHEN p_kind='invoice' THEN canonical->'items' ELSE '[]'::jsonb END) v
+  ) keys ORDER BY k LOOP
+   INSERT INTO fin_e3_operations_private.operation_claims(claim_key,request_id) VALUES(claim,p_request) ON CONFLICT(claim_key) DO NOTHING;
+   GET DIAGNOSTICS claimed=ROW_COUNT;
+   IF claimed<>1 THEN RAISE EXCEPTION 'operation scope already claimed; review required'; END IF;
+  END LOOP;
  ELSIF q.actor_id IS DISTINCT FROM actor OR q.session_id IS DISTINCT FROM sess OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM h OR q.payload IS DISTINCT FROM canonical THEN RAISE EXCEPTION 'operation request conflict'; END IF;
  RETURN jsonb_build_object('contract','fin-e3-operation-request-v1','request_id',q.id,'kind',q.kind,'payload_hash',q.payload_hash,'expires_at',q.request_expires_at,'state',CASE WHEN q.completed_at IS NOT NULL THEN 'executed' WHEN q.approved_until>clock_timestamp() THEN 'approved' WHEN q.request_expires_at>clock_timestamp() AND q.approved_at IS NULL THEN 'pending' ELSE 'expired' END);
 END $request$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.request_operation(uuid,text,jsonb) FROM PUBLIC,anon,authenticated,service_role;
+
+-- Exact immutable review for trusted administration; not a browser approval channel.
+CREATE FUNCTION fin_e3_operations_private.review_operation(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $review$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE;
+BEGIN
+ IF current_user<>'postgres' OR session_user<>'postgres' OR auth.uid() IS NOT NULL THEN RAISE EXCEPTION 'trusted administration required'; END IF;
+ SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request;
+ IF q.id IS NULL THEN RAISE EXCEPTION 'operation request unavailable'; END IF;
+ RETURN jsonb_build_object('contract','fin-e3-owner-review-v1','request_id',q.id,'actor_id',q.actor_id,'session_id',q.session_id,'kind',q.kind,'payload',q.payload,'payload_hash',q.payload_hash,'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'decision_ref',q.decision_ref,'completed_at',q.completed_at,'receipt',q.receipt);
+END $review$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.review_operation(uuid) FROM PUBLIC,anon,authenticated,service_role;
 
 CREATE FUNCTION fin_e3_operations_private.approve_operation(p_request uuid,p_actor uuid,p_session uuid,p_kind text,p_hash text,p_decision text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $approve$
