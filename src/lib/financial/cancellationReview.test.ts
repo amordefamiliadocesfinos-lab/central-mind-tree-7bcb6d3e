@@ -17,7 +17,7 @@ test('inconsistent amounts do not become a refund or deletion instruction',()=>{
  assert.equal(r.classification,'inconsistente');
 });
 
-import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference} from './protectedOperationView.ts';
+import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference,recoverReferenceFromStatus} from './protectedOperationView.ts';
 import {previewReversal,type ReversalFact,type ReversalInput} from './reversalPreviewCandidate.ts';
 const now=Date.parse('2026-12-02T23:00:00Z');
 const identity={requestId:'request-1',kind:'transfer' as const,payloadHash:'a'.repeat(64)};
@@ -87,4 +87,16 @@ test('storage failure is closed before request dispatch',()=>{
  assert.throws(()=>reserveProtectedReference(unavailable,'invoice','11111111-1111-4111-8111-111111111111'));
  const corrupt={...unavailable,getItem:()=>'{invalid'};
  assert.throws(()=>readProtectedReference(corrupt,'invoice'));
+});
+
+test('lost request acknowledgement recovery preserves same ID and never accepts wrong hash or state',()=>{
+ const m=new Map<string,string>();const storage={getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v);},removeItem:(k:string)=>{m.delete(k);}};
+ const id={...identity,requestId:'11111111-1111-4111-8111-111111111111'};
+ reserveProtectedReference(storage,'transfer',id.requestId);
+ const raw={...status,request_id:id.requestId};
+ assert.throws(()=>recoverReferenceFromStatus(storage,'transfer',{...raw,request_id:'other'},now));
+ assert.throws(()=>recoverReferenceFromStatus(storage,'transfer',{...raw,state:'unknown'},now));
+ assert.deepEqual(recoverReferenceFromStatus(storage,'transfer',raw,now),id);
+ assert.throws(()=>recoverReferenceFromStatus(storage,'transfer',{...raw,payload_hash:'b'.repeat(64)},now));
+ assert.equal(operationStatusView({...raw,state:'approved',approved_until:'2026-12-03T00:00:00Z'},id,now,true).canExecute,false);
 });
