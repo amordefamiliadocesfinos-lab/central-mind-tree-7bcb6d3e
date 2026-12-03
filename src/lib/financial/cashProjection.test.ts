@@ -37,3 +37,11 @@ test('agenda event references recover the exact original obligation even when ov
  assert.deepEqual(financialOriginLinks(byId.get('x')??{}),[]);
  assert.equal(p.overduePayables,80);assert.equal(p.overdueReceivables,120);
 });
+
+test('projection distinguishes account linkage without excluding open obligations or including overdue receipts',()=>{
+ const accounts=[account,{...account,id:'card',type:'cartao',current_balance:999},{...account,id:'inactive',is_active:false}];
+ const rows=[{...entry('p1','pagar','10.003','0.001',today),account_id:null},{...entry('p2','pagar',2,0,today),account_id:'inactive'},{...entry('p3','pagar',3,0,today),account_id:'card'},{...entry('r1','receber',4,0,today),account_id:'a'},entry('r2','receber',8,0,'2026-11-27'),entry('p4','pagar',20,0,'2027-02-01')];
+ const p=projectCash(accounts,rows,today,30);
+ assert.equal(p.outgoing,15.002);assert.equal(p.incoming,4);assert.equal(p.overdueReceivables,8);assert.equal(p.beyondOutgoing,20);
+ assert.deepEqual(p.accountCoverage,[{direction:'pagar',kind:'unassigned',count:1,value:10.002},{direction:'pagar',kind:'unavailable',count:1,value:2},{direction:'pagar',kind:'card',count:1,value:3},{direction:'receber',kind:'cash',count:1,value:4}]);
+});
