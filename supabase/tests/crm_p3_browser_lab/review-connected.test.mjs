@@ -174,7 +174,7 @@ try{
  if(imageExtension){
   sql(readFileSync('../../candidates/crm_pre_p4_image_contract_LAB_ONLY.sql','utf8'));
   const bucket=await fetch(env.API_URL+'/storage/v1/bucket/crm-documents-private',{method:'PUT',headers:{apikey:env.SERVICE_ROLE_KEY,authorization:'Bearer '+env.SERVICE_ROLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({public:false,file_size_limit:5242880,allowed_mime_types:['application/pdf','text/plain','image/png','image/jpeg']})});assert.ok(bucket.ok,'local bucket extension');
-  for(const [mime,variant] of [['image/png','document'],['image/jpeg','document'],['image/png','blank'],['image/jpeg','payment_summary']]){
+  for(const [mime,variant] of [['image/png','document'],['image/jpeg','document'],['image/png','blank'],['image/jpeg','payment_summary'],['image/jpeg','observed_card']]){
    const bytes=new Uint8Array(await page.evaluate(([m,v])=>window.syntheticImage(m,v),[mime,variant]));
    const newMessage=randomUUID();sql("INSERT INTO public.service_messages VALUES ('"+newMessage+"','"+conv+"','customer');");
    const imageEvent={...e,receiptId:randomUUID(),externalMessageId:randomUUID(),mediaId:randomUUID(),messageId:newMessage,mime};
@@ -187,14 +187,15 @@ try{
    await open(conf,imageCtx,b);await begin();await waitText('indisponível');await empty();
    await open({...conf,imageHint:true},imageCtx,a);ocrDuringRead=false;holdImageRead=true;observeImageStartup=true;await begin();await waitText('Análise concluída');assert.equal(observeImageStartup,false,'authorized read response was sent');assert.equal(ocrDuringRead,true,'OCR worker requested before authorized image read response');await findings.getByRole('button',{name:/Maior etapa:/}).click();assert.match(await findings.textContent(),/Inicialização OCR completa \(inclui tempo em paralelo; não somar ao total\): \d+\.\d{2} s/);const quality=findings.getByRole('region',{name:'Qualidade da leitura da imagem'});assert.equal(await quality.count(),1);
    if(variant==='blank'){assert.match(await quality.textContent(),/OCR não encontrou texto reconhecível/);await page.locator('#ocr-reviewed').check();assert.equal(await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).count(),0);assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);console.log('CRM_IMG02_EMPTY_IMAGE_NO_HANDOFF_PASS');}
-   else if(variant==='payment_summary'){
+   else if(variant==='payment_summary'||variant==='observed_card'){
     assert.match(await findings.textContent(),/Tipo provável: Comprovante de pagamento/);
-    assert.match(await quality.textContent(),/Campos reconhecidos/);assert.match(await findings.textContent(),/R\$ 123,45/);assert.match(await findings.textContent(),/03\/12\/2026 09:30:00/);
+    const date=variant==='observed_card'?'10/11/2026 10:30':'03/12/2026 09:30:00';
+    assert.match(await quality.textContent(),/Campos reconhecidos/);assert.match(await findings.textContent(),/R\$ 123,45/);assert.ok((await findings.textContent()).includes(date));
     assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
     await page.locator('#ocr-reviewed').check();await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).click();
     await page.waitForFunction(()=>window.readDocumentEvidence()?.authority==='consultivo_nao_homologado');
-    const evidence=await page.evaluate(()=>window.readDocumentEvidence());assert.deepEqual(evidence.hints.map(h=>[h.label,h.value]),[['Valor declarado no comprovante','R$ 123,45'],['Data/hora declarada','03/12/2026 09:30:00']]);
-    console.log('CRM_IMG031_REVIEWED_RECEIPT_HANDOFF_PASS');
+    const evidence=await page.evaluate(()=>window.readDocumentEvidence());assert.deepEqual(evidence.hints.map(h=>[h.label,h.value]),[['Valor declarado no comprovante','R$ 123,45'],['Data/hora declarada',date]]);
+    if(variant==='observed_card'){assert.ok(evidence.hints.every(h=>h.page===1&&h.source==='ocr'&&Number.isSafeInteger(h.line)&&h.line>0));console.log('CRM_IMG031_OBSERVED_CARD_HANDOFF_PASS');}else console.log('CRM_IMG031_REVIEWED_RECEIPT_HANDOFF_PASS');
    }
    else{console.log('CRM_IMG01_OCR_OVERLAP_PASS',mime);assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await quality.textContent(),/Campos reconhecidos/);assert.match(await quality.textContent(),/1200 × 450/);await page.locator('#ocr-reviewed').check();assert.equal(await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).isEnabled(),true);assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);console.log('CRM_PRE_P4_PRIVATE_IMAGE_PASS',mime);}
    await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();

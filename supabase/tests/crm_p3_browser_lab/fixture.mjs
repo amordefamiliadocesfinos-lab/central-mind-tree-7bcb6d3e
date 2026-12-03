@@ -6,6 +6,7 @@ async function image(mime,variant='document'){
  const c=document.createElement('canvas');c.width=1200;c.height=450;const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.font='48px sans-serif';ctx.fillStyle='black';
  if(variant==='low_contrast')ctx.fillStyle='#d8d8d8';
  if(variant==='payment_summary'){c.height=640;ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.font='48px sans-serif';ctx.fillStyle='black';['Resumo de pagamento','Valor do pagamento','R$ 123,45','Data e hora','03/12/2026 09:30:00'].forEach((s,i)=>ctx.fillText(s,50,75+i*110));}
+ else if(variant==='observed_card'){c.height=760;ctx.fillStyle='white';ctx.fillRect(0,0,c.width,c.height);ctx.font='48px sans-serif';ctx.fillStyle='black';['Resumo do pagamento','Pagamento 1x R$ 123,45 (R$ 123,45)','Titular do cartão [omitido]','Cartão [omitido]','ID de cobrança [omitido]','Data de pagamento 10/11/2026 10:30'].forEach((s,i)=>ctx.fillText(s,50,75+i*110));}
  else if(variant!=='blank')['Nome fantasia: Loja Exemplo','Cidade: Itapema','Produto: Trufas','Quantidade: 30'].forEach((s,i)=>ctx.fillText(s,50,75+i*80));
  const blob=await new Promise(resolve=>c.toBlob(resolve,mime,0.95));c.width=0;c.height=0;return new Uint8Array(await blob.arrayBuffer());
 }
