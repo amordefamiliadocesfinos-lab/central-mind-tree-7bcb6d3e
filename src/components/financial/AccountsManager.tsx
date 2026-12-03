@@ -585,7 +585,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         await requestProtectedOperation(token,{kind:'invoice',payload:{card_id:payInvoiceCardId,source_id:payInvoiceBankId,movement_date:payInvoiceDate,period_start:payInvoiceStart,period_end:payInvoiceEnd,items:selected.map(s=>({id:s.id,value:invoiceDecimal(s.value),paid:invoiceDecimal(s.value_paid),due_date:s.due_date}))}});
         toast({title:'Solicitação registrada',description:'Aguarde autorização específica. Nenhum pagamento foi confirmado.'});return;
       }
-      const marker='FIN-E3:invoice-review:'+token+' · Pagamento fatura '+cardName+' · compras '+payInvoiceStart+' a '+payInvoiceEnd;
+      const marker='FIN-E3:invoice-review:'+token+' · Pagamento fatura '+cardName+' · vencimentos '+payInvoiceStart+' a '+payInvoiceEnd;
       const movements=selected.map(s=>({entry_id:s.id,account_id:payInvoiceBankId,value:s.remaining!/100,movement_date:payInvoiceDate,notes:marker}));
       submitted=true;
       const {data:created,error:movErr}=await supabase.from('financial_movements').insert(movements).select('id,entry_id');
@@ -1426,7 +1426,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <CreditCard className="h-5 w-5" /> Pagar Fatura de Cartão
             </DialogTitle>
             <DialogDescription>
-              Registra o pagamento das compras selecionadas pela conta de caixa ou banco. As despesas continuam nas datas originais das compras — nenhuma nova despesa é criada.
+              Registra o pagamento das compras selecionadas pela conta de caixa ou banco. Selecione pelo vencimento das obrigações da fatura. O pagamento não altera a data de origem nem cria nova despesa.
             </DialogDescription>
           </DialogHeader>
 
@@ -1436,8 +1436,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
             {invoiceReview&&<p role="alert" className="text-sm text-destructive">Confira os movimentos e reabra a fatura antes de repetir.</p>}
             <div className="grid grid-cols-2 gap-4 rounded-lg border p-3">
-              <div className="space-y-2"><Label>Compras de</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceStart} onChange={event => {setPayInvoiceStart(event.target.value);setInvoiceLoaded(null);}} /></div>
-              <div className="space-y-2"><Label>Compras até</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceEnd} onChange={event => {setPayInvoiceEnd(event.target.value);setInvoiceLoaded(null);}} /></div>
+              <div className="space-y-2"><Label>Vencimentos de</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceStart} onChange={event => {setPayInvoiceStart(event.target.value);setInvoiceLoaded(null);}} /></div>
+              <div className="space-y-2"><Label>Vencimentos até</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceEnd} onChange={event => {setPayInvoiceEnd(event.target.value);setInvoiceLoaded(null);}} /></div>
               <Button type="button" variant="outline" className="col-span-2" disabled={!payInvoiceCardId||payInvoiceSubmitting||payInvoiceLoading} onClick={() => loadInvoiceEntries(payInvoiceCardId)}>Atualizar período da fatura</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1489,7 +1489,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                             onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(x => ({ ...x, selected: v===true&&x.remaining!==null&&x.remaining>0 })))}
                           />
                         </TableHead>
-                        <TableHead>Data</TableHead>
+                        <TableHead>Vencimento</TableHead>
                         <TableHead>Descrição</TableHead>
                         <TableHead className="text-right">A pagar</TableHead>
                       </TableRow>
