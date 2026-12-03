@@ -1,6 +1,6 @@
 // Read-only OFX credit card review. Purchases are obligations, never cash movements.
 export type CardLine={id:string;date:string;description:string;type:'entrada'|'saida';value:number;externalId?:string};
-export type CardEntry={id:string;import_hash:string|null;account_id:string|null;type:string;value:string|number;value_paid:string|number;due_date:string;payment_date:string|null;lifecycle_status:string;import_source:string|null;is_conciliated:boolean|null};
+export type CardEntry={id:string;import_hash:string|null;account_id:string|null;type:string;value:string|number;value_paid:string|number;due_date:string;import_transaction_date?:string|null;payment_date:string|null;lifecycle_status:string;import_source:string|null;is_conciliated:boolean|null};
 export type CardPaymentGroup={date:string;accountName:string;count:number;cents:number};
 const cents=(n:number|string)=>{const s=String(n);if(!/^-?\d+(?:\.\d{1,2})?$/.test(s))return null;const [a,b='']=s.replace(/^-/,'').split('.');const v=Number(a)*100+Number(b.padEnd(2,'0'));return Number.isSafeInteger(v)?(s.startsWith('-')?-v:v):null;};
 export function readCardOfxHeader(text:string){
@@ -17,8 +17,8 @@ export function reviewCardStatement(lines:readonly (CardLine&{hash:string})[],en
  const e=matched.length===1?matched[0]:null;
  const isPayment=l.type==='entrada'&&/pagamento (recebido|de fatura|da fatura)|pagamento fatura/i.test(l.description);
  const group=isPayment?groups.filter(g=>g.date===l.date):[];
- const status=amount===null||amount<=0||!l.date?'invalid':l.type==='entrada'?(isPayment?'payment':'credit'):freq.get(l.hash)!>1?'review':!matched.length?'not_found':e&&e.account_id===accountId&&e.type==='pagar'&&e.lifecycle_status==='active'&&e.import_source==='extrato_cartao'&&cents(e.value)===amount&&e.due_date===l.date?'found':'review';
- return {...l,amount,status,paid:status==='found'&&e?cents(e.value_paid):null,paymentDate:status==='found'?e?.payment_date:null,conciliated:status==='found'?e?.is_conciliated:null,groups:group,delta:group.length===1&&amount!==null?group[0].cents-amount:null};
+ const status=amount===null||amount<=0||!l.date?'invalid':l.type==='entrada'?(isPayment?'payment':'credit'):freq.get(l.hash)!>1?'review':!matched.length?'not_found':e&&e.account_id===accountId&&e.type==='pagar'&&e.lifecycle_status==='active'&&e.import_source==='extrato_cartao'&&cents(e.value)===amount&&(e.import_transaction_date??e.due_date)===l.date?'found':'review';
+ return {...l,amount,status,paid:status==='found'&&e?cents(e.value_paid):null,dueDate:status==='found'?e?.due_date:null,paymentDate:status==='found'?e?.payment_date:null,conciliated:status==='found'?e?.is_conciliated:null,groups:group,delta:group.length===1&&amount!==null?group[0].cents-amount:null};
  });
  const debitRows=rows.filter(r=>r.type==='saida');
  const debitCents=debitRows.every(r=>r.amount!==null)?debitRows.reduce((n,r)=>n+(r.amount??0),0):null;
@@ -29,14 +29,14 @@ export function reviewCardStatement(lines:readonly (CardLine&{hash:string})[],en
 }
 
 export type CardPurchaseDraft={hash:string;description:string;externalId:string;date:string;cents:number};
-export type CardNearbyEntry={import_hash:string|null;due_date:string;value:string|number};
+export type CardNearbyEntry={import_hash:string|null;due_date:string;import_transaction_date?:string|null;value:string|number};
 export function prepareCardPurchases(review:ReturnType<typeof reviewCardStatement>,nearby:readonly CardNearbyEntry[]){
  const candidates:CardPurchaseDraft[]=[];const needsReview:string[]=[];
  for(const r of review.rows){
   if(r.status!=='not_found')continue;
   const date=Date.parse(r.date+'T00:00:00Z');
   if(r.type!=='saida'||r.amount===null||r.amount<=0||!r.externalId?.trim()||!r.description.trim()||!Number.isFinite(date)||
-     nearby.some(e=>e.import_hash!==r.hash&&cents(e.value)===r.amount&&Math.abs(Date.parse(e.due_date+'T00:00:00Z')-date)<=7*86400000)){
+     nearby.some(e=>e.import_hash!==r.hash&&cents(e.value)===r.amount&&Math.abs(Date.parse((e.import_transaction_date??e.due_date)+'T00:00:00Z')-date)<=7*86400000)){
    needsReview.push(r.hash);continue;
   }
   candidates.push({hash:r.hash,description:r.description,externalId:r.externalId,date:r.date,cents:r.amount});
