@@ -446,6 +446,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [cardDraft,setCardDraft]=useState<ReturnType<typeof prepareCardPurchases>|null>(null);
   const [cardChoices,setCardChoices]=useState<Record<string,{selected:boolean;categoryId:string}>>({});
   const [cardReady,setCardReady]=useState(false);
+  const [residualId,setResidualId]=useState('');
+  type ResidualRow={hash:string;mode:'new'|'link'|'date';source_date:string;due_date:string|null;description:string;amount:string|number;category_id:string;entry_id?:string};
+  type ResidualPreview={contract:string;id:string;account_id:string;file_name:string;file_digest:string;rows:ResidualRow[];expires_at:string;receipt:unknown};
+  const [residualPreview,setResidualPreview]=useState<ResidualPreview|null>(null);
+  const [residualConfirmed,setResidualConfirmed]=useState(false);
+  useEffect(()=>{setResidualId('');setResidualPreview(null);setResidualConfirmed(false);},[open,accountId,file,cardReview]);
   const [cardStatusRefresh,setCardStatusRefresh]=useState(0);
   const [authorizationRequest,setAuthorizationRequest]=useState<{accountId:string;requestId:string;expiresAt:string}|null>(null);
   const [requestingAuthorization,setRequestingAuthorization]=useState(false);
@@ -738,8 +744,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           if(!header.isCard||header.currency!=='BRL')throw Error('Origem ou moeda da fatura não confirmada.');
           if(parsed.length>300)throw Error('Limite de 300 linhas para conferência integral.');
           const hashed=await Promise.all(parsed.map(async r=>({...r,hash:await sha256(computeHashKey(accountId,r))})));
-          const {data:entries,error,count}=await supabase.from('financial_entries')
-            .select('id,import_hash,account_id,type,value:value::text,value_paid:value_paid::text,due_date,payment_date,lifecycle_status,import_source,is_conciliated',{count:'exact'})
+          const {data:entries,error,count}=await (supabase as any).from('financial_entries')
+            .select('id,import_hash,account_id,type,value:value::text,value_paid:value_paid::text,due_date,import_transaction_date,payment_date,lifecycle_status,import_source,is_conciliated',{count:'exact'})
             .in('import_hash',[...new Set(hashed.map(r=>r.hash))]);
           if(error||count!==(entries||[]).length)throw Error('Conferência dos identificadores indisponível.');
           // Payment of a previous invoice is a separate cash event. Look only
@@ -771,9 +777,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           const missing=review.rows.filter(r=>r.status==='not_found'&&isValid(parseISO(r.date)));
           if(missing.length){
             const dates=missing.map(r=>r.date).sort();
-            const {data:nearby,error:nearError,count:nearCount}=await supabase.from('financial_entries')
-              .select('import_hash,due_date,value:value::text',{count:'exact'}).eq('account_id',accountId).eq('type','pagar').eq('lifecycle_status','active')
-              .gte('due_date',format(addDays(parseISO(dates[0]),-7),'yyyy-MM-dd')).lte('due_date',format(addDays(parseISO(dates[dates.length-1]),7),'yyyy-MM-dd'));
+            const low=format(addDays(parseISO(dates[0]),-7),'yyyy-MM-dd'),high=format(addDays(parseISO(dates[dates.length-1]),7),'yyyy-MM-dd');
+            const {data:nearby,error:nearError,count:nearCount}=await (supabase as any).from('financial_entries')
+              .select('import_hash,due_date,import_transaction_date,value:value::text',{count:'exact'}).eq('account_id',accountId).eq('type','pagar').eq('lifecycle_status','active')
+              .or(`and(import_transaction_date.gte.${low},import_transaction_date.lte.${high}),and(import_transaction_date.is.null,due_date.gte.${low},due_date.lte.${high})`);
             if(!nearError&&nearCount===(nearby||[]).length){
               const draft=prepareCardPurchases(review,(nearby||[]) as unknown as CardNearbyEntry[]);
               setCardDraft(draft);
@@ -900,6 +907,37 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       if(submitted){setReviewRequired(true);onImported?.();}
       toast({title:submitted?'Resultado não confirmado':'Importação bloqueada',description:(submitted?'Releia a fatura antes de repetir. ':'Nenhuma gravação iniciada. ')+(e?.message||String(e)),variant:'destructive'});
     }finally{submitting.current=false;setImporting(false);}
+  };
+
+  const readReviewedResidual=async()=>{
+    if(!file||!cardReview||!cardReady||submitting.current||readingRef.current||!residualId.trim())return;
+    submitting.current=true;setImporting(true);setResidualPreview(null);setResidualConfirmed(false);
+    try{
+      const id=residualId.trim();
+      const {data,error}=await (supabase.rpc as any)('fin_op02_reviewed_residual_preview_v1',{p_id:id});
+      if(error)throw error;
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).map(x=>x.toString(16).padStart(2,'0')).join('');
+      if(data?.contract!=='fin-op02-reviewed-v1'||data.id!==id||data.account_id!==accountId||data.file_name!==file.name||data.file_digest!==digest||!Array.isArray(data.rows)||!data.rows.length||data.receipt
+      ||data.rows.some((r:ResidualRow)=>!['new','link','date'].includes(r.mode)||!cardReview.rows.some(l=>l.type==='saida'&&l.hash===r.hash&&l.date===r.source_date&&l.amount===Math.round(Number(r.amount)*100))))
+        throw Error('A revisão não corresponde ao arquivo, cartão e linhas atuais, ou já foi aplicada.');
+      setResidualPreview(data as ResidualPreview);
+    }catch(e:any){toast({title:'Revisão protegida indisponível',description:e?.message||String(e),variant:'destructive'});}
+    finally{submitting.current=false;setImporting(false);}
+  };
+  const applyReviewedResidual=async()=>{
+    if(!residualPreview||!residualConfirmed||!cardReady||reviewRequired||submitting.current||readingRef.current)return;
+    submitting.current=true;setImporting(true);let submitted=false;
+    try{
+      submitted=true;
+      const {data,error}=await (supabase.rpc as any)('fin_op02_apply_reviewed_residual_v1',{p_id:residualPreview.id});
+      if(error)throw error;
+      if(data?.contract!=='fin-op02-reviewed-v1'||data.id!==residualPreview.id||!Array.isArray(data.rows)||data.rows.length!==residualPreview.rows.length||
+        residualPreview.rows.some(r=>!data.rows.some((x:any)=>x.hash===r.hash&&x.mode===r.mode&&typeof x.entry_id==='string'&&(!r.entry_id||x.entry_id===r.entry_id))))
+        throw Error('Retorno da revisão não confirmado.');
+      toast({title:'Revisão registrada',description:'Obrigações e datas revisadas, sem nova movimentação de caixa.'});
+      onImported?.();submitting.current=false;handleClose();
+    }catch(e:any){if(submitted){setReviewRequired(true);onImported?.();}toast({title:'Resultado não confirmado',description:(e?.message||String(e))+' Confira o Financeiro e releia o arquivo.',variant:'destructive'});}
+    finally{submitting.current=false;setImporting(false);}
   };
 
   const handleImport = async () => {
@@ -1080,7 +1118,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             <p className="text-xs text-muted-foreground">O saldo da fatura pode incluir ajustes ou saldo anterior. Diferença bruta não comprova erro; não arredondar nem compensar automaticamente.</p>
             <div className="overflow-x-auto border rounded"><Table><TableHeader><TableRow><TableHead>Data</TableHead><TableHead>Descrição</TableHead><TableHead>Valor</TableHead><TableHead>Conferência</TableHead></TableRow></TableHeader><TableBody>
               {cardReview.rows.map((line,i)=><TableRow key={line.id+':'+i}><TableCell>{line.date}</TableCell><TableCell>{line.description}</TableCell><TableCell>{moneyCents(line.amount)}</TableCell><TableCell>
-                {line.status==='found'?<>Já registrada · baixa {moneyCents(line.paid)}{line.paymentDate&&<> em {line.paymentDate}</>}</>:line.status==='payment'?<>Pagamento de fatura — não é receita. {line.groups.length===0?'Sem grupo correspondente na data.':line.groups.map(g=><p key={g.date+g.accountName}>{g.accountName}: {g.count} movimentos · {moneyCents(g.cents)}</p>)}{line.delta!==null&&<p>Diferença do grupo: {moneyCents(line.delta)}. Conferir comprovante.</p>}</>:line.status==='credit'?'Crédito/estorno — revisar origem':line.status==='not_found'?'Não localizado pelo identificador — revisar antes de importar':line.status==='invalid'?'Linha inválida':'Correspondência inconsistente — revisar'}
+                {line.status==='found'?<>Já registrada · vencimento {line.dueDate||'não identificado'} · baixa {moneyCents(line.paid)}{line.paymentDate&&<> em {line.paymentDate}</>}</>:line.status==='payment'?<>Pagamento de fatura — não é receita. {line.groups.length===0?'Sem grupo correspondente na data.':line.groups.map(g=><p key={g.date+g.accountName}>{g.accountName}: {g.count} movimentos · {moneyCents(g.cents)}</p>)}{line.delta!==null&&<p>Diferença do grupo: {moneyCents(line.delta)}. Conferir comprovante.</p>}</>:line.status==='credit'?'Crédito/estorno — revisar origem':line.status==='not_found'?'Não localizado pelo identificador — revisar antes de importar':line.status==='invalid'?'Linha inválida':'Correspondência inconsistente — revisar'}
               </TableCell></TableRow>)}
             </TableBody></Table></div>
             {!!cardReview.rows.filter(r=>r.status==='not_found').length&&(
@@ -1106,6 +1144,20 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <div className="flex flex-wrap justify-between items-center gap-2"><span>{selectedCardPurchases.length} selecionada(s) · {moneyCents(selectedCardPurchases.reduce((n,r)=>n+r.cents,0))}</span><Button disabled={!canImportCard} onClick={handleCardImport}>{importing?'Processando…':'Registrar compras selecionadas'}</Button></div>
               </div>
             )}
+            {cardReady&&<section className="rounded border p-3 space-y-2">
+              <strong>Revisão protegida de pendências da fatura</strong>
+              <p className="text-xs text-muted-foreground">Use o código da revisão aprovada para este arquivo e sessão. Não libera duplicidades automaticamente.</p>
+              <div className="flex gap-2"><Input aria-label="Código da revisão" value={residualId} disabled={importing||reviewRequired} onChange={e=>{setResidualId(e.target.value);setResidualPreview(null);setResidualConfirmed(false);}} placeholder="Código da revisão aprovada"/><Button variant="outline" disabled={importing||reviewRequired||!residualId.trim()} onClick={readReviewedResidual}>Conferir revisão</Button></div>
+              {residualPreview&&<div className="space-y-2">
+                {residualPreview.rows.map(r=><div key={r.hash} className="border-t py-2 text-sm">
+                  <p className="font-medium">{r.description} · {Number(r.amount).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p>
+                  <p>{r.mode==='new'?'Registrar compra revisada':r.mode==='link'?'Vincular obrigação existente':'Corrigir vencimento sem novo lançamento'} · Origem {r.source_date} · Vencimento {r.due_date||'preservado'}</p>
+                  <p className="text-xs text-muted-foreground">Categoria: {activeCategories.find(c=>c.id===r.category_id)?.name||r.category_id}{r.entry_id&&<> · Vínculo {r.entry_id}</>}</p>
+                </div>)}
+                <div className="flex items-center gap-2"><Checkbox aria-label="Confirmar revisão exata" checked={residualConfirmed} disabled={importing||reviewRequired} onCheckedChange={v=>setResidualConfirmed(v===true)}/><span className="text-sm">Confirmo estas ações e os vencimentos apresentados; nenhuma baixa bancária.</span></div>
+                <Button disabled={importing||reviewRequired||!residualConfirmed} onClick={applyReviewedResidual}>Aplicar revisão protegida</Button>
+              </div>}
+            </section>}
             <div className="flex justify-end gap-2"><Button variant="outline" disabled={importing} onClick={handleClose}>Fechar</Button><Button disabled={importing} onClick={()=>{setCardReview(null);setCardDraft(null);setCardChoices({});}}>Conferir outro arquivo</Button></div>
           </section>
         )}
