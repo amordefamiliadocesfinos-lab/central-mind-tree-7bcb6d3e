@@ -1,10 +1,12 @@
 export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;order:{status:string;billing_status:string;billed_at:string|null}|null};
 export function acquisitionReference(rows:Acquisition[],component:string,variant:string|null,unit:string,cutoff:string){
- const eligible=rows.filter(r=>r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&r.order.billed_at<=cutoff&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
- eligible.sort((a,b)=>b.order!.billed_at!.localeCompare(a.order!.billed_at!));
+ const at=Date.parse(cutoff);
+ if(!Number.isFinite(at))return null;
+ const eligible=rows.filter(r=>r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Number.isFinite(Date.parse(r.order.billed_at))&&Date.parse(r.order.billed_at)<=at&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
+ eligible.sort((a,b)=>Date.parse(b.order!.billed_at!)-Date.parse(a.order!.billed_at!)||a.id.localeCompare(b.id));
  if(!eligible.length)return null;
  const first=eligible[0];const cost=Number(first.unit_price)/Number(first.conversion_factor);
- if(eligible.some(r=>r.order!.billed_at===first.order!.billed_at&&Number(r.unit_price)/Number(r.conversion_factor)!==cost))return null;
+ if(eligible.some(r=>Date.parse(r.order!.billed_at!)===Date.parse(first.order!.billed_at!)&&Number(r.unit_price)/Number(r.conversion_factor)!==cost))return null;
  return {cost,sourceId:first.id};
 }
 export function productionEvidence(fact:{quantity:number;status:string},consumptions:{id:string;quantity_consumed:number;quantity_applied:number|null;adjustment_status:string}[],processes:{id:string;total_value:number}[]){
