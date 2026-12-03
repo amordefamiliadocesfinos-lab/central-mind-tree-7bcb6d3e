@@ -14,6 +14,8 @@ import { withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment, normalize
 import type { CrmAiContext } from '../../src/lib/crm/aiContext';
 import { getMetaWindowPresentation, hasMetaWindowEvidenceMismatch, isMetaCustomerServiceWindowOpen } from '../../src/lib/crm/whatsappOperational';
 
+import {advanceCrmSuggestionEpoch,decideCrmSuggestion,emptyCrmSuggestionReview,getCrmDraftPreparationDecision} from '../../src/lib/crm/suggestionReview';
+import {resolveCrmAttendanceOpenRequest} from '../../src/lib/crm/resultRegistrationPresentation';
 function assert(ok: unknown, label: string) { if (!ok) throw Error(label); }
 const due='2026-12-03T12:00:00Z';
 const receipt: CrmWriteReceipt={contactId:'lab-a',conversationId:'conv-a',kind:'result',label:'Reposição solicitada',resultCode:'CRM-RES-032',recordedAt:'2026-12-02T20:00:00Z',actionTitle:'Conduzir nova compra',dueAt:null,status:'reading',startedAtMs:100,sessionScope:'lab-only'};
@@ -21,6 +23,14 @@ const current={id:'lab-a',conversation_id:'conv-a',last_result_code:'CRM-RES-032
 async function verifyPure() {
  const checked: string[]=[];
  const check=(ok: unknown,label:string)=>{assert(ok,label);checked.push(label);};
+ const firstReview=decideCrmSuggestion(emptyCrmSuggestionReview(),'reply','prepared');
+ check(firstReview.result==='pending'&&firstReview.reply==='prepared','S1.2 revisão independente');
+ const rejected=decideCrmSuggestion(firstReview,'result','rejected');
+ check(rejected.reply==='prepared'&&decideCrmSuggestion(rejected,'result','prepared')===rejected,'S1.2 rejeição independente');
+ const e1=advanceCrmSuggestionEpoch(null,'A'), e2=advanceCrmSuggestionEpoch(e1,'B'),e3=advanceCrmSuggestionEpoch(e2,'A');
+ check(e1!==e3&&advanceCrmSuggestionEpoch(e3,'A')===e3,'S1.2 A-B-A');
+ check(getCrmDraftPreparationDecision({text:'manual',attachment:false,sending:false},'novo')==='confirm_replace'&&getCrmDraftPreparationDecision({text:'',attachment:true,sending:false},'novo')==='blocked','S1.2 proteção rascunho/anexo');
+ check(!resolveCrmAttendanceOpenRequest({request:{id:1,mode:'outcome',contextKey:'a',presetResultCode:'CRM-RES-001',suggestionReview:{isCurrent:()=>false,onAccepted:()=>{throw Error('stale')}}},contextKey:'a',activeMode:null,blocked:false}),'S1.2 handoff desatualizado recusado');
  const open=projectCrmOperationalState({contactId:'lab-a',conversationId:'conv-a',last_result_code:'CRM-RES-024',next_action_title:'Tratar ocorrência',official_task_present:true,needs_reply:false});
  check(open.lastResultCode==='CRM-RES-024' && open.obligation?.title==='Tratar ocorrência' && open.obligation.dueAt===null,'R01 ocorrência aberta sem data preservada na projeção');
  const occurrenceContext={contact:{id:'lab-a'},conversation:{id:'conv-a'},lastResult:{code:'CRM-RES-024'},operational:open} as unknown as CrmAiContext;
