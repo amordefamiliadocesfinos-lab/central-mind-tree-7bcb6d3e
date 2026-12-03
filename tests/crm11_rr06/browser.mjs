@@ -8,7 +8,7 @@ const file=process.env.CRM11_PLAYWRIGHT;
 assert.ok(file,'Path to isolated Playwright required');
 const {chromium}=await import(pathToFileURL(file).href);
 const envDir=await mkdtemp(resolve(tmpdir(),'crm11-rr06-env-'));
-const server=await viteServer({configFile:false,root:process.cwd(),envDir,server:{host:'127.0.0.1',port:4179,strictPort:true},resolve:{alias:{'@':resolve('src')}},esbuild:{jsx:'automatic'}});
+const server=await viteServer({configFile:false,root:process.cwd(),envDir,server:{host:'127.0.0.1',port:4179,strictPort:true},resolve:{alias:[{find:'@/integrations/supabase/client',replacement:resolve('tests/crm11_rr06/no-network-client.ts')},{find:'@',replacement:resolve('src')}] },esbuild:{jsx:'automatic'}});
 let browser;
 try{
  await server.listen();
