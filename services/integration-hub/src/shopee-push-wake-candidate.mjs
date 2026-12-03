@@ -20,7 +20,7 @@ export function makePushWakeSender({fetchImpl=fetch}={}){
    const meta=await fetchImpl(META,{headers:{'Metadata-Flavor':'Google'},redirect:'error',signal});
    if(!meta.ok||meta.headers.get('metadata-flavor')!=='Google'){await meta.body?.cancel();return 'uncertain';}
    const t=await readSmall(meta,8192,signal);
-   if(signal.aborted||t.token_type!=='Bearer'||typeof t.access_token!=='string'||!/^[A-Za-z0-9._~+\\/-]+=*$/.test(t.access_token)||t.access_token.length>8192)return 'uncertain';
+   if(signal.aborted||t.token_type!=='Bearer'||typeof t.access_token!=='string'||!/^[A-Za-z0-9._~+\/-]+=*$/.test(t.access_token)||t.access_token.length>8192)return 'uncertain';
    const name=WAKE_PARENT+'/tasks/sho-wake-v1-'+eventKey;
    const task={name,dispatchDeadline:'60s',httpRequest:{httpMethod:'POST',url:WAKE_ORIGIN+'/internal/shopee/push/dispatch',headers:{'Content-Type':'application/json'},body:'e30=',oidcToken:{serviceAccountEmail:INVOKER,audience:WAKE_ORIGIN}}};
    const r=await fetchImpl(API+WAKE_PARENT+'/tasks',{method:'POST',redirect:'error',signal,headers:{authorization:'Bearer '+t.access_token,'content-type':'application/json'},body:JSON.stringify({responseView:'BASIC',task})});
