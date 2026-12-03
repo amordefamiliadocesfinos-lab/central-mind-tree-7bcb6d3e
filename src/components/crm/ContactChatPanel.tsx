@@ -21,7 +21,7 @@ import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentRevie
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
-import { advanceCrmSuggestionEpoch, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
+import { advanceCrmSuggestionEpoch, createCrmSuggestionHandoff, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
 import { getFollowUpCycleLabel, getFollowUpLimitNotice, type FollowUpCycleState } from '@/lib/crm/followUpCycle';
 import { loadFollowUpCycle, registerFollowUpAttemptIfReal } from '@/lib/crm/followUpTracking';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
@@ -728,7 +728,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           onUseResult={onUseSuggestedResult?(code)=>{
             if(!reviewIsCurrent()||review.result!=='pending')return;
             const epoch=contextEpoch;
-            onUseSuggestedResult(code,{isCurrent:()=>isEpochCurrent(epoch),onAccepted:()=>{if(reviewIsCurrent())setReview(v=>decideCrmSuggestion(v,'result','prepared'))}});
+            onUseSuggestedResult(code,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>setReview(v=>decideCrmSuggestion(v,'result','prepared'))}));
           }:undefined}
           onUseReply={reply=>{
             if(!reviewIsCurrent()||review.reply!=='pending'||!prepareSuggestedDraft(reply,contextEpoch))return;
