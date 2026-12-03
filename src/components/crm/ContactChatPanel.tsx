@@ -30,7 +30,7 @@ import { loadPostSaleEligibility } from '@/lib/crm/postSale';
 import { evaluatePostSaleApproach, getPostSaleDeliveryReview } from '@/lib/crm/postSaleApproach';
 import { resolveCrmLifecycleOpportunity } from '@/lib/crm/lifecycleOpportunity';
 import { clearPostSaleOrderContext, setPostSaleOrderContext } from '@/lib/crm/postSaleOrderContext';
-import { CRM_EXTERNAL_WHATSAPP_NOTICE, getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen } from '@/lib/crm/whatsappOperational';
+import { CRM_EXTERNAL_WHATSAPP_NOTICE, getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen, getMetaWindowPresentation, hasMetaWindowEvidenceMismatch } from '@/lib/crm/whatsappOperational';
 import { isInstagramCustomerServiceWindowOpen } from '../../../supabase/functions/_shared/instagram/message-window';
 
 
@@ -58,6 +58,9 @@ interface ContactChatPanelProps {
   funnelStage?: string | null;
   /** ID de conversa já conhecido pelo consumidor (ex: Inbox). Evita a consulta de descoberta. */
   knownConversationId?: string | null;
+  /** F03: projection evidence for the same selected conversation, informative only. */
+  knownLastInboundAt?: string | null;
+  onWindowRefreshRequested?: () => void | Promise<void>;
   /** Opt-out comercial já conhecido pelo consumidor (ex: Inbox). Evita uma consulta isolada em contacts. */
   knownCommercialOptOut?: boolean;
   /** Classe de altura do painel. Padrão: h-[60vh] min-h-[400px] */
@@ -95,7 +98,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -140,6 +143,8 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   const metaWindowClosed = Boolean(conversationMeta) && !(isInstagramConversation
     ? isInstagramCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow)
     : isMetaCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow));
+  const windowPresentation = getMetaWindowPresentation(conversationMeta?.last_inbound_at, clockNow);
+  const windowEvidenceMismatch = Boolean(!isInstagramConversation && knownConversationId && conversationId === knownConversationId && conversationMeta && hasMetaWindowEvidenceMismatch(knownLastInboundAt, conversationMeta.last_inbound_at));
 
   useEffect(() => {
     const interval = window.setInterval(() => setClockNow(Date.now()), 60_000);
@@ -382,7 +387,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     if (metaWindowClosed) {
       toast.error(isInstagramConversation
         ? 'A janela de atendimento do Instagram está encerrada. Aguarde uma nova mensagem do cliente para responder.'
-        : 'A janela de atendimento de 24 horas está encerrada. Abra o WhatsApp do contato ou use um template aprovado pela Meta.');
+        : windowPresentation.state === 'unknown' ? 'Janela Meta não confirmada. Mensagem livre bloqueada; confira o canal.' : 'A janela de atendimento de 24 horas está encerrada. Abra o WhatsApp do contato ou use um template aprovado pela Meta.');
       return;
     }
     if (isInstagramConversation && attachment) {
@@ -844,11 +849,17 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
               : 'Este contato não deseja contato comercial. Remova o opt-out no detalhe antes de iniciar nova abordagem.'}
           </p>
         )}
+        {windowEvidenceMismatch && (
+          <div role="status" className="rounded-md border px-2 py-1.5 text-[11px] space-y-1">
+            <p>A informação da janela na fila difere da leitura da conversa. Confira a atualização; o servidor continua sendo a autoridade para envio.</p>
+            {onWindowRefreshRequested && <Button type="button" size="sm" variant="outline" className="h-6 text-[11px]" onClick={() => void onWindowRefreshRequested()}>Atualizar fila</Button>}
+          </div>
+        )}
         {metaWindowClosed && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
             <span>{isInstagramConversation
               ? 'A janela de atendimento do Instagram está encerrada. Aguarde uma nova mensagem do cliente para responder.'
-              : 'Janela Meta de 24h encerrada · mensagem livre pelo CRM está bloqueada.'}</span>
+              : windowPresentation.state === 'unknown' ? 'Janela Meta de 24h não confirmada · mensagem livre pelo CRM está bloqueada.' : 'Janela Meta de 24h encerrada · mensagem livre pelo CRM está bloqueada.'}</span>
             {whatsappUrl && (
               <a href={whatsappUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium underline underline-offset-2">
                 <ExternalLink className="h-3 w-3" /> Abrir WhatsApp
@@ -916,7 +927,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           />
           <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => changeFont(-1)} disabled={fontSize <= MIN_FONT} title="Diminuir texto das mensagens"><AArrowDown className="h-4 w-4" /></Button>
           <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => changeFont(1)} disabled={fontSize >= MAX_FONT} title="Aumentar texto das mensagens"><AArrowUp className="h-4 w-4" /></Button>
-          <Button size="icon" className="h-8 w-8 shrink-0" onClick={handleSend} disabled={sending || aiDraftStale || outboundBlocked || metaWindowClosed || (!text.trim() && !attachment) || !conversationId} title={aiDraftStale ? 'Sugestão desatualizada — atualize ou mantenha conscientemente o texto' : metaWindowClosed ? 'Janela Meta de 24h encerrada' : 'Enviar'}>
+          <Button size="icon" className="h-8 w-8 shrink-0" onClick={handleSend} disabled={sending || aiDraftStale || outboundBlocked || metaWindowClosed || (!text.trim() && !attachment) || !conversationId} title={aiDraftStale ? 'Sugestão desatualizada — atualize ou mantenha conscientemente o texto' : metaWindowClosed ? (isInstagramConversation || windowPresentation.state === 'closed' ? 'Janela Meta de 24h encerrada' : 'Janela Meta não confirmada') : 'Enviar'}>
             {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>
         </div>
