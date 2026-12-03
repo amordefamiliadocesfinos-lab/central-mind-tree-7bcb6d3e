@@ -67,3 +67,14 @@ export function releaseExecutedReference(storage:JournalStorage,kind:OperationId
  storage.removeItem(journalKey(kind));
  if(storage.getItem(journalKey(kind))!==null)throw Error('Não foi possível liberar a referência.');
 }
+
+/** Recover a lost acknowledgement from the same session-scoped status contract.
+ * A recovered hash identifies the request; it never approves or repeats it. */
+export function recoverReferenceFromStatus(storage:JournalStorage,kind:OperationIdentity['kind'],raw:unknown,now:number){
+ const old=readProtectedReference(storage,kind),s=record(raw);
+ if(!old||!s||s.contract!=='fin-e3-operation-status-v1'||s.request_id!==old.requestId||s.kind!==kind||typeof s.payload_hash!=='string'||!/^[a-f0-9]{64}$/.test(s.payload_hash))throw Error('Solicitação não confirmada.');
+ const identity={requestId:old.requestId,kind,payloadHash:s.payload_hash};
+ if(operationStatusView(raw,identity,now,true).state==='review')throw Error('Situação não confirmada.');
+ acknowledgeProtectedReference(storage,identity);
+ return identity;
+}
