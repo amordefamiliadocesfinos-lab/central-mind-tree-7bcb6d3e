@@ -32,6 +32,8 @@ on:
       - 'supabase/tests/fin_e3_card_session_endpoint_disposable.sql'
       - 'docs/architecture/proposals/FIN_E3_CARD_AUTHORIZATION_CHANNEL_CANDIDATE_NAO_APLICAR.sql'
       - 'supabase/tests/fin_e3_card_authorization_channel_disposable.sql'
+      - 'docs/architecture/proposals/FIN_E3_OPERATIONS_SESSION_CANDIDATE_NAO_APLICAR.sql'
+      - 'supabase/tests/fin_e3_operation_claims_concurrency_disposable.sh'
       - 'docs/architecture/proposals/FIN_ANON_CONTAINMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_E1_E3_PREFLIGHT_READONLY.sql'
       - 'supabase/tests/fin_e3_atomic_disposable.sql'
@@ -144,6 +146,14 @@ jobs:
         env:
           PGPASSWORD: localtest
         run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_e3_card_authorization_channel_disposable.sql
+
+      - name: Concurrent protected operation request claims
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: localtest
+          PGDATABASE: fin_e3_disposable
+        run: bash supabase/tests/fin_e3_operation_claims_concurrency_disposable.sh
 
       - name: Read-only readiness report after disposable containment
         env:
