@@ -10,6 +10,8 @@ import { getCrmSocialContextReviewHint } from '../../src/lib/crm/socialEventRevi
 import { createInboxReadQueue } from '../../src/lib/crm/inboxReadQueue';
 import { projectCrmOperationalState } from '../../src/lib/crm/operationalProjection';
 import { getCrmPriority } from '../../src/lib/crm/priority';
+import { withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment, normalizeReplyResponse } from '../../src/lib/crm/aiReplySuggestion';
+import type { CrmAiContext } from '../../src/lib/crm/aiContext';
 
 function assert(ok: unknown, label: string) { if (!ok) throw Error(label); }
 const due='2026-12-03T12:00:00Z';
@@ -20,6 +22,13 @@ async function verifyPure() {
  const check=(ok: unknown,label:string)=>{assert(ok,label);checked.push(label);};
  const open=projectCrmOperationalState({contactId:'lab-a',conversationId:'conv-a',last_result_code:'CRM-RES-024',next_action_title:'Tratar ocorrência',official_task_present:true,needs_reply:false});
  check(open.lastResultCode==='CRM-RES-024' && open.obligation?.title==='Tratar ocorrência' && open.obligation.dueAt===null,'R01 ocorrência aberta sem data preservada na projeção');
+ const occurrenceContext={contact:{id:'lab-a'},conversation:{id:'conv-a'},lastResult:{code:'CRM-RES-024'},operational:open} as unknown as CrmAiContext;
+ const occurrence=withOpenOccurrenceGuidance(occurrenceContext,normalizeReplyResponse({suggested_reply:null}));
+ check(occurrence.reply===null&&occurrence.reason.includes('sem data registrada')&&occurrence.reason.includes('não comprova resolução'),'R01 orientação do Assistente preserva ocorrência sem prazo');
+ const purchase={result:{code:'CRM-RES-032',label:'Reposição solicitada'}};
+ check(guardPrematurePurchaseCommitment(normalizeReplyResponse({suggested_reply:'Vou preparar seu pedido e enviar o link de pagamento.'}),purchase).reply===null,'RR02 compromisso prematuro bloqueado');
+ const safe='Vou conferir disponibilidade, quantidade e valor antes de confirmar.';
+ check(guardPrematurePurchaseCommitment(normalizeReplyResponse({suggested_reply:safe}),purchase).reply===safe,'RR02 conferência legítima preservada');
  const message={id:'m',conversation_id:'conv-a',sender:'agent',source:'crm',message_type:'text',delivery_status:'sent',created_at:'2026-12-02T10:00:00Z',content:'Terça-feira: 70 alfajores, R$ 210.'};
  const references=recentCommercialReferences([message],'conv-a','Vou conferir');
  check(references[0]?.kinds.length===3 && recentCommercialReferences([message],'conv-b','Vou conferir').length===0,'R02 referências prazo valor quantidade, isolamento');
