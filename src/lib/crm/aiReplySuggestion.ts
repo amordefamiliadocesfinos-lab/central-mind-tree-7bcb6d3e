@@ -253,6 +253,57 @@ export function withOpenOccurrenceGuidance(
   return { ...suggestion, reason: [suggestion.reason, note].filter(Boolean).join(' '), rationale: [suggestion.rationale, note].filter(Boolean).join(' ') };
 }
 
+
+/**
+ * CRM11 RR02: a intenção de compra não autoriza afirmar a disponibilidade,
+ * preparar pedido ou prometer cobrança. O contexto atual não contém vínculo
+ * verificável entre a reposição corrente e uma reserva/pedido/cobrança.
+ * Pedidos históricos, Resultado sugerido e meio de pagamento escolhido não
+ * são essa prova. A guarda atua apenas na redação gerada, não no envio manual,
+ * FAQ oficial, cotação verificada ou no catálogo canônico.
+ */
+export function guardPrematurePurchaseCommitment(
+  suggestion: CrmReplySuggestion,
+  options?: Pick<SuggestCrmReplyOptions, 'result' | 'decision'>,
+): CrmReplySuggestion {
+  if (!suggestion.reply) return suggestion;
+  const code = options?.result?.code ?? options?.decision?.suggestedResult.code ?? null;
+  const purchaseUnderReview = options?.decision?.commercialIntent === 'repurchase'
+    || ['CRM-RES-001', 'CRM-RES-004', 'CRM-RES-005', 'CRM-RES-007', 'CRM-RES-009', 'CRM-RES-031', 'CRM-RES-032'].includes(code ?? '');
+  if (!purchaseUnderReview) return suggestion;
+  const text = suggestion.reply.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const clauses = text.split(/(?<=[.!?;\n])\s*|\n+/u).filter(Boolean);
+  // Só reconhece dependência explícita ANTES do compromisso na mesma frase.
+  // "Vou preparar e depois conferir" não é uma condição de preparação.
+  const checkedBefore = /(?:^|,\s*)(?:apos|depois de|assim que|quando|se)\s+(?:(?:a|uma)\s+)?(?:confirm\w*|confer\w*|valid\w*|verific\w*)[^.!?;]{0,150}?(?:disponibilidade|estoque)[^.!?;]{0,100}?\b(?:total|valor|condic(?:ao|oes))\b[^.!?;]{0,70}?,\s*/u;
+  const checkedBeforeReverse = /(?:^|,\s*)(?:apos|depois de|assim que|quando|se)\s+(?:(?:a|uma)\s+)?(?:confirm\w*|confer\w*|valid\w*|verific\w*)[^.!?;]{0,150}?\b(?:total|valor|condic(?:ao|oes))\b[^.!?;]{0,100}?\b(?:disponibilidade|estoque)\b[^.!?;]{0,70}?,\s*/u;
+  const risky = [
+    /\b(?:vou|vamos|irei|iremos|ja vou|ja vamos|posso ja)\s+(?:ja\s+)?(?:preparar|montar|separar|reservar|fechar|confirmar|gerar|emitir|finalizar)\b[^.!?;]{0,50}\b(?:pedido|encomenda|cobranca|link|boleto)\b/u,
+    /\b(?:prepararei|montarei|separarei|reservarei|confirmarei|gerarei|emitirei|finalizarei)\b[^.!?;]{0,50}\b(?:pedido|encomenda|cobranca|link|boleto)\b/u,
+    /\b(?:vou|vamos|irei|iremos|ja vou|ja vamos)\s+(?:(?:te|lhe)\s+)?(?:enviar|mandar|passar|encaminhar)\b[^.!?;]{0,45}\b(?:link(?: de pagamento)?|boleto|cobranca)\b/u,
+    /\b(?:te\s+|lhe\s+)?(?:envio|enviamos|enviarei|mando|mandarei|encaminho|encaminharei|passo|passarei|enviar|mandar)\b[^.!?;]{0,45}\b(?:link(?: de pagamento)?|boleto|cobranca)\b/u,
+    /\b(?:pedido|encomenda|cobranca|link|boleto)\b[^.!?;]{0,35}\b(?:ja\s+(?:esta|foi|ficou)|esta|foi|ficou)\s+(?:confirmad[oa]|reservad[oa]|preparad[oa]|separad[oa]|pront[oa]|gerad[oa]|emitid[oa]|finalizad[oa])\b/u,
+    /\b(?:pagamento\s+(?:ja\s+)?confirmado|ja\s+(?:confirmamos|recebemos)\s+(?:o\s+)?pagamento)\b/u,
+    /\b(?:temos|ha|esta|estao)\s+(?:tudo\s+)?(?:disponivel|disponiveis|em estoque|pronta entrega)\b/u,
+    /\b(?:https?:\/\/|www\.)\S+/u,
+  ];
+  // Uma URL gerada não se torna oficial mesmo depois de uma condição.
+  const unverifiedLink = /\b(?:https?:\/\/|www\.)\S+/u.test(text);
+  const premature = unverifiedLink || clauses.some(clause => {
+    const match = risky.slice(0,-1).map(pattern => pattern.exec(clause)).filter(Boolean)
+      .sort((a,b) => a!.index - b!.index)[0];
+    if (!match) return false;
+    const condition = checkedBefore.exec(clause) ?? checkedBeforeReverse.exec(clause);
+    // Não dispensar revisão de afirmações de fato passado/presente ou pagamento
+    // mesmo que outra condição apareça na mesma frase.
+    const assertsFact = risky.slice(4,7).some(pattern => pattern.test(clause));
+    return assertsFact || !condition || condition.index + condition[0].length > match.index;
+  });
+  if (!premature) return suggestion;
+  const reason = 'A sugestão antecipava preparação do pedido, disponibilidade, cobrança ou pagamento sem comprovação para a compra atual. Confira quantidade, composição, disponibilidade, valor total e condição de pagamento; preserve o que o cliente já informou. Só depois confirme o pedido ou prepare a cobrança pelo recurso oficial. Nenhum pedido ou cobrança foi criado pelo Assistente.';
+  return { ...suggestion, reply: null, message: null, reason, rationale: reason, tone: null, intent: 'none', length: 'short' };
+}
+
 export async function suggestCrmReplyFromContext(
   context: CrmAiContext,
   options?: SuggestCrmReplyOptions,
@@ -464,5 +515,5 @@ async function suggestCrmReplyCore(
   if (suggestion.reply && (isUnsafePixReply(suggestion.reply) || hasUnverifiedPaymentCredentials(suggestion.reply))) {
     return blockedPixReply('Sugestão financeira bloqueada: identificador não confirmado pela fonte oficial.');
   }
-  return suggestion;
+  return guardPrematurePurchaseCommitment(suggestion, options);
 }
