@@ -1,4 +1,4 @@
-import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse, withOpenOccurrenceGuidance } from './aiReplySuggestion';
+import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse, withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 import { isRecentIdenticalCrmOutbound } from './recentReplySimilarity';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
@@ -407,6 +407,42 @@ async function run() {
   });
   assert(paidNotice.reply?.includes('conferir'), 'C2: comprovante não se confunde com solicitação de chave');
   
+
+  // RR02 — intenção atual de reposição não equivale a reserva/pedido/cobrança.
+  const repurchaseOptions = { result: { code: 'CRM-RES-032', label: 'Reposição solicitada' } };
+  const purchaseDraft = (text: string) => guardPrematurePurchaseCommitment(normalizeReplyResponse({ suggested_reply: text }), repurchaseOptions);
+  for (const phrase of [
+    'Vou preparar seu pedido e te enviar o link de pagamento.',
+    'Vou montar o pedido e depois conferir o valor e a disponibilidade.',
+    'Seu pedido já está confirmado.',
+    'Te envio o link de pagamento.',
+    'Pagamento confirmado!',
+    'Temos em estoque.',
+    'Assim que confirmar a disponibilidade e o total, te envio o link https://example.invalid/pagamento.',
+  ]) {
+    assert(purchaseDraft(phrase).reply === null && purchaseDraft(phrase).message === null
+      && purchaseDraft(phrase).reason.includes('sem comprovação'), 'RR02: compromisso prematuro: ' + phrase);
+  }
+  const safe = 'Vou conferir a disponibilidade dos 70 alfajores, o total e a condição de crédito antes de confirmar o pedido.';
+  assert(purchaseDraft(safe).reply === safe, 'RR02: preservar quantidade e condição já informadas, com conferência antes de confirmar');
+  const conditional = 'Assim que confirmar a disponibilidade e o valor total, vou preparar seu pedido.';
+  assert(purchaseDraft(conditional).reply === conditional, 'RR02: condição explícita anterior à preparação não antecipa compromisso');
+  assert(guardPrematurePurchaseCommitment(normalizeReplyResponse({ suggested_reply: 'Vou enviar o catálogo.' }), repurchaseOptions).reply === 'Vou enviar o catálogo.', 'RR02: não confundir catálogo com cobrança');
+  assert(guardPrematurePurchaseCommitment(normalizeReplyResponse({ suggested_reply: 'Vou verificar o pagamento.' }), repurchaseOptions).reply === 'Vou verificar o pagamento.', 'RR02: conferência é legítima');
+  const repurchaseContext = context({ purchases: { paidOrdersCount: 3, lifetimeValue: 1200, lastOrders: [{ id:'old-order', orderNumber:'1', status:'confirmed', paymentStatus:'paid', totalValue:200, orderDate:'2026-10-01' }] } }, [inbound('Quero repor 70 alfajores no crédito')]);
+  const premature = await suggestCrmReplyFromContext(repurchaseContext, { ...repurchaseOptions,
+    knowledgeFetcher: async () => [],
+    invoke: async () => ({ suggested_reply: 'Vou preparar o pedido e enviar o link de pagamento.' }),
+  });
+  assert(premature.reply === null && premature.reason.includes('preserve o que o cliente já informou'), 'RR02: pedidos históricos e crédito escolhido não confirmam compra atual');
+  const verifiedConditional = await suggestCrmReplyFromContext(repurchaseContext, { ...repurchaseOptions,
+    knowledgeFetcher: async () => [],
+    invoke: async () => ({ suggested_reply: safe }),
+  });
+  assert(verifiedConditional.reply === safe, 'RR02: texto de conferência aprovado sem segunda chamada ou invenção');
+  const absentRR02 = normalizeReplyResponse({ suggested_reply: null, reason: 'Sem resposta necessária.' });
+  assert(guardPrematurePurchaseCommitment(absentRR02, repurchaseOptions) === absentRR02, 'RR02: não inventar resposta ausente');
+
   // M. Normalização nunca envia mensagem nem inventa texto.
   const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
   assert(empty.reply === null, 'H/I: resposta vazia vira null; nada é enviado automaticamente.');
