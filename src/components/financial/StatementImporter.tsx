@@ -451,6 +451,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   type ResidualPreview={contract:string;id:string;account_id:string;file_name:string;file_digest:string;rows:ResidualRow[];expires_at:string;receipt:unknown};
   const [residualPreview,setResidualPreview]=useState<ResidualPreview|null>(null);
   const [residualConfirmed,setResidualConfirmed]=useState(false);
+  const [residualSchemaReady,setResidualSchemaReady]=useState(false);
   useEffect(()=>{setResidualId('');setResidualPreview(null);setResidualConfirmed(false);},[open,accountId,file,cardReview]);
   const [cardStatusRefresh,setCardStatusRefresh]=useState(0);
   const [authorizationRequest,setAuthorizationRequest]=useState<{accountId:string;requestId:string;expiresAt:string}|null>(null);
@@ -744,9 +745,17 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           if(!header.isCard||header.currency!=='BRL')throw Error('Origem ou moeda da fatura não confirmada.');
           if(parsed.length>300)throw Error('Limite de 300 linhas para conferência integral.');
           const hashed=await Promise.all(parsed.map(async r=>({...r,hash:await sha256(computeHashKey(accountId,r))})));
-          const {data:entries,error,count}=await (supabase as any).from('financial_entries')
-            .select('id,import_hash,account_id,type,value:value::text,value_paid:value_paid::text,due_date,import_transaction_date,payment_date,lifecycle_status,import_source,is_conciliated',{count:'exact'})
-            .in('import_hash',[...new Set(hashed.map(r=>r.hash))]);
+          // Keep the existing read path available while the additive native migration
+          // is not yet visible through PostgREST. No residual review until schema exists.
+          const hashes=[...new Set(hashed.map(r=>r.hash))];
+          const baseFields='id,import_hash,account_id,type,value:value::text,value_paid:value_paid::text,due_date,payment_date,lifecycle_status,import_source,is_conciliated';
+          let sourceDateAvailable=true;
+          let entryResult=await (supabase as any).from('financial_entries').select(baseFields+',import_transaction_date',{count:'exact'}).in('import_hash',hashes);
+          if(entryResult.error?.code==='42703'&&String(entryResult.error.message).includes('import_transaction_date')){
+            sourceDateAvailable=false;
+            entryResult=await (supabase as any).from('financial_entries').select(baseFields,{count:'exact'}).in('import_hash',hashes);
+          }
+          const {data:entries,error,count}=entryResult;
           if(error||count!==(entries||[]).length)throw Error('Conferência dos identificadores indisponível.');
           // Payment of a previous invoice is a separate cash event. Look only
           // at exact-date, invoice-labelled movements of the selected card.
@@ -773,14 +782,17 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             }
           }
           const review=reviewCardStatement(hashed,(entries||[]) as unknown as CardEntry[],accountId,header,groups);
+          setResidualSchemaReady(sourceDateAvailable);
           setCardReview(review);
           const missing=review.rows.filter(r=>r.status==='not_found'&&isValid(parseISO(r.date)));
           if(missing.length){
             const dates=missing.map(r=>r.date).sort();
             const low=format(addDays(parseISO(dates[0]),-7),'yyyy-MM-dd'),high=format(addDays(parseISO(dates[dates.length-1]),7),'yyyy-MM-dd');
-            const {data:nearby,error:nearError,count:nearCount}=await (supabase as any).from('financial_entries')
-              .select('import_hash,due_date,import_transaction_date,value:value::text',{count:'exact'}).eq('account_id',accountId).eq('type','pagar').eq('lifecycle_status','active')
-              .or(`and(import_transaction_date.gte.${low},import_transaction_date.lte.${high}),and(import_transaction_date.is.null,due_date.gte.${low},due_date.lte.${high})`);
+            const nearQuery=(supabase as any).from('financial_entries')
+              .select('import_hash,due_date,value:value::text'+(sourceDateAvailable?',import_transaction_date':''),{count:'exact'}).eq('account_id',accountId).eq('type','pagar').eq('lifecycle_status','active');
+            const {data:nearby,error:nearError,count:nearCount}=await (sourceDateAvailable
+              ?nearQuery.or(`and(import_transaction_date.gte.${low},import_transaction_date.lte.${high}),and(import_transaction_date.is.null,due_date.gte.${low},due_date.lte.${high})`)
+              :nearQuery.gte('due_date',low).lte('due_date',high));
             if(!nearError&&nearCount===(nearby||[]).length){
               const draft=prepareCardPurchases(review,(nearby||[]) as unknown as CardNearbyEntry[]);
               setCardDraft(draft);
@@ -1144,7 +1156,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <div className="flex flex-wrap justify-between items-center gap-2"><span>{selectedCardPurchases.length} selecionada(s) · {moneyCents(selectedCardPurchases.reduce((n,r)=>n+r.cents,0))}</span><Button disabled={!canImportCard} onClick={handleCardImport}>{importing?'Processando…':'Registrar compras selecionadas'}</Button></div>
               </div>
             )}
-            {cardReady&&<section className="rounded border p-3 space-y-2">
+            {cardReady&&residualSchemaReady&&<section className="rounded border p-3 space-y-2">
               <strong>Revisão protegida de pendências da fatura</strong>
               <p className="text-xs text-muted-foreground">Use o código da revisão aprovada para este arquivo e sessão. Não libera duplicidades automaticamente.</p>
               <div className="flex gap-2"><Input aria-label="Código da revisão" value={residualId} disabled={importing||reviewRequired} onChange={e=>{setResidualId(e.target.value);setResidualPreview(null);setResidualConfirmed(false);}} placeholder="Código da revisão aprovada"/><Button variant="outline" disabled={importing||reviewRequired||!residualId.trim()} onClick={readReviewedResidual}>Conferir revisão</Button></div>
