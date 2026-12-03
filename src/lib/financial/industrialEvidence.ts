@@ -35,9 +35,11 @@ export function stockCostEvidence(stock:StockEvidenceRow[],purchases:Acquisition
   const active=Boolean(identityValid&&row.product?.is_active&&!row.product.deleted_at&&(!row.variant_id||row.variant?.is_active));
   const acquisition=identityValid&&unit?acquisitionReference(normalized,row.product_id,row.variant_id,unit,new Date(at).toISOString()):null;
   const production=identityValid?eligibleFacts.filter(f=>f.product_id===row.product_id&&f.variant_id===row.variant_id):[];
-  return {...row,unit,identityValid,active,acquisition,productionCount:production.length};
+  const coverage=!identityValid||!active||!unit?'identity_review':acquisition&&production.length?'both':acquisition?'purchase':production.length?'production':'missing';
+  return {...row,unit,identityValid,active,acquisition,productionCount:production.length,coverage};
  }).filter(row=>Number(row.quantity)>0);
- return {rows,positive:rows.length,withAcquisition:rows.filter(r=>r.acquisition!==null).length,withProduction:rows.filter(r=>r.productionCount>0).length,withoutReference:rows.filter(r=>!r.acquisition&&!r.productionCount).length,identityOrInactive:rows.filter(r=>!r.identityValid||!r.active).length,negative:stock.filter(r=>Number(r.quantity)<0).length};
+ const coverageCounts=(['identity_review','both','purchase','production','missing'] as const).map(key=>({key,count:rows.filter(r=>r.coverage===key).length}));
+ return {rows,coverageCounts,positive:rows.length,withAcquisition:rows.filter(r=>r.acquisition!==null).length,withProduction:rows.filter(r=>r.productionCount>0).length,withoutReference:rows.filter(r=>!r.acquisition&&!r.productionCount).length,identityOrInactive:rows.filter(r=>!r.identityValid||!r.active).length,negative:stock.filter(r=>Number(r.quantity)<0).length};
 }
 
 export type ConsumptionCostLine={id:string;component_id:string;variant_id:string|null;quantity_consumed:number|string;quantity_applied:number|string|null;adjustment_status:string;unit_snapshot:string|null;component:{name:string;category:string|null;is_manufactured:boolean;is_intermediate:boolean}|null;variant:{product_id:string;variant_name:string}|null};
@@ -65,4 +67,19 @@ export function consumptionCostEvidence(fact:{quantity:number|string;status:stri
   return {lines:group.length,covered:known.length,referenceAmount:known.length&&Number.isFinite(sum)?sum:null};
  };
  return {lines,material:summarize('material'),packaging:summarize('packaging'),pending:lines.filter(l=>!l.validApplied).length,unvalued:lines.filter(l=>l.estimate===null).length};
+}
+
+/** Group open cost evidence gaps by exact component/variant/unit/reason.
+ * Counts only; incompatible physical units and different production lots are never summed. */
+export function industrialCostGaps(facts:{id:string;costs:ReturnType<typeof consumptionCostEvidence>}[]){
+ if(facts.some(f=>!f.id)||new Set(facts.map(f=>f.id)).size!==facts.length)throw Error('Fato duplicado ou inválido.');
+ const groups=new Map<string,{key:string;componentId:string;variantId:string|null;name:string;variantName:string|null;unit:string|null;reason:string;lines:number;factIds:Set<string>}>();
+ for(const f of facts)for(const c of f.costs?.lines??[]){
+  if(c.estimate!==null)continue;
+  const reason=c.reason??'purchase_reference_missing';
+  const key=JSON.stringify([c.component_id,c.variant_id,c.unit_snapshot,reason]);
+  const g=groups.get(key)??{key,componentId:c.component_id,variantId:c.variant_id,name:c.component?.name??'Componente não identificado',variantName:c.variant?.variant_name??null,unit:c.unit_snapshot,reason,lines:0,factIds:new Set<string>()};
+  g.lines++;g.factIds.add(f.id);groups.set(key,g);
+ }
+ return [...groups.values()].map(g=>({...g,factIds:[...g.factIds].sort(),factCount:g.factIds.size})).sort((a,b)=>b.lines-a.lines||a.key.localeCompare(b.key));
 }
