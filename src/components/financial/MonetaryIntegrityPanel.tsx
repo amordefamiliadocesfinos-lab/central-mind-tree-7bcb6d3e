@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom';
 import {financialOriginLinks} from '@/lib/financial/originLinks';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { analyzeFinancialIntegrity, type IntegrityEntry, type IntegrityMovement, type IntegrityAccount, type IntegrityOrder, type IntegrityPurchase } from '@/lib/financial/integrityDiagnostics';
+import { analyzeFinancialIntegrity, prepareIntegrityEvidence, type IntegrityEntry, type IntegrityMovement, type IntegrityAccount, type IntegrityOrder, type IntegrityPurchase } from '@/lib/financial/integrityDiagnostics';
 
 // Read only, ordered pagination; no partial result is presented as a complete scan.
 async function readAll<T extends {id: string}>(table: string, columns: string, signal: AbortSignal): Promise<T[]> {
@@ -44,9 +44,14 @@ export function MonetaryIntegrityPanel() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [checkedAt, setCheckedAt] = useState('');
+  const [copied,setCopied]=useState<{id:string;message:string}|null>(null);
+  const copyEvidence=async(e:Report['entryFindings'][number])=>{
+    try{await navigator.clipboard.writeText(prepareIntegrityEvidence(e,checkedAt).text);setCopied({id:e.id,message:'Conferência copiada. Nenhuma regularização foi realizada.'});}
+    catch{setCopied({id:e.id,message:'Não foi possível copiar. Consulte os dados e as conferências nesta tela.'});}
+  };
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setReport(null); setError('');setPage(0);setOriginEntry(null);setSourceEntries([]);setSourceMovements([]);setSourcePurchases([]);setSourceAccounts([]);
+    setLoading(true); setReport(null); setError('');setCopied(null);setPage(0);setOriginEntry(null);setSourceEntries([]);setSourceMovements([]);setSourcePurchases([]);setSourceAccounts([]);
     Promise.all([
       readAll<IntegrityEntry>('financial_entries','id,type,description,order_id,purchase_order_id,value:value::text,value_paid:value_paid::text,lifecycle_status,is_conciliated,import_source',controller.signal),
       readAll<IntegrityMovement>('financial_movements','id,entry_id,account_id,value:value::text,movement_date,notes',controller.signal),
@@ -102,6 +107,7 @@ export function MonetaryIntegrityPanel() {
         {e.orderTotal != null && <div className="text-xs">Total do pedido: {e.orderTotal} · Estado: {e.orderStatus||'Não informado'}</div>}
         {e.importSource&&<p className="text-xs">Origem de importação: {e.importSource}</p>}
         {e.trace.length>0&&<details className="border rounded p-2 mt-2"><summary className="cursor-pointer">{e.trace.length} movimento(s) registrado(s) · {e.missingAccount} sem conta identificada</summary>{e.trace.map(m=><div key={m.id} className="border-t py-2 text-xs"><p>{m.movement_date||'Data não informada'} · R$ {m.value} · {m.accountName||'Conta não identificada'}</p>{m.notes&&<p>{m.notes}</p>}<Button size="sm" variant="outline" onClick={()=>setMovementId(m.id)}>Revisar movimento</Button></div>)}<p className="text-xs text-muted-foreground">Vínculos ou valores repetidos não comprovam duplicidade nem dinheiro recebido. Confira comprovantes antes de retificar.</p></details>}
+        <details className="rounded border p-2 mt-2"><summary className="cursor-pointer text-xs font-medium">Preparar conferência de evidências</summary><ol className="list-decimal pl-5 text-xs space-y-1 my-2">{prepareIntegrityEvidence(e,checkedAt).steps.map(step=><li key={step}>{step}</li>)}</ol><Button size="sm" variant="outline" onClick={()=>copyEvidence(e)}>Copiar conferência</Button>{copied?.id===e.id&&<p role="status" className="text-xs mt-1">{copied.message}</p>}</details>
         <p className="text-xs text-muted-foreground">{e.requiresReview ? 'Revisão individual obrigatória; não normalizar automaticamente.' : 'Candidato à revisão de precisão; confirmar origem e evidência antes de corrigir.'}</p>
       </div>)}
       {!filtered.length && <p className="text-sm">Nenhuma ocorrência no filtro consultado.</p>}
