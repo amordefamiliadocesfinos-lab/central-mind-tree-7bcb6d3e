@@ -53,3 +53,13 @@ test('divergence, wrong variant, unmatched unit, conflicting latest references f
  assert.equal(r?.lines[0].reason,'pending_or_inconsistent');assert.equal(r?.lines[1].reason,'identity');
  assert.throws(()=>consumptionCostEvidence(fact,[base,base],[purchase]));
 });
+
+test('acquisition chronology respects offsets and rejects equal-instant conflicts',()=>{
+ const base={id:'a',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01T10:00:00-03:00'}};
+ const later={...base,id:'b',unit_price:200,order:{...base.order,billed_at:'2026-11-01T12:00:00Z'}};
+ assert.equal(acquisitionReference([base,later],'p',null,'g','2026-11-01T12:30:00Z')?.sourceId,'b');
+ assert.equal(acquisitionReference([base,later],'p',null,'g','2026-11-01T13:00:00Z')?.sourceId,'a');
+ const same={...later,order:{...later.order,billed_at:'2026-11-01T13:00:00Z'}};
+ assert.equal(acquisitionReference([base,same],'p',null,'g','2026-11-01T14:00:00Z'),null);
+ assert.equal(acquisitionReference([base],'p',null,'g','invalid'),null);
+});
