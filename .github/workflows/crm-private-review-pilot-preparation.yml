@@ -31,7 +31,7 @@ jobs:
       - run: npx tsc --noEmit
       - name: Contract and default-off regression
         run: |
-          npx esbuild src/lib/crm/privateDocumentPilot.test.ts --bundle --platform=node --format=esm --outfile=/tmp/crm-private-pilot.mjs
+          npx esbuild src/lib/crm/privateDocumentPilot.test.ts --bundle --platform=node --format=esm --jsx=automatic --outfile=/tmp/crm-private-pilot.mjs
           node --test /tmp/crm-private-pilot.mjs
       - run: npm run build
   candidate-package:

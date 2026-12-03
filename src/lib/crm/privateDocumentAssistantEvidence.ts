@@ -55,6 +55,32 @@ export function summarizeCrmDocumentItems(e:CrmDocumentAssistantEvidence){
  const total=declared.length===1?declared[0]:null;
  return {count:items.length,quantities:Object.entries(quantities).map(([unit,milli])=>({unit,quantity:milli/1000})),sumCents:sum,declaredCents:total,differenceCents:complete&&total!==null?total-sum:null,complete,ambiguousTotal:declared.length>1};
 }
+// IMG03.2: organize only already-projected evidence. A field list is not an
+// item table; never pair a product with a quantity by order or proximity.
+const commercialSections=[
+ {id:'reference',title:'Identificação documental',labels:['Pedido','Orçamento']},
+ {id:'parties',title:'Partes e identificação comercial',labels:['Fornecedor','Cliente','Empresa','Nome fantasia','Cidade','UF','Recebedor declarado','Pagador declarado']},
+ {id:'dates',title:'Datas declaradas',labels:['Data','Emissão','Vencimento','Data/hora declarada']},
+ {id:'amounts',title:'Valores e condições declarados',labels:['Valor declarado no comprovante','Descrição no comprovante','Valor declarado','Valor total','Subtotal','Desconto','Frete','Condição de pagamento']},
+ {id:'unlinked',title:'Campos avulsos de itens',labels:['Produto','Quantidade declarada','Valor unitário']},
+ {id:'other',title:'Outros campos conferidos',labels:[]}
+] as const;
+const singleReferenceLabels=new Set(['Pedido','Orçamento','Valor declarado no comprovante','Data/hora declarada','Valor total','Subtotal','Emissão','Vencimento']);
+export function structureCrmDocumentFields(e:CrmDocumentAssistantEvidence){
+ const buckets=new Map<string,CrmDocumentEvidenceField[]>();
+ for(const f of e.fields){
+  const id=commercialSections.find(s=>(s.labels as readonly string[]).includes(f.label))?.id??'other';
+  const list=buckets.get(id)??[];list.push(f);buckets.set(id,list);
+ }
+ return commercialSections.flatMap(section=>{
+  const fields=buckets.get(section.id);if(!fields?.length)return [];
+  const groups=new Map<string,CrmDocumentEvidenceField[]>();
+  for(const f of fields){const list=groups.get(f.label)??[];list.push(f);groups.set(f.label,list)}
+  return [{id:section.id,title:section.title,fields:[...groups].map(([label,occurrences])=>({
+   label,occurrences,distinctLiteralValues:singleReferenceLabels.has(label)&&new Set(occurrences.map(f=>f.value)).size>1
+  }))}];
+ });
+}
 export type CrmDocumentContextMessage={id:string;conversation_id:string;sender:string;content:string;created_at:string;message_type:string;delivery_status?:string|null};
 export function describeCrmDocumentContext(e:CrmDocumentAssistantEvidence,contactType:string|null|undefined,messages:CrmDocumentContextMessage[]){
  const role=contactType==='fornecedor'?'Fornecedor':contactType==='cliente'?'Cliente':contactType==='ambos'?'Cliente e fornecedor':'Relação comercial não definida';
