@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence} from './industrialEvidence.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence,industrialCostGaps} from './industrialEvidence.ts';
 test('only received invoiced same unit and identity before cutoff',()=>{const r={id:'a',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01'}};assert.equal(acquisitionReference([r],'p',null,'g','2026-11-02')?.cost,.1);assert.equal(acquisitionReference([r],'p',null,'kg','2026-11-02'),null);assert.equal(acquisitionReference([r],'p',null,'g','2026-10-30'),null);});
 test('process cost counted once and pending consumption visible',()=>{const r=productionEvidence({quantity:10,status:'confirmed'},[{id:'c',quantity_consumed:20,quantity_applied:null,adjustment_status:'pending'}],[{id:'p',total_value:3}]);assert.equal(r?.laborPerUnit,.3);assert.equal(r?.pending,1);assert.equal(productionEvidence({quantity:10,status:'reversed'},[],[]),null);});
 test('stock coverage uses exact variant and unit, temporal cutoff and independent sources',()=>{
@@ -62,4 +62,23 @@ test('acquisition chronology respects offsets and rejects equal-instant conflict
  const same={...later,order:{...later.order,billed_at:'2026-11-01T13:00:00Z'}};
  assert.equal(acquisitionReference([base,same],'p',null,'g','2026-11-01T14:00:00Z'),null);
  assert.equal(acquisitionReference([base],'p',null,'g','invalid'),null);
+});
+
+test('exclusive patrimonial evidence lanes prioritize invalid identity and count each position once',()=>{
+ const product={name:'Material',unit:'g',is_active:true,is_manufactured:false,deleted_at:null};
+ const a={id:'a',product_id:'p',variant_id:null,quantity:20,location:'A',product,variant:null};
+ const purchase={id:'buy',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01'}};
+ const facts=[{id:'f',product_id:'p',variant_id:null,quantity:5,status:'confirmed',occurred_at:'2026-11-02'}];
+ const r=stockCostEvidence([a,{...a,id:'b',product:{...product,is_active:false}},{...a,id:'c',product_id:'q'}],[purchase],facts,'2026-11-03');
+ assert.deepEqual(r.coverageCounts.map(x=>[x.key,x.count]),[['identity_review',1],['both',1],['purchase',0],['production',0],['missing',1]]);
+ assert.equal(r.coverageCounts.reduce((n,x)=>n+x.count,0),r.positive);
+});
+test('industrial gaps group exact identity/unit/reason and keep affected facts without valuing losses',()=>{
+ const f={quantity:10,status:'confirmed',occurred_at:'2026-11-03'};
+ const c={id:'a',component_id:'p',variant_id:null,quantity_consumed:20,quantity_applied:20,adjustment_status:'applied',unit_snapshot:'g',component:{name:'Material',category:'MATÉRIA PRIMA',is_manufactured:false,is_intermediate:false},variant:null};
+ const a=consumptionCostEvidence(f,[c,{...c,id:'b',unit_snapshot:'kg'},{...c,id:'c',adjustment_status:'pending'}],[]);
+ const b=consumptionCostEvidence(f,[{...c,id:'d'}],[]);
+ const r=industrialCostGaps([{id:'f1',costs:a},{id:'f2',costs:b}]);
+ assert.equal(r.length,3);assert.equal(r[0].lines,2);assert.equal(r[0].factCount,2);assert.deepEqual(r[0].factIds,['f1','f2']);assert.equal(r[0].unit,'g');
+ assert.throws(()=>industrialCostGaps([{id:'f1',costs:a},{id:'f1',costs:b}]));
 });
