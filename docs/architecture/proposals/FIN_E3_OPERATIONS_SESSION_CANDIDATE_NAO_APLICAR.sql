@@ -215,4 +215,72 @@ BEGIN
  RETURN jsonb_build_object('request_id',q.id,'closed_at',t,'replayed',false);
 END $close$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.close_unexecuted_operation(uuid,uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
+-- CT02 candidate: a separately designated approver, never inferred from the
+-- Administrator label. Registry stays EMPTY; no production grant or activation.
+CREATE TABLE fin_e3_operations_private.decision_authorities(
+ approver_id uuid NOT NULL REFERENCES auth.users(id),
+ requester_id uuid NOT NULL REFERENCES auth.users(id),
+ kind text NOT NULL CHECK(kind IN('transfer','invoice')),
+ authority_ref text NOT NULL CHECK(nullif(btrim(authority_ref),'') IS NOT NULL),
+ expires_at timestamptz NOT NULL, enabled boolean NOT NULL DEFAULT false,
+ PRIMARY KEY(approver_id,requester_id,kind), CHECK(approver_id<>requester_id)
+);
+ALTER TABLE fin_e3_operations_private.decision_authorities ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_e3_operations_private.decision_authorities FROM PUBLIC,anon,authenticated,service_role;
+CREATE TABLE fin_e3_operations_private.authenticated_decisions(
+ request_id uuid PRIMARY KEY REFERENCES fin_e3_operations_private.requests(id),
+ approver_id uuid NOT NULL REFERENCES auth.users(id), approver_session uuid NOT NULL,
+ requester_id uuid NOT NULL REFERENCES auth.users(id), requester_session uuid NOT NULL,
+ kind text NOT NULL, payload_hash text NOT NULL, authority_ref text NOT NULL,
+ decided_at timestamptz NOT NULL, CHECK(approver_id<>requester_id)
+);
+ALTER TABLE fin_e3_operations_private.authenticated_decisions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_e3_operations_private.authenticated_decisions FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION fin_e3_operations_private.review_authenticated(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $review_auth$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation decision authority required'; END IF;
+ SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request;
+ IF q.id IS NULL OR NOT EXISTS(SELECT 1 FROM fin_e3_operations_private.decision_authorities d WHERE d.approver_id=auth.uid() AND d.requester_id=q.actor_id AND d.kind=q.kind AND d.enabled AND d.expires_at>statement_timestamp()) THEN RAISE EXCEPTION 'operation decision authority required'; END IF;
+ RETURN jsonb_build_object('contract','fin-e3-authenticated-review-v1','request_id',q.id,'actor_id',q.actor_id,'session_id',q.session_id,'kind',q.kind,'payload',q.payload,'payload_hash',q.payload_hash,'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'closed_at',q.closed_at,'completed_at',q.completed_at);
+END $review_auth$;
+CREATE FUNCTION fin_e3_operations_private.decide_authenticated(p_request uuid,p_actor uuid,p_session uuid,p_kind text,p_hash text,p_confirm boolean)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $decide_auth$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; g fin_e3_operations_private.decision_authorities%ROWTYPE; d fin_e3_operations_private.authenticated_decisions%ROWTYPE; actor uuid:=auth.uid(); sess uuid; t timestamptz;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true OR p_confirm IS DISTINCT FROM true THEN RAISE EXCEPTION 'explicit authenticated decision required'; END IF;
+ sess:=(auth.jwt()->>'session_id')::uuid;
+ SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request FOR UPDATE NOWAIT;
+ IF q.id IS NULL OR q.actor_id IS DISTINCT FROM p_actor OR q.session_id IS DISTINCT FROM p_session OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM p_hash THEN RAISE EXCEPTION 'operation approval scope mismatch'; END IF;
+ SELECT * INTO g FROM fin_e3_operations_private.decision_authorities WHERE approver_id=actor AND requester_id=q.actor_id AND kind=q.kind AND enabled AND expires_at>clock_timestamp() FOR SHARE;
+ IF g.approver_id IS NULL OR actor=q.actor_id THEN RAISE EXCEPTION 'operation decision authority required'; END IF;
+ SELECT * INTO d FROM fin_e3_operations_private.authenticated_decisions WHERE request_id=q.id;
+ IF d.request_id IS NOT NULL THEN
+  IF d.approver_id IS DISTINCT FROM actor OR d.approver_session IS DISTINCT FROM sess THEN RAISE EXCEPTION 'operation decision conflict'; END IF;
+  RETURN jsonb_build_object('contract','fin-e3-authenticated-decision-v1','request_id',q.id,'payload_hash',q.payload_hash,'expires_at',q.approved_until,'replayed',true);
+ END IF;
+ t:=clock_timestamp();
+ IF q.closed_at IS NOT NULL OR q.completed_at IS NOT NULL OR q.approved_at IS NOT NULL OR q.request_expires_at<=t
+ OR NOT EXISTS(SELECT 1 FROM auth.users u WHERE u.id=q.actor_id AND u.is_anonymous IS FALSE)
+ OR NOT EXISTS(SELECT 1 FROM auth.sessions s WHERE s.id=q.session_id AND s.user_id=q.actor_id AND (s.not_after IS NULL OR s.not_after>t))
+ OR (SELECT count(*) FROM public.app_users a WHERE a.auth_user_id=q.actor_id AND a.is_active)<>1
+ OR NOT EXISTS(SELECT 1 FROM public.app_users a WHERE a.auth_user_id=q.actor_id AND a.is_active AND a.role='Administrador' AND a.access_model='legacy')
+ THEN RAISE EXCEPTION 'operation request no longer eligible'; END IF;
+ IF fin_e3_operations_private.normalize_payload(q.kind,q.payload) IS DISTINCT FROM q.payload THEN RAISE EXCEPTION 'operation payload changed'; END IF;
+ INSERT INTO fin_e3_operations_private.authenticated_decisions VALUES(q.id,actor,sess,q.actor_id,q.session_id,q.kind,q.payload_hash,g.authority_ref,t);
+ UPDATE fin_e3_operations_private.requests SET approved_at=t,approved_until=t+interval '1 hour',decision_ref='authenticated-decision:'||q.id::text WHERE id=q.id;
+ RETURN jsonb_build_object('contract','fin-e3-authenticated-decision-v1','request_id',q.id,'payload_hash',q.payload_hash,'expires_at',t+interval '1 hour','replayed',false);
+END $decide_auth$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.review_authenticated(uuid),fin_e3_operations_private.decide_authenticated(uuid,uuid,uuid,text,text,boolean) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION fin_e3_operations_private.review_authenticated(uuid),fin_e3_operations_private.decide_authenticated(uuid,uuid,uuid,text,text,boolean) TO authenticated;
+CREATE FUNCTION public.fin_e3_review_operation_v1(p_request uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $SELECT fin_e3_operations_private.review_authenticated(p_request)$;
+CREATE FUNCTION public.fin_e3_decide_operation_v1(p_request uuid,p_actor uuid,p_session uuid,p_kind text,p_hash text,p_confirm boolean)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $SELECT fin_e3_operations_private.decide_authenticated(p_request,p_actor,p_session,p_kind,p_hash,p_confirm)$;
+REVOKE ALL ON FUNCTION public.fin_e3_review_operation_v1(uuid),public.fin_e3_decide_operation_v1(uuid,uuid,uuid,text,text,boolean) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.fin_e3_review_operation_v1(uuid),public.fin_e3_decide_operation_v1(uuid,uuid,uuid,text,text,boolean) TO authenticated;
+-- Existing lab-only postgres approval retained for legacy fixtures; must not be
+-- promoted as a production approval path. No authority rows are provisioned.
 COMMIT;
