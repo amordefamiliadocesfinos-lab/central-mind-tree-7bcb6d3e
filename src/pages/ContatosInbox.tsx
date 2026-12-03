@@ -218,8 +218,8 @@ export default function ContatosInbox() {
     setWriteReceipts(writeReceiptsRef.current);
   };
   const [sendConfirmation, setSendConfirmation] = useState(false);
-  const [suggestedResultCode, setSuggestedResultCode] = useState<string | null>(null);
-  const [attendanceActionRequest, setAttendanceActionRequest] = useState<{ mode: 'outcome' | 'snooze'; id: number; contextKey?: string } | null>(null);
+  const [attendanceActionRequest, setAttendanceActionRequest] = useState<import('@/lib/crm/resultRegistrationPresentation').CrmAttendanceOpenRequest | null>(null);
+  const onAttendanceRequestHandled = useCallback((id: number) => setAttendanceActionRequest(current => current?.id === id ? null : current), []);
   const [detailTab, setDetailTab] = useState<'conversa' | 'historico'>('conversa');
   const [replyFocusRequest, setReplyFocusRequest] = useState<{ id: number; contactId: string; conversationId: string | null; prepareAssistant: boolean } | null>(null);
   const actionRequestSequenceRef = useRef(0);
@@ -282,7 +282,6 @@ export default function ContatosInbox() {
   // CRM-COR-01/02: ao trocar de atendimento, todo estado temporário do contato
   // anterior é descartado (Resultado sugerido, confirmação de envio).
   useEffect(() => {
-    setSuggestedResultCode(null);
     setSendConfirmation(false);
     setAttendanceActionRequest(null);
     setReplyFocusRequest(null);
@@ -1069,6 +1068,7 @@ export default function ContatosInbox() {
 
   const prepareOrientationShortcut = () => {
     if (!selected || !selectedOrientation) return;
+    if (activeActionMode) { revealPendingAction(); return; }
     const key = `${selected.id}|${selected.conversation_id ?? ''}`;
     if (selectedContextRef.current !== key) return;
     const preparation = prepareCrmSupervisedAction(selectedOrientation, orientationShortcut, {
@@ -1437,7 +1437,6 @@ export default function ContatosInbox() {
     // CRM-COR-04: trava de integridade — o formulário precisa pertencer ao atendimento atual.
     const currentContextKey = `${selected.id}|${selected.conversation_id ?? ''}`;
     if (contextKey && contextKey !== currentContextKey) {
-      setSuggestedResultCode(null);
       toast.error('Contato alterado durante o registro. Selecione o resultado novamente.');
       return false;
     }
@@ -2268,15 +2267,15 @@ export default function ContatosInbox() {
                     onDraftStateChange={onChatDraftStateChange}
                     onUseSuggestedResult={code => {
                       if (activeActionMode) { revealPendingAction(); return; }
-                      setSuggestedResultCode(code);
+                      setAttendanceActionRequest({ mode: 'outcome', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}`, presetResultCode: code });
                     }}
                     onScheduleManualFollowUp={() => {
                       if (activeActionMode) { revealPendingAction(); return; }
-                      setAttendanceActionRequest({ mode: 'snooze', id: Date.now(), contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
+                      setAttendanceActionRequest({ mode: 'snooze', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
                     }}
                     onRegisterManualResult={() => {
                       if (activeActionMode) { revealPendingAction(); return; }
-                      setAttendanceActionRequest({ mode: 'outcome', id: Date.now(), contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
+                      setAttendanceActionRequest({ mode: 'outcome', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
                     }}
                   />
                   {sendConfirmation && (
@@ -2351,7 +2350,7 @@ export default function ContatosInbox() {
                           Sem fato novo — retirar da prioridade
                         </Button>
                       )}
-                    <AttendanceActionBar busy={attendanceBusy} writeBlocked={writeBlocked} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} presetResultCode={suggestedResultCode} openModeRequest={attendanceActionRequest} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} reviewRequest={actionReviewRequest} />
+                    <AttendanceActionBar key={`${selected.id}|${selected.conversation_id ?? ''}`} busy={attendanceBusy} writeBlocked={writeBlocked} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} openModeRequest={attendanceActionRequest} onOpenModeRequestHandled={onAttendanceRequestHandled} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} reviewRequest={actionReviewRequest} />
                     {attendanceQueue.length > 0 && (
                       <div className="flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px]">
                         <span>Fila Hoje · {Math.max(1, attendanceQueue.findIndex(q => q.id === selected.id) + 1)} de {attendanceQueue.length}</span>

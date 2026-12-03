@@ -26,3 +26,39 @@ export function formatCrmResultNextActionDate(
   const date = parseISO(nextActionDate);
   return isValid(date) ? ` em ${format(date, 'dd/MM HH:mm')}` : '';
 }
+
+import { CRM_CANONICAL_RESULTS } from './canonical/results';
+import type { CrmResultCode } from './canonical/types';
+import { filterCrmResults } from './resultSearch';
+
+/** RR04: a busca muda a apresentação, nunca apaga uma escolha válida. */
+export function filterCrmResultsKeepingSelection<T extends { code: string; label: string; description: string }>(
+  results: readonly T[], search: string, selectedCode: string,
+): T[] {
+  const matches = new Set(filterCrmResults(results, search).map(result => result.code));
+  return results.filter(result => matches.has(result.code) || result.code === selectedCode);
+}
+export function isCanonicalCrmResultCode(value: string): value is CrmResultCode {
+  return CRM_CANONICAL_RESULTS.some(result => result.code === value);
+}
+export interface CrmAttendanceOpenRequest {
+  mode: 'outcome' | 'snooze';
+  id: number;
+  contextKey: string;
+  presetResultCode?: string;
+}
+/** Consume only a request for this context and an idle form. Never reset a draft. */
+export function resolveCrmAttendanceOpenRequest(input: {
+  request: CrmAttendanceOpenRequest;
+  contextKey: string;
+  activeMode: 'outcome' | 'snooze' | null;
+  blocked: boolean;
+}): { mode: 'outcome' | 'snooze'; resultCode: CrmResultCode | ''; selectionOrigin: CrmResultSelectionOrigin } | null {
+  const { request, contextKey, activeMode, blocked } = input;
+  if (request.contextKey !== contextKey || activeMode || blocked) return null;
+  if (request.presetResultCode !== undefined) {
+    if (request.mode !== 'outcome' || !isCanonicalCrmResultCode(request.presetResultCode)) return null;
+    return { mode: 'outcome', resultCode: request.presetResultCode, selectionOrigin: 'assistant_prefill_confirmed' };
+  }
+  return { mode: request.mode, resultCode: '', selectionOrigin: 'manual' };
+}
