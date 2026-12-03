@@ -136,7 +136,7 @@ test('historical scope reads run concurrently after actor verification and both 
  const observed:Array<{name:string;ms:number}>=[];let calls=0;
  const api=createCrmPrivateReviewTransport({...defaults,enabled:true,request:async(url,opts)=>{calls++;assert.equal(String(url),defaults.projectUrl+'/functions/v1/crm-private-document-review');assert.equal(JSON.parse(String(opts?.body)).purpose,'ocr');return new Response('fixture',{headers:{'content-type':'image/png'}})}});
  const ctx={...scope,assetId:uid(4)};
- await api.request('authorize',ctx,signal,(name,ms)=>observed.push({name,ms}));assert.equal(observed.length,0);
+ await api.request('authorize',ctx,signal,(name,ms)=>observed.push({name,ms}));assert.deepEqual(observed.map(x=>x.name),['Sessão local','Resposta do serviço privado']);observed.length=0;
  await api.request('read',ctx,signal,(name,ms)=>observed.push({name,ms}));assert.equal(calls,2);assert.deepEqual(observed.map(x=>x.name),['Sessão local','Resposta do serviço privado']);assert.ok(observed.every(x=>Number.isFinite(x.ms)&&x.ms>=0));
  });
 
@@ -144,3 +144,5 @@ test('private timing headers expose only bounded allowed durations on successful
  const out:Array<[string,number]>=[];let status=200;const api=createCrmPrivateReviewTransport({...defaults,enabled:true,request:async()=>new Response(null,{status,headers:{'Server-Timing':'crm_auth;dur=12.5, crm_scope;dur=5, crm_scope;dur=9, secret;dur=7, crm_storage;dur=99999, crm_asset;dur=4;desc="private"'}})});
  const ctx={...scope,assetId:uid(4)};await api.request('read',ctx,signal,(n,m)=>out.push([n,m]));assert.deepEqual(out.slice(2),[['Serviço: autenticação',12.5],['Serviço: validação de escopo',5]]);out.length=0;status=404;await api.request('read',ctx,signal,(n,m)=>out.push([n,m]));assert.equal(out.length,2);
 });
+
+test('authorization timings accept only successful 204 with auth and scope fields',async()=>{const out:Array<[string,number]>=[];let status=204;const api=createCrmPrivateReviewTransport({...defaults,enabled:true,request:async()=>new Response(null,{status,headers:{'Server-Timing':'crm_auth;dur=12.5, crm_scope;dur=5, crm_asset;dur=4, crm_storage;dur=3, secret;dur=7'}})});const ctx={...scope,assetId:uid(4)};await api.request('authorize',ctx,signal,(n,m)=>out.push([n,m]));assert.deepEqual(out.slice(2),[['Serviço: autenticação',12.5],['Serviço: validação de escopo',5]]);out.length=0;status=404;await api.request('authorize',ctx,signal,(n,m)=>out.push([n,m]));assert.equal(out.length,2);});

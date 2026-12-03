@@ -158,6 +158,9 @@ try{
  const pdfTimes=await findings.locator('details').filter({has:page.getByText('Tempo por etapa',{exact:true})}).last().innerText();
  assert.match(pdfTimes,/Espera pelo motor PDF: \d+\.\d{2} s/);
  assert.match(pdfTimes,/Abertura do PDF: \d+\.\d{2} s/);
+ await findings.getByText('Detalhes das autorizações (já incluídos em Autorizações)',{exact:true}).click();
+ const authTimes=await findings.locator('details').filter({has:page.getByText('Detalhes das autorizações (já incluídos em Autorizações)',{exact:true})}).last().innerText();
+ assert.match(authTimes,/Autorização 1 — Antes da leitura: \d+\.\d{2} s/);assert.match(authTimes,/Autorização 2 — Após a leitura: \d+\.\d{2} s/);assert.match(authTimes,/Autorização 3 — Antes de entregar o resultado: \d+\.\d{2} s/);assert.equal((authTimes.match(/Autorização \d+ —/g)||[]).length,3);console.log('CRM_IMG015_THREE_AUTHORIZATION_TIMINGS_PASS');
  console.log('CRM_PDF_PREPARATION_OVERLAP_PASS');
  const itemTable=page.getByRole('table',{name:'Itens reconhecidos no documento'});
  assert.equal(await itemTable.getByRole('columnheader').count(),4);
