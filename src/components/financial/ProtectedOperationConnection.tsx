@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {supabase} from '@/integrations/supabase/client';
 import {ProtectedOperationPanel,type ProtectedOperationTransport} from './ProtectedOperationPanel';
-import {readOperationRequest,type OperationIdentity} from '@/lib/financial/protectedOperationView';
+import {readOperationRequest,reserveProtectedReference,acknowledgeProtectedReference,type OperationIdentity} from '@/lib/financial/protectedOperationView';
 
 // Cut-ready transport for the existing LAB contract. Deliberately not mounted
 // in AccountsManager: caller activation requires a coordinated authorized cut.
@@ -40,11 +40,15 @@ function Connection({identity}:{identity:OperationIdentity}){
 type TransferPayload={source_id:string;target_id:string;value:string;movement_date:string;note:string};
 type InvoicePayload={card_id:string;source_id:string;movement_date:string;period_start:string;period_end:string;items:{id:string;value:string;paid:string;due_date:string}[]};
 type RequestDraft={kind:'transfer';payload:TransferPayload}|{kind:'invoice';payload:InvoicePayload};
-// Caller must preserve the same ID and immutable draft BEFORE dispatch and on error.
-// Only creates the protected request; status and owner approval remain separate.
+// Persist an opaque recovery reference before dispatch. No automatic retry or
+// fallback, no payload stored locally. The caller must retain the original draft.
+// Still a LAB candidate; mounting requires coordinated activation.
 export async function requestProtectedOperation(requestId:string,draft:RequestDraft):Promise<OperationIdentity>{
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId))throw Error('Identidade de solicitação inválida.');
+ reserveProtectedReference(localStorage,draft.kind,requestId);
  const {data,error}=await (supabase.rpc as any)('fin_e3_request_operation_v1',{p_request:requestId,p_kind:draft.kind,p_payload:draft.payload});
  if(error)throw Error('Solicitação não confirmada. Preserve o ID e a proposta original.');
- return readOperationRequest(data,requestId,draft.kind);
+ const identity=readOperationRequest(data,requestId,draft.kind);
+ acknowledgeProtectedReference(localStorage,identity);
+ return identity;
 }
