@@ -131,3 +131,17 @@ export function isManualDeletionCandidate(entry:{
 }){
  return entry.lifecycle_status==='active'&&entry.value_paid!==null&&/^(0+)(\.0+)?$/.test(String(entry.value_paid))&&entry.payment_date===null&&entry.is_conciliated===false&&entry.order_id===null&&entry.purchase_order_id===null&&entry.parent_entry_id===null&&entry.recurrence_series_id===null;
 }
+
+/** Evidence handoff for a whole obligation, not a correction decision or verified receipt. */
+export function prepareIntegrityEvidence(finding:ReturnType<typeof analyzeFinancialIntegrity>['entryFindings'][number],checkedAt:string){
+ const steps:string[]=[];
+ if(finding.materialAbove||finding.above)steps.push('Conferir todos os comprovantes de baixa, valor da obrigação e eventual acréscimo ou duplicidade; não presumir estorno.');
+ if(finding.subcentOpen||finding.fractionalValue)steps.push('Conferir o valor documental e a precisão de cada movimento; não arredondar o histórico.');
+ if(finding.paidMismatch)steps.push('Conciliar o acumulado registrado com todos os movimentos e identificar a origem da diferença.');
+ if(finding.missingAccount>0)steps.push('Confirmar a conta e o fato de caixa de cada movimento sem vínculo identificado.');
+ if(finding.orderId||finding.purchaseId)steps.push('Conferir a origem comercial ou de compra, seus documentos, cancelamentos e vínculos.');
+ if(finding.flags.includes('Conciliado — revisão protegida'))steps.push('Encaminhar à revisão competente de conciliação antes de alterar.');
+ steps.push('Identificar a natureza da ocorrência e a evidência documental antes de propor qualquer alteração.');
+ const lines=['P05 — CONFERÊNCIA DE EVIDÊNCIAS (NÃO EXECUTADA)','Consulta: '+checkedAt,'Obrigação: '+finding.id,'Origem: '+(finding.purchaseNumber??finding.orderNumber??'Não identificada pelo número'),'Compra ID: '+(finding.purchaseId??'—'),'Pedido ID: '+(finding.orderId??'—'),'Tipo: '+finding.type+' | Estado: '+(finding.lifecycleStatus??'Não informado'),'Valor registrado: '+finding.due,'Pago registrado: '+(finding.paid??'Não informado'),'Soma dos movimentos: '+finding.movementSum,'Diferença exata: '+finding.residual,'Ocorrências: '+finding.flags.join('; '),'Movimentos visíveis:',...finding.trace.map(m=>[m.id,m.movement_date??'Data não informada',m.accountName??'Conta não identificada',m.account_id??'Sem ID de conta',m.value].join(' | ')),'Conferências necessárias:',...steps.map((s,i)=>(i+1)+'. '+s),'Leitura da sessão, sem comprovação documental, autorização ou mudança financeira.'];
+ return {steps,text:lines.join('\n')};
+}

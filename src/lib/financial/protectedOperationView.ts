@@ -20,3 +20,10 @@ export function operationStatusView(raw:unknown,expected:OperationIdentity,now:n
  if(s.state==='expired'||(s.state==='approved'&&Number.isFinite(timestamp(s.approved_until))&&timestamp(s.approved_until)<=now)||(s.state==='pending'&&Number.isFinite(timestamp(s.request_expires_at))&&timestamp(s.request_expires_at)<=now))return {state:'expired',canExecute:false,message:'Solicitação expirada; nenhuma execução automática.',receipt:null};
  return review();
 }
+
+/** Request acknowledgement supplies identity only, never authority to execute. */
+export function readOperationRequest(raw:unknown,requestId:string,kind:OperationIdentity['kind']):OperationIdentity{
+ const s=record(raw);
+ if(!s||!requestId||!['transfer','invoice'].includes(kind)||s.contract!=='fin-e3-operation-request-v1'||s.request_id!==requestId||s.kind!==kind||typeof s.payload_hash!=='string'||!/^[a-f0-9]{64}$/.test(s.payload_hash)||!Number.isFinite(timestamp(s.expires_at))||!['pending','approved','executed','expired'].includes(String(s.state)))throw Error('Solicitação não confirmada. Preserve o mesmo ID; não gere outra automaticamente.');
+ return {requestId,kind,payloadHash:s.payload_hash};
+}
