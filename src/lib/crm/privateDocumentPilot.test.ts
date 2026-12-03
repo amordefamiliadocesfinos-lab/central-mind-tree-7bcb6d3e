@@ -1,5 +1,6 @@
 import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+// Browser SSR entry avoids Node's CommonJS stream dependency in the ESM test bundle.
+import { renderToStaticMarkup } from 'react-dom/server.browser';
 import { CrmAssistantCard } from '../../components/crm/CrmAssistantCard';
 import test from 'node:test';
 import { historicalAttachmentReference, createHistoricalDocumentTransport, verifyHistoricalScope } from './historicalDocumentReview';
