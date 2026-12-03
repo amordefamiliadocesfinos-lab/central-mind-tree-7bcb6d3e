@@ -21,7 +21,8 @@ export function reviewCategoryOrigin(entry:LinkedOrigin,categories:Category[]){
  const blocked=(reason:string)=>({state:'review' as const,reason,suggestion:null});
  if(entry.purchase_order_id&&entry.order_id)return blocked('Origens simultâneas; conferir vínculo.');
  if(entry.purchase_order_id){
-  if(entry.type!=='pagar'||entry.purchase?.status!=='recebido')return blocked('Compra não confirmada como recebida; conferir origem.');
+  if(entry.type!=='pagar'||!entry.purchase?.status||['cancelado','cancelled'].includes(entry.purchase.status))return blocked('Compra não confirmada ou cancelada; conferir origem.');
+  if(entry.purchase.status!=='recebido')return {state:'individual' as const,reason:'Compra ainda não confirmada como recebida; conferir individualmente.',suggestion:null};
   const suggestion=suggestCategory(entry,categories);
   if(suggestion)return {state:'linked' as const,reason:'Compra recebida vinculada',suggestion};
   return blocked('Categoria compatível não confirmada.');
@@ -37,7 +38,7 @@ export function reviewCategoryOrigin(entry:LinkedOrigin,categories:Category[]){
    const suggestion=suggestCategory(entry,categories);
    if(suggestion)return {state:'individual' as const,reason:'Logística vinculada; conferir individualmente.',suggestion};
   }
-  return blocked('Canal, estado ou categoria não confirmados para sugestão.');
+  return {state:'individual' as const,reason:'Canal, estado ou categoria não confirmados para sugestão em lote.',suggestion:null};
  }
  return {state:'individual' as const,reason:'Sem origem vinculada; conferir documento e finalidade. Descrição isolada não determina categoria.',suggestion:null};
 }
