@@ -17,7 +17,7 @@ test('inconsistent amounts do not become a refund or deletion instruction',()=>{
  assert.equal(r.classification,'inconsistente');
 });
 
-import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference,recoverReferenceFromStatus,releaseClosedReference,readOwnerOperationReview} from './protectedOperationView.ts';
+import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference,recoverReferenceFromStatus,releaseClosedReference,readOwnerOperationReview,readGr01CutMode} from './protectedOperationView.ts';
 import {previewReversal,type ReversalFact,type ReversalInput} from './reversalPreviewCandidate.ts';
 const now=Date.parse('2026-12-02T23:00:00Z');
 const identity={requestId:'request-1',kind:'transfer' as const,payloadHash:'a'.repeat(64)};
@@ -124,4 +124,14 @@ test('owner reviews exact server values and only an unresolved matching request'
  const invoice={...raw,kind:'invoice',payload:{source_id:source,card_id:target,movement_date:'2026-12-02',period_start:'2026-12-01',period_end:'2026-12-31',items:[item]}};
  assert.equal(readOwnerOperationReview(invoice,inv,now).kind,'invoice');
  assert.throws(()=>readOwnerOperationReview({...invoice,payload:{...invoice.payload,items:[item,item]}},inv,now));
+});
+
+test('server cut mode is authoritative and fails closed on unknown or pause',()=>{
+ const missing={code:'PGRST202',message:'Could not find public.fin_gr01_cut_status_v1'};
+ assert.equal(readGr01CutMode(null,missing,false),'legacy');
+ assert.equal(readGr01CutMode(null,missing,true),'unknown');
+ assert.equal(readGr01CutMode(null,{code:'PGRST202',message:'other function'},false),'unknown');
+ assert.equal(readGr01CutMode(null,{code:'42501'},false),'unknown');
+ for(const mode of ['staged','active','paused'] as const)assert.equal(readGr01CutMode({contract:'fin-gr01-cut-v1',mode},null,false),mode);
+ assert.equal(readGr01CutMode({contract:'wrong',mode:'active'},null,false),'unknown');
 });
