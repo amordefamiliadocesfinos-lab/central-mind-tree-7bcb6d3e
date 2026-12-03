@@ -101,7 +101,21 @@ function imagePaymentSummary(text,page,confidence){
  const entries={amount:[],date:[]};
  const labelType=v=>/^(?:valor(?: do pagamento| pago| total)?|total)$/.test(v)?'amount':/^(?:data(?: e hora|\/hora| do pagamento)?)$/.test(v)?'date':null;
  for(let i=0;i<rows.length;i++){
-  const row=rows[i],m=/^([^:]{1,45})(?::\s*(.*))?$/.exec(row.value);
+  const row=rows[i];
+  // Observed card receipt layout: one installment and a literal total on the same line.
+  // A malformed or conflicting occurrence counts as a candidate and prevents fallback.
+  if(/^pagamento(?:\s|:|$)/i.test(row.value)){
+   const m=/^pagamento\s+1x\s+(R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2})\s+\((R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2})\)$/i.exec(row.value);
+   const same=m&&m[1].replace(/[\s.]/g,'')===m[2].replace(/[\s.]/g,'');
+   entries.amount.push(same?{value:m[2],line:row.line}:null);
+   continue;
+  }
+  if(/^data\s+de\s+pagamento(?:\s|:|$)/i.test(row.value)){
+   const m=/^data\s+de\s+pagamento\s+(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2})$/i.exec(row.value);
+   entries.date.push(m?{value:m[1],line:row.line}:null);
+   continue;
+  }
+  const m=/^([^:]{1,45})(?::\s*(.*))?$/.exec(row.value);
   if(!m)continue;
   const key=labelType(canon(m[1]));
   if(!key)continue;

@@ -50,3 +50,23 @@ test('IMG03.1 low confidence still suppresses fields, PDF summary behavior uncha
  const low=await summaryResult(paymentSummaryFixture,44);assert.equal(low.hints.length,0);assert.equal(low.documentKind,'Tipo não identificado');assert.equal(low.imageQuality.status,'uncertain');
  const pdf=await summaryResult(paymentSummaryFixture,90,'application/pdf');assert.equal(pdf.hints.length,0);assert.equal(pdf.documentKind,'Tipo não identificado');assert.equal(pdf.imageQuality,undefined);
 });
+
+const observedCardFixture='Resumo do pagamento\nPagamento 1x R$ 123,45 (R$ 123,45)\nTitular do cartão [omitido]\nCartão [omitido]\nID de cobrança [omitido]\nData de pagamento 10/11/2026 10:30';
+test('IMG03.1 residual observed card layout: one installment, matching total and literal date with physical lines',async()=>{
+ for(const mime of ['image/png','image/jpeg']){
+  const r=await summaryResult(observedCardFixture,90,mime);
+  assert.equal(r.documentKind,'Comprovante de pagamento');assert.equal(r.authority,'consultivo_nao_homologado');assert.equal(r.imageQuality.status,'review_fields');
+  assert.deepEqual(r.hints.map(h=>[h.label,h.value,h.page,h.line,h.source]),[['Valor declarado no comprovante','R$ 123,45',1,2,'ocr'],['Data/hora declarada','10/11/2026 10:30',1,6,'ocr']]);
+  for(const h of r.hints)assert.ok(r.textPages[0].text.split(/\r?\n/)[h.line-1].includes(h.value));
+  assert.equal(r.textPages[0].text,observedCardFixture);
+ }
+ console.log('CRM_IMG031_OBSERVED_CARD_LAYOUT_PASS');
+});
+test('IMG03.1 residual rejects conflicts, malformed amounts, multiple installments, duplicate dates and bypass',async()=>{
+ for(const raw of [observedCardFixture.replace('(R$ 123,45)','(R$ 124,45)'),observedCardFixture.replace('1x','2x'),observedCardFixture.replace(' (R$ 123,45)',''),observedCardFixture.replace('10/11/2026','31/11/2026'),observedCardFixture.replace('10:30','25:30'),observedCardFixture.replace(' 10:30',''),observedCardFixture+'\nValor: R$ 123,45',observedCardFixture+'\nData: 10/11/2026',observedCardFixture+'\nPagamento 1x R$ 123,45 (R$ 123,45)',observedCardFixture+'\nData de pagamento 10/11/2026 10:30',paymentSummaryFixture+'\nPagamento 2x R$ 123,45 (R$ 246,90)',paymentSummaryFixture+'\nData de pagamento inválida',observedCardFixture+'\nData de pagamento: 11/11/2026 10:30']){
+  const r=await summaryResult(raw);assert.equal(r.hints.length,0,raw);assert.equal(r.documentKind,'Tipo não identificado');assert.equal(r.imageQuality.paymentSummary,'ambiguous_or_incomplete');assert.equal(r.textPages[0].text,raw);
+ }
+ const low=await summaryResult(observedCardFixture,44);assert.equal(low.hints.length,0);assert.equal(low.documentKind,'Tipo não identificado');
+ const pdf=await summaryResult(observedCardFixture,90,'application/pdf');assert.equal(pdf.hints.length,0);assert.equal(pdf.imageQuality,undefined);
+ console.log('CRM_IMG031_OBSERVED_CARD_GUARDS_PASS');
+});
