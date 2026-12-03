@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyzeFinancialIntegrity ,previewMovementRectification,isManualDeletionCandidate} from './integrityDiagnostics.ts';
+import { analyzeFinancialIntegrity ,previewMovementRectification,isManualDeletionCandidate,prepareIntegrityEvidence} from './integrityDiagnostics.ts';
 const entry = (id: string, value: string, paid: string, order_id: string | null = null, type = 'receber', is_conciliated = false) => ({id,type,description:id,order_id,value,value_paid:paid,lifecycle_status:'active',is_conciliated});
 const movement = (id: string, entry_id: string, value: string, account_id = 'a') => ({id,entry_id,value,account_id});
 const account = (current_balance: string) => ({id:'a',name:'Caixa',initial_balance:'0',current_balance});
@@ -55,4 +55,14 @@ test('material excess remains distinct from precision noise and exposes canceled
 test('canceled order with an otherwise consistent paid active obligation requires review',()=>{
  const r=analyzeFinancialIntegrity([entry('e','100','100','o')],[movement('m','e','100')],[account('100')],[{id:'o',order_number:'PED',total_value:'100',status:'cancelado'}]);
  assert.equal(r.entryFindings.length,1);assert.equal(r.entryFindings[0].cancelledOrderWithMovement,true);assert.equal(r.entryFindings[0].requiresReview,true);assert.equal(r.entryFindings[0].materialAbove,false);
+});
+
+test('P05 evidence handoff preserves complete movement references, exact values and no inferred decision',()=>{
+ const r=analyzeFinancialIntegrity([entry('e','40','80',null,'pagar')],[{...movement('m1','e','40'),movement_date:'2026-11-12'}, {...movement('m2','e','40'),account_id:null}],[account('40')],[]);
+ const out=prepareIntegrityEvidence(r.entryFindings[0],'02/12/2026');
+ assert.match(out.text,/Valor registrado: 40/);assert.match(out.text,/Pago registrado: 80/);assert.match(out.text,/Diferença exata: -40/);assert.match(out.text,/m1 \| 2026-11-12/);assert.match(out.text,/m2 \| Data não informada \| Conta não identificada/);assert.match(out.text,/não presumir estorno/);assert.match(out.text,/sem comprovação documental/);
+});
+test('P05 subcent evidence preserves exact residual and requires documentary review',()=>{
+ const r=analyzeFinancialIntegrity([entry('e','372.000000000000024','372')],[movement('m','e','372')],[account('372')],[]);
+ const out=prepareIntegrityEvidence(r.entryFindings[0],'fixture');assert.match(out.text,/0\.000000000000024/);assert.match(out.text,/não arredondar o histórico/);
 });
