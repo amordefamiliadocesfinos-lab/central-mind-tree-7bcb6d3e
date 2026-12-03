@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence,industrialCostGaps} from './industrialEvidence.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates} from './industrialEvidence.ts';
 test('only received invoiced same unit and identity before cutoff',()=>{const r={id:'a',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01'}};assert.equal(acquisitionReference([r],'p',null,'g','2026-11-02')?.cost,.1);assert.equal(acquisitionReference([r],'p',null,'kg','2026-11-02'),null);assert.equal(acquisitionReference([r],'p',null,'g','2026-10-30'),null);});
 test('process cost counted once and pending consumption visible',()=>{const r=productionEvidence({quantity:10,status:'confirmed'},[{id:'c',quantity_consumed:20,quantity_applied:null,adjustment_status:'pending'}],[{id:'p',total_value:3}]);assert.equal(r?.laborPerUnit,.3);assert.equal(r?.pending,1);assert.equal(productionEvidence({quantity:10,status:'reversed'},[],[]),null);});
 test('stock coverage uses exact variant and unit, temporal cutoff and independent sources',()=>{
@@ -81,4 +81,14 @@ test('industrial gaps group exact identity/unit/reason and keep affected facts w
  const r=industrialCostGaps([{id:'f1',costs:a},{id:'f2',costs:b}]);
  assert.equal(r.length,3);assert.equal(r[0].lines,2);assert.equal(r[0].factCount,2);assert.deepEqual(r[0].factIds,['f1','f2']);assert.equal(r[0].unit,'g');
  assert.throws(()=>industrialCostGaps([{id:'f1',costs:a},{id:'f1',costs:b}]));
+});
+
+test('intermediate candidates require prior confirmed exact identity and compatible catalog unit; never infer lot cost',()=>{
+ const fact={id:'consumer',product_id:'finished',variant_id:null,quantity:5,status:'confirmed',occurred_at:'2026-11-03T10:00:00Z',product:{unit:'un'},variant:null};
+ const line={id:'c',component_id:'filling',variant_id:'v',quantity_consumed:20,quantity_applied:20,adjustment_status:'applied',unit_snapshot:'g',component:{name:'Recheio',category:null,is_manufactured:true,is_intermediate:true},variant:{product_id:'filling',variant_name:'V'}};
+ const prior={...fact,id:'prior',product_id:'filling',variant_id:'v',occurred_at:'2026-11-03T08:00:00Z',product:{unit:'kg'},variant:{product_id:'filling',unit:'g'}};
+ assert.deepEqual(intermediateProductionCandidates(fact,line,[prior,{...prior,id:'future',occurred_at:fact.occurred_at},{...prior,id:'wrong',variant_id:'other'},{...prior,id:'reversed',status:'reversed'}]),{state:'prior_candidate',ids:['prior']});
+ assert.equal(intermediateProductionCandidates(fact,line,[{...prior,variant:{product_id:'filling',unit:'kg'}}]).state,'unit_review');
+ assert.equal(intermediateProductionCandidates(fact,line,[]).state,'no_prior_fact');
+ assert.equal(intermediateProductionCandidates(fact,{...line,unit_snapshot:null},[prior]).state,'identity_review');
 });
