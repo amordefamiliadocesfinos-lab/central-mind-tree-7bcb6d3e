@@ -114,3 +114,45 @@ test('elapsed budget checked before and after durable result',async()=>{
   let time=0;const b=setup({budgetMs:100,now:()=>time,persist:async e=>{time=101;return {status:'stored',eventKey:e.eventKey};}});
   assert.equal((await b.receive(request())).status,503);
 });
+
+test('Live Verify window is opt-in, expires, and never persists code 0',async()=>{
+ let wall=1800000000000;
+ const traces=[];
+ const probe={code:0,data:{}};
+ const {receive,calls}=setup({verifyProbeUntil:wall+60000,wallNow:()=>wall,onVerifyProbe:v=>traces.push(v)});
+ assert.equal((await receive(request(probe))).status,204);
+ assert.equal(calls.length,0);
+ assert.equal(traces[0].accepted,true);
+ assert.equal((await receive(request(probe,url,'wrong'))).status,401);
+ assert.equal(traces.length,1);
+ for(const malformed of [{code:0},{...probe,shop_id:101},{...probe,timestamp:1},{...probe,partner_id:98},{code:4,data:{}},{...probe,data:'x'.repeat(4100)}]){
+  assert.equal((await receive(request(malformed))).status,422);
+ }
+ assert.equal(calls.length,0);
+ assert.equal((await receive(request())).status,204);
+ assert.equal(calls.length,1);
+ wall+=60000;
+ assert.equal((await receive(request(probe))).status,422);
+ assert.equal((await receive(request())).status,204);
+ assert.equal(calls.length,2);
+ assert.equal((await setup().receive(request(probe))).status,422);
+ assert.equal((await setup({enabled:false,verifyProbeUntil:wall+60000,wallNow:()=>wall}).receive(request(probe))).status,503);
+ assert.equal((await setup({verifyProbeUntil:wall+900001,wallNow:()=>wall}).receive(request(probe))).status,503);
+});
+test('Live Verify window cannot turn failed or pending commercial persistence into ACK',async()=>{
+ const opts={verifyProbeUntil:Date.now()+60000};
+ for(const persist of [async()=>null,async e=>({status:'queued',eventKey:e.eventKey}),async()=>{throw Error('fixture');}]){
+  const {receive}=setup({...opts,persist});
+  assert.equal((await receive(request({code:0,data:{}}))).status,204);
+  assert.equal((await receive(request())).status,503);
+ }
+ let release,event,settled=false;
+ const {receive}=setup({...opts,persist:e=>{event=e;return new Promise(r=>{release=r;});}});
+ const pending=receive(request()).then(r=>{settled=true;return r;});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(settled,false);
+ assert.equal((await receive(request({code:0,data:{}}))).status,204);
+ assert.equal(settled,false);
+ release({status:'stored',eventKey:event.eventKey});
+ assert.equal((await pending).status,204);
+});

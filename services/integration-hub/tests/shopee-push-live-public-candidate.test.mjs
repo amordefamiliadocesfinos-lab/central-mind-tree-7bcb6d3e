@@ -6,8 +6,8 @@ import {makeLivePushPublicHandler} from '../src/shopee-push-live-public-candidat
 import {makeScopedPushPersistence} from '../src/shopee-push-persistence-transport-candidate.mjs';
 const path='/callbacks/shopee/order-status',callbackUrl='https://fixture.invalid'+path;
 const partnerKey='synthetic-partner-key',persistenceSecret='synthetic-persistence-key';
-function request(url=path,method='POST',tamper=false){
- const body=Buffer.from(JSON.stringify({code:3,shop_id:101,timestamp:101,data:{ordersn:'FIXTURE1',status:'READY_TO_SHIP',update_time:100}}));
+function request(url=path,method='POST',tamper=false,value={code:3,shop_id:101,timestamp:101,data:{ordersn:'FIXTURE1',status:'READY_TO_SHIP',update_time:100}}){
+ const body=Buffer.from(JSON.stringify(value));
  const sig=createHmac('sha256',partnerKey).update(callbackUrl+'|').update(body).digest('hex');
  return Object.assign(Readable.from([body]),{url,method,rawHeaders:['Authorization',tamper?'0'.repeat(64):sig,'Content-Length',String(body.length)]});
 }
@@ -37,4 +37,24 @@ test('public callback ACK requires matching committed receipt; ambiguous commit 
  assert.equal(records.size,1);
  assert.equal((await h(request())).status,204);
  assert.equal(records.size,1);
+});
+
+test('public Live boundary admits only authenticated technical probes in the window, never calls Core for them',async()=>{
+ let calls=0;
+ const options={enabled:true,callbackUrl,partnerId:2047685,partnerKey,persistenceSecret,send:async()=>{calls++;throw Error('fixture offline');}};
+ const h=makeLivePushPublicHandler({...options,verifyProbeUntil:Date.now()+60000});
+ const probe={code:0,data:{}};
+ assert.equal((await h(request(path,'POST',false,probe))).status,204);
+ assert.equal((await h(request(path,'POST',true,probe))).status,401);
+ const duplicate=request(path,'POST',false,probe);
+ duplicate.rawHeaders.push('Authorization',duplicate.rawHeaders[1]);
+ assert.equal((await h(duplicate)).status,401);
+ assert.equal(calls,0);
+ assert.equal((await h(request())).status,503);
+ assert.equal(calls,1);
+ for(const extra of [{},{verifyProbeUntil:Date.now()-1},{enabled:false,verifyProbeUntil:Date.now()+60000}]){
+  const off=makeLivePushPublicHandler({...options,...extra});
+  assert.equal((await off(request(path,'POST',false,probe))).status,extra.enabled===false?503:422);
+ }
+ assert.equal(calls,1);
 });

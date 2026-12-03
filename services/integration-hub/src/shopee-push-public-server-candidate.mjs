@@ -17,6 +17,15 @@ if(diagnostic && (liveEnabled || !partnerKey || !callbackUrl ||
  throw Error('invalid_push_verify_diagnostic_configuration');
 }
 
+// Save may perform a second technical Verify after Live ingress is ready.
+ // Keep this window independent of the earlier diagnostic-only mode.
+const liveVerify=process.env.SHOPEE_PUSH_LIVE_VERIFY_UNTIL;
+const liveVerifyUntil=liveVerify===undefined?undefined:Date.parse(liveVerify);
+if(liveVerify!==undefined && (!liveEnabled || diagnostic ||
+  !Number.isFinite(liveVerifyUntil) || liveVerifyUntil > Date.now()+15*60_000)){
+ throw Error('invalid_push_live_verify_configuration');
+}
+
 // The temporary Verify window accepts only the signed technical probe, never an order event.
 async function inspectVerify(req){
  if(req.method!=='POST')return {status:405,body:''};
@@ -63,6 +72,8 @@ async function inspectVerify(req){
 
 const handle=makeLivePushPublicHandler({
  enabled:liveEnabled,
+ verifyProbeUntil:liveVerifyUntil,
+ onVerifyProbe:metadata=>console.log(JSON.stringify(metadata)),
  callbackUrl:process.env.SHOPEE_PUSH_CALLBACK_URL,
  partnerId:Number(process.env.SHOPEE_PUSH_PARTNER_ID),
  partnerKey:process.env.SHOPEE_PUSH_PARTNER_KEY,

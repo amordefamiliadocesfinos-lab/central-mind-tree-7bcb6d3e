@@ -13,6 +13,7 @@ export function makeOrderStatusReceiver({
   enabled = false, callbackUrl, partnerId, partnerKey, persist,
   maxBodyBytes = 65536, budgetMs = 2000,
   now = () => performance.now(),
+  verifyProbeUntil, wallNow = Date.now, onVerifyProbe = () => {},
 } = {}) {
   let configValid = false;
   try {
@@ -22,7 +23,10 @@ export function makeOrderStatusReceiver({
       (typeof partnerKey === 'string' || Buffer.isBuffer(partnerKey)) &&
       partnerKey.length > 0 && typeof persist === 'function' &&
       positiveInt(maxBodyBytes) && maxBodyBytes <= 1048576 &&
-      positiveInt(budgetMs) && budgetMs <= 2500 && typeof now === 'function';
+      positiveInt(budgetMs) && budgetMs <= 2500 && typeof now === 'function' &&
+      typeof wallNow === 'function' && typeof onVerifyProbe === 'function' &&
+      (verifyProbeUntil === undefined || (Number.isFinite(verifyProbeUntil) &&
+        verifyProbeUntil <= wallNow() + 15 * 60_000));
   } catch { /* refuse unconfigured receiver */ }
 
   return async function receive({ method, authorization, rawBody } = {}) {
@@ -39,6 +43,31 @@ export function makeOrderStatusReceiver({
     try {
       envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody));
     } catch { return reply(400); }
+    // A Save-time provider challenge is not an order. Only the previously
+    // observed authenticated code-0 shape may bypass commercial persistence,
+    // during an explicit short window. The normal code-3 path is unchanged.
+    if (verifyProbeUntil !== undefined && wallNow() < verifyProbeUntil &&
+        (!isObject(envelope) || envelope.code !== 3)) {
+      const object = isObject(envelope);
+      const hasData = object && Object.hasOwn(envelope, 'data');
+      const hasShopId = object && Object.hasOwn(envelope, 'shop_id');
+      const hasTimestamp = object && Object.hasOwn(envelope, 'timestamp');
+      const accepted = object && envelope.code === 0 && hasData &&
+        !hasShopId && !hasTimestamp && rawBody.length <= 4096 &&
+        (!Object.hasOwn(envelope, 'partner_id') || envelope.partner_id === partnerId);
+      const elapsed = now() - start;
+      const timely = Number.isFinite(elapsed) && elapsed >= 0 && elapsed < budgetMs &&
+        wallNow() < verifyProbeUntil;
+      // Safe metadata only: never log the envelope, HMAC, order or shop IDs.
+      try {
+        onVerifyProbe({ event: 'shopee_live_verify_probe', length: rawBody.length,
+          shape: object ? 'object' : 'other_json',
+          code: object && Number.isInteger(envelope.code) && envelope.code >= 0 && envelope.code <= 255 ? envelope.code : null,
+          hasData, hasShopId, hasTimestamp, signatureValid: true,
+          accepted: accepted && timely });
+      } catch { return reply(503); }
+      return reply(!timely ? 503 : accepted ? 204 : 422);
+    }
     if (!isObject(envelope) || envelope.code !== 3 || !positiveInt(envelope.shop_id) ||
         !positiveInt(envelope.timestamp) || !isObject(envelope.data) ||
         (Object.hasOwn(envelope, 'partner_id') && envelope.partner_id !== partnerId)) return reply(422);
