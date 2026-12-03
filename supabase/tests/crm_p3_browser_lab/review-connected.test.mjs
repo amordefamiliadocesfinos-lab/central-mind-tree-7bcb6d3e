@@ -128,7 +128,7 @@ try{
  assert.equal(await originDetails.count(),1);assert.equal(await originDetails.evaluate(e=>e.open),false);
  await findings.getByRole('button',{name:/Maior etapa:/}).click();
  assert.equal(await originDetails.evaluate(e=>e.open),true);
- const times=originDetails.locator('details');assert.equal(await times.count(),1);assert.equal(await times.evaluate(e=>e.open),true);
+ const times=originDetails.locator('details').filter({has:page.getByText('Tempo por etapa',{exact:true})});assert.equal(await times.count(),1);assert.equal(await times.evaluate(e=>e.open),true);
  assert.match(await times.innerText(),/Autorizações: \d+\.\d{2} s/);assert.match(await times.innerText(),/Reconhecimento OCR: \d+\.\d{2} s/);assert.match(await times.innerText(),/Total: \d+\.\d{2} s/);
  assert.match(await times.innerText(),/Recebimento do corpo: \d+\.\d{2} s/);
  console.log('CRM_PRODUCTIVITY_STAGE_TIMINGS_AND_COMPACT_ORIGIN_PASS');
@@ -158,6 +158,9 @@ try{
  const pdfTimes=await findings.locator('details').filter({has:page.getByText('Tempo por etapa',{exact:true})}).last().innerText();
  assert.match(pdfTimes,/Espera pelo motor PDF: \d+\.\d{2} s/);
  assert.match(pdfTimes,/Abertura do PDF: \d+\.\d{2} s/);
+ await findings.getByText('Detalhes das autorizações (já incluídos em Autorizações)',{exact:true}).click();
+ const authTimes=await findings.locator('details').filter({has:page.getByText('Detalhes das autorizações (já incluídos em Autorizações)',{exact:true})}).last().innerText();
+ assert.match(authTimes,/Autorização 1 — Antes da leitura: \d+\.\d{2} s/);assert.match(authTimes,/Autorização 2 — Após a leitura: \d+\.\d{2} s/);assert.match(authTimes,/Autorização 3 — Antes de entregar o resultado: \d+\.\d{2} s/);assert.equal((authTimes.match(/Autorização \d+ —/g)||[]).length,3);console.log('CRM_IMG015_THREE_AUTHORIZATION_TIMINGS_PASS');
  console.log('CRM_PDF_PREPARATION_OVERLAP_PASS');
  const itemTable=page.getByRole('table',{name:'Itens reconhecidos no documento'});
  assert.equal(await itemTable.getByRole('columnheader').count(),4);

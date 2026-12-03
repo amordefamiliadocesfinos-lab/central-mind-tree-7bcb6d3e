@@ -30,18 +30,19 @@ export async function privateReviewCandidate(request,config,ports){
   if(!b||!['resolve','authorize','read'].includes(b.action)||b.purpose!=='ocr'||![b.contact_id,b.conversation_id,b.message_id].every(uuid))return deny();
   const keys=b.action==='resolve'?'action,contact_id,conversation_id,message_id,purpose':'action,asset_id,contact_id,conversation_id,message_id,purpose';
   if(Object.keys(b).sort().join(',')!==keys||(b.action!=='resolve'&&!uuid(b.asset_id)))return deny();
-  // Request-local aggregates; successful read only. No identifiers, values, logs or extra queries.
+  // Request-local aggregates; successful read or authorization only. No identifiers, values, logs or extra queries.
   const times={};const original=ports;
   const measure=(key,fn)=>async(...args)=>{const start=performance.now();try{return await fn(...args)}finally{times[key]=(times[key]??0)+performance.now()-start}};
-  if(b.action==='read')ports={...original,authenticate:measure('crm_auth',(...args)=>original.authenticate(...args)),rpc:measure('crm_scope',(...args)=>original.rpc(...args)),resolve:measure('crm_asset',(...args)=>original.resolve(...args)),storageDownload:measure('crm_storage',(...args)=>original.storageDownload(...args))};
+  if(b.action==='read'||b.action==='authorize')ports={...original,authenticate:measure('crm_auth',(...args)=>original.authenticate(...args)),rpc:measure('crm_scope',(...args)=>original.rpc(...args)),resolve:measure('crm_asset',(...args)=>original.resolve(...args)),storageDownload:measure('crm_storage',(...args)=>original.storageDownload(...args))};
   const actor=await ports.authenticate(token,signal);if(!actor||!uuid(actor.userId)||!uuid(actor.sessionId))return deny();
   const scope=(a,s)=>ports.rpc('crm_pre_p4_lab_resolve_scope',{p_actor:a.userId,p_session:a.sessionId,p_contact:b.contact_id,p_conversation:b.conversation_id,p_message:b.message_id,p_asset:b.asset_id??null},s);
   const asset=await scope(actor,signal);
   if(signal.aborted||!uuid(asset)||(b.action!=='resolve'&&asset!==b.asset_id))return deny();
   if(b.action==='resolve')return Response.json({asset_id:asset},{headers:{'Cache-Control':'no-store'}});
-  if(b.action==='authorize')return new Response(null,{status:204,headers:{'Cache-Control':'no-store'}});
+  const timingHeader=()=>Object.entries(times).map(([k,v])=>k+';dur='+Math.min(15000,v).toFixed(2)).join(', ');
+  if(b.action==='authorize')return new Response(null,{status:204,headers:{'Cache-Control':'no-store','Server-Timing':timingHeader()}});
   const response=await privateRead(new Request('http://127.0.0.1/lab',{method:'POST',headers:{authorization:token},body:JSON.stringify({asset_id:asset,purpose:'ocr'}),signal}),config,{...ports,resolve:async(a,id,purpose,s)=>id===asset&&purpose==='ocr'&&await scope(a,s)===id?ports.resolve(a,id,purpose,s):null});
-  if(response.status===200&&!signal.aborted)response.headers.set('Server-Timing',Object.entries(times).map(([k,v])=>k+';dur='+Math.min(15000,v).toFixed(2)).join(', '));
+  if(response.status===200&&!signal.aborted)response.headers.set('Server-Timing',timingHeader());
   return response;
  }catch{return deny()}
 }

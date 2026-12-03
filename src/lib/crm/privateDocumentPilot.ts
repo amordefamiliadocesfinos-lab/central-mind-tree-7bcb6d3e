@@ -13,13 +13,13 @@ export function createCrmPrivateReviewTransport(options:{enabled:boolean;project
     const project=new URL(options.projectUrl);
     if(project.protocol!=='https:'||project.username||project.password||project.search||project.hash||project.pathname!=='/'||!project.hostname.endsWith('.supabase.co'))throw Error('Projeto inválido');
     const sessionStart=performance.now();const token=await options.getToken();
-    if(action==='read')observeRead?.('Sessão local',performance.now()-sessionStart);
+    if(action==='read'||action==='authorize')observeRead?.('Sessão local',performance.now()-sessionStart);
     if(signal.aborted||typeof token!=='string'||!token||token.length>8192||!options.publishableKey)throw Error('Sessão indisponível');
     const requestStart=performance.now();const response=await fetcher(new URL('/functions/v1/crm-private-document-review',project),{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal,headers:{Authorization:'Bearer '+token,apikey:options.publishableKey,'Content-Type':'application/json'},body:JSON.stringify({action,contact_id:scope.contactId,conversation_id:scope.conversationId,message_id:scope.messageId,purpose:'ocr',...(action==='resolve'?{}:{asset_id:asset})})});
-    if(action==='read'){
+    if(action==='read'||action==='authorize'){
       observeRead?.('Resposta do serviço privado',performance.now()-requestStart);
-      if(response.ok){const labels:Record<string,string>={crm_auth:'Serviço: autenticação',crm_scope:'Serviço: validação de escopo',crm_asset:'Serviço: autorização do ativo',crm_storage:'Serviço: resposta do armazenamento'};const seen=new Set<string>();
-        for(const part of (response.headers.get('Server-Timing')??'').split(',')){const m=part.trim().match(/^(crm_auth|crm_scope|crm_asset|crm_storage);dur=(\d{1,5}(?:\.\d{1,2})?)$/);if(m&&!seen.has(m[1])&&Number(m[2])<=15000){seen.add(m[1]);observeRead?.(labels[m[1]],Number(m[2]));}}
+      if((action==='read'&&response.ok)||(action==='authorize'&&response.status===204)){const labels:Record<string,string>={crm_auth:'Serviço: autenticação',crm_scope:'Serviço: validação de escopo',crm_asset:'Serviço: autorização do ativo',crm_storage:'Serviço: resposta do armazenamento'};const seen=new Set<string>();
+        for(const part of (response.headers.get('Server-Timing')??'').split(',')){const m=part.trim().match(/^(crm_auth|crm_scope|crm_asset|crm_storage);dur=(\d{1,5}(?:\.\d{1,2})?)$/);if(m&&(action==='read'||m[1]==='crm_auth'||m[1]==='crm_scope')&&!seen.has(m[1])&&Number(m[2])<=15000){seen.add(m[1]);observeRead?.(labels[m[1]],Number(m[2]));}}
       }
     }return response;
   }
