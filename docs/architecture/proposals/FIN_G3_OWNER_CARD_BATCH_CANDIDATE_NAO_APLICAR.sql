@@ -22,6 +22,11 @@ CREATE TABLE fin_e3_card_private.owner_card_batches(
  authority_ref text NOT NULL,
  requested_at timestamptz NOT NULL,
  expires_at timestamptz NOT NULL,
+ challenge_id uuid UNIQUE,
+ challenge_factor_id uuid,
+ challenge_bound_at timestamptz,
+ CHECK((challenge_id IS NULL AND challenge_factor_id IS NULL AND challenge_bound_at IS NULL) OR
+       (challenge_id IS NOT NULL AND challenge_factor_id IS NOT NULL AND challenge_bound_at IS NOT NULL)),
  mfa_epoch bigint,
  decided_at timestamptz,
  receipt jsonb,
@@ -117,6 +122,46 @@ BEGIN
  END IF;
  RETURN jsonb_build_object('contract','fin-g3-owner-batch-candidate-v1','request_id',q.id,'account_id',q.account_id,'file_name',q.file_name,'rows',q.rows,'expires_at',q.expires_at);
 END $$;
+-- Native challenge evidence, not a transaction signature. Internal Auth catalog compatibility
+-- must be independently validated against the deployed Auth service before any activation.
+-- Never read OTP codes, MFA secrets, or expose Auth table contents.
+CREATE FUNCTION fin_e3_card_private.bind_owner_challenge(p_id uuid,p_factor uuid,p_challenge uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $bind$
+DECLARE actor uuid:=auth.uid(); sess uuid; q fin_e3_card_private.owner_card_batches%ROWTYPE; g fin_e3_card_private.owner_card_scopes%ROWTYPE; t timestamptz;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'owner session required'; END IF;
+ sess:=(auth.jwt()->>'session_id')::uuid;
+ PERFORM pg_advisory_xact_lock(hashtextextended('FIN-G3-owner-batch:'||actor::text||':'||sess::text,0));
+ SELECT * INTO q FROM fin_e3_card_private.owner_card_batches WHERE id=p_id AND owner_id=actor AND session_id=sess;
+ IF q.id IS NULL THEN RAISE EXCEPTION 'owner batch unavailable'; END IF;
+ SELECT * INTO g FROM fin_e3_card_private.owner_card_scopes WHERE owner_id=actor AND account_id=q.account_id AND enabled AND valid_until>clock_timestamp() FOR SHARE;
+ IF g.owner_id IS NULL OR g.authority_ref IS DISTINCT FROM q.authority_ref THEN RAISE EXCEPTION 'owner card scope required'; END IF;
+ SELECT * INTO q FROM fin_e3_card_private.owner_card_batches WHERE id=p_id AND owner_id=actor AND session_id=sess FOR UPDATE;
+ t:=clock_timestamp();
+ IF q.receipt IS NOT NULL OR q.expires_at<=t OR g.valid_until<=t THEN RAISE EXCEPTION 'owner batch closed'; END IF;
+ IF q.challenge_id IS NOT NULL THEN
+  IF q.challenge_id IS DISTINCT FROM p_challenge OR q.challenge_factor_id IS DISTINCT FROM p_factor THEN RAISE EXCEPTION 'owner challenge already bound'; END IF;
+ ELSE
+  IF p_challenge IS NULL OR p_factor IS NULL OR NOT EXISTS(
+    SELECT 1 FROM auth.mfa_challenges c JOIN auth.mfa_factors f ON f.id=c.factor_id
+    WHERE c.id=p_challenge AND c.factor_id=p_factor AND f.user_id=actor AND f.factor_type='totp' AND f.status='verified'
+      AND c.created_at>=q.requested_at AND c.created_at<=t AND c.verified_at IS NULL)
+  THEN RAISE EXCEPTION 'fresh unverified owner challenge required'; END IF;
+  IF EXISTS(SELECT 1 FROM fin_e3_card_private.owner_card_batches z WHERE z.challenge_id=p_challenge)
+  THEN RAISE EXCEPTION 'owner challenge already used'; END IF;
+  UPDATE fin_e3_card_private.owner_card_batches SET challenge_id=p_challenge,challenge_factor_id=p_factor,challenge_bound_at=t WHERE id=q.id;
+ END IF;
+ RETURN jsonb_build_object('contract','fin-g3-owner-challenge-candidate-v1','request_id',p_id,'challenge_id',p_challenge,'factor_id',p_factor);
+END $bind$;
+REVOKE ALL ON FUNCTION fin_e3_card_private.bind_owner_challenge(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION fin_e3_card_private.bind_owner_challenge(uuid,uuid,uuid) TO authenticated;
+CREATE FUNCTION public.fin_g3_owner_card_bind_candidate_v1(p_id uuid,p_factor uuid,p_challenge uuid)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+ SELECT fin_e3_card_private.bind_owner_challenge(p_id,p_factor,p_challenge)
+$;
+REVOKE ALL ON FUNCTION public.fin_g3_owner_card_bind_candidate_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.fin_g3_owner_card_bind_candidate_v1(uuid,uuid,uuid) TO authenticated;
+
 CREATE FUNCTION public.fin_g3_owner_card_confirm_candidate_v1(p_id uuid,p_confirm boolean)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=auth.uid(); sess uuid; q fin_e3_card_private.owner_card_batches%ROWTYPE; g fin_e3_card_private.owner_card_scopes%ROWTYPE; t timestamptz; proof bigint; amr jsonb; result jsonb;
@@ -141,10 +186,19 @@ BEGIN
  SELECT max((v->>'timestamp')::bigint) INTO proof FROM jsonb_array_elements(amr) v WHERE v->>'method'='totp' AND v->>'timestamp' ~ '^[0-9]{1,12}$';
  IF proof IS NULL OR proof<=extract(epoch FROM q.requested_at) OR proof>extract(epoch FROM t) OR proof<=extract(epoch FROM t)-300 THEN RAISE EXCEPTION 'fresh owner authentication required'; END IF;
  IF EXISTS(SELECT 1 FROM fin_e3_card_private.owner_card_batches z WHERE z.owner_id=actor AND z.session_id=sess AND z.mfa_epoch=proof) THEN RAISE EXCEPTION 'owner authentication already used'; END IF;
+ -- A different successful MFA challenge is not evidence for this batch.
+ IF q.challenge_id IS NULL OR NOT EXISTS(
+  SELECT 1 FROM auth.mfa_challenges c JOIN auth.mfa_factors f ON f.id=c.factor_id
+  WHERE c.id=q.challenge_id AND c.factor_id=q.challenge_factor_id AND f.user_id=actor AND f.factor_type='totp' AND f.status='verified'
+  AND c.created_at>=q.requested_at AND c.created_at<=q.challenge_bound_at
+  AND c.verified_at>=q.challenge_bound_at AND c.verified_at<=t AND c.verified_at>t-interval '5 minutes'
+  AND abs(extract(epoch FROM c.verified_at)-proof)<=5)
+ THEN RAISE EXCEPTION 'bound owner challenge not verified'; END IF;
  -- Defense in depth against competing live requests, including imported historical test rows.
  IF EXISTS(SELECT 1 FROM fin_e3_card_private.owner_card_batches z WHERE z.owner_id=actor AND z.session_id=sess AND z.id<>q.id AND z.receipt IS NULL AND z.expires_at>t) THEN RAISE EXCEPTION 'another owner batch pending'; END IF;
- -- NOTE: TOTP AMR is session-level, not an operation-specific attestation. This candidate
- -- remains laboratory-only until independent review establishes an isolated confirmation channel.
+ -- A native verified challenge is narrower than session AMR, but is not a transaction signature.
+ -- The Auth challenge catalog does not itself identify a session. This candidate stays
+ -- laboratory-only pending independent validation of session isolation and native Auth semantics.
  -- Atomic: reserve the proof and write the exact stored batch; any failure rolls back.
  UPDATE fin_e3_card_private.owner_card_batches SET mfa_epoch=proof,decided_at=t,receipt=jsonb_build_object('pending',true) WHERE id=q.id;
  result:=fin_e3_card_private.owner_batch_write(q.account_id,q.file_name,q.rows);
