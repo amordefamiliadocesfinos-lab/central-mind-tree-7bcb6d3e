@@ -3,7 +3,7 @@ import {Button} from '@/components/ui/button';
 import {supabase} from '@/integrations/supabase/client';
 
 type Purchase={mode:string;type:string;hash:string;description:string;external_id:string;movement_date:string;value:string;category_id:string};
-type Props={accountId:string;accountName:string;fileName:string;rows:Purchase[];disabled:boolean;onImported:()=>void;onUncertain:()=>void};
+type Props={accountId:string;accountName:string;fileName:string;rows:Purchase[];disabled:boolean;onImported:()=>void;onUncertain:()=>void;onBusyChange:(busy:boolean)=>void};
 const contract='fin-g3-owner-batch-candidate-v1';
 const equal=(a:unknown,b:unknown):boolean=>{
  if(a===b)return true;
@@ -14,7 +14,7 @@ const equal=(a:unknown,b:unknown):boolean=>{
 };
 // Candidate is absent unless the server explicitly reports this specific account scope.
 // It never uses or grants the existing G3 authorization, nor authorizes corrections.
-export function OwnerCardBatchCandidate({accountId,accountName,fileName,rows,disabled,onImported,onUncertain}:Props){
+export function OwnerCardBatchCandidate({accountId,accountName,fileName,rows,disabled,onImported,onUncertain,onBusyChange}:Props){
  const [ready,setReady]=useState(false),[request,setRequest]=useState<{id:string;expiresAt:number}|null>(null),[factor,setFactor]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const inFlight=useRef(false),requestId=useRef<string|null>(null),alive=useRef(true);
  useEffect(()=>{alive.current=true;let active=true;
@@ -25,9 +25,9 @@ export function OwnerCardBatchCandidate({accountId,accountName,fileName,rows,dis
  },[accountId]);
  const run=async(fn:()=>Promise<void>)=>{
   if(inFlight.current||disabled)return;
-  inFlight.current=true;setBusy(true);setMessage('');
+  inFlight.current=true;onBusyChange(true);setBusy(true);setMessage('');
   try{await fn();}catch{if(alive.current)setMessage('Não foi possível confirmar a solicitação. Nenhuma liberação é presumida.');}
-  finally{inFlight.current=false;if(alive.current){setBusy(false);setCode('');}}
+  finally{inFlight.current=false;onBusyChange(false);if(alive.current){setBusy(false);setCode('');}}
  };
  const prepare=()=>run(async()=>{
   const factors=await supabase.auth.mfa.listFactors();
