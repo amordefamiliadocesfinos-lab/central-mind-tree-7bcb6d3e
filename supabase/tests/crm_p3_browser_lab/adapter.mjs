@@ -25,6 +25,8 @@ function dimensions(bytes,mime){
 const pixelCheck=(w,h)=>{if(!Number.isSafeInteger(w)||!Number.isSafeInteger(h)||w<1||h<1||w*h>OCR_LIMITS.pagePixels)throw Error('Limite de pixels')};
 function canvas(w,h){pixelCheck(w,h);const c=document.createElement('canvas');c.width=w;c.height=h;return c}
 const clear=c=>{c.width=0;c.height=0};
+// Small ephemeral sample; a tonal range is not a legibility or orientation classifier.
+function sampledToneRange(source){let sample;try{sample=canvas(64,64);const ctx=sample.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,64,64);ctx.drawImage(source,0,0,64,64);const data=ctx.getImageData(0,0,64,64).data;let min=255,max=0;for(let i=0;i<data.length;i+=4){const y=Math.round(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2]);min=Math.min(min,y);max=Math.max(max,y)}data.fill(0);return max-min}catch{return null}finally{if(sample)clear(sample)}}
 // Start only the fixed local PDF engine; no document bytes or context are supplied.
 export function beginPdfPreparation(){
  const worker=pdfjs.PDFWorker.create({});
@@ -41,7 +43,7 @@ export async function rasterize(bytes,mime,limits,signal,warm,observePreparation
   let bitmap=await createImageBitmap(new Blob([bytes],{type:mime}),{imageOrientation:'none'});
   try{ensure(signal);pixelCheck(bitmap.width,bitmap.height);if(bitmap.width!==w||bitmap.height!==h)throw Error('Dimensões divergentes')}
   catch(e){bitmap.close();throw e}
-  return {pageCount:1,async page(i,s){ensure(s);if(i!==1||!bitmap)throw Error('Página');const c=canvas(w,h);c.getContext('2d').drawImage(bitmap,0,0);return {width:w,height:h,image:c,close:()=>clear(c)}},close(){bitmap?.close();bitmap=null}};
+  return {pageCount:1,async page(i,s){ensure(s);if(i!==1||!bitmap)throw Error('Página');const c=canvas(w,h);c.getContext('2d').drawImage(bitmap,0,0);return {width:w,height:h,image:c,sampledToneRange:sampledToneRange(c),close:()=>clear(c)}},close(){bitmap?.close();bitmap=null}};
  }
  if(mime!=='application/pdf'||!/^%PDF-[12]\.[0-9]/.test(new TextDecoder().decode(bytes.subarray(0,8))))throw Error('PDF inválido');
  const resource=warm?.take();
