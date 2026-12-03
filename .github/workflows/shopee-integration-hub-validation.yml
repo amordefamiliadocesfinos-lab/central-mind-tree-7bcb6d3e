@@ -62,7 +62,15 @@ jobs:
       - name: Build dedicated public receiver and verify default-off isolation
         run: |
           set -Eeuo pipefail
-          docker build --file services/integration-hub/Dockerfile.push-receiver --tag painel-shopee-push-ci:${{ github.sha }} .
+          # Reproduce the owner's restrictive Cloud Shell source permissions.
+          receiver_context="$(mktemp -d)"
+          trap 'rm -rf "$receiver_context"' EXIT
+          mkdir -p "$receiver_context/services/integration-hub/src"
+          cp services/integration-hub/Dockerfile.push-receiver "$receiver_context/Dockerfile"
+          cp services/integration-hub/src/shopee-push-{public-server,live-public,core-https,http-boundary,order-status,persistence-transport,wake}-candidate.mjs "$receiver_context/services/integration-hub/src/"
+          chmod 0600 "$receiver_context"/services/integration-hub/src/*.mjs
+          docker build --file "$receiver_context/Dockerfile" --tag painel-shopee-push-ci:${{ github.sha }} "$receiver_context"
+          docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c 'test "$(id -u)" != 0 && for f in /app/*.mjs; do test -r "$f" && test ! -w "$f" || exit 1; done'
           docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c 'test ! -e /app/app.mjs && test "$(id -u)" != 0 && node --check shopee-push-public-server-candidate.mjs'
           docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c '
             node shopee-push-public-server-candidate.mjs & pid=$!
