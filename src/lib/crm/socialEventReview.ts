@@ -87,6 +87,33 @@ export function getCrmSocialContextReviewHint(
   return `A última interação é uma ${type} e as mensagens recebidas examinadas desde a última resposta são sociais. Confira o histórico completo e as obrigações oficiais; só o operador pode confirmar ausência de fato novo.`;
 }
 
+/** F02: latest inbound evidence independent of the priority engine. */
+export function hasCrmUnansweredLatestInbound(input: {
+  lastInboundAt?: string | null; lastOutboundAt?: string | null; lastMessageAt?: string | null;
+}): boolean {
+  const inbound = Date.parse(input.lastInboundAt ?? '');
+  const outbound = Date.parse(input.lastOutboundAt ?? '');
+  const latest = Date.parse(input.lastMessageAt ?? '');
+  return Number.isFinite(inbound) && Number.isFinite(latest) && latest === inbound
+    && (!Number.isFinite(outbound) || outbound < inbound);
+}
+export function shouldReadCrmContextReview(input: {
+  needsReply: boolean; lastInboundAt?: string | null; lastOutboundAt?: string | null; lastMessageAt?: string | null;
+}): boolean {
+  return input.needsReply || hasCrmUnansweredLatestInbound(input);
+}
+/** No new reply obligation: when needsReply is false show only a strong, recent spam signal. */
+export function getCrmSelectedContextReviewHint(latestFirst: readonly CrmLastMessage[], needsReply: boolean): string | null {
+  if (needsReply) return getCrmSocialContextReviewHint(latestFirst);
+  if (latestFirst[0]?.direction !== 'inbound') return null;
+  for (const message of latestFirst) {
+    if (message.direction !== 'inbound') break;
+    if (message.message_type === 'text' && message.content && hasGainOffer(normalizeReviewText(message.content)) && hasLinkSignal(message.content))
+      return 'Possível spam — conferir sem abrir o link; preserve solicitações e obrigações legítimas. Não cria pendência de resposta.';
+  }
+  return null;
+}
+
 /** R03: a prévia não é a conversa inteira. Apenas sinal de revisão do cartão.
  * Nunca reclassifica P0–P4, não conclui atendimento e não cria Resultado.
  * Não carrega mensagens adicionais, não consulta links, nem classifica por
@@ -99,14 +126,13 @@ export function getCrmQueuePreviewReviewHint(input: {
   lastOutboundAt: string | null;
   lastMessageAt: string | null;
 }): string | null {
-  if (!input.needsReply) return null;
-  const inbound = Date.parse(input.lastInboundAt ?? '');
-  const outbound = Date.parse(input.lastOutboundAt ?? '');
-  const latest = Date.parse(input.lastMessageAt ?? '');
-  if (!Number.isFinite(inbound) || !Number.isFinite(latest) || latest !== inbound
-    || (Number.isFinite(outbound) && outbound >= inbound)) return null;
+  if (!hasCrmUnansweredLatestInbound(input)) return null;
   const preview = input.preview?.trim() ?? '';
   if (!preview) return null;
+  // Only high-confidence combined signals when no reply is required.
+  if (!input.needsReply) return hasGainOffer(normalizeReviewText(preview)) && hasLinkSignal(preview)
+    ? 'Possível spam — conferir sem abrir o link; não cria pendência de resposta.'
+    : null;
   const normalized = preview.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
   if (/^\[(?:figurinha|sticker|reacao|reaction)\]$/.test(normalized)
     || /^(?:[\p{Extended_Pictographic}\uFE0F\u200D\p{Emoji_Modifier}\s])+$/u.test(preview)
