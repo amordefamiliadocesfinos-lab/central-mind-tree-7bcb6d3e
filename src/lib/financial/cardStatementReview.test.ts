@@ -47,3 +47,12 @@ test('payment groups preserve account identity and fail closed for unresolved or
  assert.throws(()=>groupCardPayments([m],[{...a,type:'cartao'}]),/não identificada/);
  assert.throws(()=>groupCardPayments([{...m,value:'1.001'}],[a]),/centavos/);
 });
+
+test('purchase stays recognized after reviewed invoice due date correction or link',()=>{
+ const a=line('a',528.88,'Fixture linked supplier','1');
+ const result=reviewCardStatement([a],[entry(a,{due_date:'2026-10-17',import_transaction_date:a.date,value_paid:0,payment_date:null})],'card',header,[]);
+ assert.equal(result.found,1);assert.equal(result.rows[0].dueDate,'2026-10-17');assert.equal(result.rows[0].paid,0);
+ const b=line('b',528.88,'Other supplier','2');
+ const draft=prepareCardPurchases(reviewCardStatement([b],[],'card',header,[]),[{import_hash:'other',due_date:'2026-10-17',import_transaction_date:a.date,value:'528.88'}]);
+ assert.deepEqual(draft.needsReview,['b']);
+});
