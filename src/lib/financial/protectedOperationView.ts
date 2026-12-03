@@ -27,3 +27,43 @@ export function readOperationRequest(raw:unknown,requestId:string,kind:Operation
  if(!s||!requestId||!['transfer','invoice'].includes(kind)||s.contract!=='fin-e3-operation-request-v1'||s.request_id!==requestId||s.kind!==kind||typeof s.payload_hash!=='string'||!/^[a-f0-9]{64}$/.test(s.payload_hash)||!Number.isFinite(timestamp(s.expires_at))||!['pending','approved','executed','expired'].includes(String(s.state)))throw Error('Solicitação não confirmada. Preserve o mesmo ID; não gere outra automaticamente.');
  return {requestId,kind,payloadHash:s.payload_hash};
 }
+
+/** Local recovery reference only. No payload, note, credential or financial value.
+ * A per-browser slot is not a cross-device idempotency guarantee. */
+type JournalStorage={getItem:(key:string)=>string|null;setItem:(key:string,value:string)=>void;removeItem:(key:string)=>void};
+type JournalReference={requestId:string;kind:OperationIdentity['kind'];payloadHash:string|null};
+const uuid=(id:unknown)=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+const journalKey=(kind:OperationIdentity['kind'])=>'fin-protected-request-v1:'+kind;
+export function readProtectedReference(storage:JournalStorage,kind:OperationIdentity['kind']):JournalReference|null{
+ const raw=storage.getItem(journalKey(kind));if(raw===null)return null;
+ const x=record(JSON.parse(raw));
+ if(!x||!uuid(x.requestId)||x.kind!==kind||(x.payloadHash!==null&&(typeof x.payloadHash!=='string'||!/^[a-f0-9]{64}$/.test(x.payloadHash))))throw Error('Referência local inválida; revisão necessária.');
+ return {requestId:x.requestId as string,kind,payloadHash:x.payloadHash as string|null};
+}
+function preserveReference(storage:JournalStorage,x:JournalReference){
+ const key=journalKey(x.kind),raw=JSON.stringify(x);
+ storage.setItem(key,raw);
+ if(storage.getItem(key)!==raw)throw Error('Referência não preservada; não execute.');
+}
+export function reserveProtectedReference(storage:JournalStorage,kind:OperationIdentity['kind'],requestId:string){
+ if(!uuid(requestId)||!['transfer','invoice'].includes(kind))throw Error('Identidade inválida.');
+ if(readProtectedReference(storage,kind)!==null)throw Error('Solicitação anterior preservada; consulte antes de criar outra.');
+ preserveReference(storage,{requestId,kind,payloadHash:null});
+}
+export function acknowledgeProtectedReference(storage:JournalStorage,identity:OperationIdentity){
+ const old=readProtectedReference(storage,identity.kind);
+ if(!old||old.requestId!==identity.requestId||!uuid(identity.requestId)||!/^[a-f0-9]{64}$/.test(identity.payloadHash)||(old.payloadHash!==null&&old.payloadHash!==identity.payloadHash))throw Error('Referência divergente; revisão necessária.');
+ preserveReference(storage,identity);
+}
+export function recoveredOperationIdentity(storage:JournalStorage,kind:OperationIdentity['kind']):OperationIdentity|null{
+ const x=readProtectedReference(storage,kind);
+ return x&&x.payloadHash?{requestId:x.requestId,kind:x.kind,payloadHash:x.payloadHash}:null;
+}
+// Only a caller with explicit reconciliation of a matching executed receipt
+// may release the slot. An expired/missing/unknown status never clears it.
+export function releaseExecutedReference(storage:JournalStorage,kind:OperationIdentity['kind'],raw:unknown,now:number,confirmed:boolean){
+ const identity=recoveredOperationIdentity(storage,kind);
+ if(!confirmed||!identity||operationStatusView(raw,identity,now).state!=='executed')throw Error('Recibo confirmado necessário para liberar a referência.');
+ storage.removeItem(journalKey(kind));
+ if(storage.getItem(journalKey(kind))!==null)throw Error('Não foi possível liberar a referência.');
+}
