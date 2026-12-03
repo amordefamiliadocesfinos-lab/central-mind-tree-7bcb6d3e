@@ -171,8 +171,8 @@ try{
  if(imageExtension){
   sql(readFileSync('../../candidates/crm_pre_p4_image_contract_LAB_ONLY.sql','utf8'));
   const bucket=await fetch(env.API_URL+'/storage/v1/bucket/crm-documents-private',{method:'PUT',headers:{apikey:env.SERVICE_ROLE_KEY,authorization:'Bearer '+env.SERVICE_ROLE_KEY,'Content-Type':'application/json'},body:JSON.stringify({public:false,file_size_limit:5242880,allowed_mime_types:['application/pdf','text/plain','image/png','image/jpeg']})});assert.ok(bucket.ok,'local bucket extension');
-  for(const mime of ['image/png','image/jpeg']){
-   const bytes=new Uint8Array(await page.evaluate(m=>window.syntheticImage(m),mime));
+  for(const [mime,variant] of [['image/png','document'],['image/jpeg','document'],['image/png','blank']]){
+   const bytes=new Uint8Array(await page.evaluate(([m,v])=>window.syntheticImage(m,v),[mime,variant]));
    const newMessage=randomUUID();sql("INSERT INTO public.service_messages VALUES ('"+newMessage+"','"+conv+"','customer');");
    const imageEvent={...e,receiptId:randomUUID(),externalMessageId:randomUUID(),mediaId:randomUUID(),messageId:newMessage,mime};
    const rawImage=JSON.stringify(imageEvent),sigImage='sha256='+createHmac('sha256',secret).update(rawImage).digest('hex');
@@ -182,8 +182,10 @@ try{
    const imageAsset=sql("SELECT asset_id FROM crm_p2_private.reservations WHERE receipt_id='"+imageEvent.receiptId+"' AND state='ready';");assert.ok(imageAsset);
    const imageCtx={...ctx,assetId:imageAsset,messageId:newMessage};
    await open(conf,imageCtx,b);await begin();await waitText('indisponível');await empty();
-   await open({...conf,imageHint:true},imageCtx,a);ocrDuringRead=false;holdImageRead=true;await begin();await waitText('Análise concluída');assert.equal(ocrDuringRead,true,'OCR engine starts while authorized image read is pending');await findings.getByRole('button',{name:/Maior etapa:/}).click();assert.match(await findings.textContent(),/Inicialização OCR completa \(inclui tempo em paralelo; não somar ao total\): \d+\.\d{2} s/);console.log('CRM_IMG01_OCR_OVERLAP_PASS',mime);assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
-   console.log('CRM_PRE_P4_PRIVATE_IMAGE_PASS',mime);
+   await open({...conf,imageHint:true},imageCtx,a);ocrDuringRead=false;holdImageRead=true;await begin();await waitText('Análise concluída');assert.equal(ocrDuringRead,true,'OCR engine starts while authorized image read is pending');await findings.getByRole('button',{name:/Maior etapa:/}).click();assert.match(await findings.textContent(),/Inicialização OCR completa \(inclui tempo em paralelo; não somar ao total\): \d+\.\d{2} s/);const quality=findings.getByRole('region',{name:'Qualidade da leitura da imagem'});assert.equal(await quality.count(),1);
+   if(variant==='blank'){assert.match(await quality.textContent(),/OCR não encontrou texto reconhecível/);await page.locator('#ocr-reviewed').check();assert.equal(await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).count(),0);assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);console.log('CRM_IMG02_EMPTY_IMAGE_NO_HANDOFF_PASS');}
+   else{console.log('CRM_IMG01_OCR_OVERLAP_PASS',mime);assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await quality.textContent(),/Campos reconhecidos/);assert.match(await quality.textContent(),/1200 × 450/);await page.locator('#ocr-reviewed').check();assert.equal(await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).isEnabled(),true);assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);console.log('CRM_PRE_P4_PRIVATE_IMAGE_PASS',mime);}
+   await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
   }
  }
  assert.equal(external.length,0);assert.equal(pageErrors.length,0,'browser errors '+pageErrors.join('; '));assert.equal(sql("SELECT count(*) FROM public.service_messages WHERE id='"+message+"';"),'1');
