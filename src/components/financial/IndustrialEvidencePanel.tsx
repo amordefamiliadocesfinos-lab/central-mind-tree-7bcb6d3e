@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {supabase} from '@/integrations/supabase/client';
 import {formatCurrency} from '@/lib/utils';
-import {productionEvidence,consumptionCostEvidence,type Acquisition,type ConsumptionCostLine} from '@/lib/financial/industrialEvidence';
+import {productionEvidence,consumptionCostEvidence,industrialCostGaps,type Acquisition,type ConsumptionCostLine} from '@/lib/financial/industrialEvidence';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {Button} from '@/components/ui/button';
 
@@ -14,7 +14,7 @@ export function IndustrialEvidencePanel(){
  const [rows,setRows]=useState<Review[]>([]);const [error,setError]=useState('');const [loading,setLoading]=useState(true);
  const [revision,setRevision]=useState(0),[page,setPage]=useState(0),[filter,setFilter]=useState<'all'|'pending'|'cost'>('all');
  useEffect(()=>{
-  const controller=new AbortController();setLoading(true);setError('');setRows([]);setPage(0);
+  const controller=new AbortController();setLoading(true);setError('');setRows([]);setPage(0);setGapPage(0);setGapFacts(null);
   async function load(){
    const facts=await readFinancialPages<Fact>(async(from,to)=>{
     const response=await supabase.from('production_facts').select('id,quantity,status,occurred_at,product:products!production_facts_product_id_fkey(name),variant:product_variants!production_facts_variant_id_fkey(variant_name)',{count:'exact'}).eq('status','confirmed').order('id').range(from,to).abortSignal(controller.signal);
@@ -50,12 +50,18 @@ export function IndustrialEvidencePanel(){
  },[revision]);
  const visible=rows.filter(r=>filter==='all'||(filter==='pending'?r.costs==null||r.costs.pending>0||!r.costs.lines.length:r.costs==null||r.costs.unvalued>0||!r.costs.lines.length||r.evidence?.labor==null));
  const size=25;
+ const [gapPage,setGapPage]=useState(0);
+ const [gapFacts,setGapFacts]=useState<string[]|null>(null);
+ const gaps=industrialCostGaps(rows);
+ const filtered=gapFacts?visible.filter(r=>gapFacts.includes(r.id)):visible;
  return <section className="rounded border p-3 space-y-2"><h3 className="font-semibold">Evidências industriais — fatos confirmados visíveis</h3>
  <p className="text-xs text-muted-foreground">Mão de obra apontada por fato não é pagamento nem custo completo. Materiais e embalagens: quantidade aplicada × referência de aquisição compatível disponível até a fabricação, sem atribuição ao lote. Classificação pelo cadastro atual do componente. Não soma fechamentos novamente, não incorpora valores à margem realizada.</p>
  <Button size="sm" variant="outline" disabled={loading} onClick={()=>setRevision(v=>v+1)}>Atualizar</Button>{loading&&<p role="status">Consultando…</p>}{error&&<p role="alert">{error}</p>}
  {!loading&&!error&&!rows.length&&<p className="text-sm text-muted-foreground">Nenhum fato confirmado visível.</p>}
  {!loading&&!error&&<><p className="text-sm">{rows.length} fatos · {rows.filter(r=>r.costs&&r.costs.lines.length>0&&r.costs.pending===0).length} com consumos integralmente aplicados · {rows.filter(r=>r.costs&&r.costs.lines.length>0&&r.costs.unvalued===0).length} com referências em todas as linhas (não equivalem a custo efetivo).</p><div className="flex flex-wrap gap-1">{([{id:'all',label:'Todos'},{id:'pending',label:'Consumo a conferir'},{id:'cost',label:'Custo a conferir'}] as const).map(f=><Button key={f.id} variant={filter===f.id?'default':'outline'} size="sm" aria-pressed={filter===f.id} onClick={()=>{setFilter(f.id);setPage(0);}}>{f.label}</Button>)}</div><p className="text-xs">{visible.length} fatos no filtro · leitura paginada, não fotografia transacional.</p></>}
- <div className="max-h-[32rem] overflow-auto space-y-2">{visible.slice(page*size,(page+1)*size).map(r=><details key={r.id} className="rounded border p-2 text-sm"><summary className="cursor-pointer"><strong>{r.product?.name||r.id}{r.variant?' · '+r.variant.variant_name:''}</strong> · {r.quantity} unidades</summary>
+ {!loading&&!error&&<details className="rounded border p-2 space-y-2"><summary className="font-medium cursor-pointer">Prioridades de custo por componente ({gaps.length})</summary><p className="text-xs text-muted-foreground">Agrupadas por identidade, variante, unidade e motivo. Contagem de linhas, não valor de perda nem quantidade consolidada. Selecione para conferir os fatos afetados.</p>{gaps.slice(gapPage*10,(gapPage+1)*10).map(g=><div key={g.key} className="border-t pt-2 text-sm"><p><strong>{g.name}{g.variantName?' · '+g.variantName:''}</strong> · {g.unit||'Unidade não confirmada'}</p><p className="text-xs">{reasons[g.reason as keyof typeof reasons]??g.reason} · {g.lines} linhas em {g.factCount} fatos</p><Button size="sm" variant="outline" onClick={()=>{setGapFacts(g.factIds);setFilter('all');setPage(0);}}>Conferir fatos</Button></div>)}{gaps.length>10&&<div className="flex justify-between"><Button size="sm" variant="outline" disabled={!gapPage} onClick={()=>setGapPage(p=>p-1)}>Anterior</Button><span className="text-xs">{gapPage+1} / {Math.ceil(gaps.length/10)}</span><Button size="sm" variant="outline" disabled={(gapPage+1)*10>=gaps.length} onClick={()=>setGapPage(p=>p+1)}>Próxima</Button></div>}</details>}
+ {gapFacts&&<div className="flex justify-between items-center gap-2"><p className="text-xs">{filtered.length} fatos da prioridade selecionada</p><Button size="sm" variant="ghost" onClick={()=>{setGapFacts(null);setPage(0);}}>Limpar prioridade</Button></div>}
+ <div className="max-h-[32rem] overflow-auto space-y-2">{filtered.slice(page*size,(page+1)*size).map(r=><details key={r.id} className="rounded border p-2 text-sm"><summary className="cursor-pointer"><strong>{r.product?.name||r.id}{r.variant?' · '+r.variant.variant_name:''}</strong> · {r.quantity} unidades</summary>
  <p className="text-xs">{r.occurred_at}</p>
  <p>Mão de obra apontada: {r.evidence?.labor==null?'Não apurada':formatCurrency(r.evidence.labor)} · por unidade: {r.evidence?.laborPerUnit==null?'—':r.evidence.laborPerUnit.toFixed(4)}</p>
  <p>Consumos: {r.evidence?.consumptions??'—'} · pendentes ou divergentes: {r.costs?.pending??'—'} · sem estimativa: {r.costs?.unvalued??'—'}</p>
@@ -64,6 +70,6 @@ export function IndustrialEvidencePanel(){
  <div className="space-y-1">{r.costs.lines.map(c=><div key={c.id} className="border-t pt-1"><strong>{c.component?.name||'Componente não identificado'}{c.variant?' · '+c.variant.variant_name:''}</strong><p>Consumo registrado: {c.quantity_consumed} · aplicado: {c.quantity_applied??'Não apurado'} {c.unit_snapshot||'(unidade ausente)'}</p>{c.estimate!==null?<><p>Referência unitária: R$ {c.reference?.cost.toLocaleString('pt-BR',{maximumFractionDigits:8})} · subtotal: {formatCurrency(c.estimate)}</p><p className="text-xs break-all">Item de compra: {c.reference?.sourceId}</p></>:<p className="text-xs text-muted-foreground">{c.reason?reasons[c.reason as keyof typeof reasons]:'Referência indisponível'}</p>}</div>)}</div>
  </>}
  <p className="text-xs break-all text-muted-foreground">Fato: {r.id}</p></details>)}</div>
- {visible.length>size&&<div className="flex justify-between items-center"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs">{page+1} / {Math.ceil(visible.length/size)}</span><Button size="sm" variant="outline" disabled={(page+1)*size>=visible.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}
+ {filtered.length>size&&<div className="flex justify-between items-center"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs">{page+1} / {Math.ceil(filtered.length/size)}</span><Button size="sm" variant="outline" disabled={(page+1)*size>=filtered.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}
  <p className="text-xs">Subtotais referenciais não são custo real de fabricação. Não tratam consumo sem referência como zero nem atribuem custo de intermediário por outro produto. Custo efetivo por lote, frete de aquisição e apropriação dos intermediários continuam pendentes.</p></section>;
 }
