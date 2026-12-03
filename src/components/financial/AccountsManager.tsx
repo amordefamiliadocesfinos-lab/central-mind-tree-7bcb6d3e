@@ -1416,7 +1416,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
           </DialogHeader>
 
           <form onSubmit={handlePayInvoice} className="space-y-4">
-            {(protectedCut||protectedReferencePresent('invoice'))&&<ProtectedOperationRecovery kind="invoice" revision={protectedRevision} onChanged={refreshProtected}/>}
+            {(protectedCut||protectedReferencePresent('invoice'))&&<ProtectedOperationRecovery kind="invoice" revision={protectedRevision} onChanged={refreshProtected} allowExecution={protectedCut}/>}
             {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
             {invoiceReview&&<p role="alert" className="text-sm text-destructive">Confira os movimentos e reabra a fatura antes de repetir.</p>}
             <div className="grid grid-cols-2 gap-4 rounded-lg border p-3">
@@ -1524,7 +1524,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
           </DialogHeader>
 
           <form onSubmit={handleTransfer} className="space-y-4">
-            {(protectedCut||protectedReferencePresent('transfer'))&&<ProtectedOperationRecovery kind="transfer" revision={protectedRevision} onChanged={refreshProtected}/>}
+            {(protectedCut||protectedReferencePresent('transfer'))&&<ProtectedOperationRecovery kind="transfer" revision={protectedRevision} onChanged={refreshProtected} allowExecution={protectedCut}/>}
             {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
             {transferReview&&<div role="alert" className="text-sm text-destructive space-y-2"><p>Confira a operação nas contas antes de reabrir o Financeiro. Não repita sem conferir.</p>{transferReference&&<p className="break-all">Referência: {transferReference}</p>}<Button type="button" variant="outline" onClick={()=>{setTransferDialogOpen(false);setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir registros da operação</Button></div>}
             <div className="space-y-2">
