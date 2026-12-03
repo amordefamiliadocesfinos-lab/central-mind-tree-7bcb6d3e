@@ -32,6 +32,8 @@ on:
       - 'supabase/tests/fin_e3_card_session_endpoint_disposable.sql'
       - 'docs/architecture/proposals/FIN_E3_CARD_AUTHORIZATION_CHANNEL_CANDIDATE_NAO_APLICAR.sql'
       - 'supabase/tests/fin_e3_card_authorization_channel_disposable.sql'
+      - 'docs/architecture/proposals/FIN_OP02_CARD_REVIEWED_RESIDUAL_NAO_APLICAR.sql'
+      - 'supabase/tests/fin_op02_card_reviewed_residual_disposable.sql'
       - 'docs/architecture/proposals/FIN_E3_OPERATIONS_SESSION_CANDIDATE_NAO_APLICAR.sql'
       - 'supabase/tests/fin_e3_operation_claims_concurrency_disposable.sh'
       - 'supabase/tests/fin_e3_core_trigger_contract_disposable.sql'
@@ -150,6 +152,11 @@ jobs:
         env:
           PGPASSWORD: localtest
         run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_e3_card_authorization_channel_disposable.sql
+
+      - name: Reviewed card residuals and existing purchase link (rollback fixture)
+        env:
+          PGPASSWORD: localtest
+        run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_op02_card_reviewed_residual_disposable.sql
 
       - name: Concurrent protected operation request claims
         env:
