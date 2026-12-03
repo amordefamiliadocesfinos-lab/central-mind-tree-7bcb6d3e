@@ -38,6 +38,7 @@ export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontI
  const isAssessment=next==="avaliar_s0"||next==="avaliar_s1";
  const selectedDelivery=authorization?s1:delivery;
  const canDecide=!!selectedDelivery&&!implantation&&(!assessment||assessment.outcome==="atendido")&&(!authorization||(!s1Assessment||(s1Assessment.outcome==="atendido"&&securityReady)));
+ useEffect(()=>{setChoice("");setNote("");setConfirmed(false);},[next,selectedDelivery?.id,securityReady,uid]);
  const submit=async()=>{
   if(lock.current||!selectedDelivery||!canDecide||!confirmed||note.trim().length<10||note.length>4000||(isAssessment&&!labels[choice]))return;
   lock.current=true;setBusy(true);setError("");
@@ -67,12 +68,13 @@ export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontI
  <p className="text-sm">{s1Assessment?labels[s1Assessment.outcome]:"Aguardando avaliação da entrega S1"}</p>
  {s1Assessment&&<details><summary className="cursor-pointer text-xs">Ver avaliação registrada</summary><p className="whitespace-pre-wrap text-sm">{s1Assessment.note}</p></details>}
  <p className="text-xs text-muted-foreground">{securityReady?"Parecer de segurança vinculado.":"Implantação bloqueada: qualificação de segurança pendente (37 alertas relatados, 2 críticos)."} Nenhuma avaliação concede autorização de implantação.</p>
+ {s1Assessment&&s1Assessment.outcome!=="atendido"&&<p className="text-sm">Implantação bloqueada pela avaliação da S1; nova entrega requer decisão posterior.</p>}
  {implantation&&<details><summary>Autorização de implantação registrada</summary><p className="whitespace-pre-wrap text-sm">{implantation.scope}{"\n"}{implantation.note}</p></details>}
  </div>}
  <p className="text-xs text-muted-foreground">S2–S4 permanecem não autorizadas. Nenhuma ação automática ou produtiva.</p>
  {canDecide&&!error&&<div className="rounded-lg border bg-card p-3 space-y-3">
  <p className="font-semibold text-sm">{next==="avaliar_s0"?"Avaliar somente S0":next==="autorizar_s1"?"Autorizar S1":next==="avaliar_s1"?"Avaliar somente entrega S1":"Autorizar implantação S1"}</p>
- {isAssessment?<fieldset className="space-y-2"><legend className="sr-only">Avaliação da S0</legend>{Object.entries(labels).map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="radio" name={"exp04-assessment-"+next} checked={choice===key} disabled={busy} onChange={()=>{setChoice(key);setConfirmed(false);}}/>{label}</label>)}</fieldset>:<p className="text-sm leading-relaxed">{next==="autorizar_s1"?scope:"Autorizar somente integração/publicação do candidato vinculado, após reconciliação técnica e de segurança; sem piloto real ou S2–S4."}</p>}
+ {isAssessment?<fieldset className="space-y-2"><legend className="sr-only">{next==="avaliar_s1"?"Avaliação da S1":"Avaliação da S0"}</legend>{Object.entries(labels).map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="radio" name={"exp04-assessment-"+next} checked={choice===key} disabled={busy} onChange={()=>{setChoice(key);setConfirmed(false);}}/>{label}</label>)}</fieldset>:<p className="text-sm leading-relaxed">{next==="autorizar_s1"?scope:"Autorizar somente integração/publicação do candidato vinculado, após reconciliação técnica e de segurança; sem piloto real ou S2–S4."}</p>}
  <label className="block text-sm">Motivo da decisão<Textarea value={note} rows={2} maxLength={4000} disabled={busy} onChange={e=>{setNote(e.target.value);setConfirmed(false);}}/></label>
  <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo esta decisão e seus limites. Registro imutável.</label>
  <Button className="min-h-11 h-auto whitespace-normal w-full sm:w-auto rounded-full bg-[#1a73e8] text-white" disabled={busy||!confirmed||note.trim().length<10||(isAssessment&&!choice)} onClick={()=>void submit()}>{busy?"Registrando…":next==="avaliar_s0"?"Registrar avaliação S0":next==="autorizar_s1"?"Autorizar somente S1":next==="avaliar_s1"?"Registrar avaliação S1":"Autorizar implantação S1"}</Button>
