@@ -1,0 +1,38 @@
+import {useState} from 'react';
+import {supabase} from '@/integrations/supabase/client';
+import {ProtectedOperationPanel,type ProtectedOperationTransport} from './ProtectedOperationPanel';
+import type {OperationIdentity} from '@/lib/financial/protectedOperationView';
+
+// Cut-ready transport for the existing LAB contract. Deliberately not mounted
+// in AccountsManager: caller activation requires a coordinated authorized cut.
+// No fallback to direct inserts, no automatic request or retry.
+export const protectedOperationTransport:ProtectedOperationTransport={
+ async status(id){
+  const {data,error}=await (supabase.rpc as any)('fin_e3_operation_status_v1',{p_request:id});
+  if(error)throw error;return data;
+ },
+ async apply(id){
+  const {data,error}=await (supabase.rpc as any)('fin_e3_apply_operation_v1',{p_request:id});
+  if(error)throw error;return data;
+ }
+};
+function validIdentity(i:OperationIdentity){
+ return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(i.requestId)&&/^[a-f0-9]{64}$/.test(i.payloadHash)&&['transfer','invoice'].includes(i.kind);
+}
+export function ProtectedOperationConnection({identity}:{identity:OperationIdentity}){
+ if(!validIdentity(identity))return <p role="alert">Identidade da solicitação não confirmada. Nenhuma execução disponível.</p>;
+ return <Connection key={identity.requestId+':'+identity.kind+':'+identity.payloadHash} identity={identity}/>;
+}
+function Connection({identity}:{identity:OperationIdentity}){
+ // Persist only an uncertainty flag keyed by opaque request ID, never payload or credentials.
+ // Storage failure is fail-closed; caller must retain the identity separately.
+ const key='fin-protected-uncertain-v1:'+identity.requestId;
+ const [uncertain,setUncertain]=useState(()=>{try{return localStorage.getItem(key)!==null;}catch{return true;}});
+ const mark=(id:string)=>{
+  if(id!==identity.requestId)throw Error('Identidade divergente');
+  setUncertain(true);
+  localStorage.setItem(key,'1');
+  if(localStorage.getItem(key)!=='1')throw Error('Não foi possível preservar a referência');
+ };
+ return <ProtectedOperationPanel identity={identity} transport={protectedOperationTransport} priorUncertain={uncertain} onUncertain={mark}/>;
+}

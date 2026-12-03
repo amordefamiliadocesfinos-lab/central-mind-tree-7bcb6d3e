@@ -10,7 +10,7 @@ export function previewReversal(f:ReversalFact,i:ReversalInput){
  if(!['settlement_reversal','commercial_refund'].includes(i.kind)||!validDate(f.movementDate)||!validDate(i.date)||i.date<f.movementDate||!i.reason.trim()||!i.evidenceRef.trim()||!i.cashConfirmed)return blocked('Informe fato de caixa comprovado, data, motivo e evidência.');
  const principal=moneyCents(f.principal),cash=moneyCents(f.cash),rp=moneyCents(f.reversedPrincipal),rc=moneyCents(f.reversedCash),amount=moneyCents(i.amount);
  if(principal===null||cash===null||rp===null||rc===null||amount===null||amount===0||rp>principal||rc>cash||amount>cash-rc)return blocked('Valor ou saldo reversível inválido.');
- if(f.hasAdjustments||principal!==cash||rp!==rc)return blocked('Liquidação ajustada exige atribuição explícita de principal e caixa.');
+ if(f.hasAdjustments||principal!==cash||rp>rc)return blocked('Liquidação ajustada exige atribuição explícita de principal e caixa.');
  if(i.kind==='settlement_reversal'&&amount>principal-rp)return blocked('Estorno superior ao principal disponível.');
  return {state:'preview' as const,canPost:false as const,kind:i.kind,originalMovementId:f.movementId,originalEntryId:f.entryId,accountId:f.accountId,date:i.date,reason:i.reason.trim(),evidenceRef:i.evidenceRef.trim(),cashDirection:f.direction==='pagar'?'receber' as const:'pagar' as const,cashCents:amount,principalReopenedCents:i.kind==='settlement_reversal'?amount:0,remainingReversibleCashCents:cash-rc-amount,requiresCommercialDecision:i.kind==='commercial_refund'};
 }
