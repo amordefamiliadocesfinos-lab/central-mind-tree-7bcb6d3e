@@ -128,7 +128,7 @@ try{
  assert.equal(await originDetails.count(),1);assert.equal(await originDetails.evaluate(e=>e.open),false);
  await findings.getByRole('button',{name:/Maior etapa:/}).click();
  assert.equal(await originDetails.evaluate(e=>e.open),true);
- const times=originDetails.locator('details');assert.equal(await times.count(),1);assert.equal(await times.evaluate(e=>e.open),true);
+ const times=originDetails.locator('details').filter({has:page.getByText('Tempo por etapa',{exact:true})});assert.equal(await times.count(),1);assert.equal(await times.evaluate(e=>e.open),true);
  assert.match(await times.innerText(),/Autorizações: \d+\.\d{2} s/);assert.match(await times.innerText(),/Reconhecimento OCR: \d+\.\d{2} s/);assert.match(await times.innerText(),/Total: \d+\.\d{2} s/);
  assert.match(await times.innerText(),/Recebimento do corpo: \d+\.\d{2} s/);
  console.log('CRM_PRODUCTIVITY_STAGE_TIMINGS_AND_COMPACT_ORIGIN_PASS');
