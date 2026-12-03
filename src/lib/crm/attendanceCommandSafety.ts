@@ -42,6 +42,12 @@ export interface CrmWriteReceipt {
   recordedAt?: string;
   status: 'writing' | 'reading' | 'confirmed' | 'uncertain';
   elapsedMs?: number;
+  /** RR05: client clock, not a server timestamp or persisted audit record. */
+  startedAtMs?: number;
+  startedAt?: string;
+  confirmedAt?: string;
+  contactLabel?: string;
+  sessionScope?: string;
 }
 export interface CrmWriteSnapshot {
   id: string;
@@ -98,4 +104,34 @@ export function classifyCrmTaskDisplayStatus(status: string | null | undefined):
   if (value === 'pendente' || value === 'andamento') return 'active';
   if (value === 'concluido' || value === 'concluida') return 'historical';
   return 'review';
+}
+
+/** RR05: preserve original monotonic start across read retries and confirm once. */
+export function finalizeCrmWriteReceipt(
+  receipt: CrmWriteReceipt,
+  snapshot: CrmWriteSnapshot | null | undefined,
+  nowMs: number,
+  confirmedAt: string,
+): CrmWriteReceipt | null {
+  if (!confirmCrmWriteReadback(receipt, snapshot)) return null;
+  const start = receipt.startedAtMs;
+  const elapsedMs = typeof start === 'number' && Number.isFinite(start)
+    && Number.isFinite(nowMs) && nowMs >= start ? Math.round(nowMs - start) : undefined;
+  return {
+    ...receipt,
+    status: 'confirmed',
+    actionTitle: receipt.kind === 'snooze' ? snapshot?.next_action_title ?? null : receipt.actionTitle,
+    elapsedMs,
+    confirmedAt: Number.isFinite(Date.parse(confirmedAt)) ? confirmedAt : undefined,
+  };
+}
+/** The visible journal is only the latest local receipt per context and identity. */
+export function listCrmSessionReceipts(
+  receipts: Readonly<Record<string, CrmWriteReceipt>>,
+  scope: string | null,
+): Array<[string, CrmWriteReceipt]> {
+  if (!scope) return [];
+  return Object.entries(receipts)
+    .filter(([key, receipt]) => receipt.sessionScope === scope && key === `${receipt.contactId}|${receipt.conversationId ?? ''}`)
+    .sort(([, a], [, b]) => (b.startedAtMs ?? -1) - (a.startedAtMs ?? -1));
 }
