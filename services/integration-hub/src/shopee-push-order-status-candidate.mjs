@@ -66,7 +66,11 @@ export function makeOrderStatusReceiver({
           hasData, hasShopId, hasTimestamp, signatureValid: true,
           accepted: accepted && timely });
       } catch { return reply(503); }
-      return reply(!timely ? 503 : accepted ? 204 : 422);
+      // Recheck after metadata emission: an expired window never returns 204.
+      const finalElapsed = now() - start;
+      if (!timely || wallNow() >= verifyProbeUntil || !Number.isFinite(finalElapsed) ||
+          finalElapsed < 0 || finalElapsed >= budgetMs) return reply(503);
+      return reply(accepted ? 204 : 422);
     }
     if (!isObject(envelope) || envelope.code !== 3 || !positiveInt(envelope.shop_id) ||
         !positiveInt(envelope.timestamp) || !isObject(envelope.data) ||
