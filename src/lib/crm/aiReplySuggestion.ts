@@ -267,7 +267,7 @@ export function guardPrematurePurchaseCommitment(
   options?: Pick<SuggestCrmReplyOptions, 'result' | 'decision'>,
 ): CrmReplySuggestion {
   if (!suggestion.reply) return suggestion;
-  const code = options?.result?.code ?? options?.decision?.suggestedResult.code ?? null;
+  const code = options?.result?.code ?? options?.decision?.suggestedResult?.code ?? null;
   const purchaseUnderReview = options?.decision?.commercialIntent === 'repurchase'
     || ['CRM-RES-001', 'CRM-RES-004', 'CRM-RES-005', 'CRM-RES-007', 'CRM-RES-009', 'CRM-RES-031', 'CRM-RES-032'].includes(code ?? '');
   if (!purchaseUnderReview) return suggestion;
