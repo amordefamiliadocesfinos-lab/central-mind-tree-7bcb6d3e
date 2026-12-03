@@ -121,7 +121,21 @@ jobs:
         with:
           deno-version: v2.x
       - name: Type-check Core entrypoint (no deploy)
-        run: deno check --node-modules-dir=auto --no-lock supabase/functions/integration-core-bridge/index.ts
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Edge functions do not use the root Vite package.json. Deno auto
+          # discovery there otherwise resolves unrelated frontend dependencies.
+          edge="$(mktemp -d "$RUNNER_TEMP/shopee-edge-check-XXXXXX")"
+          trap 'rm -rf "$edge"' EXIT
+          mkdir -p "$edge/supabase"
+          cp -a supabase/functions "$edge/supabase/functions"
+          (
+            cd "$edge"
+            deno check --node-modules-dir=auto --no-lock supabase/functions/integration-core-bridge/index.ts
+            deno check --no-lock supabase/functions/shopee-push-persistence/index.ts
+            deno check --no-lock supabase/functions/shopee-push-runtime/index.ts
+          )
       - name: Execute migrations and assertions in disposable PostgreSQL
         run: |
           psql -X -v ON_ERROR_STOP=1 -f services/integration-hub/tests/sql/cycle-fixture.sql
@@ -249,8 +263,7 @@ jobs:
       - name: E2.7 Core gateway typecheck and role proof (disposable)
         run: |
           set -Eeuo pipefail
-          deno check --no-lock supabase/functions/shopee-push-persistence/index.ts
-          deno check --no-lock supabase/functions/shopee-push-runtime/index.ts
+          # Both gateway entrypoints were type-checked in the isolated Edge step above.
           unset PGSERVICE PGSERVICEFILE PGHOSTADDR
           export PGHOST=127.0.0.1
           createdb push_e27_gateway_disposable

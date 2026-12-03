@@ -4,6 +4,7 @@ import {createHmac, timingSafeEqual} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import {makeLivePushPublicHandler} from './shopee-push-live-public-candidate.mjs';
 import {makePushCoreHttpsSender} from './shopee-push-core-https-candidate.mjs';
+import {makePushWakeSender} from './shopee-push-wake-candidate.mjs';
 const port=Number(process.env.PORT??8080);
 if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('invalid_port');
 const callbackPath='/callbacks/shopee/order-status';
@@ -70,8 +71,12 @@ async function inspectVerify(req){
  return {status:verifiedProbe && Date.now()<diagnosticUntil ? 204 : 422,body:''};
 }
 
+const wakeEnabled=process.env.SHOPEE_PUSH_WAKE_ENABLED==='true';
+const wakeAfterCommit=wakeEnabled ? makePushWakeSender() : undefined;
 const handle=makeLivePushPublicHandler({
  enabled:liveEnabled,
+ wakeAfterCommit,
+ onWake:metadata=>console.log(JSON.stringify(metadata)),
  verifyProbeUntil:liveVerifyUntil,
  onVerifyProbe:metadata=>console.log(JSON.stringify(metadata)),
  callbackUrl:process.env.SHOPEE_PUSH_CALLBACK_URL,
