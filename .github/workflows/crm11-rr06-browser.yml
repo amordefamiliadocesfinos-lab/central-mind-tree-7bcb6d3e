@@ -1,0 +1,28 @@
+name: CRM11 RR06 — isolated attendance browser
+on:
+  pull_request:
+    paths:
+      - 'tests/crm11_rr06/**'
+      - '.github/workflows/crm11-rr06-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - name: Install isolated browser runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/crm11-browser" --no-save --package-lock=false playwright@1.58.2
+          "$RUNNER_TEMP/crm11-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run synthetic browser assertions
+        env:
+          CRM11_PLAYWRIGHT: ${{ runner.temp }}/crm11-browser/node_modules/playwright/index.mjs
+        run: node tests/crm11_rr06/browser.mjs
