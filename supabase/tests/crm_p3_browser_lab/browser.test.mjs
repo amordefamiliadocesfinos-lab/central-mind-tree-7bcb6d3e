@@ -55,6 +55,15 @@ try{
   for(const h of card.hints){assert.equal(h.page,1);assert.ok(card.textPages[0].text.split(/\r?\n/)[h.line-1].includes(h.value))}
   assert.equal(card.bytesCleared,true);console.log('CRM_IMG031_OBSERVED_CARD_OCR_PASS',mime);
  }
+ for(const mime of ['image/png','image/jpeg']){
+  const card=await page.evaluate(m=>window.runSyntheticOcr(m,'card_preamble'),mime);
+  const rows=card.textPages[0].text.split(/\r?\n/).filter(s=>s.trim());
+  assert.equal(rows.findIndex(s=>s.trim().toLowerCase()==='resumo do pagamento'),6,'six nonempty lines before heading');
+  assert.equal(card.documentKind,'Comprovante de pagamento');assert.equal(card.imageQuality.status,'review_fields');
+  assert.deepEqual(card.hints.map(h=>[h.label,h.value]),[['Valor declarado no comprovante','R$ 123,45'],['Data/hora declarada','10/11/2026 10:30']]);
+  for(const h of card.hints){assert.equal(h.page,1);assert.ok(card.textPages[0].text.split(/\r?\n/)[h.line-1].includes(h.value))}
+  assert.equal(card.bytesCleared,true);console.log('CRM_IMG031_PREAMBLE_REAL_OCR_PASS',mime);
+ }
  assert.equal(coldModelRequests,2);
  const modelKeys=await page.evaluate(async()=>{const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('keyval-store');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});try{return await new Promise((resolve,reject)=>{const req=db.transaction('keyval').objectStore('keyval').getAllKeys();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}finally{db.close()}});
  assert.deepEqual(modelKeys.sort(),['crm-ocr-v1-tess6.0.1-core6.1.2-best-int4.0.0-por-eng1.0.0/eng.traineddata','crm-ocr-v1-tess6.0.1-core6.1.2-best-int4.0.0-por-eng1.0.0/por.traineddata']);

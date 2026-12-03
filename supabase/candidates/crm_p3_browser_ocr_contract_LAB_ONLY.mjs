@@ -97,7 +97,12 @@ function imagePaymentSummary(text,page,confidence){
  const rows=numberedLines(text);
  const canon=v=>cleanLabel(v).replace(/\s+/g,' ');
  const headings=rows.filter(x=>/^resumo d[eo] pagamento$/.test(canon(x.value)));
- if(!rows.slice(0,4).some(x=>/^resumo d[eo] pagamento$/.test(canon(x.value))))return null;
+ // The observed receipt has six nonempty preamble lines. Extend only the
+ // card-specific layout to this bounded window; retain the original generic gate.
+ const headingIndex=rows.findIndex(x=>/^resumo d[eo] pagamento$/.test(canon(x.value)));
+ if(headingIndex<0||headingIndex>=7)return null;
+ const lateHeading=headingIndex>=4;
+ let cardAmountAfterHeading=false,cardDateAfterHeading=false;
  const entries={amount:[],date:[]};
  const labelType=v=>/^(?:valor(?: do pagamento| pago| total)?|total)$/.test(v)?'amount':/^(?:data(?: e hora|\/hora| do pagamento)?)$/.test(v)?'date':null;
  for(let i=0;i<rows.length;i++){
@@ -108,11 +113,13 @@ function imagePaymentSummary(text,page,confidence){
    const m=/^pagamento\s+1x\s+(R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2})\s+\((R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2})\)$/i.exec(row.value);
    const same=m&&m[1].replace(/[\s.]/g,'')===m[2].replace(/[\s.]/g,'');
    entries.amount.push(same?{value:m[2],line:row.line}:null);
+   if(same&&i>headingIndex)cardAmountAfterHeading=true;
    continue;
   }
   if(/^data\s+de\s+pagamento(?:\s|:|$)/i.test(row.value)){
    const m=/^data\s+de\s+pagamento\s+(\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2})$/i.exec(row.value);
    entries.date.push(m?{value:m[1],line:row.line}:null);
+   if(m&&i>headingIndex)cardDateAfterHeading=true;
    continue;
   }
   const m=/^([^:]{1,45})(?::\s*(.*))?$/.exec(row.value);
@@ -134,7 +141,7 @@ function imagePaymentSummary(text,page,confidence){
   return year>=1900&&month>=1&&month<=12&&day>=1&&day<=days[month-1]&&Number(h)<24&&Number(mi)<60&&Number(sec)<60;
  };
  const amount=entries.amount.length===1?entries.amount[0]:null,date=entries.date.length===1?entries.date[0]:null;
- const valid=headings.length===1&&amount&&date&&/^R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2}$/.test(amount.value)&&validDate(date.value);
+ const valid=headings.length===1&&(!lateHeading||(cardAmountAfterHeading&&cardDateAfterHeading&&amount&&date&&amount.line<date.line))&&amount&&date&&/^R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2}$/.test(amount.value)&&validDate(date.value);
  if(!valid)return {hints:[],status:'ambiguous_or_incomplete'};
  const add=(label,row)=>({label,value:row.value,source:'ocr',page,line:row.line,confidence:Number.isFinite(confidence)&&confidence>=0&&confidence<=100?confidence:null,confidenceScope:'page'});
  return {hints:[add('Valor declarado no comprovante',amount),add('Data/hora declarada',date)],status:'review'};

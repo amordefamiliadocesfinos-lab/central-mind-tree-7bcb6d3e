@@ -1,5 +1,6 @@
 import {chromium} from 'playwright';
 import {createServer} from 'node:http';
+import {stripTypeScriptTypes} from 'node:module';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,extname} from 'node:path';
 import {randomUUID,randomBytes,createHmac} from 'node:crypto';
@@ -21,6 +22,13 @@ const ports=createLabPorts({labOnly:true,api:env.API_URL,anon:env.ANON_KEY,servi
 const manifest=JSON.parse(readFileSync('dist/manifest.json'));
 const allowed=new Set(manifest.assets.map(a=>'/'+a.path));allowed.add('/');
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.gz':'application/octet-stream','.json':'application/json'};
+// Serve exact production entry and stripped production transport/projection only
+// on this isolated lab server; these fixtures are never distributed to production.
+const historicalTestModules=new Map([
+ ['/panel-entry.mjs',readFileSync('panel-entry.mjs','utf8')],
+ ['/historical-test-transport.mjs',stripTypeScriptTypes(readFileSync('../../../src/lib/crm/historicalDocumentReview.ts','utf8'))],
+ ['/historical-test-evidence.mjs',stripTypeScriptTypes(readFileSync('../../../src/lib/crm/privateDocumentAssistantEvidence.ts','utf8'))]
+]);
 const external=[],pageErrors=[];let delayRead=false,readStarted=false,revokeAfterRead=false,reads=0,holdPdfBody=false,bodyPending=false,workerDuringBody=false,holdImageRead=false,observeImageStartup=false,ocrDuringRead=false;
 const server=createServer(async(req,res)=>{
  const path=req.url;const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; style-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"};
@@ -44,6 +52,7 @@ const server=createServer(async(req,res)=>{
    }
    return res.end(bytes);
   }
+  if(req.method==='GET'&&historicalTestModules.has(path)){res.writeHead(200,{...headers,'Content-Type':'text/javascript'});return res.end(historicalTestModules.get(path))}
   if(req.method!=='GET'||!allowed.has(path)){res.writeHead(404,headers);return res.end()}
   if(path==='/pdf/pdf.worker.mjs'&&bodyPending)workerDuringBody=true;
   if(path==='/ocr/worker.min.js'&&observeImageStartup)ocrDuringRead=true;
@@ -199,6 +208,31 @@ try{
    }
    else{console.log('CRM_IMG01_OCR_OVERLAP_PASS',mime);assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);assert.match(await quality.textContent(),/Campos reconhecidos/);assert.match(await quality.textContent(),/1200 × 450/);await page.locator('#ocr-reviewed').check();assert.equal(await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).isEnabled(),true);assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);console.log('CRM_PRE_P4_PRIVATE_IMAGE_PASS',mime);}
    await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
+  }
+ }
+ if(imageExtension){
+  const legacyScope={contactId:contact,conversationId:conv,messageId:randomUUID()};
+  for(const mime of ['image/png','image/jpeg']){
+   assert.equal(await page.evaluate(x=>window.openHistoricalReview(x.scope,x.actor,x.mime,true),{scope:legacyScope,actor:a.id,mime}),true);
+   assert.equal(await page.getByRole('heading',{name:'Análise de anexo histórico'}).count(),1);
+   assert.equal(await page.getByRole('button',{name:'Analisar documento'}).isDisabled(),true);
+   await begin();await waitText('Análise concluída');
+   assert.match(await findings.textContent(),/Tipo provável: Comprovante de pagamento/);
+   assert.equal(await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).isDisabled(),true);
+   assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
+   await page.locator('#ocr-reviewed').check();await page.getByRole('button',{name:'Usar informações no Assistente CRM'}).click();
+   await page.waitForFunction(()=>window.readDocumentEvidence()?.origin==='historical_reference');
+   const evidence=await page.evaluate(()=>window.readDocumentEvidence());
+   assert.equal(evidence.kind,'Comprovante de pagamento');assert.equal(evidence.messageId,legacyScope.messageId);
+   assert.deepEqual(evidence.fields.map(h=>[h.label,h.value]),[['Valor declarado no comprovante','R$ 123,45'],['Data/hora declarada','10/11/2026 10:30']]);
+   assert.ok(evidence.fields.every(h=>h.page===1&&h.source==='ocr'&&h.line>=8));assert.ok(evidence.fields[1].line>evidence.fields[0].line);
+   const stats=await page.evaluate(()=>window.historicalStats());assert.equal(stats.reads,1);assert.ok(stats.verifications>=6);
+   assert.ok(!('textPages' in evidence));console.log('CRM_IMG031_HISTORICAL_PREAMBLE_HANDOFF_PASS',mime);
+   await page.evaluate(()=>window.revokeHistoricalReview());await waitText('Autorização indisponível');await empty();
+   assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
+   assert.equal(await page.evaluate(x=>window.openHistoricalReview(x.scope,x.actor,x.mime,false),{scope:legacyScope,actor:b.id,mime}),false);
+   assert.equal((await page.evaluate(()=>window.historicalStats())).reads,0);
+   console.log('CRM_IMG031_HISTORICAL_SCOPE_REVOCATION_PASS',mime);
   }
  }
  assert.equal(external.length,0);assert.equal(pageErrors.length,0,'browser errors '+pageErrors.join('; '));assert.equal(sql("SELECT count(*) FROM public.service_messages WHERE id='"+message+"';"),'1');
