@@ -140,13 +140,15 @@ BEGIN
  -- Owner-authorized requests must retain their exact authenticated decision
  -- and still have a valid registered capability at execution. Legacy lab
  -- approvals are not eligible for a production rollout.
- IF q.decision_ref LIKE 'authenticated-decision:%' AND NOT EXISTS(
+ IF q.decision_ref LIKE 'authenticated-decision:%' THEN
+ IF NOT EXISTS(
   SELECT 1 FROM fin_e3_operations_private.authenticated_decisions d
   JOIN fin_e3_operations_private.decision_authorities g ON g.owner_id=d.owner_id AND g.kind=d.kind
   WHERE d.request_id=q.id AND d.owner_id=q.actor_id AND d.session_id=q.session_id AND d.kind=q.kind
    AND d.payload_hash=q.payload_hash AND g.enabled AND g.expires_at>clock_timestamp() AND g.authority_ref=d.authority_ref
    AND EXISTS(SELECT 1 FROM auth.mfa_factors f WHERE f.user_id=d.owner_id AND f.factor_type='totp' AND f.status='verified')
  ) THEN RAISE EXCEPTION 'protected operation approval required'; END IF;
+ END IF;
  -- Serialize against current legacy writers; reject contention rather than waiting.
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
  IF fin_e3_operations_private.normalize_payload(q.kind,q.payload) IS DISTINCT FROM q.payload THEN RAISE EXCEPTION 'operation payload changed'; END IF;
