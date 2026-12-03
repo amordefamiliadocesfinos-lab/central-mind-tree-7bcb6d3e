@@ -43,3 +43,23 @@ export function prepareCardPurchases(review:ReturnType<typeof reviewCardStatemen
  }
  return {candidates,needsReview};
 }
+
+export type CardPaymentMovement={account_id:string|null;movement_date:string;value:string};
+export type CardHistoricalAccount={id:string;name:string;type:string;is_active:boolean};
+// Historical account identity is independent of eligibility for a new payment.
+export function groupCardPayments(movements:readonly CardPaymentMovement[],accounts:readonly CardHistoricalAccount[]):CardPaymentGroup[]{
+ const groups=new Map<string,CardPaymentGroup>();
+ for(const m of movements){
+  const a=accounts.find(a=>a.id===m.account_id);
+  if(!a||!['caixa','banco'].includes(a.type))throw Error('Conta de pagamento não identificada.');
+  const v=String(m.value);if(!/^\d+(?:\.\d{1,2})?$/.test(v))throw Error('Pagamento possui valor fora de centavos.');
+  const amount=cents(v);
+  if(amount===null||amount<=0)throw Error('Valor de pagamento inválido.');
+  const key=JSON.stringify([m.movement_date,a.id]);
+  let group=groups.get(key);
+  if(!group){group={date:m.movement_date,accountName:a.name+(a.is_active?'':' (histórica/inativa)'),count:0,cents:0};groups.set(key,group);}
+  group.count++;group.cents+=amount;
+  if(!Number.isSafeInteger(group.cents))throw Error('Total de pagamento fora da precisão segura.');
+ }
+ return [...groups.values()];
+}
