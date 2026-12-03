@@ -21,7 +21,7 @@ const ports=createLabPorts({labOnly:true,api:env.API_URL,anon:env.ANON_KEY,servi
 const manifest=JSON.parse(readFileSync('dist/manifest.json'));
 const allowed=new Set(manifest.assets.map(a=>'/'+a.path));allowed.add('/');
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.gz':'application/octet-stream','.json':'application/json'};
-const external=[],pageErrors=[];let delayRead=false,readStarted=false,revokeAfterRead=false,reads=0;
+const external=[],pageErrors=[];let delayRead=false,readStarted=false,revokeAfterRead=false,reads=0,holdPdfBody=false,bodyPending=false,workerDuringBody=false;
 const server=createServer(async(req,res)=>{
  const path=req.url;const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; style-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"};
  try{
@@ -33,9 +33,16 @@ const server=createServer(async(req,res)=>{
    if(path.endsWith('/read')&&response.ok&&revokeAfterRead){revokeAfterRead=false;revoke()}
    if(ctl.signal.aborted||res.destroyed){await response.body?.cancel();return}
    const bytes=Buffer.from(await response.arrayBuffer());
-   res.writeHead(response.status,{...headers,'Content-Type':response.headers.get('content-type')||'application/octet-stream'});return res.end(bytes);
+   res.writeHead(response.status,{...headers,'Content-Type':response.headers.get('content-type')||'application/octet-stream'});if(path.endsWith('/read')&&response.ok&&holdPdfBody&&response.headers.get('content-type')==='application/pdf'){
+    holdPdfBody=false;bodyPending=true;res.flushHeaders();res.write(bytes.subarray(0,8));
+    try{for(let i=0;i<100&&!workerDuringBody&&!res.destroyed;i++)await new Promise(r=>setTimeout(r,30));}
+    finally{bodyPending=false}
+    return res.end(bytes.subarray(8));
+   }
+   return res.end(bytes);
   }
   if(req.method!=='GET'||!allowed.has(path)){res.writeHead(404,headers);return res.end()}
+  if(path==='/pdf/pdf.worker.mjs'&&bodyPending)workerDuringBody=true;
   const file=path==='/'?'review.html':path.slice(1);
   res.writeHead(200,{...headers,'Content-Type':types[extname(file)]||'application/octet-stream'});res.end(readFileSync(resolve('dist',file)));
  }catch{if(!res.headersSent)res.writeHead(404,headers);res.end()}
@@ -144,7 +151,13 @@ try{
  assert.equal(await ports.acceptSignedFixture(tableRaw,tableSig,tableBytes),true);
  assert.equal((await privateInbound(tableEvent.receiptId,conf,ports)).state,'ready');
  const tableAsset=sql("SELECT asset_id FROM crm_p2_private.reservations WHERE receipt_id='"+tableEvent.receiptId+"' AND state='ready';");assert.ok(tableAsset);
- await open(conf,{...ctx,assetId:tableAsset,messageId:tableMessage},a);await begin();await waitText('Análise concluída');
+ await open(conf,{...ctx,assetId:tableAsset,messageId:tableMessage},a);holdPdfBody=true;await begin();await waitText('Análise concluída');
+ assert.equal(workerDuringBody,true,'PDF engine starts during authorized body reception');
+ await findings.getByRole('button',{name:/Maior etapa:/}).click();
+ const pdfTimes=await findings.locator('details').filter({has:page.getByText('Tempo por etapa',{exact:true})}).last().innerText();
+ assert.match(pdfTimes,/Espera pelo motor PDF: \d+\.\d{2} s/);
+ assert.match(pdfTimes,/Abertura do PDF: \d+\.\d{2} s/);
+ console.log('CRM_PDF_PREPARATION_OVERLAP_PASS');
  const itemTable=page.getByRole('table',{name:'Itens reconhecidos no documento'});
  assert.equal(await itemTable.getByRole('columnheader').count(),4);
  assert.equal(await itemTable.locator('tbody tr').count(),2);
