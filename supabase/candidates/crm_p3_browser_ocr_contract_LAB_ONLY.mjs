@@ -91,6 +91,41 @@ function commercialHints(text,page,confidence,source){
   return out;
  }
 
+// IMG03.1: narrowly scoped image layout, not proof of payment. Explicit heading and
+// one unambiguous, literal value and date are required; no bank identifiers or inferred fields.
+function imagePaymentSummary(text,page,confidence){
+ const rows=numberedLines(text);
+ const canon=v=>cleanLabel(v).replace(/\s+/g,' ');
+ const headings=rows.filter(x=>/^resumo d[eo] pagamento$/.test(canon(x.value)));
+ if(!rows.slice(0,4).some(x=>/^resumo d[eo] pagamento$/.test(canon(x.value))))return null;
+ const entries={amount:[],date:[]};
+ const labelType=v=>/^(?:valor(?: do pagamento| pago| total)?|total)$/.test(v)?'amount':/^(?:data(?: e hora|\/hora| do pagamento)?)$/.test(v)?'date':null;
+ for(let i=0;i<rows.length;i++){
+  const row=rows[i],m=/^([^:]{1,45})(?::\s*(.*))?$/.exec(row.value);
+  if(!m)continue;
+  const key=labelType(canon(m[1]));
+  if(!key)continue;
+  // A label may be on its own line or explicitly followed by a colon.
+  // Retain the physical value line; never search ahead for a plausible number.
+  const value=m[2]?.trim()?{value:m[2].trim(),line:row.line}:rows[i+1];
+  entries[key].push(value??null);
+ }
+ const validDate=v=>{
+  const m=/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(?:às\s+)?(\d{2}):(\d{2})(?::(\d{2}))?)?$/i.exec(v);
+  if(!m)return false;
+  const [,d,mo,y,h='0',mi='0',sec='0']=m;
+  const year=Number(y),month=Number(mo),day=Number(d);
+  const leap=year%4===0&&(year%100!==0||year%400===0);
+  const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+  return year>=1900&&month>=1&&month<=12&&day>=1&&day<=days[month-1]&&Number(h)<24&&Number(mi)<60&&Number(sec)<60;
+ };
+ const amount=entries.amount.length===1?entries.amount[0]:null,date=entries.date.length===1?entries.date[0]:null;
+ const valid=headings.length===1&&amount&&date&&/^R\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,9}),\d{2}$/.test(amount.value)&&validDate(date.value);
+ if(!valid)return {hints:[],status:'ambiguous_or_incomplete'};
+ const add=(label,row)=>({label,value:row.value,source:'ocr',page,line:row.line,confidence:Number.isFinite(confidence)&&confidence>=0&&confidence<=100?confidence:null,confidenceScope:'page'});
+ return {hints:[add('Valor declarado no comprovante',amount),add('Data/hora declarada',date)],status:'review'};
+}
+
 // Explicit four-column text PDF tables only. Geometric row number is not a text line.
 const itemCanonical=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/[.\s]+/g,' ');
 const itemHeaders=[new Set(['produto','descricao','descricao do produto','item']),new Set(['qtd','qtde','quantidade']),new Set(['valor unitario','preco unitario','vl unitario','unitario']),new Set(['valor total','preco total','vl total','total'])];
@@ -206,7 +241,7 @@ export function interpretDocumentPages(pages){
  export async function reviewPrivateOcr(input,config,ports,outerSignal){
  if((config?.labOnly!==true&&config?.pilotOnly!==true)||config?.enabled!==true||!input?.confirmed||!uuid(input.assetId)||!uuid(input.conversationId)||!uuid(input.contactId))throw cancelError();
  const total=scope(outerSignal,OCR_LIMITS.totalMs);let bytes,worker,raster,closed=false;
- const hints=[],textPages=[],documentItems=[];let imageQuality=null,pages=0,pixels=0,chars=0,partial=false,itemsPartial=false;
+ const hints=[],textPages=[],documentItems=[];let imageQuality=null,imageSummary=null,pages=0,pixels=0,chars=0,partial=false,itemsPartial=false;
  const dispose=()=>{closed=true;worker?.terminate();raster?.close()};
  total.signal.addEventListener('abort',dispose,{once:true});
  const authorize=()=>bounded(total.signal,()=>ports.authorize({assetId:input.assetId,contactId:input.contactId,conversationId:input.conversationId,purpose:'ocr'},total.signal));
@@ -263,7 +298,11 @@ export function interpretDocumentPages(pages){
     const unique=new Map([...old,...extra].map(h=>[h.label+'|'+h.line+'|'+h.value,h]));
     let extracted=[...unique.values()];
     if(file.mime==='image/png'||file.mime==='image/jpeg'){
+     imageSummary=imagePaymentSummary(recognized,index,confidence);
+     // Do not let generic hints bypass an ambiguous payment summary.
+     if(imageSummary)extracted=imageSummary.hints;
      imageQuality=assessImageReading(recognized,confidence,extracted.length,page);
+     if(imageSummary)imageQuality.paymentSummary=imageSummary.status;
      if(imageQuality.status==='uncertain'||imageQuality.status==='no_text')extracted=[];
     }
     if(!recognized.trim())partial=true;
@@ -273,7 +312,7 @@ export function interpretDocumentPages(pages){
    }finally{page?.close();pageScope.close()}
   }
   if(!await authorize())throw cancelError();
-  return {assetId:input.assetId,source:'ocr',pages,partial,hints,textPages,documentItems,itemsPartial:itemsPartial||partial,documentKind:imageQuality&&['uncertain','no_text'].includes(imageQuality.status)?'Tipo não identificado':interpretDocumentPages(textPages),...(imageQuality?{imageQuality}:{}),authority:'consultivo_nao_homologado'};
+  return {assetId:input.assetId,source:'ocr',pages,partial,hints,textPages,documentItems,itemsPartial:itemsPartial||partial,documentKind:imageQuality&&['uncertain','no_text'].includes(imageQuality.status)?'Tipo não identificado':imageSummary?(imageSummary.status==='review'?'Comprovante de pagamento':'Tipo não identificado'):interpretDocumentPages(textPages),...(imageQuality?{imageQuality}:{}),authority:'consultivo_nao_homologado'};
  }finally{
   total.signal.removeEventListener('abort',dispose);dispose();bytes?.fill(0);total.close();
  }

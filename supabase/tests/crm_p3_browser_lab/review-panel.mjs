@@ -53,6 +53,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    quality.append(element('h3','Qualidade da leitura'),element('p',labels[q.status]||'Qualidade não determinada.'),element('p','Confiança média do motor: '+(q.confidence===null?'não informada':q.confidence.toFixed(1)+' / 100')+' — não representa certeza de cada campo.'));
    const diagnostic=element('details');diagnostic.append(element('summary','Características da imagem'),element('p','Dimensões: '+q.width+' × '+q.height+' pixels. Formato '+(q.width===q.height?'quadrado':q.width>q.height?'horizontal':'vertical')+'; rotação do texto não determinada.'),element('p','Variação tonal amostrada: '+(q.sampledToneRange===null?'não medida':q.sampledToneRange+' / 255')+' — não comprova legibilidade.'));
    if(q.status==='uncertain')diagnostic.append(element('p','Limiar provisório de triagem: 60 / 100. Confiança ausente ou abaixo do limiar impede encaminhar sugestões.'));
+   if(q.paymentSummary==='ambiguous_or_incomplete')quality.append(element('p','Resumo de pagamento: valor ou data ausente, inválido ou ambíguo. Nenhuma sugestão de pagamento liberada.'));
    quality.append(diagnostic,element('p','Use Visualizar primeira página para conferir o original. O OCR não distingue com segurança fotografia comum de documento. Nenhuma informação será salva.'));
    findings.append(quality);
   }else if(!r.hints.length&&!r.documentItems?.length)findings.append(element('p','Nenhum campo estruturado reconhecido. Confira o texto abaixo.'));
