@@ -1,4 +1,4 @@
-import { createAttendanceWriteGate, isConfirmedAttendanceMutation, confirmCrmWriteReadback, hasConfirmedCrmTask, classifyCrmTaskDisplayStatus, type CrmWriteReceipt } from './attendanceCommandSafety';
+import { createAttendanceWriteGate, isConfirmedAttendanceMutation, confirmCrmWriteReadback, hasConfirmedCrmTask, classifyCrmTaskDisplayStatus, finalizeCrmWriteReceipt, listCrmSessionReceipts, type CrmWriteReceipt } from './attendanceCommandSafety';
 function assert(ok: unknown, message: string): asserts ok { if (!ok) throw Error('CRM D-01: ' + message); }
 
 assert(isConfirmedAttendanceMutation({ id: 'c-1' }, 'c-1'), 'linha efetivamente alterada');
@@ -36,3 +36,18 @@ assert(!hasConfirmedCrmTask(expectation,[{...task,contact_id:'b'}]) && !hasConfi
 assert(classifyCrmTaskDisplayStatus('concluído') === 'historical' && classifyCrmTaskDisplayStatus('concluida') === 'historical', 'RR01: retorno anterior encerrado não é obrigação atual');
 assert(classifyCrmTaskDisplayStatus('pendente') === 'active' && classifyCrmTaskDisplayStatus('andamento') === 'active', 'RR01: manter tarefa legítima ativa');
 assert(classifyCrmTaskDisplayStatus(null) === 'review' && classifyCrmTaskDisplayStatus('cancelado') === 'review', 'RR01: não inferir situação desconhecida');
+
+const timed: CrmWriteReceipt = {...receipt, startedAtMs: 100, startedAt:'2026-12-02T20:00:00Z', sessionScope:'auth-a|operator-a'};
+const confirmedAt = '2026-12-02T20:00:15Z';
+const readback = finalizeCrmWriteReceipt(timed, snapshot, 15100, confirmedAt);
+assert(readback?.elapsedMs === 15000 && readback.status === 'confirmed' && readback.confirmedAt === confirmedAt, 'RR05: latência integral desde início, inclui espera pela releitura');
+assert(finalizeCrmWriteReceipt(timed, null, 8100, confirmedAt) === null && timed.startedAtMs === 100, 'RR05: leitura ausente não reinicia cronômetro');
+assert(finalizeCrmWriteReceipt({...timed,status:'uncertain'}, snapshot, 15100, confirmedAt) === null, 'RR05: efeito incerto nunca vira confirmação por coincidência');
+assert(finalizeCrmWriteReceipt(readback!, snapshot, 16100, confirmedAt) === null, 'RR05: não substituir primeira confirmação');
+assert(finalizeCrmWriteReceipt({...timed,startedAtMs:undefined}, snapshot, 15100, confirmedAt)?.elapsedMs === undefined, 'RR05: sem início não inventar latência');
+assert(finalizeCrmWriteReceipt(timed, snapshot, 50, confirmedAt)?.elapsedMs === undefined, 'RR05: relógio inválido não cria latência negativa');
+const later: CrmWriteReceipt = {...timed,contactId:'b',conversationId:'d',startedAtMs:200,status:'reading'};
+const journal = {'a|c':readback!, 'b|d':later, 'e|f':{...timed,contactId:'e',conversationId:'f',sessionScope:'other'}, 'wrong-key':timed};
+const entries = listCrmSessionReceipts(journal,'auth-a|operator-a');
+assert(entries.length === 2 && entries[0][0] === 'b|d' && entries[1][1] === readback, 'RR05: comprovante anterior acessível ao avançar; ordenação e identidade');
+assert(listCrmSessionReceipts(journal,null).length === 0 && listCrmSessionReceipts(journal,'other').length === 1, 'RR05: isolar mudança de identidade');
