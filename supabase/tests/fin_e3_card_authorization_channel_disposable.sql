@@ -195,3 +195,53 @@ BEGIN
  PERFORM set_config('fin_fixture.session','',true);
  RAISE NOTICE 'PASS explicit unapproved closure, exact scope, audit, replacement and approved rejection';
 END $closure$;
+
+-- CT02: actual JWT-scoped decision under a separately designated authority.
+-- Roll back all new fixture identities and requests to keep other suites independent.
+BEGIN;
+DO $auth_decision$
+DECLARE a uuid:='00000000-0000-0000-0000-000000000011'; b uuid:='00000000-0000-0000-0000-000000000012';
+ actor uuid; approver uuid:=gen_random_uuid(); sess uuid:=gen_random_uuid(); approver_sess uuid:=gen_random_uuid();
+ q uuid:=gen_random_uuid(); payload jsonb; h text; review jsonb; result jsonb; until_at text; ne bigint; nm bigint; balances jsonb;
+BEGIN
+ SELECT auth_user_id INTO STRICT actor FROM public.app_users WHERE role='Administrador' AND access_model='legacy' AND is_active AND auth_user_id IN(SELECT id FROM auth.users WHERE NOT is_anonymous);
+ IF EXISTS(SELECT 1 FROM fin_e3_operations_private.decision_authorities) THEN RAISE EXCEPTION 'authority registry seeded';END IF;
+ INSERT INTO auth.users VALUES(approver,false);
+ INSERT INTO public.app_users(auth_user_id,role,access_model,is_active) VALUES(approver,'Administrador','legacy',true);
+ INSERT INTO auth.sessions VALUES(sess,actor,now()+interval '2 hours'),(approver_sess,approver,now()+interval '2 hours');
+ SELECT count(*) INTO ne FROM public.financial_entries;SELECT count(*) INTO nm FROM public.financial_movements;
+ SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ payload:=jsonb_build_object('source_id',a,'target_id',b,'movement_date','2027-12-22','value','17.21','note','CT02 fixture');
+ PERFORM set_config('fin_fixture.jwt_role','authenticated',true);
+ PERFORM set_config('fin_fixture.actor',actor::text,true);PERFORM set_config('fin_fixture.session',sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ h:=public.fin_e3_request_operation_v1(q,'transfer',payload)->>'payload_hash';
+ BEGIN PERFORM public.fin_e3_decide_operation_v1(q,actor,sess,'transfer',h,true);RAISE EXCEPTION 'unexpected self decision';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation decision authority required' THEN RAISE;END IF;END;
+ EXECUTE 'RESET ROLE';
+ PERFORM set_config('fin_fixture.actor',approver::text,true);PERFORM set_config('fin_fixture.session',approver_sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.fin_e3_review_operation_v1(q);RAISE EXCEPTION 'unexpected undesignated review';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation decision authority required' THEN RAISE;END IF;END;
+ BEGIN INSERT INTO fin_e3_operations_private.decision_authorities VALUES(approver,actor,'transfer','self grant',now()+interval '1 hour',true);RAISE EXCEPTION 'unexpected self grant';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ EXECUTE 'RESET ROLE';
+ INSERT INTO fin_e3_operations_private.decision_authorities VALUES(approver,actor,'transfer','synthetic explicit delegation',now()+interval '2 hours',true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ review:=public.fin_e3_review_operation_v1(q);
+ IF review->>'payload_hash' IS DISTINCT FROM h OR review->>'actor_id' IS DISTINCT FROM actor::text OR review->>'session_id' IS DISTINCT FROM sess::text THEN RAISE EXCEPTION 'review scope mismatch';END IF;
+ BEGIN PERFORM public.fin_e3_decide_operation_v1(q,actor,sess,'transfer',repeat('f',64),true);RAISE EXCEPTION 'unexpected wrong hash';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation approval scope mismatch' THEN RAISE;END IF;END;
+ BEGIN PERFORM public.fin_e3_decide_operation_v1(q,actor,sess,'transfer',h,false);RAISE EXCEPTION 'unexpected unconfirmed decision';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'explicit authenticated decision required' THEN RAISE;END IF;END;
+ result:=public.fin_e3_decide_operation_v1(q,actor,sess,'transfer',h,true);until_at:=result->>'expires_at';
+ IF (result->>'replayed')::boolean IS DISTINCT FROM false THEN RAISE EXCEPTION 'first decision mismatch';END IF;
+ result:=public.fin_e3_decide_operation_v1(q,actor,sess,'transfer',h,true);
+ IF (result->>'replayed')::boolean IS DISTINCT FROM true OR result->>'expires_at' IS DISTINCT FROM until_at THEN RAISE EXCEPTION 'decision replay extended grant';END IF;
+ BEGIN PERFORM public.fin_e3_apply_operation_v1(q);RAISE EXCEPTION 'unexpected approver apply';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected operation approval required' THEN RAISE;END IF;END;
+ EXECUTE 'RESET ROLE';
+ IF NOT EXISTS(SELECT 1 FROM fin_e3_operations_private.authenticated_decisions WHERE request_id=q AND approver_id=approver AND approver_session=approver_sess AND requester_id=actor AND requester_session=sess AND payload_hash=h) THEN RAISE EXCEPTION 'decision audit missing';END IF;
+ IF (SELECT count(*) FROM public.financial_entries)<>ne OR (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances THEN RAISE EXCEPTION 'decision changed financial facts';END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) v(role_name) WHERE has_table_privilege(role_name,'fin_e3_operations_private.decision_authorities','SELECT,INSERT,UPDATE,DELETE') OR has_table_privilege(role_name,'fin_e3_operations_private.authenticated_decisions','SELECT,INSERT,UPDATE,DELETE')) THEN RAISE EXCEPTION 'decision registry ACL leak';END IF;
+ PERFORM set_config('fin_fixture.actor',actor::text,true);PERFORM set_config('fin_fixture.session',sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ IF public.fin_e3_operation_status_v1(q)->>'state' IS DISTINCT FROM 'approved' THEN RAISE EXCEPTION 'requester approval missing';END IF;
+ EXECUTE 'RESET ROLE';
+ RAISE NOTICE 'PASS CT02: exact authenticated review and separate decision, no self grant, hash mismatch, replay and no financial effect';
+END $auth_decision$;
+ROLLBACK;
