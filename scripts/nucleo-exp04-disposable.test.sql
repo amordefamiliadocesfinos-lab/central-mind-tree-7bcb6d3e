@@ -142,5 +142,70 @@ DO $$ BEGIN
  OR EXISTS(SELECT 1 FROM pg_roles WHERE rolname IN ('anon','service_role') AND (has_table_privilege(rolname,'public.nucleo_expectation_stage_acts','SELECT') OR has_any_column_privilege(rolname,'public.nucleo_expectation_stage_acts','INSERT,UPDATE')))
  THEN RAISE EXCEPTION 'EXP04 preservation or authority failed'; END IF;
 END $$;
+-- S1 extension: official checkpoint in disposable fixture, not a production act.
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ '59d80c16-7e21-45bc-aea9-cde151900003',w.id,w.updated_at,w.next_action,
+ 'Fixture S1 candidate 8b9fc6ab6d4cfb8132bb45542d62e3b136dd0dfa',
+ 'Evaluate S1 candidate in laboratory only.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7390776221') a WHERE w.code='CRM-SA';
+SELECT id AS s1_id FROM public.nucleo_development_events WHERE registration_request_id='59d80c16-7e21-45bc-aea9-cde151900003' \gset
+SELECT set_config('test.exp04_s1',:'s1_id',false);
+CREATE TEMP TABLE s1_prior_acts AS SELECT act,to_jsonb(a) AS state FROM public.nucleo_expectation_stage_acts a;
+CREATE TEMP TABLE s1_prior_m3 AS SELECT id,to_jsonb(w) AS state FROM public.nucleo_development_workstreams w;
+CREATE TEMP TABLE s1_prior_events AS SELECT id,to_jsonb(e) AS state FROM public.nucleo_development_events e;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+DO $$
+DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; h uuid:=current_setting('test.exp04_s1')::uuid; old uuid:=current_setting('test.exp04_delivery')::uuid;
+BEGIN
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_implantacao_s1',h,'autorizado','Skip S1 assessment'); RAISE EXCEPTION 'S1 skip accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'avaliar_s1',old,'atendido','Wrong S0 event'); RAISE EXCEPTION 'S0 reused for S1'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'avaliar_s1',gen_random_uuid(),'atendido','Unknown delivery'); RAISE EXCEPTION 'unknown S1 accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'avaliar_s1',h,'parcialmente_atendido','Partial S1 result');
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_implantacao_s1',h,'autorizado','Attempt after partial'); RAISE EXCEPTION 'partial S1 allowed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ RAISE SQLSTATE 'P1234' USING MESSAGE='rollback partial S1 fixture'; EXCEPTION WHEN SQLSTATE 'P1234' THEN NULL; END;
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'avaliar_s1',h,'atendido','Evaluate laboratory delivery only');
+ IF EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts WHERE front_id=p AND act='autorizar_implantacao_s1') THEN RAISE EXCEPTION 'automatic implantation'; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'avaliar_s1',h,'atendido','Duplicate S1 assessment'); RAISE EXCEPTION 'duplicate S1 accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_implantacao_s1',h,'autorizado','Security still pending'); RAISE EXCEPTION 'security bypass'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.nucleo_expectation_stage_acts)<>3
+ OR EXISTS(SELECT 1 FROM s1_prior_acts p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a))
+ OR EXISTS(SELECT 1 FROM s1_prior_m3 p FULL JOIN public.nucleo_development_workstreams w ON p.id=w.id WHERE p.state IS DISTINCT FROM to_jsonb(w))
+ OR EXISTS(SELECT 1 FROM s1_prior_events p FULL JOIN public.nucleo_development_events e ON p.id=e.id WHERE p.state IS DISTINCT FROM to_jsonb(e))
+ THEN RAISE EXCEPTION 'S1 assessment changed previous acts or M3'; END IF;
+END $$;
+-- A synthetic security disposition exercises the future second act without changing the candidate default.
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ '59d80c16-7e21-45bc-aea9-cde151900004',w.id,w.updated_at,w.next_action,
+ 'Fixture security disposition for 8b9fc6ab6d4cfb8132bb45542d62e3b136dd0dfa',
+ 'Assess exact candidate security disposition fixture.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7390776221') a WHERE w.code='CRM-SA';
+DO $$ DECLARE h uuid; ddl text; BEGIN
+ SELECT id INTO h FROM public.nucleo_development_events WHERE registration_request_id='59d80c16-7e21-45bc-aea9-cde151900004';
+ ddl:=pg_get_functiondef('public.nucleo_exp04_guard()'::regprocedure);
+ IF position('security_event uuid := NULL;' IN ddl)=0 THEN RAISE EXCEPTION 'security pin unexpectedly open'; END IF;
+ EXECUTE replace(ddl,'security_event uuid := NULL;','security_event uuid := '||quote_literal(h::text)||'::uuid;');
+END $$;
+CREATE TEMP TABLE s1_final_m3 AS SELECT id,to_jsonb(w) AS state FROM public.nucleo_development_workstreams w;
+CREATE TEMP TABLE s1_final_events AS SELECT id,to_jsonb(e) AS state FROM public.nucleo_development_events e;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','autorizar_implantacao_s1',:'s1_id','autorizado','Separate authorized candidate fixture');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.nucleo_expectation_stage_acts)<>4
+ OR NOT EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts WHERE act='autorizar_implantacao_s1' AND scope LIKE '%8b9fc6ab6d4cfb8132bb45542d62e3b136dd0dfa%' AND delivery_event_id=current_setting('test.exp04_s1')::uuid)
+ OR EXISTS(SELECT 1 FROM s1_final_m3 p FULL JOIN public.nucleo_development_workstreams w ON p.id=w.id WHERE p.state IS DISTINCT FROM to_jsonb(w))
+ OR EXISTS(SELECT 1 FROM s1_final_events p FULL JOIN public.nucleo_development_events e ON p.id=e.id WHERE p.state IS DISTINCT FROM to_jsonb(e))
+ THEN RAISE EXCEPTION 'S1 implantation fixture failed'; END IF;
+END $$;
+
 ROLLBACK;
-SELECT 'PASS EXP04: independent acts, no auto authorization, exact delivery, partial blocks, immutable decision and M3 preservation';
+SELECT 'PASS EXP04 S1 and legacy: independent acts, no auto authorization, exact delivery, partial blocks, immutable decision and M3 preservation';
