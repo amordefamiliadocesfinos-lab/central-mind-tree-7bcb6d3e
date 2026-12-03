@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,7 @@ import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentRevie
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
+import { advanceCrmSuggestionEpoch, createCrmSuggestionHandoff, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
 import { getFollowUpCycleLabel, getFollowUpLimitNotice, type FollowUpCycleState } from '@/lib/crm/followUpCycle';
 import { loadFollowUpCycle, registerFollowUpAttemptIfReal } from '@/lib/crm/followUpTracking';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
@@ -78,7 +79,9 @@ interface ContactChatPanelProps {
   /** D-01: indica texto/anexo não enviado ou envio em andamento para proteger transições da Inbox. */
   onDraftStateChange?: (hasPendingDraft: boolean) => void;
   /** F4.2: pré-seleciona o Resultado sugerido no fluxo canônico de "Registrar resultado". */
-  onUseSuggestedResult?: (resultCode: string) => void;
+  onUseSuggestedResult?: (resultCode: string, review: {isCurrent:()=>boolean;onAccepted:()=>void}) => void;
+  suggestionProjectionStamp?: string;
+  onSuggestionEpochChanged?: (epoch: CrmSuggestionEpoch|null)=>void;
   /** F5.2.3: abre o agendamento manual oficial após o limite do ciclo. */
   onScheduleManualFollowUp?: () => void;
   /** F5.2.3: abre o registro canônico de Resultado sem pré-seleção. */
@@ -98,7 +101,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, suggestionProjectionStamp, onSuggestionEpochChanged, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -117,11 +120,13 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   // F4.5 — uma única análise por vez; invalidada sempre que o contexto muda.
   const [analysis, setAnalysis] = useState<CrmAssistantAnalysis | null>(null);
   const [analysisError, setAnalysisError] = useState(false);
-  const [analyzedAt, setAnalyzedAt] = useState<string | null>(null);
+  const [analyzedAt, setAnalyzedAt] = useState<CrmSuggestionEpoch|null>(null);
+  const [review,setReview] = useState(emptyCrmSuggestionReview);
+  const [analysisInvalidated,setAnalysisInvalidated] = useState(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
   // Quando o operador usa uma resposta sugerida, guardamos o contexto que a
   // originou. Se entrar/sair mensagem depois, o texto não continua parecendo atual.
-  const [aiDraftStamp, setAiDraftStamp] = useState<string | null>(null);
+  const [aiDraftStamp, setAiDraftStamp] = useState<CrmSuggestionEpoch|null>(null);
 
   const [text, setText] = useState('');
   const [attachment, setAttachment] = useState<File | null>(null);
@@ -151,26 +156,32 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     return () => window.clearInterval(interval);
   }, []);
 
-  // F4.5 — assinatura do contexto atual: contato, conversa e última mensagem.
-  // Se mudar (nova mensagem, troca de contato, Resultado registrado que recarrega
-  // o histórico), a sugestão anterior é descartada em vez de parecer válida.
-  const contextStamp = [
-    contactId,
-    conversationId ?? '',
-    messages.length,
-    messages[messages.length - 1]?.id ?? '',
-    funnelStage ?? '',
-    conversationMeta?.attendance_state ?? '',
-    conversationMeta?.return_at ?? '',
-    conversationMeta?.last_inbound_at ?? '',
-    conversationMeta?.last_outbound_at ?? '',
-  ].join('|');
-  // Uma resposta assíncrona do contato anterior nunca pode voltar à tela nova.
-  const latestContextStampRef = useRef(contextStamp);
-  const analyzedRequestKeyRef = useRef<string | null>(null);
-  const analyzingStampRef = useRef<string | null>(null);
-  latestContextStampRef.current = contextStamp;
-  const aiDraftStale = Boolean(aiDraftStamp && aiDraftStamp !== contextStamp);
+  // S1.2: observed local context, not a server transaction or durable revision.
+  const messageStamp = useMemo(()=>JSON.stringify(messages.map(m=>[m.id,m.conversation_id,m.sender,m.content,m.created_at,m.delivery_status,m.message_type,m.media_caption])),[messages]);
+  const contextStamp=JSON.stringify([contactId,knownConversationId,conversationId,loading,messageStamp,funnelStage,conversationMeta,knownCommercialOptOut,commercialOptOut,suggestionProjectionStamp]);
+  const epochRef=useRef<CrmSuggestionEpoch|null>(null);
+  const contextEpoch=advanceCrmSuggestionEpoch(epochRef.current,contextStamp);
+  epochRef.current=contextEpoch;
+  const mountedRef=useRef(false);
+  const analyzedRequestKeyRef=useRef<string|null>(null);
+  const analysisRunRef=useRef<object|null>(null);
+  const analysisVersionRef=useRef(0);
+  const visibleVersion=analysisVersionRef.current;
+  const aiDraftStale=Boolean(aiDraftStamp&&aiDraftStamp!==contextEpoch);
+  const draftRef=useRef({text,attachment:Boolean(attachment),sending});
+  draftRef.current={text,attachment:Boolean(attachment),sending};
+  const isEpochCurrent=(epoch:CrmSuggestionEpoch)=>mountedRef.current&&epochRef.current===epoch;
+  const reviewIsCurrent=()=>Boolean(analyzedAt&&isEpochCurrent(analyzedAt)&&analysisVersionRef.current===visibleVersion);
+  useLayoutEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;analysisRunRef.current=null;analysisVersionRef.current++}},[]);
+  const prepareSuggestedDraft=(suggested:string,epoch:CrmSuggestionEpoch):boolean=>{
+    if(!isEpochCurrent(epoch))return false;
+    const decision=getCrmDraftPreparationDecision(draftRef.current,suggested);
+    if(decision==='blocked'){toast.warning('Remova conscientemente o anexo ou aguarde o envio antes de usar a sugestão.');return false}
+    if(decision==='confirm_replace'&&!window.confirm('Substituir o texto em elaboração pela sugestão?'))return false;
+    if(!isEpochCurrent(epoch))return false;
+    draftRef.current={...draftRef.current,text:suggested};
+    setText(suggested);setAiDraftStamp(epoch);return true;
+  };
 
   useEffect(() => {
     if (!focusRequest || focusRequest.contactId !== contactId) return;
@@ -178,16 +189,18 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     composerRef.current?.focus();
   }, [focusRequest, contactId]);
 
-  const dismissAnalysis = () => {
-    setAnalysis(null);
-    setAnalysisError(false);
-    setAnalyzedAt(null);
+  const dismissAnalysis=()=>{
+    analysisRunRef.current=null;analysisVersionRef.current++;
+    setAnalyzing(false);setAnalysis(null);setAnalysisError(false);setAnalyzedAt(null);
+    setReview(emptyCrmSuggestionReview());setAnalysisInvalidated(false);
   };
-
-  useEffect(() => {
-    if (analyzedAt && analyzedAt !== contextStamp) dismissAnalysis();
-    // Nunca dispara IA automaticamente — apenas invalida o que ficou velho.
-  }, [contextStamp, analyzedAt]);
+  useLayoutEffect(()=>{
+    const hadReview=Boolean(analysisRunRef.current||analyzedAt||analysisError);
+    dismissAnalysis();
+    if(hadReview)setAnalysisInvalidated(true);
+    onSuggestionEpochChanged?.(contextEpoch);
+  },[contextEpoch,onSuggestionEpochChanged]);
+  useLayoutEffect(()=>()=>onSuggestionEpochChanged?.(null),[onSuggestionEpochChanged]);
 
   // CRM-COR-02: troca de contato descarta imediatamente sugestão e rascunho
   // do atendimento anterior, mesmo antes do histórico novo carregar.
@@ -376,7 +389,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
 
   const handleSend = async () => {
     if (!conversationId || (!text.trim() && !attachment)) return;
-    if (aiDraftStale) {
+    if (aiDraftStamp && !isEpochCurrent(aiDraftStamp)) {
       toast.error('A conversa mudou depois desta sugestão. Atualize a sugestão ou confirme que deseja manter seu texto.');
       return;
     }
@@ -508,11 +521,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   // CrmAiContext. Nenhum efeito colateral: nada é gravado nem enviado.
   const handleAnalyze = async () => {
     onAssistantRequested?.();
-    const requestedStamp = contextStamp;
-    // Dois cliques no mesmo contexto não geram duas análises simultâneas.
-    if (analyzingStampRef.current === requestedStamp) return;
-    analyzingStampRef.current = requestedStamp;
-    const isCurrent = () => latestContextStampRef.current === requestedStamp;
+    if(loading||!conversationId||(knownConversationId&&knownConversationId!==conversationId)||!isEpochCurrent(contextEpoch)||analysisRunRef.current)return;
+    const requestedEpoch=contextEpoch;
+    const run={};analysisRunRef.current=run;analysisVersionRef.current++;
+    const isCurrent=()=>analysisRunRef.current===run&&isEpochCurrent(requestedEpoch);
+    setReview(emptyCrmSuggestionReview());setAnalysisInvalidated(false);setAnalyzedAt(null);
     const analysisStartedAt = performance.now();
     setAnalyzing(true);
     setAnalysisError(false);
@@ -571,7 +584,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       if (!isCurrent()) return;
       setAnalysis({ result: suggestion, nextAction: recommendation, reply, replyPresentation: summarizeCrmAssistantReply(context, reply), postSale: visiblePostSale, postSaleReview, repurchase: visibleRepurchase });
       // Carimbo do contexto usado: qualquer mudança posterior invalida a análise.
-      setAnalyzedAt(contextStamp);
+      setAnalyzedAt(requestedEpoch);
       if (isCrmAiPerformanceLoggingEnabled()) {
         console.debug('[CRM IA] análise completa', { totalMs: Math.round(performance.now() - analysisStartedAt) });
       }
@@ -581,8 +594,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
         setAnalysisError(true);
       }
     } finally {
-      if (analyzingStampRef.current === requestedStamp) analyzingStampRef.current = null;
-      if (isCurrent()) setAnalyzing(false);
+      if(analysisRunRef.current===run){analysisRunRef.current=null;if(mountedRef.current)setAnalyzing(false)}
     }
   };
 
@@ -708,22 +720,28 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           documentContactType={documentContactType}
           documentMessages={messages}
           onDismissDocumentEvidence={onDismissDocumentEvidence}
-          analysis={analysis}
+          analysis={analyzedAt===contextEpoch?analysis:null}
           error={analysisError}
-          onUseResult={onUseSuggestedResult ? (code) => { onUseSuggestedResult(code); dismissAnalysis(); } : undefined}
-          onUseReply={(reply) => {
-            setText(reply);
-            setAiDraftStamp(contextStamp);
-            dismissAnalysis();
+          invalidated={analysisInvalidated}
+          review={review}
+          onRejectSuggestion={kind=>{if(reviewIsCurrent())setReview(v=>decideCrmSuggestion(v,kind,'rejected'))}}
+          onUseResult={onUseSuggestedResult?(code)=>{
+            if(!reviewIsCurrent()||review.result!=='pending')return;
+            const epoch=contextEpoch;
+            onUseSuggestedResult(code,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>setReview(v=>decideCrmSuggestion(v,'result','prepared'))}));
+          }:undefined}
+          onUseReply={reply=>{
+            if(!reviewIsCurrent()||review.reply!=='pending'||!prepareSuggestedDraft(reply,contextEpoch))return;
+            setReview(v=>decideCrmSuggestion(v,'reply','prepared'));composerRef.current?.focus();
             toast.success('Resposta no campo de mensagem — revise e envie');
           }}
           onDismiss={dismissAnalysis}
           onRetry={handleAnalyze}
           onPreparePostSale={async () => {
-            const requestedStamp = contextStamp;
+            const requestedEpoch=contextEpoch;const requestedVersion=analysisVersionRef.current;const isCurrent=()=>isEpochCurrent(requestedEpoch)&&analysisVersionRef.current===requestedVersion;if(!reviewIsCurrent())return;
             try {
               const context = await buildCrmAiContext(contactId, conversationId);
-              if (latestContextStampRef.current !== requestedStamp) return;
+              if (!isCurrent()) return;
               const authorization = evaluatePostSaleApproach(analysis?.postSale ?? null, {
                 optOut: context.contact.optOut,
                 conversationState: context.conversation?.state ?? null,
@@ -749,13 +767,12 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                 toast.message('Não há uma mensagem adequada para sugerir agora.');
                 return;
               }
-              if (latestContextStampRef.current !== requestedStamp) return;
+              if (!isCurrent()) return;
+              if(!prepareSuggestedDraft(reply.reply,requestedEpoch))return;
               const postSaleOrderId = analysis?.postSale?.orderId?.trim();
               if (postSaleOrderId && conversationId) {
                 setPostSaleOrderContext({ contactId, conversationId, orderId: postSaleOrderId });
               }
-              setText(reply.reply);
-              setAiDraftStamp(contextStamp);
               toast.success('Mensagem de pós-venda no campo — revise antes de enviar');
             } catch (error) {
               console.warn('Não foi possível preparar sugestão de pós-venda:', error);
@@ -763,10 +780,10 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             }
           }}
           onPrepareRepurchase={async () => {
-            const requestedStamp = contextStamp;
+            const requestedEpoch=contextEpoch;const requestedVersion=analysisVersionRef.current;const isCurrent=()=>isEpochCurrent(requestedEpoch)&&analysisVersionRef.current===requestedVersion;if(!reviewIsCurrent())return;
             try {
               const context = await buildCrmAiContext(contactId, conversationId);
-              if (latestContextStampRef.current !== requestedStamp) return;
+              if (!isCurrent()) return;
               const decision = {
                 ...buildCrmCommunicationDecision(context, null, null),
                 commercialIntent: 'repurchase' as const,
@@ -780,9 +797,8 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                 toast.message('Não há uma mensagem adequada para sugerir agora.');
                 return;
               }
-              if (latestContextStampRef.current !== requestedStamp) return;
-              setText(reply.reply);
-              setAiDraftStamp(contextStamp);
+              if (!isCurrent()) return;
+              if(!prepareSuggestedDraft(reply.reply,requestedEpoch))return;
               toast.success('Mensagem sugerida no campo — revise antes de enviar');
             } catch (error) {
               console.warn('Não foi possível preparar sugestão de recompra:', error);
@@ -819,8 +835,6 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                 variant="outline"
                 className="h-7 border-amber-300 bg-transparent px-2 text-[10px] dark:border-amber-800"
                 onClick={() => {
-                  setText('');
-                  setAiDraftStamp(null);
                   void handleAnalyze();
                 }}
                 disabled={analyzing}
@@ -906,7 +920,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             </Button>
           )}
           {/* F4.4 — Assistente CRM único: Resultado + Próxima Ação + Resposta sugerida. */}
-          <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={handleAnalyze} disabled={analyzing} title="Assistente CRM (resultado, próxima ação e resposta sugerida)">
+          <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={handleAnalyze} disabled={analyzing || loading || !conversationId} title="Assistente CRM (resultado, próxima ação e resposta sugerida)">
             {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <BrainCircuit className="h-4 w-4" />}
           </Button>
           <Textarea
