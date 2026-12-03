@@ -83,3 +83,15 @@ export function industrialCostGaps(facts:{id:string;costs:ReturnType<typeof cons
  }
  return [...groups.values()].map(g=>({...g,factIds:[...g.factIds].sort(),factCount:g.factIds.size})).sort((a,b)=>b.lines-a.lines||a.key.localeCompare(b.key));
 }
+
+/** Prior production is only a source candidate: current catalog unit is not a
+ * historical unit snapshot, and matching a fact never proves lot consumption. */
+export type IntermediateFactSource=ProductionReference & {product:{unit:string|null}|null;variant:{product_id:string;unit:string|null}|null};
+export function intermediateProductionCandidates(fact:IntermediateFactSource,line:ConsumptionCostLine,facts:IntermediateFactSource[]){
+ const cutoff=Date.parse(fact.occurred_at);
+ if(!Number.isFinite(cutoff)||fact.status!=='confirmed'||!line.component||(!line.component.is_manufactured&&!line.component.is_intermediate)||!line.unit_snapshot||(line.variant_id&&line.variant?.product_id!==line.component_id))return {state:'identity_review' as const,ids:[] as string[]};
+ const matching=facts.filter(f=>f.id!==fact.id&&f.status==='confirmed'&&Number.isFinite(Number(f.quantity))&&Number(f.quantity)>0&&f.product_id===line.component_id&&f.variant_id===line.variant_id&&Number.isFinite(Date.parse(f.occurred_at))&&Date.parse(f.occurred_at)<cutoff);
+ const compatible=matching.filter(f=>f.product&&(f.variant_id?f.variant?.product_id===f.product_id&&f.variant.unit===line.unit_snapshot:f.product.unit===line.unit_snapshot));
+ if(new Set(matching.map(f=>f.id)).size!==matching.length)throw Error('Fato de produção duplicado.');
+ return {state:compatible.length?'prior_candidate' as const:matching.length?'unit_review' as const:'no_prior_fact' as const,ids:compatible.map(f=>f.id).sort()};
+}
