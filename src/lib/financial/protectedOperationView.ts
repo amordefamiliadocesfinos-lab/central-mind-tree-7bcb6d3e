@@ -117,3 +117,12 @@ export function readOwnerOperationReview(raw:unknown,identity:OperationIdentity,
  if(new Set(items.map(x=>x.id)).size!==items.length||items.reduce((n,x)=>n+BigInt(x.value.replace('.',''))-BigInt(x.paid.replace('.','')),0n)>9007199254740991n)throw Error('Fatura não confirmada.');
  return {...base,kind:'invoice',cardId:p.card_id as string,periodStart:p.period_start,periodEnd:p.period_end,items};
 }
+
+export type Gr01CutMode='legacy'|'staged'|'active'|'paused'|'unknown';
+/** Only an explicitly missing RPC before cut may retain pre-install behavior.
+ * A configured protected build or any other transport/contract error fails closed. */
+export function readGr01CutMode(raw:unknown,error:unknown,protectedBuild:boolean):Gr01CutMode{
+ if(error){const e=record(error);return !protectedBuild&&e?.code==='PGRST202'&&typeof e.message==='string'&&e.message.includes('fin_gr01_cut_status_v1')?'legacy':'unknown';}
+ const s=record(raw);
+ return s?.contract==='fin-gr01-cut-v1'&&(s.mode==='staged'||s.mode==='active'||s.mode==='paused')?s.mode:'unknown';
+}
