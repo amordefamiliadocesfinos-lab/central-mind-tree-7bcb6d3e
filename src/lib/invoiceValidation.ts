@@ -311,3 +311,6 @@ export const OPERATION_NATURE_SUGGESTIONS = [
   'Bonificação / Brinde',
   'Transferência entre estabelecimentos',
 ];
+
+// Local draft editing never proves official provider authorization.
+export function isFiscalDraftStatus(status:unknown):status is 'pendente'|'pronta'{return status==='pendente'||status==='pronta';}
