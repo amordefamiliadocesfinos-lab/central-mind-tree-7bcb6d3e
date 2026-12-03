@@ -141,9 +141,11 @@ interface ProfileProps {
   conversationId?: string | null;
   onPhotoChange?: (photo: string | null) => Promise<void> | void;
   onDocumentEvidenceChange?: CrmDocumentEvidenceChange;
+  continuityKey?: string;
+  currentAction?: { contactId: string; title: string | null; dueAt: string | null; source: 'official_task' | 'contact' } | null;
 }
 
-export function ContactProfileOverview({ contact, onSaved, onEditingChange, conversationId, onPhotoChange, onDocumentEvidenceChange }: ProfileProps) {
+export function ContactProfileOverview({ contact, onSaved, onEditingChange, conversationId, onPhotoChange, onDocumentEvidenceChange, continuityKey, currentAction }: ProfileProps) {
   const [activeEdit, setActiveEdit] = useState<string | null>(null);
   const { activePlatforms } = usePlatforms();
   const [draft, setDraft] = useState<Partial<Contact>>({});
@@ -591,7 +593,7 @@ export function ContactProfileOverview({ contact, onSaved, onEditingChange, conv
                   size="sm" className="w-full whitespace-normal text-xs">
                   {contact.commercial_opt_out ? 'Remover opt-out comercial' : 'Marcar: não deseja contato comercial'}
                 </Button>
-                <ContactTasksPanel contactId={contact.id} commercialOptOut={Boolean(contact.commercial_opt_out)} />
+                <ContactTasksPanel contactId={contact.id} commercialOptOut={Boolean(contact.commercial_opt_out)} continuityKey={continuityKey} currentAction={currentAction} />
               </div>
             )}
             {section.key === 'principal' && !activeEdit && (
