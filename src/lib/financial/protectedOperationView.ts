@@ -1,12 +1,17 @@
 // P04: pure presentation contract. No RPC calls, activation, or legacy fallback.
 export type OperationIdentity={requestId:string;kind:'transfer'|'invoice';payloadHash:string};
-type View={state:'pending'|'approved'|'executed'|'expired'|'review';canExecute:boolean;message:string;receipt:Record<string,unknown>|null};
+type View={state:'pending'|'approved'|'executed'|'expired'|'closed'|'review';canExecute:boolean;message:string;receipt:Record<string,unknown>|null};
 const review=():View=>({state:'review',canExecute:false,message:'Resultado não confirmado. Consulte a mesma solicitação; não crie outra nem repita a baixa.',receipt:null});
 function record(x:unknown):Record<string,unknown>|null{return x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;}
 function timestamp(x:unknown):number{return typeof x==='string'?Date.parse(x):NaN;}
 export function operationStatusView(raw:unknown,expected:OperationIdentity,now:number,uncertain=false):View{
  const s=record(raw);
  if(!s||!expected.requestId||!['transfer','invoice'].includes(expected.kind)||!/^[a-f0-9]{64}$/.test(expected.payloadHash)||s.contract!=='fin-e3-operation-status-v1'||s.request_id!==expected.requestId||s.kind!==expected.kind||s.payload_hash!==expected.payloadHash||!Number.isFinite(now))return review();
+ if(s.state==='closed'){
+  if(s.receipt!==null||s.completed_at!==null||s.approved_until!==null||!Number.isFinite(timestamp(s.closed_at))||timestamp(s.closed_at)>now)return review();
+  return {state:'closed',canExecute:false,message:'Encerramento administrativo confirmado; nenhuma execução autorizada.',receipt:null};
+ }
+ if(s.closed_at!=null)return review();
  const receipt=record(s.receipt);
  if(s.state==='executed'){
   if(!receipt||receipt.contract!=='fin-e3-operation-v1'||receipt.request_id!==expected.requestId||receipt.kind!==expected.kind||!Number.isFinite(timestamp(s.completed_at))||typeof receipt.replayed!=='boolean')return review();
@@ -24,7 +29,7 @@ export function operationStatusView(raw:unknown,expected:OperationIdentity,now:n
 /** Request acknowledgement supplies identity only, never authority to execute. */
 export function readOperationRequest(raw:unknown,requestId:string,kind:OperationIdentity['kind']):OperationIdentity{
  const s=record(raw);
- if(!s||!requestId||!['transfer','invoice'].includes(kind)||s.contract!=='fin-e3-operation-request-v1'||s.request_id!==requestId||s.kind!==kind||typeof s.payload_hash!=='string'||!/^[a-f0-9]{64}$/.test(s.payload_hash)||!Number.isFinite(timestamp(s.expires_at))||!['pending','approved','executed','expired'].includes(String(s.state)))throw Error('Solicitação não confirmada. Preserve o mesmo ID; não gere outra automaticamente.');
+ if(!s||!requestId||!['transfer','invoice'].includes(kind)||s.contract!=='fin-e3-operation-request-v1'||s.request_id!==requestId||s.kind!==kind||typeof s.payload_hash!=='string'||!/^[a-f0-9]{64}$/.test(s.payload_hash)||!Number.isFinite(timestamp(s.expires_at))||!['pending','approved','executed','expired','closed'].includes(String(s.state)))throw Error('Solicitação não confirmada. Preserve o mesmo ID; não gere outra automaticamente.');
  return {requestId,kind,payloadHash:s.payload_hash};
 }
 
@@ -77,4 +82,12 @@ export function recoverReferenceFromStatus(storage:JournalStorage,kind:Operation
  if(operationStatusView(raw,identity,now,true).state==='review')throw Error('Situação não confirmada.');
  acknowledgeProtectedReference(storage,identity);
  return identity;
+}
+
+/** Only explicit server closure (never expiration) can release an unexecuted reference. */
+export function releaseClosedReference(storage:JournalStorage,kind:OperationIdentity['kind'],raw:unknown,now:number,confirmed:boolean){
+ const identity=recoveredOperationIdentity(storage,kind);
+ if(!confirmed||!identity||operationStatusView(raw,identity,now,true).state!=='closed')throw Error('Encerramento administrativo confirmado necessário.');
+ storage.removeItem(journalKey(kind));
+ if(storage.getItem(journalKey(kind))!==null)throw Error('Não foi possível liberar a referência.');
 }

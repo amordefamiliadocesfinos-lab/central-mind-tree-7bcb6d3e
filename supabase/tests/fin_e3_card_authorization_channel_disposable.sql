@@ -158,3 +158,40 @@ BEGIN
  PERFORM set_config('fin_fixture.actor','',true);PERFORM set_config('fin_fixture.session','',true);
  RAISE NOTICE 'PASS P04 atomic transfer/invoice, exact approval, session scope, idempotence and cash readback';
 END $operations$;
+
+-- CT03: closure of unapproved requests, durable resolution, and safe replacement.
+DO $closure$
+DECLARE a uuid:='00000000-0000-0000-0000-000000000011'; b uuid:='00000000-0000-0000-0000-000000000012';
+ actor uuid; sess uuid:=gen_random_uuid(); other_sess uuid:=gen_random_uuid(); q uuid:=gen_random_uuid(); q2 uuid:=gen_random_uuid();
+ payload jsonb; h text; response jsonb; ne bigint; nm bigint; balances jsonb;
+BEGIN
+ SELECT auth_user_id INTO STRICT actor FROM public.app_users WHERE role='Administrador' AND access_model='legacy' AND is_active AND auth_user_id IN(SELECT id FROM auth.users WHERE NOT is_anonymous);
+ INSERT INTO auth.sessions VALUES(sess,actor,now()+interval '2 hours'),(other_sess,actor,now()+interval '2 hours');
+ SELECT count(*) INTO ne FROM public.financial_entries;SELECT count(*) INTO nm FROM public.financial_movements;
+ SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ payload:=jsonb_build_object('source_id',a,'target_id',b,'movement_date','2027-12-15','value','19.23','note','closure fixture');
+ PERFORM set_config('fin_fixture.jwt_role','authenticated',true);PERFORM set_config('fin_fixture.actor',actor::text,true);PERFORM set_config('fin_fixture.session',sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ h:=public.fin_e3_request_operation_v1(q,'transfer',payload)->>'payload_hash';
+ BEGIN PERFORM fin_e3_operations_private.close_unexecuted_operation(q,actor,sess,'transfer',h,'self');RAISE EXCEPTION 'unexpected self closure';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.actor','',true);
+ BEGIN PERFORM fin_e3_operations_private.close_unexecuted_operation(q,actor,other_sess,'transfer',h,'fixture');RAISE EXCEPTION 'unexpected wrong scope';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation closure scope mismatch' THEN RAISE;END IF;END;
+ response:=fin_e3_operations_private.close_unexecuted_operation(q,actor,sess,'transfer',h,'fixture explicit closure');
+ IF (response->>'replayed')::boolean IS DISTINCT FROM false OR NOT EXISTS(SELECT 1 FROM fin_e3_operations_private.claim_resolutions WHERE request_id=q AND cardinality(released_keys)=1) OR EXISTS(SELECT 1 FROM fin_e3_operations_private.operation_claims WHERE request_id=q) THEN RAISE EXCEPTION 'closure not recorded';END IF;
+ IF (fin_e3_operations_private.close_unexecuted_operation(q,actor,sess,'transfer',h,'fixture explicit closure')->>'replayed')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'closure replay failed';END IF;
+ BEGIN PERFORM fin_e3_operations_private.approve_operation(q,actor,sess,'transfer',h,'fixture');RAISE EXCEPTION 'unexpected closed approval';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation closed' THEN RAISE;END IF;END;
+ PERFORM set_config('fin_fixture.actor',actor::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ IF public.fin_e3_operation_status_v1(q)->>'state' IS DISTINCT FROM 'closed' OR public.fin_e3_operation_status_v1(q)->>'closed_at' IS NULL THEN RAISE EXCEPTION 'closed status mismatch'; END IF;
+ BEGIN PERFORM public.fin_e3_apply_operation_v1(q);RAISE EXCEPTION 'unexpected closed apply';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected operation approval required' THEN RAISE;END IF;END;
+ EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.session',other_sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ h:=public.fin_e3_request_operation_v1(q2,'transfer',payload)->>'payload_hash';
+ EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.actor','',true);
+ PERFORM fin_e3_operations_private.approve_operation(q2,actor,other_sess,'transfer',h,'fixture');
+ BEGIN PERFORM fin_e3_operations_private.close_unexecuted_operation(q2,actor,other_sess,'transfer',h,'fixture');RAISE EXCEPTION 'unexpected approved closure';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'approved operation requires separate reconciliation' THEN RAISE;END IF;END;
+ IF (SELECT count(*) FROM public.financial_entries)<>ne OR (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances THEN RAISE EXCEPTION 'closure changed financial facts';END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) v(role_name) WHERE has_table_privilege(role_name,'fin_e3_operations_private.claim_resolutions','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege(role_name,'fin_e3_operations_private.close_unexecuted_operation(uuid,uuid,uuid,text,text,text)','EXECUTE')) THEN RAISE EXCEPTION 'closure ACL leak';END IF;
+ PERFORM set_config('fin_fixture.session','',true);
+ RAISE NOTICE 'PASS explicit unapproved closure, exact scope, audit, replacement and approved rejection';
+END $closure$;

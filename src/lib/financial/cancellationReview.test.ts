@@ -17,7 +17,7 @@ test('inconsistent amounts do not become a refund or deletion instruction',()=>{
  assert.equal(r.classification,'inconsistente');
 });
 
-import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference,recoverReferenceFromStatus} from './protectedOperationView.ts';
+import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference,recoverReferenceFromStatus,releaseClosedReference} from './protectedOperationView.ts';
 import {previewReversal,type ReversalFact,type ReversalInput} from './reversalPreviewCandidate.ts';
 const now=Date.parse('2026-12-02T23:00:00Z');
 const identity={requestId:'request-1',kind:'transfer' as const,payloadHash:'a'.repeat(64)};
@@ -99,4 +99,16 @@ test('lost request acknowledgement recovery preserves same ID and never accepts 
  assert.deepEqual(recoverReferenceFromStatus(storage,'transfer',raw,now),id);
  assert.throws(()=>recoverReferenceFromStatus(storage,'transfer',{...raw,payload_hash:'b'.repeat(64)},now));
  assert.equal(operationStatusView({...raw,state:'approved',approved_until:'2026-12-03T00:00:00Z'},id,now,true).canExecute,false);
+});
+
+test('administrative closure releases only matching never-approved server resolution, not expiration',()=>{
+ const m=new Map<string,string>();const storage={getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v);},removeItem:(k:string)=>{m.delete(k);}};
+ const id={...identity,requestId:'11111111-1111-4111-8111-111111111111'};
+ reserveProtectedReference(storage,'transfer',id.requestId);acknowledgeProtectedReference(storage,id);
+ const raw={...status,request_id:id.requestId,state:'closed',closed_at:'2026-12-02T22:00:00Z'};
+ assert.equal(operationStatusView(raw,id,now).state,'closed');
+ assert.equal(operationStatusView(raw,id,now).canExecute,false);
+ for(const invalid of [{...raw,state:'expired'},{...raw,closed_at:null},{...raw,closed_at:'2026-12-03T00:00:00Z'},{...raw,approved_until:'2026-12-03T00:00:00Z'},{...raw,payload_hash:'b'.repeat(64)}])assert.throws(()=>releaseClosedReference(storage,'transfer',invalid,now,true));
+ assert.throws(()=>releaseClosedReference(storage,'transfer',raw,now,false));
+ releaseClosedReference(storage,'transfer',raw,now,true);assert.equal(readProtectedReference(storage,'transfer'),null);
 });
