@@ -1,4 +1,4 @@
-import { createAttendanceWriteGate, isConfirmedAttendanceMutation, confirmCrmWriteReadback, hasConfirmedCrmTask, type CrmWriteReceipt } from './attendanceCommandSafety';
+import { createAttendanceWriteGate, isConfirmedAttendanceMutation, confirmCrmWriteReadback, hasConfirmedCrmTask, classifyCrmTaskDisplayStatus, type CrmWriteReceipt } from './attendanceCommandSafety';
 function assert(ok: unknown, message: string): asserts ok { if (!ok) throw Error('CRM D-01: ' + message); }
 
 assert(isConfirmedAttendanceMutation({ id: 'c-1' }, 'c-1'), 'linha efetivamente alterada');
@@ -32,3 +32,7 @@ const task={contact_id:'a',source:'crm_next_action',title:'Retomar',status:'pend
 assert(hasConfirmedCrmTask(expectation,[task]), 'R06: readback oficial título/data/hora');
 assert(!hasConfirmedCrmTask(expectation,[task,task]) && !hasConfirmedCrmTask(expectation,null), 'R06: duplicidade e leitura ausente não confirmam');
 assert(!hasConfirmedCrmTask(expectation,[{...task,contact_id:'b'}]) && !hasConfirmedCrmTask(expectation,[{...task,scheduled_time:'10:00'}]), 'R06: contexto/prazo divergente não confirma');
+
+assert(classifyCrmTaskDisplayStatus('concluído') === 'historical' && classifyCrmTaskDisplayStatus('concluida') === 'historical', 'RR01: retorno anterior encerrado não é obrigação atual');
+assert(classifyCrmTaskDisplayStatus('pendente') === 'active' && classifyCrmTaskDisplayStatus('andamento') === 'active', 'RR01: manter tarefa legítima ativa');
+assert(classifyCrmTaskDisplayStatus(null) === 'review' && classifyCrmTaskDisplayStatus('cancelado') === 'review', 'RR01: não inferir situação desconhecida');
