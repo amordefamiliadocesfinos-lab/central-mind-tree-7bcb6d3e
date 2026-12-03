@@ -228,6 +228,7 @@ export default function ContatosInbox() {
   };
   const sessionReceipts = listCrmSessionReceipts(writeReceipts, receiptScope);
   const [sendConfirmation, setSendConfirmation] = useState(false);
+  const [,setAssistantReviewEpoch]=useState<import('@/lib/crm/suggestionReview').CrmSuggestionEpoch|null>(null);
   const [attendanceActionRequest, setAttendanceActionRequest] = useState<import('@/lib/crm/resultRegistrationPresentation').CrmAttendanceOpenRequest | null>(null);
   const onAttendanceRequestHandled = useCallback((id: number) => setAttendanceActionRequest(current => current?.id === id ? null : current), []);
   const [detailTab, setDetailTab] = useState<'conversa' | 'historico'>('conversa');
@@ -2291,6 +2292,8 @@ export default function ContatosInbox() {
                     knownLastInboundAt={selected.last_inbound_at}
                     onWindowRefreshRequested={() => load().then(() => undefined)}
                     knownCommercialOptOut={selected.commercial_opt_out}
+                    suggestionProjectionStamp={JSON.stringify([receiptScope,selected.id,selected.conversation_id,selected.last_message_at,selected.last_inbound_at,selected.last_outbound_at,selected.last_result_code,selected.last_result_at,selected.next_action_title,selected.next_action_date,selected.next_action_text,selected.official_task_present,selected.needs_reply,selected.assigned_to,selected.commercial_opt_out])}
+                    onSuggestionEpochChanged={setAssistantReviewEpoch}
                     heightClassName="min-h-0 flex-1"
                     assistantPortalTarget={!isMobile && leadPanelOpen ? assistantPortalTarget : null}
                     documentEvidence={scopedDocumentEvidence}
@@ -2303,9 +2306,11 @@ export default function ContatosInbox() {
                     onMessageSent={() => setSendConfirmation(true)}
                     onOutboundConfirmed={() => load().then(() => undefined)}
                     onDraftStateChange={onChatDraftStateChange}
-                    onUseSuggestedResult={code => {
+                    onUseSuggestedResult={(code,review) => {
+                      if(!review.isCurrent())return;
                       if (activeActionMode) { revealPendingAction(); return; }
-                      setAttendanceActionRequest({ mode: 'outcome', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}`, presetResultCode: code });
+                      if(attendanceBusy||writeBlocked||attendanceActionRequest){toast.warning('Confira a ação pendente.');return;}
+                      setAttendanceActionRequest({ mode: 'outcome', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}`, presetResultCode: code, suggestionReview:review });
                     }}
                     onScheduleManualFollowUp={() => {
                       if (activeActionMode) { revealPendingAction(); return; }

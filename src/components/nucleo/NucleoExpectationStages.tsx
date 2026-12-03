@@ -9,27 +9,23 @@ const pilot="4d5f1494-064c-4b1a-8c74-d5615806102e";
 const s1Request="59d80c16-7e21-45bc-aea9-cde151900003";
 const s1Head="8b9fc6ab6d4cfb8132bb45542d62e3b136dd0dfa";
 const s1Reference="https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7390776221";
-// No qualified security disposition yet; keep the separate implantation decision closed.
-const securityEvent: string|null=null;
 const deliveryRequest="e0040100-89d4-4b0f-91b4-2c5fe9747d06";
 const scope="S1 — Desenvolver exclusivamente a integração funcional entre fila prioritária, Inbox, Assistente CRM, sugestões de resposta/Resultado/Próxima Ação e confirmação humana, reaproveitando componentes e escritores existentes. Validar com dados sintéticos, revisão, aprovação, rejeição, contexto insuficiente e invalidação de sugestões; sem efeitos produtivos, novas permissões, S2–S4, OCR, Digital, CA15 ou interferência CRM 10. Implantação produtiva e piloto real exigem decisão específica.";
 type Act={act:string;outcome:string;note:string;scope:string;decided_by:string;decided_at:string;delivery_event_id:string};
 type Delivery={id:string;registration_reference?:string;registration_origin?:string;after_state:{achieved_result:string;result_evidence:string;expected_result?:string;user_need?:string;next_action?:string}};
 const labels:Record<string,string>={atendido:"Atendido",parcialmente_atendido:"Parcialmente atendido",nao_atendido:"Não atendido"};
 export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontId:string}){
- const [acts,setActs]=useState<Act[]>([]),[delivery,setDelivery]=useState<Delivery|null>(null),[s1,setS1]=useState<Delivery|null>(null),[securityReady,setSecurityReady]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[busy,setBusy]=useState(false),[choice,setChoice]=useState(""),[note,setNote]=useState(""),[confirmed,setConfirmed]=useState(false);
+ const [acts,setActs]=useState<Act[]>([]),[delivery,setDelivery]=useState<Delivery|null>(null),[s1,setS1]=useState<Delivery|null>(null),[ready,setReady]=useState(false),[error,setError]=useState(""),[busy,setBusy]=useState(false),[choice,setChoice]=useState(""),[note,setNote]=useState(""),[confirmed,setConfirmed]=useState(false);
  const lock=useRef(false);
  const load=async()=>{
-  const [a,h,w,v,sec]=await Promise.all([db.from("nucleo_expectation_stage_acts").select("*").eq("front_id",frontId),db.from("nucleo_development_events").select("id,after_state").eq("workstream_id",frontId).eq("registration_request_id",deliveryRequest).maybeSingle(),db.from("nucleo_development_workstreams").select("code,status,result_assessment,achieved_result,result_evidence,expected_result,user_need,next_action").eq("id",frontId).maybeSingle(),db.from("nucleo_development_events").select("id,after_state,registration_origin,registration_reference").eq("workstream_id",frontId).eq("registration_request_id",s1Request).maybeSingle(),securityEvent?db.from("nucleo_development_events").select("id,after_state,registration_origin,registration_reference").eq("workstream_id",frontId).eq("id",securityEvent).maybeSingle():Promise.resolve({data:null,error:null})]);
-  if(a.error||h.error||w.error||v.error||sec.error)throw Error("Consulta das etapas indisponível. Atualize antes de decidir.");
+  const [a,h,w,v]=await Promise.all([db.from("nucleo_expectation_stage_acts").select("*").eq("front_id",frontId),db.from("nucleo_development_events").select("id,after_state").eq("workstream_id",frontId).eq("registration_request_id",deliveryRequest).maybeSingle(),db.from("nucleo_development_workstreams").select("code,status,result_assessment,achieved_result,result_evidence,expected_result,user_need,next_action").eq("id",frontId).maybeSingle(),db.from("nucleo_development_events").select("id,after_state,registration_origin,registration_reference").eq("workstream_id",frontId).eq("registration_request_id",s1Request).maybeSingle()]);
+  if(a.error||h.error||w.error||v.error)throw Error("Consulta das etapas indisponível. Atualize antes de decidir.");
   const d=h.data as Delivery|null;
   const valid=!!d&&!!w.data&&w.data.code==="CRM-SA"&&!["concluido","bloqueado"].includes(w.data.status)&&w.data.result_assessment==="nao_avaliado"&&d.after_state.achieved_result===w.data.achieved_result&&d.after_state.result_evidence===w.data.result_evidence;
   const candidate=v.data as Delivery|null;
   const s1Valid=!!valid&&!!candidate&&candidate.id!==d?.id&&candidate.registration_origin==="administrativo_lovable"&&candidate.registration_reference===s1Reference&&candidate.after_state.expected_result===w.data?.expected_result&&candidate.after_state.user_need===w.data?.user_need&&candidate.after_state.achieved_result===w.data?.achieved_result&&candidate.after_state.result_evidence===w.data?.result_evidence&&!!candidate.after_state.next_action?.includes(s1Head)&&!!w.data?.next_action?.includes(s1Head);
-  const security=sec.data as Delivery|null;
-  const secValid=!!securityEvent&&!!security&&security.registration_origin==="administrativo_lovable"&&!!security.registration_reference&&security.after_state.expected_result===w.data?.expected_result&&!!security.after_state.next_action?.includes(s1Head);
-  setActs((a.data||[]) as Act[]);setDelivery(valid?d:null);setS1(s1Valid?candidate:null);setSecurityReady(secValid);setReady(true);
-  return {acts:(a.data||[]) as Act[],delivery:valid?d:null,s1:s1Valid?candidate:null,securityReady:secValid};
+  setActs((a.data||[]) as Act[]);setDelivery(valid?d:null);setS1(s1Valid?candidate:null);setReady(true);
+  return {acts:(a.data||[]) as Act[],delivery:valid?d:null,s1:s1Valid?candidate:null};
  };
  useEffect(()=>{if(frontId===pilot){setReady(false);setError("");void load().catch(e=>setError(e.message));}},[frontId,uid]);
  const assessment=acts.find(a=>a.act==="avaliar_s0"),authorization=acts.find(a=>a.act==="autorizar_s1");
@@ -37,19 +33,19 @@ export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontI
  const next=!assessment?"avaliar_s0":!authorization?"autorizar_s1":!s1Assessment?"avaliar_s1":"autorizar_implantacao_s1";
  const isAssessment=next==="avaliar_s0"||next==="avaliar_s1";
  const selectedDelivery=authorization?s1:delivery;
- const canDecide=!!selectedDelivery&&!implantation&&(!assessment||assessment.outcome==="atendido")&&(!authorization||(!s1Assessment||(s1Assessment.outcome==="atendido"&&securityReady)));
- useEffect(()=>{setChoice("");setNote("");setConfirmed(false);},[next,selectedDelivery?.id,securityReady,uid]);
+ const canDecide=!!selectedDelivery&&!implantation&&(!assessment||assessment.outcome==="atendido")&&(!authorization||(!s1Assessment||(s1Assessment.outcome==="atendido")));
+ useEffect(()=>{setChoice("");setNote("");setConfirmed(false);},[next,selectedDelivery?.id,uid]);
  const submit=async()=>{
   if(lock.current||!selectedDelivery||!canDecide||!confirmed||note.trim().length<10||note.length>4000||(isAssessment&&!labels[choice]))return;
   lock.current=true;setBusy(true);setError("");
   try{
    const {data:auth}=await supabase.auth.getUser();if(auth.user?.id!==uid)throw Error("Sessão alterada.");
-   const before=await load();if((authorization?before.s1:before.delivery)?.id!==selectedDelivery.id||before.acts.some(a=>a.act===next)||(next==="autorizar_implantacao_s1"&&!before.securityReady))throw Error("Estado alterado. Confira antes de decidir.");
+   const before=await load();if((authorization?before.s1:before.delivery)?.id!==selectedDelivery.id||before.acts.some(a=>a.act===next))throw Error("Estado alterado. Confira antes de decidir.");
    const outcome=isAssessment?choice:"autorizado";
    const q=await db.from("nucleo_expectation_stage_acts").insert({front_id:frontId,act:next,delivery_event_id:selectedDelivery.id,outcome,note});
    if(q.error)throw Error("Decisão não confirmada. Atualize antes de repetir: "+q.error.message);
    const after=await load();const a=after.acts.find(x=>x.act===next);
-   if(!a||a.decided_by!==uid||a.outcome!==outcome||a.note!==note||a.delivery_event_id!==selectedDelivery.id||(next==="autorizar_s1"&&a.scope!==scope)||(next==="autorizar_implantacao_s1"&&(!a.scope.includes(s1Head)||!a.scope.includes(securityEvent||"impossivel"))))throw Error("Readback divergente. Não repita.");
+   if(!a||a.decided_by!==uid||a.outcome!==outcome||a.note!==note||a.delivery_event_id!==selectedDelivery.id||(next==="autorizar_s1"&&a.scope!==scope)||(next==="autorizar_implantacao_s1"&&(!a.scope.includes(s1Head))))throw Error("Readback divergente. Não repita.");
    setNote("");setConfirmed(false);setChoice("");
   }catch(e){setError(e instanceof Error?e.message:"Decisão não confirmada.");}finally{lock.current=false;setBusy(false);}
  };
@@ -67,14 +63,14 @@ export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontI
  {s1?<><p className="text-sm">PR #1519 · 66/66 contraprovas relatadas · 6/6 CI verificadas na entrega.</p><p className="text-xs break-all">Revisão vinculada: {s1Head}</p><p className="text-xs">Controlador, envio e persistência sintéticos; sem homologação de produção.</p><a className="text-sm underline" href="https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1519#issuecomment-7390584557" target="_blank" rel="noreferrer">Ver parecer técnico e evidências</a></>:<p className="text-sm">Entrega exata indisponível; não decidir.</p>}
  <p className="text-sm">{s1Assessment?labels[s1Assessment.outcome]:"Aguardando avaliação da entrega S1"}</p>
  {s1Assessment&&<details><summary className="cursor-pointer text-xs">Ver avaliação registrada</summary><p className="whitespace-pre-wrap text-sm">{s1Assessment.note}</p></details>}
- <p className="text-xs text-muted-foreground">{securityReady?"Parecer de segurança vinculado.":"Implantação bloqueada: qualificação de segurança pendente (37 alertas relatados, 2 críticos)."} Nenhuma avaliação concede autorização de implantação.</p>
+ <p className="text-xs text-muted-foreground">Investigação de dependências em paralelo: 37 alertas relatados (2 críticos), impacto ainda não qualificado. <a className="underline" href="https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1524" target="_blank" rel="noreferrer">Ver encaminhamento à Estabilidade</a>. Nenhuma avaliação concede autorização de implantação.</p>
  {s1Assessment&&s1Assessment.outcome!=="atendido"&&<p className="text-sm">Implantação bloqueada pela avaliação da S1; nova entrega requer decisão posterior.</p>}
  {implantation&&<details><summary>Autorização de implantação registrada</summary><p className="whitespace-pre-wrap text-sm">{implantation.scope}{"\n"}{implantation.note}</p></details>}
  </div>}
  <p className="text-xs text-muted-foreground">S2–S4 permanecem não autorizadas. Nenhuma ação automática ou produtiva.</p>
  {canDecide&&!error&&<div className="rounded-lg border bg-card p-3 space-y-3">
  <p className="font-semibold text-sm">{next==="avaliar_s0"?"Avaliar somente S0":next==="autorizar_s1"?"Autorizar S1":next==="avaliar_s1"?"Avaliar somente entrega S1":"Autorizar implantação S1"}</p>
- {isAssessment?<fieldset className="space-y-2"><legend className="sr-only">{next==="avaliar_s1"?"Avaliação da S1":"Avaliação da S0"}</legend>{Object.entries(labels).map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="radio" name={"exp04-assessment-"+next} checked={choice===key} disabled={busy} onChange={()=>{setChoice(key);setConfirmed(false);}}/>{label}</label>)}</fieldset>:<p className="text-sm leading-relaxed">{next==="autorizar_s1"?scope:"Autorizar somente integração/publicação do candidato vinculado, após reconciliação técnica e de segurança; sem piloto real ou S2–S4."}</p>}
+ {isAssessment?<fieldset className="space-y-2"><legend className="sr-only">{next==="avaliar_s1"?"Avaliação da S1":"Avaliação da S0"}</legend>{Object.entries(labels).map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="radio" name={"exp04-assessment-"+next} checked={choice===key} disabled={busy} onChange={()=>{setChoice(key);setConfirmed(false);}}/>{label}</label>)}</fieldset>:<p className="text-sm leading-relaxed">{next==="autorizar_s1"?scope:"Autorizar somente integração/publicação do candidato vinculado, após reconciliação técnica e de autoridade, mantendo os controles de segurança e publicação vigentes. A investigação dos alertas segue em paralelo; não é parecer favorável. Sem piloto real ou S2–S4."}</p>}
  <label className="block text-sm">Motivo da decisão<Textarea value={note} rows={2} maxLength={4000} disabled={busy} onChange={e=>{setNote(e.target.value);setConfirmed(false);}}/></label>
  <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo esta decisão e seus limites. Registro imutável.</label>
  <Button className="min-h-11 h-auto whitespace-normal w-full sm:w-auto rounded-full bg-[#1a73e8] text-white" disabled={busy||!confirmed||note.trim().length<10||(isAssessment&&!choice)} onClick={()=>void submit()}>{busy?"Registrando…":next==="avaliar_s0"?"Registrar avaliação S0":next==="autorizar_s1"?"Autorizar somente S1":next==="avaliar_s1"?"Registrar avaliação S1":"Autorizar implantação S1"}</Button>

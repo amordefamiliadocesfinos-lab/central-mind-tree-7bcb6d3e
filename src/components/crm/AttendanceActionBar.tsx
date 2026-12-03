@@ -37,6 +37,8 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
   const [resultCode, setResultCode] = useState<CrmResultCode | ''>('');
   const [resultSearch, setResultSearch] = useState('');
   const [selectionOrigin, setSelectionOrigin] = useState<CrmResultSelectionOrigin>('manual');
+  const [suggestionReview,setSuggestionReview]=useState<CrmAttendanceOpenRequest['suggestionReview']>();
+  const staleSuggestion=Boolean(suggestionReview&&!suggestionReview.isCurrent());
   const [submittingResult, setSubmittingResult] = useState(false);
   const resultWriteInFlight = useRef(false);
   const handledOpenRequestRef = useRef<{ id: number; contextKey: string } | null>(null);
@@ -59,7 +61,7 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
     if (busy || writeBlocked || resultWriteInFlight.current || !isCanonicalCrmResultCode(code)) return;
     if (resultCode === code) return;
     setResultCode(code);
-    setSelectionOrigin('manual');
+    setSelectionOrigin('manual');setSuggestionReview(undefined);
     setDate('');
     setTime('');
   };
@@ -75,7 +77,7 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
     setMode(null);
     setResultCode('');
     setResultSearch('');
-    setSelectionOrigin('manual');
+    setSelectionOrigin('manual');setSuggestionReview(undefined);
     setDate('');
     setTime('');
   }, [contextKey]);
@@ -95,6 +97,8 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
     setMode(decision.mode);
     setResultCode(decision.resultCode);
     setSelectionOrigin(decision.selectionOrigin);
+    setSuggestionReview(openModeRequest.suggestionReview);
+    openModeRequest.suggestionReview?.onAccepted();
     setResultSearch('');
     setDate('');
     setTime('');
@@ -115,7 +119,7 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
   }, [mode, reviewRequest, formPortalTarget, contextKey]);
 
   const submitResult = async () => {
-    if (!resultCode || (needsReturnDate && !date) || busy || writeBlocked || resultWriteInFlight.current) return;
+    if (!resultCode || (needsReturnDate && !date) || busy || writeBlocked || resultWriteInFlight.current || (suggestionReview&&!suggestionReview.isCurrent())) return;
     resultWriteInFlight.current = true;
     setSubmittingResult(true);
     const submittedContextKey = contextKey;
@@ -127,7 +131,7 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
       setMode(null);
       setResultCode('');
       setResultSearch('');
-      setSelectionOrigin('manual');
+      setSelectionOrigin('manual');setSuggestionReview(undefined);
       setDate(''); setTime('');
     } finally {
       resultWriteInFlight.current = false;
@@ -230,6 +234,7 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
               )}
             </div>
           )}
+          {staleSuggestion&&<div role="status" className="rounded border p-2 text-xs"><p>Contexto alterado. Confira novamente o fato; escolha e data preservadas.</p><Button type="button" variant="outline" size="sm" disabled={busy||writeBlocked||submittingResult} onClick={()=>{setSelectionOrigin('manual');setSuggestionReview(undefined)}}>Revisar e manter como escolha manual</Button></div>}
           {(needsReturnDate || date) && (
             <div className="grid grid-cols-2 gap-2">
               <Input type="date" className="h-8 text-xs" value={date} min={new Date().toISOString().slice(0, 10)} onChange={event => setDate(event.target.value)} />
@@ -238,8 +243,8 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
           )}
           {needsReturnDate && <p className="text-[11px] text-amber-700 dark:text-amber-400">Use somente quando o cliente combinou o retorno. Para planejar uma retomada interna sem acordo, use Adiar. Sem horário definido, o retorno fica acionável ao longo do dia.</p>}
           <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" className="h-8 text-xs" disabled={busy || submittingResult} onClick={() => { setMode(null); setResultCode(''); setResultSearch(''); setSelectionOrigin('manual'); setDate(''); setTime(''); }}>Cancelar</Button>
-            <Button size="sm" className="h-8 text-xs" disabled={!resultCode || (needsReturnDate && !date) || busy || writeBlocked || submittingResult} onClick={() => void submitResult()}>{submittingResult ? 'Registrando...' : 'Confirmar resultado'}</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-xs" disabled={busy || submittingResult} onClick={() => { setMode(null); setResultCode(''); setResultSearch(''); setSelectionOrigin('manual');setSuggestionReview(undefined); setDate(''); setTime(''); }}>Cancelar</Button>
+            <Button size="sm" className="h-8 text-xs" disabled={!resultCode || (needsReturnDate && !date) || busy || writeBlocked || submittingResult || staleSuggestion} onClick={() => void submitResult()}>{submittingResult ? 'Registrando...' : 'Confirmar resultado'}</Button>
           </div>
         </div>
       )}

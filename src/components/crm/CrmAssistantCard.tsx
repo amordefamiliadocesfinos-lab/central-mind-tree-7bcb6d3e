@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
+import type { CrmSuggestionReview } from '@/lib/crm/suggestionReview';
 import type { CrmResultSuggestion } from '@/lib/crm/aiResultSuggestion';
 import type { CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import type { CrmReplySuggestion } from '@/lib/crm/aiReplySuggestion';
@@ -33,6 +34,9 @@ interface CrmAssistantCardProps {
   onDismissDocumentEvidence?: () => void;
   analysis: CrmAssistantAnalysis | null;
   error: boolean;
+  invalidated?: boolean;
+  review?: CrmSuggestionReview;
+  onRejectSuggestion?: (kind:keyof CrmSuggestionReview)=>void;
   onUseResult?: (resultCode: string) => void;
   onUseReply: (reply: string) => void;
   onDismiss: () => void;
@@ -42,7 +46,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -51,7 +55,7 @@ export function CrmAssistantCard({
     setRepurchaseDismissed(false);
     setShowRepurchaseDetails(false);
   }, [analysis?.repurchase?.reason]);
-  if (!analyzing && !analysis && !error && !documentEvidence) return null;
+  if (!analyzing && !analysis && !error && !documentEvidence && !invalidated) return null;
 
   const itemSummary = documentEvidence ? summarizeCrmDocumentItems(documentEvidence) : null;
   const commercialSections = documentEvidence ? structureCrmDocumentFields(documentEvidence) : [];
@@ -80,13 +84,14 @@ export function CrmAssistantCard({
     <div className="rounded-md border bg-muted/30 px-3 py-3 text-sm leading-relaxed space-y-2">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Assistente CRM</span>
-        {!analyzing && (analysis || error) && (
+        {!analyzing && (analysis || error || invalidated) && (
           <button type="button" onClick={onDismiss} className="text-xs text-muted-foreground hover:text-foreground">
-            Ignorar
+            Ignorar tudo
           </button>
         )}
       </div>
 
+      {invalidated && !analyzing && !analysis && <div role="status" className="rounded border p-2 text-xs">Contexto alterado. Sugestões anteriores indisponíveis. <Button size="sm" variant="outline" onClick={onRetry}>Reanalisar</Button></div>}
       {documentEvidence && (
         <section aria-label="Evidência documental" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
           <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p></div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
@@ -161,6 +166,8 @@ export function CrmAssistantCard({
             <div className="space-y-0.5">
               <div className="text-xs uppercase tracking-wide text-muted-foreground">Resultado provável</div>
               <div className="font-medium text-foreground">{result.label}</div>
+              {review?.result==='prepared' && <p role="status">Transferido para revisão · não comprova registro.</p>}
+              {review?.result==='rejected' && <p role="status">Resultado rejeitado · nenhuma gravação.</p>}
               <div className="text-muted-foreground">Confiança {Math.round(result.confidence * 100)}%</div>
               {result.reason && (
                 <p className="text-muted-foreground"><span className="font-medium text-foreground/80">Por quê:</span> {result.reason}</p>
@@ -190,7 +197,7 @@ export function CrmAssistantCard({
           {nextAction && (
             <div className="space-y-0.5 text-foreground/90">
               <div>
-                <span className="text-muted-foreground">Próxima ação: </span>
+                <span className="text-muted-foreground">Próxima ação sugerida (não registrada): </span>
                 {isAmbiguousNextAction
                   ? 'aguardando fato adicional'
                   : nextAction.noImmediateAction
@@ -216,6 +223,8 @@ export function CrmAssistantCard({
             <div className="rounded border border-dashed bg-background/60 px-2 py-1.5">
               <div className="mb-0.5 text-xs uppercase tracking-wide text-muted-foreground">Resposta sugerida</div>
               <p className="whitespace-pre-wrap text-foreground/90">{reply.reply}</p>
+              {review?.reply==='prepared' && <p role="status">Texto preparado · não enviado por esta ação.</p>}
+              {review?.reply==='rejected' && <p role="status">Resposta rejeitada · nenhum envio.</p>}
               {replyPresentation && (
                 <div className="mt-2 space-y-0.5 border-t border-dashed pt-1.5 text-xs text-muted-foreground">
                   <p><span className="font-medium text-foreground/80">Objetivo sugerido:</span> {replyPresentation.objective}</p>
@@ -288,12 +297,10 @@ export function CrmAssistantCard({
           )}
 
           <div className="flex flex-wrap justify-end gap-1.5 pt-0.5">
-            {result?.code && onUseResult && (
-              <Button size="sm" className="h-7 text-sm" onClick={() => onUseResult(result.code!)}>
-                Usar resultado
-              </Button>
+            {result?.code && onUseResult && (!review || review.result==='pending') && (
+              <><Button size="sm" className="h-7 text-sm" onClick={() => onUseResult(result.code!)}>Usar resultado</Button>{onRejectSuggestion&&<Button size="sm" variant="ghost" onClick={()=>onRejectSuggestion('result')}>Rejeitar Resultado</Button>}</>
             )}
-            {reply?.reply && (
+            {reply?.reply && (!review || review.reply==='pending') && (
               <>
                 <Button
                   size="sm"
@@ -302,7 +309,7 @@ export function CrmAssistantCard({
                   onClick={() => onUseReply(reply.reply!)}
                 >
                   Usar resposta
-                </Button>
+                </Button>{onRejectSuggestion&&<Button size="sm" variant="ghost" onClick={()=>onRejectSuggestion('reply')}>Rejeitar resposta</Button>}
                 <Button
                   size="sm"
                   variant="outline"

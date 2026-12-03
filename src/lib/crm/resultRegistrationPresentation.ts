@@ -46,6 +46,7 @@ export interface CrmAttendanceOpenRequest {
   id: number;
   contextKey: string;
   presetResultCode?: string;
+  suggestionReview?: {isCurrent:()=>boolean;onAccepted:()=>void};
 }
 /** Consume only a request for this context and an idle form. Never reset a draft. */
 export function resolveCrmAttendanceOpenRequest(input: {
@@ -55,7 +56,7 @@ export function resolveCrmAttendanceOpenRequest(input: {
   blocked: boolean;
 }): { mode: 'outcome' | 'snooze'; resultCode: CrmResultCode | ''; selectionOrigin: CrmResultSelectionOrigin } | null {
   const { request, contextKey, activeMode, blocked } = input;
-  if (request.contextKey !== contextKey || activeMode || blocked) return null;
+  if (request.contextKey !== contextKey || activeMode || blocked || (request.suggestionReview && !request.suggestionReview.isCurrent())) return null;
   if (request.presetResultCode !== undefined) {
     if (request.mode !== 'outcome' || !isCanonicalCrmResultCode(request.presetResultCode)) return null;
     return { mode: 'outcome', resultCode: request.presetResultCode, selectionOrigin: 'assistant_prefill_confirmed' };
