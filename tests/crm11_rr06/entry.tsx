@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AttendanceActionBar } from '../../src/components/crm/AttendanceActionBar';
 import type { CrmAttendanceOpenRequest } from '../../src/lib/crm/resultRegistrationPresentation';
@@ -14,8 +14,9 @@ import { withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment, normalize
 import type { CrmAiContext } from '../../src/lib/crm/aiContext';
 import { getMetaWindowPresentation, hasMetaWindowEvidenceMismatch, isMetaCustomerServiceWindowOpen } from '../../src/lib/crm/whatsappOperational';
 
-import {advanceCrmSuggestionEpoch,decideCrmSuggestion,emptyCrmSuggestionReview,getCrmDraftPreparationDecision} from '../../src/lib/crm/suggestionReview';
+import {advanceCrmSuggestionEpoch,createCrmSuggestionHandoff,decideCrmSuggestion,emptyCrmSuggestionReview,getCrmDraftPreparationDecision,type CrmSuggestionEpoch} from '../../src/lib/crm/suggestionReview';
 import {resolveCrmAttendanceOpenRequest} from '../../src/lib/crm/resultRegistrationPresentation';
+import {CrmAssistantCard,type CrmAssistantAnalysis} from '../../src/components/crm/CrmAssistantCard';
 function assert(ok: unknown, label: string) { if (!ok) throw Error(label); }
 const due='2026-12-03T12:00:00Z';
 const receipt: CrmWriteReceipt={contactId:'lab-a',conversationId:'conv-a',kind:'result',label:'Reposição solicitada',resultCode:'CRM-RES-032',recordedAt:'2026-12-02T20:00:00Z',actionTitle:'Conduzir nova compra',dueAt:null,status:'reading',startedAtMs:100,sessionScope:'lab-only'};
@@ -31,6 +32,14 @@ async function verifyPure() {
  check(e1!==e3&&advanceCrmSuggestionEpoch(e3,'A')===e3,'S1.2 A-B-A');
  check(getCrmDraftPreparationDecision({text:'manual',attachment:false,sending:false},'novo')==='confirm_replace'&&getCrmDraftPreparationDecision({text:'',attachment:true,sending:false},'novo')==='blocked','S1.2 proteção rascunho/anexo');
  check(!resolveCrmAttendanceOpenRequest({request:{id:1,mode:'outcome',contextKey:'a',presetResultCode:'CRM-RES-001',suggestionReview:{isCurrent:()=>false,onAccepted:()=>{throw Error('stale')}}},contextKey:'a',activeMode:null,blocked:false}),'S1.2 handoff desatualizado recusado');
+ let contextOK=true,analysisOK=true,accepted=0;
+ const handoff=createCrmSuggestionHandoff({contextCurrent:()=>contextOK,analysisCurrent:()=>analysisOK,accepted:()=>accepted++});
+ analysisOK=false;handoff.onAccepted();
+ check(!handoff.isCurrent()&&accepted===0,'S1.3 solicitação não aceita após descartar análise');
+ analysisOK=true;handoff.onAccepted();handoff.onAccepted();analysisOK=false;
+ check(handoff.isCurrent()&&accepted===1,'S1.3 aceite único e formulário independente da análise');
+ contextOK=false;
+ check(!handoff.isCurrent(),'S1.3 formulário aceito invalida por mudança do contexto');
  const open=projectCrmOperationalState({contactId:'lab-a',conversationId:'conv-a',last_result_code:'CRM-RES-024',next_action_title:'Tratar ocorrência',official_task_present:true,needs_reply:false});
  check(open.lastResultCode==='CRM-RES-024' && open.obligation?.title==='Tratar ocorrência' && open.obligation.dueAt===null,'R01 ocorrência aberta sem data preservada na projeção');
  const occurrenceContext={contact:{id:'lab-a'},conversation:{id:'conv-a'},lastResult:{code:'CRM-RES-024'},operational:open} as unknown as CrmAiContext;
@@ -108,4 +117,59 @@ function Lab(){
  <div ref={setPortal} data-testid="portal"/>
  </main>;
 }
-createRoot(document.getElementById('root')!).render(<Lab/>);
+
+const fixtureReply='Você prefere retirar ou receber?';
+function fixtureAnalysis(code='CRM-RES-001'):CrmAssistantAnalysis {
+ return {result:{code,label:code==='CRM-RES-022'?'Retorno combinado':'Interesse demonstrado',confidence:.92,reason:'Solicitação sintética',evidenceQuotes:['Quero comprar trufas']},nextAction:null,reply:normalizeReplyResponse({suggested_reply:fixtureReply}),postSale:null,repurchase:null};
+}
+function ReviewLab(){
+ const [scope,setScope]=useState('lab-a|conv-a');
+ const [revision,setRevision]=useState(0);
+ const [analysis,setAnalysis]=useState<CrmAssistantAnalysis|null>(fixtureAnalysis());
+ const [review,setReview]=useState(emptyCrmSuggestionReview);
+ const [invalidated,setInvalidated]=useState(false);
+ const [draft,setDraft]=useState('');
+ const [attachment,setAttachment]=useState(false);
+ const [request,setRequest]=useState<CrmAttendanceOpenRequest|null>(null);
+ const [blocked,setBlocked]=useState(false);
+ const [calls,setCalls]=useState<string[]>([]);
+ const [sendCalls,setSendCalls]=useState<string[]>([]);
+ const [windowOpen,setWindowOpen]=useState(true);
+ const [optOut,setOptOut]=useState(false);
+ const [mode,setMode]=useState<'outcome'|'snooze'|null>(null);
+ const epochRef=useRef<CrmSuggestionEpoch|null>(null);
+ const epoch=advanceCrmSuggestionEpoch(epochRef.current,JSON.stringify([scope,revision,windowOpen,optOut]));
+ epochRef.current=epoch;
+ const draftEpoch=useRef<CrmSuggestionEpoch|null>(null);
+ const generation=useRef(0);
+ const seq=useRef(0);
+ const [readback,setReadback]=useState('nenhum');
+ const [receiptTime,setReceiptTime]=useState(0);
+ const [pending,setPending]=useState(false);
+ const staleDraft=Boolean(draftEpoch.current&&draftEpoch.current!==epoch);
+ const start=(code='CRM-RES-001')=>{generation.current++;setReview(emptyCrmSuggestionReview());setAnalysis(fixtureAnalysis(code));setInvalidated(false)};
+ const invalidate=()=>{generation.current++;setRevision(v=>v+1);setAnalysis(null);setInvalidated(true);setPending(false)};
+ const changeScope=()=>{invalidate();setScope(v=>v==='lab-a|conv-a'?'lab-b|conv-b':'lab-a|conv-a');setDraft('');draftEpoch.current=null;setAttachment(false)};
+ const defer=()=>{const gen=++generation.current;const original=epoch;setAnalysis(null);setPending(true);setTimeout(()=>{if(generation.current!==gen||epochRef.current!==original)return;setAnalysis(fixtureAnalysis());setReview(emptyCrmSuggestionReview());setPending(false)},300)};
+ const doResult=(code:string)=>{const gen=generation.current;setRequest({id:++seq.current,mode:'outcome',contextKey:scope,presetResultCode:code,suggestionReview:createCrmSuggestionHandoff({contextCurrent:()=>epochRef.current===epoch,analysisCurrent:()=>generation.current===gen,accepted:()=>setReview(v=>decideCrmSuggestion(v,'result','prepared'))})})};
+ const doReply=(reply:string)=>{const d=getCrmDraftPreparationDecision({text:draft,attachment,sending:false},reply);if(d==='blocked'||(d==='confirm_replace'&&!window.confirm('Substituir rascunho?')))return;draftEpoch.current=epoch;setDraft(reply);setReview(v=>decideCrmSuggestion(v,'reply','prepared'))};
+ return <main><h1>S1.3 — componentes reais e portas sintéticas</h1>
+ <button onClick={()=>start()}>Nova análise sintética</button><button onClick={()=>start('CRM-RES-022')}>Análise retorno 022</button>
+ <button onClick={()=>{generation.current++;setReview(emptyCrmSuggestionReview());setInvalidated(false);setAnalysis({result:{code:null,label:null,tentativeCode:'CRM-RES-001',tentativeLabel:'Interesse demonstrado',confidence:.3,reason:'Contexto insuficiente',evidenceQuotes:[]},nextAction:null,reply:normalizeReplyResponse({suggested_reply:null,reason:'Falta fato'}),postSale:null,repurchase:null})}}>Contexto insuficiente</button>
+ <button onClick={invalidate}>Editar mensagem mesmo ID</button><button onClick={changeScope}>Trocar contato S1</button><button onClick={defer}>Análise demorada</button>
+ <button onClick={()=>setAttachment(v=>!v)}>Alternar anexo sintético</button>
+ <button onClick={()=>{invalidate();setWindowOpen(v=>!v)}}>Alternar janela</button><button onClick={()=>{invalidate();setOptOut(v=>!v)}}>Alternar opt-out</button>
+ <button onClick={()=>setBlocked(v=>!v)}>Alternar bloqueio S1</button>
+ <output data-testid="review-scope">{scope}</output><output data-testid="review-mode">{mode??'livre'}</output><output data-testid="attachment">{String(attachment)}</output><pre data-testid="review-calls">{JSON.stringify(calls)}</pre><pre data-testid="send-calls">{JSON.stringify(sendCalls)}</pre>
+ <CrmAssistantCard analyzing={pending} analysis={analysis} error={false} invalidated={invalidated} review={review} onRejectSuggestion={kind=>setReview(v=>decideCrmSuggestion(v,kind,'rejected'))} onUseResult={doResult} onUseReply={doReply} onDismiss={()=>{generation.current++;setAnalysis(null);setInvalidated(false)}} onRetry={()=>start()}/>
+ <textarea aria-label="Rascunho sintético" value={draft} onChange={ev=>setDraft(ev.target.value)}/>
+ {staleDraft&&<button onClick={()=>{draftEpoch.current=null;setDraft(v=>v+'')}}>Manter texto revisado</button>}
+ <button disabled={!draft.trim()||staleDraft||!windowOpen||optOut} onClick={()=>setSendCalls(v=>[...v,draft])}>Confirmar envio simulado</button>
+ <AttendanceActionBar key={scope} contextKey={scope} writeBlocked={blocked} openModeRequest={request} onModeChange={setMode} onOpenModeRequestHandled={id=>setRequest(v=>v?.id===id?null:v)}
+ onOutcome={async(code,date,key,origin)=>{const started=performance.now();setCalls(v=>[...v,JSON.stringify({code,date,key,origin})]);setReadback('leitura pendente');await new Promise(r=>setTimeout(r,75));setReceiptTime(Math.round(performance.now()-started));setReadback('confirmado simulado');return true}}
+ onSnooze={async()=>{throw Error('S1 fixture should not snooze')}}/>
+ <output data-testid="readback">{readback}</output><output data-testid="receipt-time">{receiptTime}</output>
+ </main>
+}
+
+createRoot(document.getElementById('root')!).render(location.search.includes('s1=1')?<ReviewLab/>:<Lab/>);
