@@ -3111,6 +3111,7 @@ export type Database = {
           import_file_type: string | null
           import_hash: string | null
           import_source: string | null
+          import_transaction_date: string | null
           imported_at: string | null
           imported_by: string | null
           is_conciliated: boolean
@@ -3158,6 +3159,7 @@ export type Database = {
           import_file_type?: string | null
           import_hash?: string | null
           import_source?: string | null
+          import_transaction_date?: string | null
           imported_at?: string | null
           imported_by?: string | null
           is_conciliated?: boolean
@@ -3204,6 +3206,7 @@ export type Database = {
           import_file_type?: string | null
           import_hash?: string | null
           import_source?: string | null
+          import_transaction_date?: string | null
           imported_at?: string | null
           imported_by?: string | null
           is_conciliated?: boolean
@@ -16839,6 +16842,14 @@ export type Database = {
       }
       fin_e3_request_card_authorization_v1: {
         Args: { p_account: string }
+        Returns: Json
+      }
+      fin_op02_apply_reviewed_residual_v1: {
+        Args: { p_id: string }
+        Returns: Json
+      }
+      fin_op02_reviewed_residual_preview_v1: {
+        Args: { p_id: string }
         Returns: Json
       }
       finalize_order_separation: { Args: { p_order_id: string }; Returns: Json }
