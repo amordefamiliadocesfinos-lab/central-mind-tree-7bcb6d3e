@@ -21,8 +21,7 @@ import {MovementReviewDialog} from './MovementReviewDialog';
 import {TransferReviewDialog} from './TransferReviewDialog';
 import {requestProtectedOperation} from './ProtectedOperationConnection';
 import {ProtectedOperationRecovery,protectedReferencePresent} from './ProtectedOperationRecovery';
-// Coordinated build switch: default off until database and authorization cut are ready.
-const protectedCut=import.meta.env.VITE_FIN_PROTECTED_OPERATIONS==='true';
+import {readGr01CutMode,type Gr01CutMode} from '@/lib/financial/protectedOperationView';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency, cn } from '@/lib/utils';
@@ -99,6 +98,14 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const [transferAuditFilter,setTransferAuditFilter]=useState('');
   const [invoiceReview,setInvoiceReview]=useState(false);
   const [protectedRevision,setProtectedRevision]=useState(0);
+  const [cutMode,setCutMode]=useState<Gr01CutMode>('unknown');
+  const protectedCut=cutMode==='active';
+  const cutBlocked=cutMode==='paused'||cutMode==='unknown';
+  const consultCut=async()=>{
+    try{const {data,error}=await (supabase.rpc as any)('fin_gr01_cut_status_v1');
+      const mode=readGr01CutMode(data,error,import.meta.env.VITE_FIN_PROTECTED_OPERATIONS==='true');setCutMode(mode);return mode;
+    }catch{setCutMode('unknown');return 'unknown' as const;}
+  };
   const refreshProtected=()=>{setProtectedRevision(n=>n+1);refreshAfterChange();};
   useEffect(() => {
     if (quickTransfer) {
@@ -107,6 +114,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     }
   }, [quickTransfer]);
   const [payInvoiceDialogOpen, setPayInvoiceDialogOpen] = useState(false);
+  useEffect(()=>{if(transferDialogOpen||payInvoiceDialogOpen)void consultCut();},[transferDialogOpen,payInvoiceDialogOpen,protectedRevision]);
   const [payInvoiceCardId, setPayInvoiceCardId] = useState<string>('');
   const [payInvoiceBankId, setPayInvoiceBankId] = useState<string>('');
   const [payInvoiceDate, setPayInvoiceDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
@@ -445,10 +453,14 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       toast({variant:'destructive',title:'Selecione contas distintas e ativas e um valor positivo em centavos. Para cartões, utilize o pagamento de fatura.'});return;
     }
     transferBusy.current=true;setTransferSubmitting(true);
+    let useProtected=false;
     try {
+      const mode=await consultCut();
+      if(mode==='paused'||mode==='unknown'){toast({variant:'destructive',title:'Operação indisponível',description:'Corte pausado ou não confirmado. Nenhuma gravação realizada.'});return;}
+      useProtected=mode==='active';
       const date=format(new Date(),'yyyy-MM-dd');
       const token=crypto.randomUUID();
-      if(protectedCut){
+      if(useProtected){
         await requestProtectedOperation(token,{kind:'transfer',payload:{source_id:from.id,target_id:to.id,value:value.toFixed(2),movement_date:date,note:transferForm.notes}});
         toast({title:'Solicitação registrada',description:'Aguarde autorização específica e confira a situação. Nenhum lançamento foi confirmado.'});return;
       }
@@ -471,7 +483,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       setTransferDialogOpen(false);
       setTransferForm({from_account:'',to_account:'',value:'',notes:''});
     }catch(err){
-      if(protectedCut){toast({variant:'destructive',title:'Solicitação não confirmada',description:'Consulte a referência preservada. Não envie outra.'});return;}
+      if(useProtected){toast({variant:'destructive',title:'Solicitação não confirmada',description:'Consulte a referência preservada. Não envie outra.'});return;}
       setTransferReview(true);
       toast({variant:'destructive',title:'Transferência não confirmada',description:'Confira as duas contas e os lançamentos antes de repetir. Parte da operação pode ter sido gravada.'});
     }finally{transferBusy.current=false;setTransferSubmitting(false);refreshProtected();}
@@ -525,8 +537,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     const selected=invoiceSelected;
     if(selected.length>500){toast({variant:'destructive',title:'Selecione até 500 compras por pagamento.'});return;}
     invoiceBusy.current=true;setPayInvoiceSubmitting(true);
-    let submitted=false;
+    let submitted=false;let useProtected=false;
     try {
+      const mode=await consultCut();
+      if(mode==='paused'||mode==='unknown'){toast({variant:'destructive',title:'Operação indisponível',description:'Corte pausado ou não confirmado. Nenhuma gravação realizada.'});return;}
+      useProtected=mode==='active';
       const ids=selected.map(s=>s.id);
       type InvoiceFact={id:string;value:string;value_paid:string;due_date:string;payment_date?:string|null};
       type InvoiceMovement={id:string;entry_id:string;account_id:string|null;value:string;movement_date:string;notes:string|null};
@@ -566,7 +581,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       // This is still a two-call legacy path, not the atomic replacement.
       const cardName=accounts.find(a=>a.id===payInvoiceCardId)?.name||'cartão';
       const token=crypto.randomUUID();
-      if(protectedCut){
+      if(useProtected){
         await requestProtectedOperation(token,{kind:'invoice',payload:{card_id:payInvoiceCardId,source_id:payInvoiceBankId,movement_date:payInvoiceDate,period_start:payInvoiceStart,period_end:payInvoiceEnd,items:selected.map(s=>({id:s.id,value:invoiceDecimal(s.value),paid:invoiceDecimal(s.value_paid),due_date:s.due_date}))}});
         toast({title:'Solicitação registrada',description:'Aguarde autorização específica. Nenhum pagamento foi confirmado.'});return;
       }
@@ -589,7 +604,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       toast({title:'Fatura paga: '+selected.length+' compra(s) quitada(s)'});
       setPayInvoiceDialogOpen(false);
     }catch(err:any){
-      if(protectedCut){toast({variant:'destructive',title:'Solicitação não confirmada',description:'Confira a referência preservada e os dados da fatura. Não envie outra.'});return;}
+      if(useProtected){toast({variant:'destructive',title:'Solicitação não confirmada',description:'Confira a referência preservada e os dados da fatura. Não envie outra.'});return;}
       setInvoiceReview(true);
       toast({variant:'destructive',title:submitted?'Pagamento da fatura não confirmado':'Pagamento bloqueado',description:(err?.message||String(err))+' Confira os movimentos antes de repetir.'});
     }finally{invoiceBusy.current=false;setPayInvoiceSubmitting(false);refreshProtected();}
@@ -1417,6 +1432,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
           <form onSubmit={handlePayInvoice} className="space-y-4">
             {(protectedCut||protectedReferencePresent('invoice'))&&<ProtectedOperationRecovery kind="invoice" revision={protectedRevision} onChanged={refreshProtected} allowExecution={protectedCut}/>}
+            {cutBlocked&&<p role="status" className="text-xs text-muted-foreground">{cutMode==='paused'?'Corte pausado; consulte referências anteriores.':'Consultando modo de operação. Nenhuma gravação enquanto indisponível.'} <Button type="button" variant="outline" size="sm" onClick={()=>void consultCut()}>Consultar modo</Button></p>}
             {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
             {invoiceReview&&<p role="alert" className="text-sm text-destructive">Confira os movimentos e reabra a fatura antes de repetir.</p>}
             <div className="grid grid-cols-2 gap-4 rounded-lg border p-3">
@@ -1508,7 +1524,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <Button type="button" variant="outline" disabled={payInvoiceSubmitting} onClick={() => setPayInvoiceDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={payInvoiceSubmitting||invoiceReview||payInvoiceLoading||!invoiceCurrent||!!invoiceLoadError||!invoiceSelectionValid||protectedReferencePresent('invoice')}>
+              <Button type="submit" disabled={cutBlocked||payInvoiceSubmitting||invoiceReview||payInvoiceLoading||!invoiceCurrent||!!invoiceLoadError||!invoiceSelectionValid||protectedReferencePresent('invoice')}>
                 {payInvoiceSubmitting ? 'Processando...' : protectedCut?'Solicitar pagamento':'Pagar Fatura'}
               </Button>
             </div>
@@ -1525,6 +1541,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
           <form onSubmit={handleTransfer} className="space-y-4">
             {(protectedCut||protectedReferencePresent('transfer'))&&<ProtectedOperationRecovery kind="transfer" revision={protectedRevision} onChanged={refreshProtected} allowExecution={protectedCut}/>}
+            {cutBlocked&&<p role="status" className="text-xs text-muted-foreground">{cutMode==='paused'?'Corte pausado; consulte referências anteriores.':'Consultando modo de operação. Nenhuma gravação enquanto indisponível.'} <Button type="button" variant="outline" size="sm" onClick={()=>void consultCut()}>Consultar modo</Button></p>}
             {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
             {transferReview&&<div role="alert" className="text-sm text-destructive space-y-2"><p>Confira a operação nas contas antes de reabrir o Financeiro. Não repita sem conferir.</p>{transferReference&&<p className="break-all">Referência: {transferReference}</p>}<Button type="button" variant="outline" onClick={()=>{setTransferDialogOpen(false);setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir registros da operação</Button></div>}
             <div className="space-y-2">
@@ -1587,7 +1604,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <Button type="button" variant="outline" disabled={transferSubmitting} onClick={() => setTransferDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={transferSubmitting||transferReview||protectedReferencePresent('transfer')}>{transferSubmitting?"Processando...":protectedCut?'Solicitar transferência':'Transferir'}</Button>
+              <Button type="submit" disabled={cutBlocked||transferSubmitting||transferReview||protectedReferencePresent('transfer')}>{transferSubmitting?"Processando...":protectedCut?'Solicitar transferência':'Transferir'}</Button>
             </div>
           </form>
         </DialogContent>
