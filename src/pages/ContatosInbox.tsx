@@ -52,7 +52,7 @@ import { readCrmInboxFilterSession, writeCrmInboxFilterSession } from '@/lib/crm
 import { indexCrmOperationalTasks, projectCrmOperationalState, toCrmOperationalPriorityInput, type CrmOperationalSource } from '@/lib/crm/operationalProjection';
 import { getCrmInboxOrientation, getCrmOrientationShortcut, prepareCrmSupervisedAction } from '@/lib/crm/inboxOrientation';
 import { getCrmPostResultGuidance, type CrmPostResultGuidance } from '@/lib/crm/postResultGuidance';
-import { getCrmSocialContextReviewHint, getCrmQueuePreviewReviewHint } from '@/lib/crm/socialEventReview';
+import { getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint } from '@/lib/crm/socialEventReview';
 import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
 import { evaluateCrmHandoffEvidence, type CrmOrderLookup, type CrmReferencedOrder } from '@/lib/crm/handoffEvidence';
 import { evaluateCrmOperationalActionEvidence, type CrmOrderSeparationEvidenceRow, type CrmSeparationLookup } from '@/lib/crm/handoffOperationalAction';
@@ -956,10 +956,11 @@ export default function ContatosInbox() {
   const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null; unavailable?: boolean } | null>(null);
   const socialReviewKey = selected?.conversation_id ?? null;
+  const socialReviewEligible = Boolean(selected && shouldReadCrmContextReview({ needsReply: selected.needs_reply, lastInboundAt: selected.last_inbound_at, lastOutboundAt: selected.last_outbound_at, lastMessageAt: selected.last_message_at }));
   const socialReviewStamp = JSON.stringify([selected?.id, socialReviewKey, selected?.needs_reply, selected?.last_inbound_at, selected?.last_outbound_at, selected?.last_message_at]);
   useEffect(() => {
     setLastSocialReview(null);
-    if (!socialReviewKey || !selected?.needs_reply) return;
+    if (!socialReviewKey || !socialReviewEligible) return;
     let current = true;
     void supabase.from('service_messages')
       .select('direction,message_type,created_at,content')
@@ -968,11 +969,11 @@ export default function ContatosInbox() {
       .limit(20)
       .then(({ data, error }) => {
         if (!current) return;
-        const hint = error ? null : getCrmSocialContextReviewHint(data ?? []);
+        const hint = error ? null : getCrmSelectedContextReviewHint(data ?? [], Boolean(selected?.needs_reply));
         setLastSocialReview({ key: socialReviewStamp, hint, unavailable: Boolean(error) });
       });
     return () => { current = false; };
-  }, [socialReviewKey, socialReviewStamp, selected?.needs_reply]);
+  }, [socialReviewKey, socialReviewStamp, socialReviewEligible, selected?.needs_reply]);
   // F4-A: consulta pontual pelo ID EXPLÍCITO do último Resultado. Não se
   // procura Pedido por nome, por data ou por simples histórico do contato.
   const [handoffLookup, setHandoffLookup] = useState<{
@@ -2163,11 +2164,11 @@ export default function ContatosInbox() {
                       <span className="font-semibold">Próximo passo: </span>{selectedOrientation.explanation}
                     </p>
                   )}
-                  {selectedOrientation.priorityReason === 'needs_reply'
+                  {socialReviewEligible
                     && lastSocialReview?.key === socialReviewStamp && (lastSocialReview.hint || lastSocialReview.unavailable) && (
                     <div className="mt-1 flex flex-wrap items-center gap-2 rounded border border-amber-300/60 px-2 py-1 text-[11px]">
                       <span className="flex-1 text-foreground/80">{lastSocialReview.hint ?? 'Leitura contextual indisponível. Confira o histórico; a prioridade e as obrigações permanecem.'}</span>
-                      <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setDetailTab('historico')}>
+                      <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => { if (activeActionMode) { revealPendingAction(); return; } setDetailTab('historico'); }}>
                         Conferir histórico
                       </Button>
                     </div>
@@ -2287,6 +2288,8 @@ export default function ContatosInbox() {
                     contactAvatar={selected.photo_url}
                     funnelStage={selected.funnel_status}
                     knownConversationId={selected.conversation_id || null}
+                    knownLastInboundAt={selected.last_inbound_at}
+                    onWindowRefreshRequested={() => load().then(() => undefined)}
                     knownCommercialOptOut={selected.commercial_opt_out}
                     heightClassName="min-h-0 flex-1"
                     assistantPortalTarget={!isMobile && leadPanelOpen ? assistantPortalTarget : null}

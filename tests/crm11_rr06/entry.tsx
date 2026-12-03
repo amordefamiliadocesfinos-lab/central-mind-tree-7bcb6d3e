@@ -6,12 +6,13 @@ import { finalizeCrmWriteReceipt, listCrmSessionReceipts, type CrmWriteReceipt }
 import { getCrmInboxNavigationBlockReason, getCrmPendingActionRecovery } from '../../src/lib/crm/crmGlobalNavigation';
 import { getPostSaleDeliveryReview, evaluatePostSaleApproach } from '../../src/lib/crm/postSaleApproach';
 import { recentCommercialReferences } from '../../src/lib/crm/recentCommercialReference';
-import { getCrmSocialContextReviewHint } from '../../src/lib/crm/socialEventReview';
+import { getCrmSocialContextReviewHint, getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint } from '../../src/lib/crm/socialEventReview';
 import { createInboxReadQueue } from '../../src/lib/crm/inboxReadQueue';
 import { projectCrmOperationalState } from '../../src/lib/crm/operationalProjection';
 import { getCrmPriority } from '../../src/lib/crm/priority';
 import { withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment, normalizeReplyResponse } from '../../src/lib/crm/aiReplySuggestion';
 import type { CrmAiContext } from '../../src/lib/crm/aiContext';
+import { getMetaWindowPresentation, hasMetaWindowEvidenceMismatch, isMetaCustomerServiceWindowOpen } from '../../src/lib/crm/whatsappOperational';
 
 function assert(ok: unknown, label: string) { if (!ok) throw Error(label); }
 const due='2026-12-03T12:00:00Z';
@@ -36,6 +37,20 @@ async function verifyPure() {
  const before=getCrmPriority({needs_reply:true,attendance_state:'responder'});
  const spam=getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Ganhe R$ 350 https://example.invalid'}]);
  check(spam?.includes('Possível spam') && before.level===getCrmPriority({needs_reply:true,attendance_state:'responder'}).level,'RR03 sinal sem reclassificar');
+ const evidence={needsReply:false,lastInboundAt:'2026-12-02T18:00:00Z',lastMessageAt:'2026-12-02T18:00:00Z',lastOutboundAt:null};
+ const offer='Ganhe R$ 350 https://example.invalid';
+ check(shouldReadCrmContextReview(evidence) && getCrmQueuePreviewReviewHint({...evidence,preview:offer})?.includes('Possível spam'),'F02 sinal forte independente do motivo de prioridade');
+ check(getCrmSelectedContextReviewHint([{direction:'inbound',message_type:'text',content:offer}],false)?.includes('Possível spam'),'F02 conversa selecionada sem criar obrigação de resposta');
+ check(getCrmQueuePreviewReviewHint({...evidence,preview:'😊'})===null && getCrmSelectedContextReviewHint([{direction:'inbound',message_type:'sticker'}],false)===null,'F02 não ampliar aviso social sem pendência');
+ check(!shouldReadCrmContextReview({...evidence,lastOutboundAt:evidence.lastInboundAt}) && !getCrmQueuePreviewReviewHint({...evidence,lastMessageAt:null,preview:offer}),'F02 direção ou data não verificável não cria aviso no cartão');
+ check(getCrmSelectedContextReviewHint([{direction:'inbound',message_type:'text',content:'Quero comprar alfajores https://example.invalid'}],false)===null,'F02 link comercial legítimo não sinalizado');
+ check(getCrmSelectedContextReviewHint([{direction:'inbound',message_type:'text',content:'Bom dia'},{direction:'outbound',message_type:'text'},{direction:'inbound',message_type:'text',content:offer}],false)===null,'F02 não ressuscitar alerta anterior à resposta');
+ const now=Date.parse('2026-12-03T18:00:00Z');
+ check(getMetaWindowPresentation(null,now).state==='unknown' && !isMetaCustomerServiceWindowOpen(null,now),'F03 dado ausente não equivale a vencimento confirmado e bloqueia envio');
+ check(getMetaWindowPresentation('2026-12-03T18:00:01Z',now).state==='unknown' && !isMetaCustomerServiceWindowOpen('2026-12-03T18:00:01Z',now),'F03 timestamp futuro não abre janela');
+ check(getMetaWindowPresentation('2026-12-02T18:00:00Z',now).state==='open' && isMetaCustomerServiceWindowOpen('2026-12-02T18:00:00Z',now),'F03 limite exato preserva contrato existente');
+ check(getMetaWindowPresentation('2026-12-02T17:59:59Z',now).state==='closed' && !isMetaCustomerServiceWindowOpen('2026-12-02T17:59:59Z',now),'F03 janela vencida continua bloqueada');
+ check(hasMetaWindowEvidenceMismatch(null,'2026-12-02T18:00:00Z')&&!hasMetaWindowEvidenceMismatch('2026-12-02T18:00:00Z','2026-12-02T15:00:00-03:00')&&!hasMetaWindowEvidenceMismatch(undefined,'2026-12-02T18:00:00Z'),'F03 divergência real de fonte, não formato ou consumidor sem projeção');
  const signal={eligible:true,deliveryDate:'2026-12-02'} as Parameters<typeof getPostSaleDeliveryReview>[0];
  const messages=[{direction:'inbound',content:'A transportadora fará a reentrega',createdAt:'2026-12-02T16:00:00Z'}];
  check(Boolean(getPostSaleDeliveryReview(signal,messages)) && !evaluatePostSaleApproach(signal,{optOut:false,conversationState:'em_atendimento',needsReply:false,lastInboundAt:null,lastOutboundAt:null,messages}).allowed,'R04 reentrega impede abordagem proativa');
