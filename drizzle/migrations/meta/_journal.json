@@ -120,6 +120,13 @@
       "when": 1796323842828,
       "tag": "0016_fin_op02_card_reviewed_residual",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796330445373,
+      "tag": "0017_nucleo_exp04_s1_schema",
+      "breakpoints": true
     }
   ]
 }
