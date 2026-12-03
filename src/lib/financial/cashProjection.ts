@@ -42,6 +42,8 @@ export function projectCash(accounts:PositionAccount[],entries:ProjectionEntry[]
   const byDay=new Map<string,{incoming:bigint;outgoing:bigint;events:Event[]}>();
   let overdueReceivables=0n,overduePayables=0n,beyondIncoming=0n,beyondOutgoing=0n,overdueReceiptCount=0;
   const overdueReceiptEvents:Event[]=[];
+  const activeById=new Map(active.map(a=>[a.id,a]));
+  const accountEvidence=new Map<string,{direction:'pagar'|'receber';kind:'unassigned'|'unavailable'|'card'|'cash';count:number;value:bigint}>();
   for(const e of entries){
     if(ids.has(e.id))throw Error('Obrigação duplicada.');ids.add(e.id);
     if(!['pagar','receber'].includes(e.type))throw Error('Tipo de obrigação inválido.');
@@ -53,6 +55,11 @@ export function projectCash(accounts:PositionAccount[],entries:ProjectionEntry[]
     const event={id:e.id,description:e.description,type:e.type,originalDue:e.due_date,amount:amount(remaining)};
     if(e.due_date<today&&e.type==='receber'){overdueReceivables+=remaining;overdueReceiptCount++;overdueReceiptEvents.push(event);continue;}
     if(e.due_date>end){if(e.type==='receber')beyondIncoming+=remaining;else beyondOutgoing+=remaining;continue;}
+    const account=e.account_id?activeById.get(e.account_id):undefined;
+    const kind=!e.account_id?'unassigned':!account?'unavailable':account.type==='cartao'?'card':'cash';
+    const direction=e.type as 'pagar'|'receber';
+    const evidenceKey=direction+':'+kind;
+    const evidence=accountEvidence.get(evidenceKey)??{direction,kind,count:0,value:0n};evidence.count++;evidence.value+=remaining;accountEvidence.set(evidenceKey,evidence);
     if(e.due_date<today)overduePayables+=remaining;
     const date=e.due_date<today?today:e.due_date;
     const group=byDay.get(date)??{incoming:0n,outgoing:0n,events:[]};
@@ -68,7 +75,8 @@ export function projectCash(accounts:PositionAccount[],entries:ProjectionEntry[]
     if(balance<0n&&!firstShortfall)firstShortfall=date;
     days.push({date,incoming:amount(group.incoming),outgoing:amount(group.outgoing),balance:amount(balance),events:group.events});
   }
-  return {today,end,opening:amount(opening),closing:amount(balance),incoming:amount(totalIn),outgoing:amount(totalOut),minimum:amount(min),peakFundingGap:amount(min<0n?-min:0n),firstShortfall,overdueReceivables:amount(overdueReceivables),overdueReceiptCount,overdueReceiptEvents,overduePayables:amount(overduePayables),beyondIncoming:amount(beyondIncoming),beyondOutgoing:amount(beyondOutgoing),cashAccountCount:active.filter(a=>a.type==='caixa'||a.type==='banco').length,days};
+  const accountCoverage=[...accountEvidence.values()].map(e=>({...e,value:amount(e.value)}));
+  return {accountCoverage,today,end,opening:amount(opening),closing:amount(balance),incoming:amount(totalIn),outgoing:amount(totalOut),minimum:amount(min),peakFundingGap:amount(min<0n?-min:0n),firstShortfall,overdueReceivables:amount(overdueReceivables),overdueReceiptCount,overdueReceiptEvents,overduePayables:amount(overduePayables),beyondIncoming:amount(beyondIncoming),beyondOutgoing:amount(beyondOutgoing),cashAccountCount:active.filter(a=>a.type==='caixa'||a.type==='banco').length,days};
 }
 
 // Stress test: no future receipts collected in the selected horizon.
