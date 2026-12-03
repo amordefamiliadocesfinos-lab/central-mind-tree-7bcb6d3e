@@ -6,7 +6,7 @@ import {readProtectedReference,recoverReferenceFromStatus,recoveredOperationIden
 export function protectedReferencePresent(kind:OperationIdentity['kind']){
  try{return readProtectedReference(localStorage,kind)!==null;}catch{return true;}
 }
-export function ProtectedOperationRecovery({kind,revision,onChanged}:{kind:OperationIdentity['kind'];revision:number;onChanged:()=>void}){
+export function ProtectedOperationRecovery({kind,revision,onChanged,allowExecution}:{kind:OperationIdentity['kind'];revision:number;onChanged:()=>void;allowExecution:boolean}){
  const [ref,setRef]=useState<ReturnType<typeof readProtectedReference>>(null),[identity,setIdentity]=useState<OperationIdentity|null>(null);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[confirmed,setConfirmed]=useState(false);
  const lock=useRef(false);
@@ -37,7 +37,7 @@ export function ProtectedOperationRecovery({kind,revision,onChanged}:{kind:Opera
   <strong>Recuperação de solicitação protegida</strong>
   {error&&<p role="alert" className="text-destructive">{error}</p>}
   {ref&&<><p className="break-all text-xs">Referência preservada: {ref.requestId}</p>{!identity?<><p>Confirmação inicial ausente. A recuperação não autoriza executar; encaminhe à revisão.</p><Button type="button" variant="outline" disabled={busy} onClick={recover}>Consultar a mesma solicitação</Button></>:<>
-   <ProtectedOperationConnection identity={identity}/>
+   <ProtectedOperationConnection identity={identity} allowExecution={allowExecution}/>
    <label className="flex gap-2 items-start"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Conferi os movimentos correspondentes ao recibo histórico.</label>
    <Button type="button" variant="outline" disabled={!confirmed||busy} onClick={release}>Conferir recibo e liberar referência</Button>
    <p className="text-xs text-muted-foreground">Solicitação ausente, expirada ou incerta exige revisão competente; não é liberada automaticamente.</p>
