@@ -61,9 +61,7 @@ export function IssuedInvoiceDetails({ invoice, open, onOpenChange }: Props) {
 
   if (!invoice) return null;
 
-  const danfeUrl = invoice.pdf_url || (invoice.access_key
-    ? `https://www.nfe.fazenda.gov.br/portal/consultaResumoCompleta.aspx?chNFe=${invoice.access_key}`
-    : null);
+  const danfeUrl = invoice.pdf_url;
 
   const copy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
@@ -84,7 +82,7 @@ export function IssuedInvoiceDetails({ invoice, open, onOpenChange }: Props) {
     } else {
       toast({
         title: 'DANFE ainda não disponível',
-        description: 'O PDF será gerado pelo provedor (Bling) após emissão concluída.',
+        description: 'Não há PDF vinculado ao registro local.',
         variant: 'destructive',
       });
     }
@@ -103,7 +101,7 @@ export function IssuedInvoiceDetails({ invoice, open, onOpenChange }: Props) {
     } else {
       toast({
         title: 'XML ainda não disponível',
-        description: 'O XML será gerado pelo provedor após emissão concluída.',
+        description: 'Não há XML vinculado ao registro local.',
         variant: 'destructive',
       });
     }
@@ -151,7 +149,7 @@ export function IssuedInvoiceDetails({ invoice, open, onOpenChange }: Props) {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              Nota Fiscal Emitida
+              Registro fiscal local
             </DialogTitle>
           </DialogHeader>
 
@@ -161,8 +159,9 @@ export function IssuedInvoiceDetails({ invoice, open, onOpenChange }: Props) {
               <CheckCircle2 className="h-8 w-8 text-emerald-600 shrink-0" />
               <div className="flex-1">
                 <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  Nota emitida com sucesso
+                  Autorização fiscal não verificada
                 </div>
+                <p className="text-xs text-muted-foreground">Confira os documentos no provedor antes de tratar o registro como emitido oficialmente.</p>
                 <div className="text-xs text-muted-foreground">
                   Cliente: {invoice.contacts?.name || invoice.customer_name || '—'} ·{' '}
                   {formatBRL(invoice.value)}
@@ -224,7 +223,7 @@ export function IssuedInvoiceDetails({ invoice, open, onOpenChange }: Props) {
                 <FileCode2 className="h-4 w-4" />
                 Baixar XML
               </Button>
-              <Button onClick={openSendDialog} variant="secondary" className="gap-2 flex-1 min-w-[180px]">
+              <Button onClick={openSendDialog} disabled variant="secondary" className="gap-2 flex-1 min-w-[180px]">
                 <Mail className="h-4 w-4" />
                 Enviar para cliente
               </Button>
@@ -238,7 +237,7 @@ export function IssuedInvoiceDetails({ invoice, open, onOpenChange }: Props) {
                 className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition"
               >
                 <ExternalLink className="h-3 w-3" />
-                Consultar nota no portal da SEFAZ
+                Abrir PDF vinculado ao registro
               </a>
             )}
           </div>
