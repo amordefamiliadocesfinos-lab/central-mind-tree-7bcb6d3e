@@ -91,3 +91,29 @@ export function releaseClosedReference(storage:JournalStorage,kind:OperationIden
  storage.removeItem(journalKey(kind));
  if(storage.getItem(journalKey(kind))!==null)throw Error('Não foi possível liberar a referência.');
 }
+
+type OwnerReviewBase={actorId:string;sessionId:string;expiresAt:number;sourceId:string;movementDate:string};
+export type OwnerOperationReview=OwnerReviewBase&(
+ {kind:'transfer';targetId:string;value:string;note:string}|
+ {kind:'invoice';cardId:string;periodStart:string;periodEnd:string;items:{id:string;value:string;paid:string;dueDate:string}[]}
+);
+const exactMoney=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9][0-9]{0,13})\.[0-9]{2}$/.test(v)&&BigInt(v.replace('.',''))<=9007199254740991n;
+const isoDate=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v));
+/** Render only the server-reviewed canonical values, not the mutable form. */
+export function readOwnerOperationReview(raw:unknown,identity:OperationIdentity,now:number):OwnerOperationReview{
+ const s=record(raw),p=record(s?.payload);
+ if(!s||!p||s.contract!=='fin-e3-authenticated-review-v1'||s.request_id!==identity.requestId||s.kind!==identity.kind||s.payload_hash!==identity.payloadHash||!uuid(s.actor_id)||!uuid(s.session_id)||s.approved_until!==null||s.closed_at!==null||s.completed_at!==null||!Number.isFinite(now)||!(timestamp(s.request_expires_at)>now)||!uuid(p.source_id)||!isoDate(p.movement_date))throw Error('Solicitação não disponível para confirmação.');
+ const base={actorId:s.actor_id as string,sessionId:s.session_id as string,expiresAt:timestamp(s.request_expires_at),sourceId:p.source_id as string,movementDate:p.movement_date};
+ if(identity.kind==='transfer'){
+  if(!uuid(p.target_id)||p.target_id===p.source_id||!exactMoney(p.value)||BigInt(p.value.replace('.',''))<=0n||typeof p.note!=='string')throw Error('Transferência não confirmada.');
+  return {...base,kind:'transfer',targetId:p.target_id as string,value:p.value,note:p.note};
+ }
+ if(!uuid(p.card_id)||p.card_id===p.source_id||!isoDate(p.period_start)||!isoDate(p.period_end)||p.period_start>p.period_end||!Array.isArray(p.items)||p.items.length<1||p.items.length>500)throw Error('Fatura não confirmada.');
+ const items=p.items.map(rawItem=>{
+  const x=record(rawItem);
+  if(!x||!uuid(x.id)||!exactMoney(x.value)||!exactMoney(x.paid)||BigInt(x.value.replace('.',''))<=BigInt(x.paid.replace('.',''))||!isoDate(x.due_date)||x.due_date<(p.period_start as string)||x.due_date>(p.period_end as string))throw Error('Compra não confirmada.');
+  return {id:x.id as string,value:x.value,paid:x.paid,dueDate:x.due_date};
+ });
+ if(new Set(items.map(x=>x.id)).size!==items.length||items.reduce((n,x)=>n+BigInt(x.value.replace('.',''))-BigInt(x.paid.replace('.','')),0n)>9007199254740991n)throw Error('Fatura não confirmada.');
+ return {...base,kind:'invoice',cardId:p.card_id as string,periodStart:p.period_start,periodEnd:p.period_end,items};
+}

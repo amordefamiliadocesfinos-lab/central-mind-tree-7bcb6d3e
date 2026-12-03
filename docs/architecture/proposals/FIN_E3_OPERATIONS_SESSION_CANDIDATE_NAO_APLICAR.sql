@@ -15,7 +15,7 @@ CREATE TABLE fin_e3_operations_private.requests(
  CHECK ((closed_at IS NULL AND closure_ref IS NULL) OR (closed_at IS NOT NULL AND nullif(btrim(closure_ref),'') IS NOT NULL AND completed_at IS NULL)),
  CHECK ((completed_at IS NULL AND receipt IS NULL) OR (completed_at IS NOT NULL AND receipt IS NOT NULL AND jsonb_typeof(receipt)='object' AND approved_at IS NOT NULL)),
  CHECK((approved_at IS NULL AND approved_until IS NULL AND decision_ref IS NULL)
- OR (approved_at IS NOT NULL AND approved_until=approved_at+interval '1 hour' AND nullif(btrim(decision_ref),'') IS NOT NULL))
+ OR (approved_at IS NOT NULL AND approved_until>approved_at AND approved_until<=approved_at+interval '1 hour' AND nullif(btrim(decision_ref),'') IS NOT NULL))
 );
 ALTER TABLE fin_e3_operations_private.requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON fin_e3_operations_private.requests FROM PUBLIC,anon,authenticated,service_role;
@@ -137,6 +137,18 @@ BEGIN
  IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation administrator required'; END IF;
  SELECT * INTO q FROM fin_e3_operations_private.requests z WHERE z.id=p_request AND z.actor_id=auth.uid() AND z.session_id::text=auth.jwt()->>'session_id' FOR UPDATE NOWAIT;
  IF q.id IS NULL OR q.closed_at IS NOT NULL OR q.approved_until IS NULL OR q.approved_until<=clock_timestamp() OR nullif(btrim(q.decision_ref),'') IS NULL THEN RAISE EXCEPTION 'protected operation approval required'; END IF;
+ -- Owner-authorized requests must retain their exact authenticated decision
+ -- and still have a valid registered capability at execution. Legacy lab
+ -- approvals are not eligible for a production rollout.
+ IF q.decision_ref LIKE 'authenticated-decision:%' THEN
+ IF NOT EXISTS(
+  SELECT 1 FROM fin_e3_operations_private.authenticated_decisions d
+  JOIN fin_e3_operations_private.decision_authorities g ON g.owner_id=d.owner_id AND g.kind=d.kind
+  WHERE d.request_id=q.id AND d.owner_id=q.actor_id AND d.session_id=q.session_id AND d.kind=q.kind
+   AND d.payload_hash=q.payload_hash AND g.enabled AND g.expires_at>clock_timestamp() AND g.authority_ref=d.authority_ref
+   AND EXISTS(SELECT 1 FROM auth.mfa_factors f WHERE f.user_id=d.owner_id AND f.factor_type='totp' AND f.status='verified')
+ ) THEN RAISE EXCEPTION 'protected operation approval required'; END IF;
+ END IF;
  -- Serialize against current legacy writers; reject contention rather than waiting.
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
  IF fin_e3_operations_private.normalize_payload(q.kind,q.payload) IS DISTINCT FROM q.payload THEN RAISE EXCEPTION 'operation payload changed'; END IF;
@@ -215,4 +227,82 @@ BEGIN
  RETURN jsonb_build_object('request_id',q.id,'closed_at',t,'replayed',false);
 END $close$;
 REVOKE ALL ON FUNCTION fin_e3_operations_private.close_unexecuted_operation(uuid,uuid,uuid,text,text,text) FROM PUBLIC,anon,authenticated,service_role;
+-- CT02 / Modelo A, approved by owner on 03/12/2026. No automatic grant.
+-- Registry empty on install. TOTP step-up uses signed Auth claims, not browser assertions.
+CREATE TABLE fin_e3_operations_private.decision_authorities(
+ owner_id uuid NOT NULL REFERENCES auth.users(id),
+ kind text NOT NULL CHECK(kind IN('transfer','invoice')),
+ authority_ref text NOT NULL CHECK(nullif(btrim(authority_ref),'') IS NOT NULL),
+ expires_at timestamptz NOT NULL, enabled boolean NOT NULL DEFAULT false,
+ PRIMARY KEY(owner_id,kind)
+);
+ALTER TABLE fin_e3_operations_private.decision_authorities ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_e3_operations_private.decision_authorities FROM PUBLIC,anon,authenticated,service_role;
+CREATE TABLE fin_e3_operations_private.authenticated_decisions(
+ request_id uuid PRIMARY KEY REFERENCES fin_e3_operations_private.requests(id),
+ owner_id uuid NOT NULL REFERENCES auth.users(id), session_id uuid NOT NULL,
+ kind text NOT NULL, payload_hash text NOT NULL, authority_ref text NOT NULL,
+ mfa_epoch bigint NOT NULL, decided_at timestamptz NOT NULL,
+ UNIQUE(owner_id,session_id,mfa_epoch)
+);
+ALTER TABLE fin_e3_operations_private.authenticated_decisions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_e3_operations_private.authenticated_decisions FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION fin_e3_operations_private.review_authenticated(p_request uuid)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $review_auth$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; display_payload jsonb; display_items jsonb;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true THEN RAISE EXCEPTION 'operation decision authority required'; END IF;
+ SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request AND actor_id=auth.uid() AND session_id::text=auth.jwt()->>'session_id';
+ IF q.id IS NULL OR NOT EXISTS(SELECT 1 FROM fin_e3_operations_private.decision_authorities d WHERE d.owner_id=auth.uid() AND d.kind=q.kind AND d.enabled AND d.expires_at>statement_timestamp()) THEN RAISE EXCEPTION 'operation decision authority required'; END IF;
+ -- Exact decimal strings in the reviewed representation prevent JS rounding.
+ IF q.kind='transfer' THEN
+  display_payload:=jsonb_set(q.payload,'{value}',to_jsonb(q.payload->>'value'));
+ ELSE
+  SELECT jsonb_agg(jsonb_set(jsonb_set(v,'{value}',to_jsonb(v->>'value')),'{paid}',to_jsonb(v->>'paid')) ORDER BY v->>'id') INTO display_items FROM jsonb_array_elements(q.payload->'items') v;
+  display_payload:=jsonb_set(q.payload,'{items}',display_items);
+ END IF;
+ RETURN jsonb_build_object('contract','fin-e3-authenticated-review-v1','request_id',q.id,'actor_id',q.actor_id,'session_id',q.session_id,'kind',q.kind,'payload',display_payload,'payload_hash',q.payload_hash,'request_expires_at',q.request_expires_at,'approved_until',q.approved_until,'closed_at',q.closed_at,'completed_at',q.completed_at);
+END $review_auth$;
+
+CREATE FUNCTION fin_e3_operations_private.decide_authenticated(p_request uuid,p_actor uuid,p_session uuid,p_kind text,p_hash text,p_confirm boolean)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $decide_auth$
+DECLARE q fin_e3_operations_private.requests%ROWTYPE; g fin_e3_operations_private.decision_authorities%ROWTYPE; d fin_e3_operations_private.authenticated_decisions%ROWTYPE;
+ actor uuid:=auth.uid(); sess uuid; t timestamptz; proof bigint; grant_until timestamptz; amr jsonb;
+BEGIN
+ IF fin_e3_card_private.session_admin() IS DISTINCT FROM true OR p_confirm IS DISTINCT FROM true THEN RAISE EXCEPTION 'explicit authenticated decision required'; END IF;
+ sess:=(auth.jwt()->>'session_id')::uuid;
+ SELECT * INTO q FROM fin_e3_operations_private.requests WHERE id=p_request FOR UPDATE NOWAIT;
+ IF q.id IS NULL OR q.actor_id IS DISTINCT FROM actor OR q.session_id IS DISTINCT FROM sess OR q.actor_id IS DISTINCT FROM p_actor OR q.session_id IS DISTINCT FROM p_session OR q.kind IS DISTINCT FROM p_kind OR q.payload_hash IS DISTINCT FROM p_hash THEN RAISE EXCEPTION 'operation approval scope mismatch'; END IF;
+ SELECT * INTO g FROM fin_e3_operations_private.decision_authorities WHERE owner_id=actor AND kind=q.kind AND enabled AND expires_at>clock_timestamp() FOR SHARE;
+ IF g.owner_id IS NULL THEN RAISE EXCEPTION 'operation decision authority required'; END IF;
+ SELECT * INTO d FROM fin_e3_operations_private.authenticated_decisions WHERE request_id=q.id;
+ IF d.request_id IS NOT NULL THEN
+  IF d.owner_id IS DISTINCT FROM actor OR d.session_id IS DISTINCT FROM sess THEN RAISE EXCEPTION 'operation decision conflict'; END IF;
+  RETURN jsonb_build_object('contract','fin-e3-authenticated-decision-v1','request_id',q.id,'payload_hash',q.payload_hash,'expires_at',q.approved_until,'replayed',true);
+ END IF;
+ t:=clock_timestamp();
+ IF q.closed_at IS NOT NULL OR q.completed_at IS NOT NULL OR q.approved_at IS NOT NULL OR q.request_expires_at<=t THEN RAISE EXCEPTION 'operation request no longer eligible'; END IF;
+ amr:=auth.jwt()->'amr';
+ IF auth.jwt()->>'aal' IS DISTINCT FROM 'aal2' OR jsonb_typeof(amr) IS DISTINCT FROM 'array' OR NOT EXISTS(SELECT 1 FROM auth.mfa_factors f WHERE f.user_id=actor AND f.factor_type='totp' AND f.status='verified') THEN RAISE EXCEPTION 'fresh owner authentication required'; END IF;
+ SELECT max((v->>'timestamp')::bigint) INTO proof FROM jsonb_array_elements(amr) v WHERE v->>'method'='totp' AND v->>'timestamp' ~ '^[0-9]{1,12}$';
+ IF proof IS NULL OR proof<=extract(epoch FROM q.requested_at) OR proof>extract(epoch FROM t) OR proof<=extract(epoch FROM t)-300 THEN RAISE EXCEPTION 'fresh owner authentication required'; END IF;
+ IF EXISTS(SELECT 1 FROM fin_e3_operations_private.authenticated_decisions x WHERE x.owner_id=actor AND x.session_id=sess AND x.mfa_epoch=proof) THEN RAISE EXCEPTION 'owner authentication already used'; END IF;
+ IF fin_e3_operations_private.normalize_payload(q.kind,q.payload) IS DISTINCT FROM q.payload THEN RAISE EXCEPTION 'operation payload changed'; END IF;
+ grant_until:=least(t+interval '5 minutes',to_timestamp(proof)+interval '5 minutes',q.request_expires_at,g.expires_at);
+ IF grant_until<=t THEN RAISE EXCEPTION 'fresh owner authentication required'; END IF;
+ INSERT INTO fin_e3_operations_private.authenticated_decisions VALUES(q.id,actor,sess,q.kind,q.payload_hash,g.authority_ref,proof,t);
+ UPDATE fin_e3_operations_private.requests SET approved_at=t,approved_until=grant_until,decision_ref='authenticated-decision:'||q.id::text WHERE id=q.id;
+ RETURN jsonb_build_object('contract','fin-e3-authenticated-decision-v1','request_id',q.id,'payload_hash',q.payload_hash,'expires_at',grant_until,'replayed',false);
+END $decide_auth$;
+REVOKE ALL ON FUNCTION fin_e3_operations_private.review_authenticated(uuid),fin_e3_operations_private.decide_authenticated(uuid,uuid,uuid,text,text,boolean) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION fin_e3_operations_private.review_authenticated(uuid),fin_e3_operations_private.decide_authenticated(uuid,uuid,uuid,text,text,boolean) TO authenticated;
+CREATE FUNCTION public.fin_e3_review_operation_v1(p_request uuid)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $review_api$ SELECT fin_e3_operations_private.review_authenticated(p_request) $review_api$;
+CREATE FUNCTION public.fin_e3_decide_operation_v1(p_request uuid,p_actor uuid,p_session uuid,p_kind text,p_hash text,p_confirm boolean)
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $decision_api$ SELECT fin_e3_operations_private.decide_authenticated(p_request,p_actor,p_session,p_kind,p_hash,p_confirm) $decision_api$;
+REVOKE ALL ON FUNCTION public.fin_e3_review_operation_v1(uuid),public.fin_e3_decide_operation_v1(uuid,uuid,uuid,text,text,boolean) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.fin_e3_review_operation_v1(uuid),public.fin_e3_decide_operation_v1(uuid,uuid,uuid,text,text,boolean) TO authenticated;
+-- Old postgres approval exists solely in the disposable compatibility suite.
+-- A production migration must exclude that path and enforce authenticated decision.
 COMMIT;

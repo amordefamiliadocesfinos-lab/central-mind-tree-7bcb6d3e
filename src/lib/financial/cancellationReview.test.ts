@@ -17,7 +17,7 @@ test('inconsistent amounts do not become a refund or deletion instruction',()=>{
  assert.equal(r.classification,'inconsistente');
 });
 
-import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference,recoverReferenceFromStatus,releaseClosedReference} from './protectedOperationView.ts';
+import {operationStatusView,readOperationRequest,readProtectedReference,reserveProtectedReference,acknowledgeProtectedReference,recoveredOperationIdentity,releaseExecutedReference,recoverReferenceFromStatus,releaseClosedReference,readOwnerOperationReview} from './protectedOperationView.ts';
 import {previewReversal,type ReversalFact,type ReversalInput} from './reversalPreviewCandidate.ts';
 const now=Date.parse('2026-12-02T23:00:00Z');
 const identity={requestId:'request-1',kind:'transfer' as const,payloadHash:'a'.repeat(64)};
@@ -111,4 +111,17 @@ test('administrative closure releases only matching never-approved server resolu
  for(const invalid of [{...raw,state:'expired'},{...raw,closed_at:null},{...raw,closed_at:'2026-12-03T00:00:00Z'},{...raw,approved_until:'2026-12-03T00:00:00Z'},{...raw,payload_hash:'b'.repeat(64)}])assert.throws(()=>releaseClosedReference(storage,'transfer',invalid,now,true));
  assert.throws(()=>releaseClosedReference(storage,'transfer',raw,now,false));
  releaseClosedReference(storage,'transfer',raw,now,true);assert.equal(readProtectedReference(storage,'transfer'),null);
+});
+
+test('owner reviews exact server values and only an unresolved matching request',()=>{
+ const owner='11111111-1111-4111-8111-111111111111',sess='22222222-2222-4222-8222-222222222222',source='33333333-3333-4333-8333-333333333333',target='44444444-4444-4444-8444-444444444444';
+ const raw={...status,contract:'fin-e3-authenticated-review-v1',actor_id:owner,session_id:sess,closed_at:null,payload:{source_id:source,target_id:target,value:'90071992547409.91',movement_date:'2026-12-02',note:''}};
+ const review=readOwnerOperationReview(raw,identity,now);
+ assert.equal(review.kind,'transfer');if(review.kind==='transfer')assert.equal(review.value,'90071992547409.91');
+ for(const bad of [{...raw,payload_hash:'b'.repeat(64)},{...raw,approved_until:'2026-12-03T00:00:00Z'},{...raw,payload:{...raw.payload,value:12.10}},{...raw,payload:{...raw.payload,value:'90071992547409.92'}},{...raw,payload:{...raw.payload,target_id:source}}])assert.throws(()=>readOwnerOperationReview(bad,identity,now));
+ const inv={...identity,kind:'invoice' as const};
+ const item={id:owner,value:'20.01',paid:'10.00',due_date:'2026-12-02'};
+ const invoice={...raw,kind:'invoice',payload:{source_id:source,card_id:target,movement_date:'2026-12-02',period_start:'2026-12-01',period_end:'2026-12-31',items:[item]}};
+ assert.equal(readOwnerOperationReview(invoice,inv,now).kind,'invoice');
+ assert.throws(()=>readOwnerOperationReview({...invoice,payload:{...invoice.payload,items:[item,item]}},inv,now));
 });
