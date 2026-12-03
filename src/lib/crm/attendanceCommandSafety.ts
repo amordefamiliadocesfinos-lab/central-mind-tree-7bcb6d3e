@@ -91,3 +91,11 @@ export function hasConfirmedCrmTask(expectation: CrmTaskReadbackExpectation, row
   return active.length === 1 && active[0].title === expectation.title
     && active[0].scheduled_date === expectation.day && active[0].scheduled_time?.slice(0,5) === expectation.time;
 }
+
+/** RR01: recorded status, not a claim of actual task execution. */
+export function classifyCrmTaskDisplayStatus(status: string | null | undefined): 'active' | 'historical' | 'review' {
+  const value = String(status ?? '').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
+  if (value === 'pendente' || value === 'andamento') return 'active';
+  if (value === 'concluido' || value === 'concluida') return 'historical';
+  return 'review';
+}
