@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { CrmAssistantCard } from '../../components/crm/CrmAssistantCard';
 import test from 'node:test';
 import { historicalAttachmentReference, createHistoricalDocumentTransport, verifyHistoricalScope } from './historicalDocumentReview';
-import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext } from './privateDocumentAssistantEvidence';
+import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext, structureCrmDocumentFields } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
 import {canReviewPrivateConversationAttachment,createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -146,3 +149,31 @@ test('private timing headers expose only bounded allowed durations on successful
 });
 
 test('authorization timings accept only successful 204 with auth and scope fields',async()=>{const out:Array<[string,number]>=[];let status=204;const api=createCrmPrivateReviewTransport({...defaults,enabled:true,request:async()=>new Response(null,{status,headers:{'Server-Timing':'crm_auth;dur=12.5, crm_scope;dur=5, crm_asset;dur=4, crm_storage;dur=3, secret;dur=7'}})});const ctx={...scope,assetId:uid(4)};await api.request('authorize',ctx,signal,(n,m)=>out.push([n,m]));assert.deepEqual(out.slice(2),[['Serviço: autenticação',12.5],['Serviço: validação de escopo',5]]);out.length=0;status=404;await api.request('authorize',ctx,signal,(n,m)=>out.push([n,m]));assert.equal(out.length,2);});
+
+test('IMG03.2 structures reviewed receipt and order fields by meaning without pairing loose items or discarding sources',()=>{
+ const hint=(label:string,value:string,line:number,source:'ocr'|'pdf_text'='ocr')=>({label,value,page:1,line,source});
+ const receipt=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Comprovante de pagamento',hints:[hint('Valor declarado no comprovante','R$ 123,45',8),hint('Data/hora declarada','10/11/2026 10:30',12)]},'historical_reference');
+ assert.ok(receipt);
+ const original=JSON.stringify(receipt);
+ const groups=structureCrmDocumentFields(receipt);
+ assert.deepEqual(groups.map(x=>x.id),['dates','amounts']);
+ assert.deepEqual(groups.flatMap(x=>x.fields.flatMap(f=>f.occurrences)).map(f=>[f.label,f.line,f.source]),[['Data/hora declarada',12,'ocr'],['Valor declarado no comprovante',8,'ocr']]);
+ assert.equal(JSON.stringify(receipt),original);
+ const order=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Pedido',hints:[hint('Produto','Trufas',2),hint('Quantidade declarada','30',3),hint('Valor unitário','1,00',4),hint('Valor total','30,00',5),hint('Valor total','R$ 30,00',6),hint('Valor total','30,00',7),hint('Pedido','123',8),hint('CNPJ','00.000.000/0000-00',9)]});
+ assert.ok(order);const structured=structureCrmDocumentFields(order);
+ assert.deepEqual(structured.map(x=>x.id),['reference','amounts','unlinked']);
+ assert.equal(order.items?.length,0);
+ const total=structured.find(x=>x.id==='amounts')?.fields[0];assert.ok(total);assert.equal(total.distinctLiteralValues,true);assert.deepEqual(total.occurrences.map(f=>f.line),[5,6,7]);
+ assert.equal(structured.flatMap(x=>x.fields.flatMap(f=>f.occurrences)).length,order.fields.length);
+ assert.ok(!JSON.stringify(structured).includes('00.000.000'));
+ console.log('CRM_IMG032_COMMERCIAL_STRUCTURE_PASS');
+});
+test('IMG03.2 actual assistant rendering differentiates loose fields and PDF items, preserves original references and ambiguity',()=>{
+ const hint=(label:string,value:string,line:number)=>({label,value,page:1,line,source:'pdf_text'});
+ const e=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Pedido',hints:[hint('Produto','Trufas',2),hint('Quantidade declarada','30',3),hint('Valor total','30,00',5),hint('Valor total','31,00',6)],documentItems:[{product:'Embalagem A',quantity:'10',unit:'PCT',unitPrice:'3,00',lineTotal:'30,00',source:'pdf_text',page:1,row:10,endLine:12,rowKind:'text'}]},'historical_reference');
+ assert.ok(e);
+ const markup=renderToStaticMarkup(createElement(CrmAssistantCard,{analyzing:false,analysis:null,error:false,documentEvidence:e,onUseReply:()=>{},onDismiss:()=>{},onRetry:()=>{}}));
+ for(const s of ['Evidência documental conferida','Campos avulsos de itens','não associam produto, quantidade e preço','Há valores textuais distintos','Página 1, linha 5','Página 1, linha 6','Embalagem A','linhas 10–12 · Texto PDF','Há totais declarados distintos','somente nesta sessão','não envia dados a IA externa'])assert.ok(markup.includes(s),s);
+ assert.equal(summarizeCrmDocumentItems(e).differenceCents,null);
+ console.log('CRM_IMG032_ASSISTANT_STRUCTURE_RENDER_PASS');
+});
