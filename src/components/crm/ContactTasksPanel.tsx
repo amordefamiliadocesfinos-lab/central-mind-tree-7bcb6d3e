@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { clearCrmNextAction, completeCrmNextAction, CRM_TASK_SOURCE, setCrmNextAction } from '@/lib/crm/nextAction';
 import { clearCrmReactivation, CRM_REACTIVATION_SOURCE, setCrmReactivation } from '@/lib/crm/reactivation';
-import { hasConfirmedCrmTask, type CrmTaskReadbackExpectation } from '@/lib/crm/attendanceCommandSafety';
+import { hasConfirmedCrmTask, classifyCrmTaskDisplayStatus, type CrmTaskReadbackExpectation } from '@/lib/crm/attendanceCommandSafety';
 
 interface Task {
   id: string;
@@ -40,10 +40,15 @@ const PRESETS = [
 
 type TaskKind = 'next_action' | 'reactivation';
 
-export function ContactTasksPanel({ contactId, commercialOptOut = false }: { contactId: string; commercialOptOut?: boolean }) {
+export function ContactTasksPanel({ contactId, commercialOptOut = false, continuityKey, currentAction }: { contactId: string; commercialOptOut?: boolean; continuityKey?: string; currentAction?: { contactId: string; title: string | null; dueAt: string | null; source: 'official_task' | 'contact' } | null }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [users, setUsers] = useState<AppUser[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [readError, setReadError] = useState(false);
+  const [readScope, setReadScope] = useState<string | null>(null);
+  const currentScope = `${contactId}|${continuityKey ?? ''}`;
+  const currentScopeRef = useRef(currentScope);
+  currentScopeRef.current = currentScope;
   const [showForm, setShowForm] = useState(false);
   const [taskKind, setTaskKind] = useState<TaskKind>('next_action');
   type Receipt = { expected: CrmTaskReadbackExpectation; status: 'writing'|'reading'|'confirmed'|'uncertain'; startedAt: number; elapsedMs?: number };
@@ -67,7 +72,9 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
 
   const fetchTasks = useCallback(async () => {
     const sequence = ++readSequence.current;
+    const scope = currentScope;
     setLoading(true);
+    setReadError(false);
     const { data, error } = await supabase
       .from('tasks')
       .select('id, title, status, scheduled_date, scheduled_time, due_date, assigned_to, contact_id, source, created_at')
@@ -76,21 +83,25 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
       .is('deleted_at', null)
       .order('scheduled_date', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: false });
-    if (currentContactRef.current !== contactId || readSequence.current !== sequence) return null;
+    if (currentContactRef.current !== contactId || currentScopeRef.current !== scope || readSequence.current !== sequence) return null;
     setLoading(false);
-    if (error) { toast.warning('Não foi possível conferir as obrigações.'); return null; }
+    if (error) { setReadError(true); toast.warning('Não foi possível conferir as obrigações.'); return null; }
+    setReadScope(scope);
     const rows = (data || []) as Task[];
     setTasks(rows);
     return rows;
-  }, [contactId]);
+  }, [contactId, currentScope]);
 
   useEffect(() => {
     setTasks([]); setShowForm(false); setTitle(''); setDate(undefined); setTime(''); setAssignee(''); setTaskKind('next_action');
-    fetchTasks();
     supabase.from('app_users').select('id, name').eq('is_active', true).order('name').then(({ data }) => {
       setUsers((data || []) as AppUser[]);
     });
-  }, [contactId, fetchTasks]);
+  }, [contactId]);
+
+  // RR01: re-read only the selected contact when the official Inbox projection changes.
+  // A continuity refresh must not reset the in-progress form.
+  useEffect(() => { void fetchTasks(); }, [fetchTasks]);
 
   const resetForm = () => {
     setTitle(''); setDate(undefined); setTime(''); setAssignee(''); setTaskKind('next_action'); setShowForm(false);
@@ -179,7 +190,10 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
   };
 
   const today = startOfDay(new Date());
-  const overdueCount = tasks.filter(t => t.status !== 'concluído' && t.scheduled_date && isBefore(parseISO(t.scheduled_date), today)).length;
+  const tasksCurrent = !loading && !readError && readScope === currentScope;
+  const overdueCount = tasksCurrent ? tasks.filter(t => classifyCrmTaskDisplayStatus(t.status) === 'active' && t.scheduled_date && isBefore(parseISO(t.scheduled_date), today)).length : 0;
+  const action = currentAction?.contactId === contactId ? currentAction : null;
+  const sortedTasks = [...tasks].sort((a,b) => ({active:0,review:1,historical:2}[classifyCrmTaskDisplayStatus(a.status)] - {active:0,review:1,historical:2}[classifyCrmTaskDisplayStatus(b.status)]));
 
   return (
     <div className="space-y-3">
@@ -287,16 +301,27 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
         </div>
       )}
 
+      {action && (
+        <div className="rounded-md border p-2 text-xs space-y-1">
+          <p className="font-medium">{action.source === 'official_task' ? 'Obrigação oficial na Inbox' : 'Próxima Ação registrada no contato'}</p>
+          <p>{action.title || 'Sem título registrado'}{action.dueAt ? ' · ' + new Date(action.dueAt).toLocaleString('pt-BR') : ' · sem prazo registrado'}</p>
+          {action.source === 'contact' && <p className="text-muted-foreground">Referência de continuidade; não equivale a uma tarefa agendada. Confira o trabalho ainda necessário.</p>}
+        </div>
+      )}
       {/* Tasks list */}
-      {loading ? (
+      {readError ? (
+        <div role="status" className="text-xs space-y-1"><p>Leitura das obrigações indisponível. Não é possível afirmar que não há tarefas ativas.</p><Button type="button" size="sm" variant="outline" onClick={() => void fetchTasks()}>Atualizar lista</Button></div>
+      ) : !tasksCurrent ? (
         <p className="text-xs text-muted-foreground text-center py-3">Carregando...</p>
       ) : tasks.length === 0 ? (
           <p className="text-xs text-muted-foreground text-center py-3">Nenhuma obrigação CRM para este contato</p>
       ) : (
         <div className="space-y-1.5">
-          {tasks.map(t => {
-            const isDone = t.status === 'concluído';
-            const overdue = !isDone && t.scheduled_date && isBefore(parseISO(t.scheduled_date), today);
+          {!tasks.some(t => classifyCrmTaskDisplayStatus(t.status) === 'active') && <p className="text-xs text-muted-foreground">Nenhuma tarefa ativa na lista conferida. Isso não encerra a Próxima Ação registrada no contato.</p>}
+          {sortedTasks.map(t => {
+            const displayStatus = classifyCrmTaskDisplayStatus(t.status);
+            const isDone = displayStatus === 'historical';
+            const overdue = displayStatus === 'active' && t.scheduled_date && isBefore(parseISO(t.scheduled_date), today);
             const userName = users.find(u => u.id === t.assigned_to)?.name;
             return (
               <div key={t.id} className={cn(
@@ -311,6 +336,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false }: { con
                     <Badge variant={t.source === CRM_REACTIVATION_SOURCE ? 'secondary' : 'outline'} className="h-4 text-[9px] px-1.5">
                       {t.source === CRM_REACTIVATION_SOURCE ? 'Reativação / recompra' : 'Próxima ação'}
                     </Badge>
+                    <span className="font-medium">{displayStatus === 'active' ? 'Ativa' : displayStatus === 'historical' ? 'Histórico · concluída no sistema (não confirma execução)' : 'Situação a conferir'}</span>
                     {t.scheduled_date && (
                       <span className={cn("flex items-center gap-0.5", overdue && "text-destructive font-medium")}>
                         <CalendarIcon className="h-2.5 w-2.5" />
