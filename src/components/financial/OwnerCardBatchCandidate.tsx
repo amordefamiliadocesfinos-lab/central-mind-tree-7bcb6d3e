@@ -36,7 +36,7 @@ export function OwnerCardBatchCandidate({accountId,accountName,fileName,rows,dis
   if(!verified){setMessage('Configure seu autenticador na área de segurança da conta antes de autorizar.');return;}
   const id=requestId.current??crypto.randomUUID();requestId.current=id;
   const {data,error}=await (supabase.rpc as any)('fin_g3_owner_card_prepare_candidate_v1',{p_id:id,p_account:accountId,p_file_name:fileName,p_rows:rows});
-  if(error)throw error;
+  if(error){if(error.message==='another owner batch pending'){setMessage('Já existe um lote aguardando confirmação nesta sessão. Conclua o lote original ou aguarde sua expiração.');return;}throw error;}
   const expiresAt=Date.parse(data?.expires_at);
   if(data?.contract!==contract||data.request_id!==id||data.account_id!==accountId||data.file_name!==fileName||!equal(data.rows,rows)||!Number.isFinite(expiresAt)||expiresAt<=Date.now())throw Error('Batch mismatch');
   if(alive.current){setRequest({id,expiresAt});setFactor(verified.id);}
@@ -59,7 +59,8 @@ export function OwnerCardBatchCandidate({accountId,accountName,fileName,rows,dis
   <p>{accountName} · {fileName} · {rows.length} compra(s). Não realiza pagamentos nem movimenta caixa.</p>
   {message&&<p role="status">{message}</p>}
   {!request?<Button type="button" variant="outline" disabled={disabled||busy} onClick={prepare}>Conferir lote para registrar</Button>:<>
-   <p>Confirme as compras selecionadas acima. A confirmação é exclusiva deste lote.</p>
+   <p>Confira o lote retornado pelo servidor antes de autenticar. A validade da solicitação termina às {new Date(request.expiresAt).toLocaleTimeString('pt-BR')}.</p>
+   <div className="max-h-48 overflow-auto rounded border p-2" aria-label="Compras do lote a confirmar">{rows.map(r=><div key={r.hash} className="border-b py-1"><p>{r.description}</p><p className="text-xs">{r.movement_date} · {Number(r.value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}</p></div>)}</div>
    <label className="block">Código do autenticador<input className="block border rounded p-2 w-full" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e=>setCode(e.target.value.replace(/[^0-9]/g,''))}/></label>
    <Button type="button" disabled={disabled||busy||code.length!==6} onClick={confirm}>Autenticar e registrar compras</Button>
   </>}
