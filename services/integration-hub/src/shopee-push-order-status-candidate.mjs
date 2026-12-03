@@ -14,6 +14,7 @@ export function makeOrderStatusReceiver({
   maxBodyBytes = 65536, budgetMs = 2000,
   now = () => performance.now(),
   verifyProbeUntil, wallNow = Date.now, onVerifyProbe = () => {},
+  wakeAfterCommit, onWake = () => {},
 } = {}) {
   let configValid = false;
   try {
@@ -29,7 +30,7 @@ export function makeOrderStatusReceiver({
         verifyProbeUntil <= wallNow() + 15 * 60_000));
   } catch { /* refuse unconfigured receiver */ }
 
-  return async function receive({ method, authorization, rawBody } = {}) {
+  return async function receive({ method, authorization, rawBody, remainingHttpMs } = {}) {
     if (enabled !== true || !configValid) return reply(503);
     if (method !== 'POST') return reply(405);
     if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) return reply(400);
@@ -109,6 +110,27 @@ export function makeOrderStatusReceiver({
       if (controller.signal.aborted || elapsed() >= budgetMs ||
           !result || result.eventKey !== eventKey ||
           !['stored', 'duplicate'].includes(result.status)) return reply(503);
+      // Optional acceleration only for a new, confirmed durable commit. Reserve
+      // room inside both existing ACK deadlines; never make wake a condition of ACK.
+      if (result.status === 'stored' && typeof wakeAfterCommit === 'function' &&
+          typeof remainingHttpMs === 'function') {
+        let wakeResult = 'skipped_budget';
+        try {
+          const available = Math.min(budgetMs - elapsed(), remainingHttpMs());
+          if (Number.isFinite(available) && available >= 250) {
+            const wakeController = new AbortController();
+            let wakeTimer;
+            try {
+              wakeResult = await Promise.race([
+                Promise.resolve().then(() => wakeAfterCommit(eventKey, {signal:wakeController.signal})).then(
+                  r => ['accepted','uncertain','refused'].includes(r) ? r : 'uncertain', () => 'uncertain'),
+                new Promise(resolve => { wakeTimer = setTimeout(() => {wakeController.abort();resolve('timeout');}, 120); }),
+              ]);
+            } finally { clearTimeout(wakeTimer); wakeController.abort(); }
+          }
+        } catch { wakeResult = 'uncertain'; }
+        try { onWake({event:'shopee_push_wake',result:wakeResult}); } catch {}
+      }
       return reply(204);
     } catch {
       return reply(503);

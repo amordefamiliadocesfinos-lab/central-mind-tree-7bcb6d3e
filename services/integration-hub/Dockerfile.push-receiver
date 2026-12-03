@@ -1,7 +1,7 @@
 FROM node:22-alpine
 ENV NODE_ENV=production PORT=8080
 WORKDIR /app
-COPY services/integration-hub/src/shopee-push-public-server-candidate.mjs services/integration-hub/src/shopee-push-live-public-candidate.mjs services/integration-hub/src/shopee-push-core-https-candidate.mjs services/integration-hub/src/shopee-push-http-boundary-candidate.mjs services/integration-hub/src/shopee-push-order-status-candidate.mjs services/integration-hub/src/shopee-push-persistence-transport-candidate.mjs ./
+COPY services/integration-hub/src/shopee-push-public-server-candidate.mjs services/integration-hub/src/shopee-push-live-public-candidate.mjs services/integration-hub/src/shopee-push-core-https-candidate.mjs services/integration-hub/src/shopee-push-http-boundary-candidate.mjs services/integration-hub/src/shopee-push-order-status-candidate.mjs services/integration-hub/src/shopee-push-persistence-transport-candidate.mjs services/integration-hub/src/shopee-push-wake-candidate.mjs ./
 USER node
 EXPOSE 8080
 CMD ["node","shopee-push-public-server-candidate.mjs"]
