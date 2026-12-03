@@ -17,7 +17,7 @@ test('inconsistent amounts do not become a refund or deletion instruction',()=>{
  assert.equal(r.classification,'inconsistente');
 });
 
-import {operationStatusView} from './protectedOperationView.ts';
+import {operationStatusView,readOperationRequest} from './protectedOperationView.ts';
 import {previewReversal,type ReversalFact,type ReversalInput} from './reversalPreviewCandidate.ts';
 const now=Date.parse('2026-12-02T23:00:00Z');
 const identity={requestId:'request-1',kind:'transfer' as const,payloadHash:'a'.repeat(64)};
@@ -57,4 +57,11 @@ test('prior commercial refund consumes cash but not reopened principal',()=>{
  const x=previewReversal({...fact,reversedPrincipal:'0.00',reversedCash:'20.00'},{...refund,kind:'settlement_reversal',amount:'80.00'});
  if(x.state==='preview'){assert.equal(x.principalReopenedCents,8000);assert.equal(x.remainingReversibleCashCents,0);}else assert.fail('expected remaining cash cap');
  assert.equal(previewReversal({...fact,reversedPrincipal:'30.00',reversedCash:'20.00'},refund).state,'review');
+});
+
+test('protected request acknowledgement supplies matching identity, never execution authority',()=>{
+ const ack={contract:'fin-e3-operation-request-v1',request_id:identity.requestId,kind:identity.kind,payload_hash:identity.payloadHash,expires_at:'2026-12-03T00:00:00Z',state:'pending'};
+ assert.deepEqual(readOperationRequest(ack,identity.requestId,identity.kind),identity);
+ assert.deepEqual(readOperationRequest({...ack,state:'executed'},identity.requestId,identity.kind),identity);
+ for(const delta of [{request_id:'other'},{kind:'invoice'},{payload_hash:'bad'},{state:'unknown'},{expires_at:'invalid'}])assert.throws(()=>readOperationRequest({...ack,...delta},identity.requestId,identity.kind));
 });
