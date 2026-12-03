@@ -70,3 +70,28 @@ test('IMG03.1 residual rejects conflicts, malformed amounts, multiple installmen
  const pdf=await summaryResult(observedCardFixture,90,'application/pdf');assert.equal(pdf.hints.length,0);assert.equal(pdf.imageQuality,undefined);
  console.log('CRM_IMG031_OBSERVED_CARD_GUARDS_PASS');
 });
+
+const cardPreamble=['Loja Exemplo','Compra realizada','Pedido de teste','Canal digital','Cartao de credito','Detalhes da compra'];
+const prefixedCard=cardPreamble.join('\n')+'\n'+observedCardFixture;
+test('IMG03.1 DG04 reproduces six preamble lines and retains physical origins, including empty lines',async()=>{
+ for(const mime of ['image/png','image/jpeg'])for(const n of [0,3,4,6]){
+  const raw=[...cardPreamble.slice(0,n),observedCardFixture].join('\n');
+  const r=await summaryResult(raw,90,mime);
+  assert.equal(r.documentKind,'Comprovante de pagamento');
+  assert.equal(r.imageQuality.status,'review_fields');assert.equal(r.authority,'consultivo_nao_homologado');
+  assert.deepEqual(r.hints.map(h=>[h.label,h.value,h.page,h.line,h.source]),[['Valor declarado no comprovante','R$ 123,45',1,n+2,'ocr'],['Data/hora declarada','10/11/2026 10:30',1,n+6,'ocr']]);
+  assert.equal(r.textPages[0].text,raw);
+ }
+ const blanks=await summaryResult(cardPreamble.join('\n\n')+'\n\n'+observedCardFixture);
+ assert.deepEqual(blanks.hints.map(h=>h.line),[14,18]);
+ console.log('CRM_IMG031_PREAMBLE_LITERAL_FIELDS_PASS');
+});
+test('IMG03.1 DG04 preserves bounded scope, unique title, candidates, order, confidence and PDF isolation',async()=>{
+ for(const raw of [prefixedCard+'\nResumo do pagamento',prefixedCard.replace('(R$ 123,45)','(R$ 124,45)'),prefixedCard.replace('1x','2x'),prefixedCard.replace('10/11/2026','31/11/2026'),prefixedCard+'\nData: 10/11/2026',prefixedCard+'\nTotal: R$ 123,45',prefixedCard.replace('Loja Exemplo','Valor: R$ 123,45'),prefixedCard.replace('\nData de pagamento 10/11/2026 10:30','').replace('Loja Exemplo','Data de pagamento 10/11/2026 10:30'),cardPreamble.join('\n')+'\n'+paymentSummaryFixture,cardPreamble.join('\n')+'\nResumo do pagamento\nData de pagamento 10/11/2026 10:30\nPagamento 1x R$ 123,45 (R$ 123,45)']){
+  const r=await summaryResult(raw);assert.equal(r.hints.length,0,raw);assert.equal(r.documentKind,'Tipo não identificado');assert.equal(r.imageQuality.paymentSummary,'ambiguous_or_incomplete');
+ }
+ const outside=await summaryResult('Linha adicional\n'+prefixedCard);assert.equal(outside.hints.length,0);assert.equal(outside.documentKind,'Tipo não identificado');
+ const low=await summaryResult(prefixedCard,44);assert.equal(low.hints.length,0);assert.equal(low.documentKind,'Tipo não identificado');
+ const pdf=await summaryResult(prefixedCard,90,'application/pdf');assert.equal(pdf.hints.length,0);assert.equal(pdf.imageQuality,undefined);
+ console.log('CRM_IMG031_PREAMBLE_GUARDS_PASS');
+});
