@@ -53,3 +53,19 @@ check(hint('Oi, gostaria de falar com você') === null && hint('') === null, 'R0
 check(getCrmQueuePreviewReviewHint({ ...previewInput, preview: '😊', lastOutboundAt: inboundAt }) === null, 'R03: direção ambígua não recebe rótulo');
 check(getCrmQueuePreviewReviewHint({ ...previewInput, preview: '😊', lastMessageAt: null }) === null, 'R03: sem tempo verificável não presumir inbound');
 check(getCrmQueuePreviewReviewHint({ ...previewInput, preview: '😊', needsReply: false }) === null, 'R03: não abrir pendência nova');
+
+ // RR03: full message may have the URL beyond the stored preview.
+const longOffer = 'Ganhe até R$ 350 por dia com tarefas. ' + 'Confira as informações antes de participar. '.repeat(4) + 'https://example.invalid/offer';
+check(!longOffer.slice(0,100).includes('https://'), 'RR03: fixture truncates URL');
+check(hint(longOffer.slice(0,100))?.includes('Possível oferta de ganho'), 'RR03: truncated preview asks for full text, does not confirm spam');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:longOffer}])?.includes('Possível spam'), 'RR03: full text recovers signal absent in preview');
+check(hint('Ganhe R$ 350 por dia https://example.invalid')?.includes('Possível spam'), 'RR03: amount following currency symbol');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Preciso comprar 70 alfajores, veja https://example.invalid/catalogo'}]) === null, 'RR03: legitimate commercial link alone is not spam');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Quero saber como ganhar dinheiro'},{direction:'inbound',message_type:'text',content:'Catálogo https://example.invalid'}]) === null, 'RR03: do not merge unrelated link and gain phrase');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Quero comprar 70 alfajores'},{direction:'outbound',message_type:'text'},{direction:'inbound',message_type:'text',content:longOffer}]) === null, 'RR03: older answered signal is outside pending block');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'sticker'},{direction:'inbound',message_type:'text',content:longOffer}])?.includes('Possível spam'), 'RR03: recent sticker does not hide prior signal');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'audio',content:longOffer}]) === null, 'RR03: media not interpreted as text');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Resposta automática: recebemos seu pedido'}])?.includes('conferir contexto e obrigação'), 'RR03: explicit automatic response in full text');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Preciso falar de um assunto pessoal'}])?.includes('Possível assunto pessoal'), 'RR03: explicit personal context only');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Bom dia'}]) === null, 'RR03: no fabricated signal from ordinary text');
+check(getCrmSocialContextReviewHint([{direction:'outbound',message_type:'text',content:longOffer}]) === null, 'RR03: own outbound not classified');

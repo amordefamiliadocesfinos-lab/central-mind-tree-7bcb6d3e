@@ -945,24 +945,25 @@ export default function ContatosInbox() {
     ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)))
     : null;
   const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
-  const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null } | null>(null);
+  const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null; unavailable?: boolean } | null>(null);
   const socialReviewKey = selected?.conversation_id ?? null;
+  const socialReviewStamp = JSON.stringify([selected?.id, socialReviewKey, selected?.needs_reply, selected?.last_inbound_at, selected?.last_outbound_at, selected?.last_message_at]);
   useEffect(() => {
     setLastSocialReview(null);
     if (!socialReviewKey || !selected?.needs_reply) return;
     let current = true;
     void supabase.from('service_messages')
-      .select('direction,message_type,created_at')
+      .select('direction,message_type,created_at,content')
       .eq('conversation_id', socialReviewKey)
       .order('created_at', { ascending: false })
       .limit(20)
       .then(({ data, error }) => {
         if (!current) return;
         const hint = error ? null : getCrmSocialContextReviewHint(data ?? []);
-        setLastSocialReview({ key: socialReviewKey, hint });
+        setLastSocialReview({ key: socialReviewStamp, hint, unavailable: Boolean(error) });
       });
     return () => { current = false; };
-  }, [socialReviewKey, selected?.needs_reply, selected?.last_inbound_at]);
+  }, [socialReviewKey, socialReviewStamp, selected?.needs_reply]);
   // F4-A: consulta pontual pelo ID EXPLÍCITO do último Resultado. Não se
   // procura Pedido por nome, por data ou por simples histórico do contato.
   const [handoffLookup, setHandoffLookup] = useState<{
@@ -2123,9 +2124,9 @@ export default function ContatosInbox() {
                     </p>
                   )}
                   {selectedOrientation.priorityReason === 'needs_reply'
-                    && lastSocialReview?.key === selected.conversation_id && lastSocialReview.hint && (
+                    && lastSocialReview?.key === socialReviewStamp && (lastSocialReview.hint || lastSocialReview.unavailable) && (
                     <div className="mt-1 flex flex-wrap items-center gap-2 rounded border border-amber-300/60 px-2 py-1 text-[11px]">
-                      <span className="flex-1 text-foreground/80">{lastSocialReview.hint}</span>
+                      <span className="flex-1 text-foreground/80">{lastSocialReview.hint ?? 'Leitura contextual indisponível. Confira o histórico; a prioridade e as obrigações permanecem.'}</span>
                       <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setDetailTab('historico')}>
                         Conferir histórico
                       </Button>

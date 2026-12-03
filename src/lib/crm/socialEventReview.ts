@@ -8,6 +8,37 @@ export type CrmLastMessage = {
 
 const isSocial = (type: string | null) => type === 'reaction' || type === 'sticker';
 
+/** RR03: signals only, never a classification or authority to ignore a contact.
+ * Full content of text already read for the selected conversation may clarify
+ * a truncated preview. No URL is visited, decoded or returned.
+ */
+function normalizeReviewText(value: string): string {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+function hasGainOffer(value: string): boolean {
+  return /\b(?:ganh(?:e|ar)\s+(?:(?:ate|mais de|dinheiro extra|dinheiro)\s+)?(?:dinheiro|r\s*\$\s*\d|\d[\d.,]*\s*reais)|renda extra|renda diaria|lucro garantido|ganhos garantidos|pagamento diario)\b/u.test(value)
+    || /\bganh(?:e|ar)\s+(?:ate\s+)?r\s*\$\s*\d/u.test(value);
+}
+function hasLinkSignal(value: string): boolean {
+  return /https?:\/\/|www\.|\b(?:wa\.me|t\.me)\//iu.test(value);
+}
+function contextualTextHint(content: string, previewOnly = false): string | null {
+  const value = normalizeReviewText(content);
+  if (!value) return null;
+  if (hasGainOffer(value)) {
+    if (hasLinkSignal(content)) return 'Possível spam — conferir sem abrir o link; preserve solicitações e obrigações legítimas.';
+    if (previewOnly) return 'Possível oferta de ganho — conferir a mensagem completa sem abrir links.';
+  }
+  if (/^(?:\[(?:mensagem automatica|resposta automatica)\]|(?:mensagem|resposta) automatica(?:[.: -]|$))/.test(value)) {
+    return 'Possível resposta automática — conferir contexto e obrigação.';
+  }
+  if (/\b(?:assunto pessoal|conversa pessoal|mensagem pessoal)\b/.test(value)) {
+    return 'Possível assunto pessoal — conferir contexto.';
+  }
+  return null;
+}
+
+
 /** Compatibilidade para consumidores anteriores. */
 export function getCrmSocialEventReviewHint(message: CrmLastMessage | null): string | null {
   return getCrmSocialContextReviewHint(message ? [message] : []);
@@ -32,13 +63,19 @@ export function getCrmSocialContextReviewHint(
   if (inboundType === 'unsupported' || inboundType === 'system') {
     return 'A última entrada não possui conteúdo interpretável neste CRM. Confira a mensagem no canal oficial e o histórico antes de responder ou registrar Resultado. A prioridade continua ativa até a conferência humana.';
   }
-  if (!isSocial(inboundType)) return null;
-
   const pendingInbound: CrmLastMessage[] = [];
   for (const message of latestFirst) {
-    if (message.direction === 'outbound') break;
-    if (message.direction === 'inbound') pendingInbound.push(message);
+    if (message.direction !== 'inbound') break;
+    pendingInbound.push(message);
   }
+  // RR03: examine each inbound text separately; never combine a gain phrase
+  // from one message with a legitimate link from another. Do not inspect media.
+  for (const message of pendingInbound) {
+    if (message.message_type !== 'text' || !message.content) continue;
+    const hint = contextualTextHint(message.content);
+    if (hint) return hint + ' A leitura do trecho recente não conclui o atendimento.';
+  }
+  if (!isSocial(inboundType)) return null;
   // A ausência de texto não autoriza concluir que a conversa inteira é social:
   // limite de consulta e anexos desconhecidos exigem conferência do histórico.
   const earlierNonSocial = pendingInbound.slice(1).some(message =>
@@ -76,15 +113,5 @@ export function getCrmQueuePreviewReviewHint(input: {
     || /^(?:obrigad[oa](?: pela atencao)?|tchau|ate mais|ate logo|boa noite|bom dia|ok|valeu)[.! ]*$/.test(normalized)) {
     return 'Possível interação social — conferir mensagens anteriores antes de decidir.';
   }
-  if (/^(?:\[(?:mensagem automatica|resposta automatica)\]|(?:mensagem|resposta) automatica(?:[.: -]|$))/.test(normalized)) {
-    return 'Possível resposta automática — conferir contexto e obrigação.';
-  }
-  if (/\b(?:ganhe dinheiro|ganhar dinheiro|renda extra|ganhe r\$)\b/.test(normalized)
-    && /https?:\/\/|www\./i.test(preview)) {
-    return 'Possível spam — conferir sem abrir o link.';
-  }
-  if (/\b(?:assunto pessoal|conversa pessoal|mensagem pessoal)\b/.test(normalized)) {
-    return 'Possível assunto pessoal — conferir contexto.';
-  }
-  return null;
+  return contextualTextHint(preview, true);
 }
