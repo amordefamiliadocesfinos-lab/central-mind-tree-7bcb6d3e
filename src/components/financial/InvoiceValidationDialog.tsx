@@ -39,12 +39,12 @@ export function InvoiceValidationDialog({
             ) : result.warningsCount > 0 ? (
               <>
                 <Info className="h-5 w-5 text-blue-500" />
-                Pronto para emitir, com avisos
+                Pré-validação local com avisos
               </>
             ) : (
               <>
                 <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-                Validação fiscal aprovada
+                Pré-validação local concluída
               </>
             )}
           </DialogTitle>
@@ -65,7 +65,7 @@ export function InvoiceValidationDialog({
             )}
             {result.errorsCount === 0 && result.warningsCount === 0 && (
               <Badge variant="outline" className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30">
-                Tudo certo
+                Dados mínimos conferidos
               </Badge>
             )}
           </div>
@@ -124,14 +124,15 @@ export function InvoiceValidationDialog({
           )}
         </div>
 
+        <p role="status" className="text-sm text-muted-foreground">Esta pré-validação não autoriza emissão. A conexão com o provedor fiscal ainda não está disponível.</p>
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Fechar
           </Button>
           {!hasErrors && (
-            <Button onClick={onConfirmIssue} disabled={loading} className="gap-2">
+            <Button onClick={onConfirmIssue} disabled className="gap-2">
               <Send className="h-4 w-4" />
-              {result.warningsCount > 0 ? 'Emitir mesmo assim' : 'Emitir nota'}
+              Emissão indisponível
             </Button>
           )}
         </DialogFooter>
