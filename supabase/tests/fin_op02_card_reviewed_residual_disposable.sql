@@ -1,5 +1,6 @@
 \set ON_ERROR_STOP on
 -- Run only on fin_e3_disposable after G3 authorization fixture.
+BEGIN;
 \ir ../../docs/architecture/proposals/FIN_OP02_CARD_REVIEWED_RESIDUAL_NAO_APLICAR.sql
 DO $test$
 DECLARE actor uuid; sess uuid:=gen_random_uuid(); other_sess uuid:=gen_random_uuid(); req uuid; rid uuid:=gen_random_uuid(); stale uuid:=gen_random_uuid(); cat uuid;
@@ -68,3 +69,5 @@ BEGIN
  PERFORM set_config('fin_fixture.actor','',true);PERFORM set_config('fin_fixture.session','',true);
  RAISE NOTICE 'PASS reviewed residual: exact snapshot, real session, reviewed new, existing purchase link, date separation, replay, no new cash';
 END $test$;
+
+ROLLBACK;
