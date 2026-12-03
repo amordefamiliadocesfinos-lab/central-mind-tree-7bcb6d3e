@@ -89,7 +89,7 @@ REVOKE ALL ON FUNCTION fin_e3_card_private.prepare_reviewed_residual(uuid,uuid,t
 -- only their own approved request for the live session and confirm its exact ID.
 CREATE FUNCTION fin_e3_card_private.reviewed_residual_preview(p_id uuid)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $preview$
- SELECT jsonb_build_object('contract','fin-op02-reviewed-v1','id',r.id,'account_id',r.account_id,'file_name',r.file_name,'rows',r.payload,'expires_at',r.approved_until,'receipt',r.receipt)
+ SELECT jsonb_build_object('contract','fin-op02-reviewed-v1','id',r.id,'account_id',r.account_id,'file_name',r.file_name,'file_digest',r.file_digest,'rows',r.payload,'expires_at',r.approved_until,'receipt',r.receipt)
  FROM fin_e3_card_private.reviewed_residuals r
  WHERE r.id=p_id AND r.actor_id=auth.uid() AND r.session_id::text=auth.jwt()->>'session_id' AND fin_e3_card_private.session_admin() IS TRUE
  AND r.approved_until>now()
