@@ -182,7 +182,7 @@ BEGIN
  BEGIN PERFORM fin_e3_operations_private.approve_operation(q,actor,sess,'transfer',h,'fixture');RAISE EXCEPTION 'unexpected closed approval';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation closed' THEN RAISE;END IF;END;
  PERFORM set_config('fin_fixture.actor',actor::text,true);
  EXECUTE 'SET LOCAL ROLE authenticated';
- IF public.fin_e3_operation_status_v1(q)->>'state' IS DISTINCT FROM 'expired' THEN RAISE EXCEPTION 'closed status mismatch'; END IF;
+ IF public.fin_e3_operation_status_v1(q)->>'state' IS DISTINCT FROM 'closed' OR public.fin_e3_operation_status_v1(q)->>'closed_at' IS NULL THEN RAISE EXCEPTION 'closed status mismatch'; END IF;
  BEGIN PERFORM public.fin_e3_apply_operation_v1(q);RAISE EXCEPTION 'unexpected closed apply';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected operation approval required' THEN RAISE;END IF;END;
  EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.session',other_sess::text,true);
  EXECUTE 'SET LOCAL ROLE authenticated';
