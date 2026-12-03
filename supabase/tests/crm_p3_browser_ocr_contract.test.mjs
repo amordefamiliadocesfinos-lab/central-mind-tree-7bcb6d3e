@@ -25,3 +25,28 @@ test('pixel budget stops before recognition and confidence not invented',async()
 test('IMG02 image-only triage withholds low or unknown confidence including plausible financial text; raw text retained',async()=>{for(const confidence of [undefined,NaN,59.9]){const {p,trace,bytes}=ports();const raw='Pedido de venda 123\nValor total: R$ 850,00\nCidade: Itapema';p.createWorker=async()=>({recognize:async()=>({text:raw,confidence}),terminate:()=>trace.push('worker closed')});const r=await reviewPrivateOcr(input,conf,p);assert.equal(r.imageQuality.status,'uncertain');assert.equal(r.imageQuality.withheld,2);assert.equal(r.hints.length,0);assert.equal(r.documentKind,'Tipo não identificado');assert.equal(r.textPages[0].text,raw);assert.equal(trace.filter(x=>x==='ocr').length,3);assert.ok(trace.includes('worker closed'));assert.deepEqual([...bytes],[0,0,0])}});
 test('IMG02 distinguishes empty OCR, unstructured text and consultive fields, without claiming document or photo identity',async()=>{for(const [raw,confidence,status] of [['...!?',95,'no_text'],['Olá, tudo bem?',92,'text_without_fields'],['Cidade: Itapema',60,'review_fields']]){const {p}=ports();p.createWorker=async()=>({recognize:async()=>({text:raw,confidence}),terminate(){}});const r=await reviewPrivateOcr(input,conf,p);assert.equal(r.imageQuality.status,status);assert.equal(r.imageQuality.width,100);assert.equal(r.imageQuality.height,100);assert.equal(r.imageQuality.sampledToneRange,null);assert.equal(r.hints.length,status==='review_fields'?1:0)}});
 test('IMG02 does not change scanned or textual PDF contract',async()=>{const {p,bytes}=ports();p.readPrivate=async()=>({bytes,mime:'application/pdf'});p.createWorker=async()=>({recognize:async()=>({text:'Cidade: Itapema',confidence:20}),terminate(){}});const r=await reviewPrivateOcr(input,conf,p);assert.equal(r.imageQuality,undefined);assert.equal(r.hints.length,1);});
+
+const paymentSummaryFixture='Resumo de pagamento\nValor do pagamento\nR$ 123,45\nData e hora\n03/12/2026 09:30:00';
+async function summaryResult(raw,confidence=90,mime='image/png'){
+ const {p,trace,bytes}=ports();p.readPrivate=async()=>({bytes,mime});p.createWorker=async()=>({recognize:async()=>({text:raw,confidence}),terminate:()=>trace.push('worker closed')});
+ const result=await reviewPrivateOcr(input,conf,p);assert.equal(trace.filter(x=>x==='ocr').length,3);assert.deepEqual([...bytes],[0,0,0]);return result;
+}
+test('IMG03.1 synthetic payment summary with split labels produces only literal, traceable consultive fields',async()=>{
+ const r=await summaryResult(paymentSummaryFixture);
+ assert.equal(r.documentKind,'Comprovante de pagamento');assert.equal(r.imageQuality.status,'review_fields');assert.equal(r.imageQuality.paymentSummary,'review');assert.equal(r.authority,'consultivo_nao_homologado');
+ assert.deepEqual(r.hints.map(h=>[h.label,h.value,h.page,h.line,h.source,h.confidence]),[['Valor declarado no comprovante','R$ 123,45',1,3,'ocr',90],['Data/hora declarada','03/12/2026 09:30:00',1,5,'ocr',90]]);
+ assert.equal(r.textPages[0].text,paymentSummaryFixture);
+ const inline=await summaryResult('Resumo do pagamento\nValor: R$ 1.234,56\nData/hora: 29/02/2024 23:59\nConta: 123456789');assert.deepEqual(inline.hints.map(h=>[h.value,h.line]),[['R$ 1.234,56',2],['29/02/2024 23:59',3]]);
+ console.log('CRM_IMG031_PAYMENT_SUMMARY_LITERAL_FIELDS_PASS');
+});
+test('IMG03.1 blocks duplicate, conflicting, missing or invalid labeled fields without generic fallback',async()=>{
+ for(const raw of [paymentSummaryFixture+'\nValor: R$ 321,00',paymentSummaryFixture+'\nData: 04/12/2026',paymentSummaryFixture+'\nTotal: R$ 123,45',paymentSummaryFixture+'\nResumo de pagamento',paymentSummaryFixture.replace('03/12/2026','31/02/2026'),paymentSummaryFixture.replace('09:30:00','29:30:00'),paymentSummaryFixture.replace('R$ 123,45','123,45'),paymentSummaryFixture.replace('Data e hora\n',''), 'Resumo de pagamento\nValor: R$ 123,45\nCidade: Itapema']){
+  const r=await summaryResult(raw);assert.equal(r.hints.length,0,raw);assert.equal(r.documentKind,'Tipo não identificado');assert.equal(r.imageQuality.paymentSummary,'ambiguous_or_incomplete');assert.equal(r.textPages[0].text,raw);
+ }
+ const unrelated=await summaryResult('Conversa informal\nR$ 123,45\n03/12/2026 09:30:00');assert.equal(unrelated.hints.length,0);assert.equal(unrelated.documentKind,'Tipo não identificado');
+ console.log('CRM_IMG031_AMBIGUITY_GUARD_PASS');
+});
+test('IMG03.1 low confidence still suppresses fields, PDF summary behavior unchanged',async()=>{
+ const low=await summaryResult(paymentSummaryFixture,44);assert.equal(low.hints.length,0);assert.equal(low.documentKind,'Tipo não identificado');assert.equal(low.imageQuality.status,'uncertain');
+ const pdf=await summaryResult(paymentSummaryFixture,90,'application/pdf');assert.equal(pdf.hints.length,0);assert.equal(pdf.documentKind,'Tipo não identificado');assert.equal(pdf.imageQuality,undefined);
+});
