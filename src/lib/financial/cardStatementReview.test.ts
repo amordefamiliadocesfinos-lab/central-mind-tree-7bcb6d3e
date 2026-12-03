@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,type CardEntry,type CardLine} from './cardStatementReview.ts';
+import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,groupCardPayments,type CardEntry,type CardLine} from './cardStatementReview.ts';
 const header=readCardOfxHeader('<CCSTMTRS><CURDEF>BRL<DTSTART>20260910<DTEND>20261010<LEDGERBAL><BALAMT>-155.11</LEDGERBAL></CCSTMTRS>');
 const line=(id:string,value:number,description:string,externalId:string,type:CardLine['type']='saida')=>({id,hash:id,date:'2026-09-17',description,value,externalId,type});
 const entry=(l:ReturnType<typeof line>,patch:Partial<CardEntry>={}):CardEntry=>({id:l.id,import_hash:l.hash,account_id:'card',type:'pagar',value:l.value,value_paid:l.value,due_date:l.date,payment_date:'2026-10-19',lifecycle_status:'active',import_source:'extrato_cartao',is_conciliated:false,...patch});
@@ -29,4 +29,21 @@ test('prepare only new card expenses, keep distinct identifiers and require revi
  assert.deepEqual(draft.candidates.map(r=>r.hash),['a','b']);
  assert.deepEqual(draft.needsReview,['c','d']);
  assert.equal(draft.candidates.reduce((sum,r)=>sum+r.cents,0),10000);
+});
+
+test('historical invoice payment on inactive cash account remains reviewable without reactivation',()=>{
+ const movements=Array.from({length:34},(_,i)=>({account_id:'legacy',movement_date:'2026-11-17',value:i===0?'3629.20':'1.00'}));
+ const groups=groupCardPayments(movements,[{id:'legacy',name:'Caixa legado',type:'caixa',is_active:false}]);
+ assert.deepEqual(groups,[{date:'2026-11-17',accountName:'Caixa legado (histórica/inativa)',count:34,cents:366220}]);
+ const payment={...line('p',3662.21,'Pagamento recebido','p','entrada'),date:'2026-11-17'};
+ assert.equal(reviewCardStatement([payment],[],'card',header,groups).rows[0].delta,-1);
+});
+test('payment groups preserve account identity and fail closed for unresolved or incompatible accounts',()=>{
+ const m={account_id:'a',movement_date:'2026-11-17',value:'1.00'};
+ const a={id:'a',name:'Same',type:'banco',is_active:true};
+ assert.equal(groupCardPayments([m,{...m,account_id:'b'}],[a,{...a,id:'b'}]).length,2);
+ assert.throws(()=>groupCardPayments([m],[]),/não identificada/);
+ assert.throws(()=>groupCardPayments([{...m,account_id:null}],[a]),/não identificada/);
+ assert.throws(()=>groupCardPayments([m],[{...a,type:'cartao'}]),/não identificada/);
+ assert.throws(()=>groupCardPayments([{...m,value:'1.001'}],[a]),/centavos/);
 });

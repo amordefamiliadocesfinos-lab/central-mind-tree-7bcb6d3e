@@ -18,7 +18,7 @@ import * as XLSX from 'xlsx';
 import { buildUnverifiedStatementPreview,buildLegacyStatementComparison,movementMetadataMissing } from '@/lib/financial/statementPreview';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {moneyCents as exactMoneyCents,remainingCents} from '@/lib/financial/manualMoney';
-import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,type CardEntry,type CardPaymentGroup,type CardNearbyEntry} from '@/lib/financial/cardStatementReview';
+import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,groupCardPayments,type CardEntry,type CardPaymentGroup,type CardPaymentMovement,type CardNearbyEntry} from '@/lib/financial/cardStatementReview';
 
 export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'ignorada' | 'erro';
 
@@ -745,23 +745,25 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           // Payment of a previous invoice is a separate cash event. Look only
           // at exact-date, invoice-labelled movements of the selected card.
           const paymentDates=[...new Set(parsed.filter(r=>r.type==='entrada'&&/pagamento (recebido|de fatura|da fatura)|pagamento fatura/i.test(r.description)).map(r=>r.date))];
-          const groups:CardPaymentGroup[]=[];
+          let groups:CardPaymentGroup[]=[];
           if(paymentDates.length){
             const {data:movements,error:movementError,count:movementCount}=await supabase.from('financial_movements')
               .select('id,account_id,value:value::text,movement_date,notes,entry:financial_entries!inner(account_id,type,lifecycle_status)',{count:'exact'})
               .eq('entry.account_id',accountId).eq('entry.type','pagar').eq('entry.lifecycle_status','active')
               .in('movement_date',paymentDates).ilike('notes','%fatura%');
             if(movementError||movementCount!==(movements||[]).length)throw Error('Conferência integral do pagamento da fatura indisponível.');
-            for(const m of (movements||[]) as unknown as {account_id:string|null;movement_date:string;value:string}[]){
-              const a=accounts.find(a=>a.id===m.account_id);
-              if(!a||!['caixa','banco'].includes(a.type))throw Error('Conta de pagamento não identificada.');
-              const v=String(m.value);if(!/^\d+(?:\.\d{1,2})?$/.test(v))throw Error('Pagamento possui valor fora de centavos.');
-              const [integer,fraction='']=v.split('.');const cents=Number(integer)*100+Number(fraction.padEnd(2,'0'));
-              if(!Number.isSafeInteger(cents)||cents<=0)throw Error('Valor de pagamento inválido.');
-              let group=groups.find(g=>g.date===m.movement_date&&g.accountName===a.name);
-              if(!group){group={date:m.movement_date,accountName:a.name,count:0,cents:0};groups.push(group);}
-              group.count++;group.cents+=cents;
-              if(!Number.isSafeInteger(group.cents))throw Error('Total de pagamento fora da precisão segura.');
+            const historicalMovements=(movements||[]) as unknown as CardPaymentMovement[];
+            const paymentAccountIds=[...new Set(historicalMovements.map(m=>m.account_id).filter((id):id is string=>!!id))];
+            // Only read accounts referenced by the historical payment. Do not
+            // expand the active-account list used by posting/authorization.
+            if(paymentAccountIds.length){
+              const {data:historicalAccounts,error:historicalError,count:historicalCount}=await supabase.from('financial_accounts')
+                .select('id,name,type,is_active',{count:'exact'}).in('id',paymentAccountIds);
+              if(historicalError||historicalCount!==(historicalAccounts||[]).length||historicalCount!==paymentAccountIds.length)
+                throw Error('Conferência das contas históricas de pagamento indisponível.');
+              groups=groupCardPayments(historicalMovements,historicalAccounts||[]);
+            }else{
+              groups=groupCardPayments(historicalMovements,[]);
             }
           }
           const review=reviewCardStatement(hashed,(entries||[]) as unknown as CardEntry[],accountId,header,groups);
