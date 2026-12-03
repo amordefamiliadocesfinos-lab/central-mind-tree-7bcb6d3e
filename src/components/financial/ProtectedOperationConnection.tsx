@@ -19,11 +19,11 @@ export const protectedOperationTransport:ProtectedOperationTransport={
 function validIdentity(i:OperationIdentity){
  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(i.requestId)&&/^[a-f0-9]{64}$/.test(i.payloadHash)&&['transfer','invoice'].includes(i.kind);
 }
-export function ProtectedOperationConnection({identity}:{identity:OperationIdentity}){
+export function ProtectedOperationConnection({identity,allowExecution=true}:{identity:OperationIdentity;allowExecution?:boolean}){
  if(!validIdentity(identity))return <p role="alert">Identidade da solicitação não confirmada. Nenhuma execução disponível.</p>;
- return <Connection key={identity.requestId+':'+identity.kind+':'+identity.payloadHash} identity={identity}/>;
+ return <Connection key={identity.requestId+':'+identity.kind+':'+identity.payloadHash} identity={identity} allowExecution={allowExecution}/>;
 }
-function Connection({identity}:{identity:OperationIdentity}){
+function Connection({identity,allowExecution}:{identity:OperationIdentity;allowExecution:boolean}){
  // Persist only an uncertainty flag keyed by opaque request ID, never payload or credentials.
  // Storage failure is fail-closed; caller must retain the identity separately.
  const key='fin-protected-uncertain-v1:'+identity.requestId;
@@ -34,7 +34,7 @@ function Connection({identity}:{identity:OperationIdentity}){
   localStorage.setItem(key,'1');
   if(localStorage.getItem(key)!=='1')throw Error('Não foi possível preservar a referência');
  };
- return <ProtectedOperationPanel identity={identity} transport={protectedOperationTransport} priorUncertain={uncertain} onUncertain={mark}/>;
+ return <ProtectedOperationPanel identity={identity} transport={protectedOperationTransport} priorUncertain={uncertain||!allowExecution} onUncertain={mark}/>;
 }
 
 type TransferPayload={source_id:string;target_id:string;value:string;movement_date:string;note:string};
