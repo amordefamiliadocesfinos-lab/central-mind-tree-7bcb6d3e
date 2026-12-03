@@ -88,19 +88,26 @@ export async function rasterize(bytes,mime,limits,signal,warm,observePreparation
   },close};
  }catch(e){close();throw e}
 }
-export async function createWorker(signal){
+// Cache exclusively the two fixed traineddata models, never a worker, document, image or result.
+// Namespace must change if the locked model release or OCR ABI changes.
+export const OCR_MODEL_CACHE='crm-ocr-v1-tess6.0.1-core6.1.2-best-int4.0.0-por-eng1.0.0';
+export async function createWorker(signal,observeStartup){
  ensure(signal);
  // Load the pinned same-origin library only for pages requiring OCR.
+ const libraryStarted=performance.now();
  if(!globalThis.Tesseract)await import('./ocr/tesseract.min.js');
+ observeStartup?.('Biblioteca OCR',performance.now()-libraryStarted);
  ensure(signal);
  if(typeof globalThis.Tesseract?.createWorker!=='function')throw Error('OCR local indisponível');
+ const stages=new Map(),labels={'loading tesseract core':'Carregamento do núcleo WASM','initializing tesseract':'Inicialização WASM','loading language traineddata':'Modelos de idioma','initializing api':'Inicialização da API OCR'};
+ const logger=({status,progress})=>{if(!Object.hasOwn(labels,status))return;if(progress===0&&!stages.has(status))stages.set(status,performance.now());if(progress===1&&stages.has(status)){observeStartup?.(labels[status],performance.now()-stages.get(status));stages.delete(status)}};
  const worker=await globalThis.Tesseract.createWorker(['por','eng'],1,{
-  workerPath:local('./ocr/worker.min.js'),corePath:local('./ocr/core'),langPath:local('./ocr/lang'),workerBlobURL:false,cacheMethod:'none',gzip:true,legacyCore:false,legacyLang:false,
+  workerPath:local('./ocr/worker.min.js'),corePath:local('./ocr/core'),langPath:local('./ocr/lang'),workerBlobURL:false,cacheMethod:'write',cachePath:OCR_MODEL_CACHE,gzip:true,legacyCore:false,legacyLang:false,logger,
  });
  if(signal?.aborted){await worker.terminate();throw Error('cancelled')}
  let closed=false;
  const terminate=()=>{if(!closed){closed=true;void worker.terminate().catch(()=>{})}};
- try{await worker.setParameters({tessedit_pageseg_mode:'6'});ensure(signal)}
+ try{const started=performance.now();await worker.setParameters({tessedit_pageseg_mode:'6'});ensure(signal);observeStartup?.('Configuração OCR',performance.now()-started)}
  catch(e){terminate();throw e}
  return {async recognize(image,s){ensure(s);s?.addEventListener('abort',terminate,{once:true});try{const {data}=await worker.recognize(image);ensure(s);return {text:data.text,confidence:data.confidence}}finally{s?.removeEventListener('abort',terminate)}},terminate};
 }
