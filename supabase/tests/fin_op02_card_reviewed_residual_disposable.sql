@@ -35,7 +35,7 @@ BEGIN
  BEGIN PERFORM fin_e3_card_private.prepare_reviewed_residual(rid,req,'fixture.ofx',repeat('a',64),p,repeat('b',64),'fixture exact reviewed decision'); RAISE EXCEPTION 'unexpected stale review'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'reviewed candidate snapshot changed' THEN RAISE; END IF; END;
  PERFORM fin_e3_card_private.prepare_reviewed_residual(rid,req,'fixture.ofx',repeat('a',64),p,snapshot,'fixture exact reviewed decision');
  -- Separate pending review becomes stale when a candidate changes.
- p2:=jsonb_build_array(jsonb_build_object('mode','new','source_date',d,'amount','40.00','description','Fixture stale fuel','external_id','FITID-STALE','hash',fin_e3_card_private.statement_hash(card,d,40,'pagar','Fixture stale fuel','FITID-STALE'),'category_id',cat));
+ p2:=jsonb_build_array(jsonb_build_object('mode','new','source_date',d,'amount','40.00','description','Fixture stale fuel','external_id','FITID-STALE','hash',fin_e3_card_private.statement_hash(card,d,40,'pagar','Fixture stale fuel','FITID-STALE'),'category_id',cat,'due_date',d+7));
  PERFORM fin_e3_card_private.prepare_reviewed_residual(stale,req,'fixture.ofx',repeat('a',64),p2,encode(sha256(convert_to(fin_e3_card_private.residual_snapshot(card,p2)::text,'UTF8')),'hex'),'fixture other reviewed decision');
  IF (SELECT count(*) FROM public.financial_entries)<>ne THEN RAISE EXCEPTION 'prepare changed ledger'; END IF;
  PERFORM set_config('fin_fixture.session',other_sess::text,true);
@@ -49,6 +49,11 @@ BEGIN
  res:=public.fin_op02_apply_reviewed_residual_v1(rid);
  IF (res->>'new_count')::int<>1 OR jsonb_array_length(res->'rows')<>3 THEN RAISE EXCEPTION 'wrong residual result'; END IF;
  IF (public.fin_op02_apply_reviewed_residual_v1(rid)->>'replayed')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'residual replay failed'; END IF;
+ res:=public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',jsonb_build_array(
+ jsonb_build_object('mode','new','type','pagar','hash',h1,'description','Fixture distinct fuel','external_id','FITID-NEW','movement_date',d,'value','40.00','category_id',cat),
+ jsonb_build_object('mode','new','type','pagar','hash',h2,'description','Fixture supplier','external_id','FITID-LINK','movement_date',d,'value','528.88','category_id',cat),
+ jsonb_build_object('mode','new','type','pagar','hash',h3,'description','Fixture earlier import','external_id','FITID-DATE','movement_date',d,'value','17.31','category_id',cat)));
+ IF (res->>'new_count')::int<>0 THEN RAISE EXCEPTION 'v1 replay after reviewed date/link failed'; END IF;
  BEGIN PERFORM public.fin_op02_apply_reviewed_residual_v1(stale); RAISE EXCEPTION 'unexpected stale apply'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'reviewed candidate snapshot changed' THEN RAISE; END IF; END;
  EXECUTE 'RESET ROLE';
  IF (SELECT count(*) FROM public.financial_entries)<>ne+1 OR (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances THEN RAISE EXCEPTION 'cash invariant failed'; END IF;
