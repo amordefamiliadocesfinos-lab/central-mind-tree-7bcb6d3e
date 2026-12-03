@@ -6,15 +6,17 @@ export type CrmPrivateReviewMode = 'authorize'|'read';
 const uuid = (s:unknown):s is string => typeof s==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 export function createCrmPrivateReviewTransport(options:{enabled:boolean;projectUrl:string;publishableKey:string;getToken:()=>Promise<string|null>;request?:typeof fetch}){
   const fetcher=options.request??fetch;
-  async function send(action:'resolve'|CrmPrivateReviewMode,scope:CrmPrivateReviewScope|CrmPrivateReviewContext,signal:AbortSignal){
+  async function send(action:'resolve'|CrmPrivateReviewMode,scope:CrmPrivateReviewScope|CrmPrivateReviewContext,signal:AbortSignal,observeRead?:(name:string,ms:number)=>void){
     if(!options.enabled||signal.aborted||![scope.contactId,scope.conversationId,scope.messageId].every(uuid))throw Error('Análise indisponível');
     const asset='assetId' in scope?scope.assetId:null;
     if(action!=='resolve'&&!uuid(asset))throw Error('Documento indisponível');
     const project=new URL(options.projectUrl);
     if(project.protocol!=='https:'||project.username||project.password||project.search||project.hash||project.pathname!=='/'||!project.hostname.endsWith('.supabase.co'))throw Error('Projeto inválido');
-    const token=await options.getToken();
+    const sessionStart=performance.now();const token=await options.getToken();
+    if(action==='read')observeRead?.('Sessão local',performance.now()-sessionStart);
     if(signal.aborted||typeof token!=='string'||!token||token.length>8192||!options.publishableKey)throw Error('Sessão indisponível');
-    return fetcher(new URL('/functions/v1/crm-private-document-review',project),{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal,headers:{Authorization:'Bearer '+token,apikey:options.publishableKey,'Content-Type':'application/json'},body:JSON.stringify({action,contact_id:scope.contactId,conversation_id:scope.conversationId,message_id:scope.messageId,purpose:'ocr',...(action==='resolve'?{}:{asset_id:asset})})});
+    const requestStart=performance.now();const response=await fetcher(new URL('/functions/v1/crm-private-document-review',project),{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',signal,headers:{Authorization:'Bearer '+token,apikey:options.publishableKey,'Content-Type':'application/json'},body:JSON.stringify({action,contact_id:scope.contactId,conversation_id:scope.conversationId,message_id:scope.messageId,purpose:'ocr',...(action==='resolve'?{}:{asset_id:asset})})});
+    if(action==='read')observeRead?.('Resposta do serviço privado',performance.now()-requestStart);return response;
   }
   return {
     async resolve(scope:CrmPrivateReviewScope,signal:AbortSignal):Promise<CrmPrivateReviewContext|null>{
@@ -28,7 +30,7 @@ export function createCrmPrivateReviewTransport(options:{enabled:boolean;project
         return {...scope,assetId:value.asset_id};
       }finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
     },
-    request(mode:CrmPrivateReviewMode,scope:CrmPrivateReviewContext,signal:AbortSignal){return send(mode,scope,signal)},
+    request(mode:CrmPrivateReviewMode,scope:CrmPrivateReviewContext,signal:AbortSignal,observeRead?:(name:string,ms:number)=>void){return send(mode,scope,signal,observeRead)},
   };
 }
 

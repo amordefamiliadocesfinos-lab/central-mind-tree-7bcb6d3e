@@ -653,12 +653,12 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                   )}
                   {historicalEntry && conversationId && (
                     <CrmPrivateDocumentPilot key={'historical|'+contactId+'|'+conversationId+'|'+m.id}
-                      contactId={contactId} conversationId={conversationId} messageId={m.id}
+                      contactId={contactId} conversationId={conversationId} messageId={m.id} imageHint={m.message_type==='image' && ['image/png','image/jpeg'].includes((m.media_mime_type??'').split(';')[0].trim().toLowerCase())}
                       historical entryPoint="conversation" onDocumentEvidenceChange={onDocumentEvidenceChange} />
                   )}
                   {privateEntry && conversationId && (
                     <CrmPrivateDocumentPilot key={contactId+'|'+conversationId+'|'+m.id}
-                      contactId={contactId} conversationId={conversationId} messageId={m.id}
+                      contactId={contactId} conversationId={conversationId} messageId={m.id} imageHint={m.message_type==='image' && ['image/png','image/jpeg'].includes((m.media_mime_type??'').split(';')[0].trim().toLowerCase())}
                       entryPoint="conversation" onDocumentEvidenceChange={onDocumentEvidenceChange}
                       fallback={whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2"><ExternalLink className="h-3 w-3" /> Abrir este contato no WhatsApp</a>} />
                   )}

@@ -10,7 +10,7 @@ type MountedReview = { destroy:()=>void };
 
 // Integration point only. No assets, endpoint calls, or UI when hard-off.
 // Production activation requires a separate P4 decision and server authorization.
-export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDocumentEvidenceChange,entryPoint='profile',fallback,historical=false}:CrmPrivateReviewScope & {onDocumentEvidenceChange?: CrmDocumentEvidenceChange;entryPoint?: 'profile'|'conversation';fallback?: ReactNode;historical?: boolean}) {
+export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDocumentEvidenceChange,entryPoint='profile',fallback,historical=false,imageHint=false}:CrmPrivateReviewScope & {onDocumentEvidenceChange?: CrmDocumentEvidenceChange;entryPoint?: 'profile'|'conversation';fallback?: ReactNode;historical?: boolean;imageHint?: boolean}) {
   const evidenceCallback=useRef(onDocumentEvidenceChange);
   evidenceCallback.current=onDocumentEvidenceChange;
   const inConversation=entryPoint==='conversation'||historical;
@@ -67,10 +67,10 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
       mounted.current=mount(host,ctx,api,evidenceCallback.current ? (result:unknown)=>{
         const evidence=result===null?null:projectCrmDocumentEvidence(ctx,result,historical?'historical_reference':'private_asset');
         evidenceCallback.current?.({contactId,conversationId,messageId},evidence);
-      }:undefined);
+      }:undefined,imageHint);
     }).catch(()=>{if(!ctl.signal.aborted)setError(true)});
     return ()=>{ctl.abort();mounted.current?.destroy();mounted.current=null;host.replaceChildren()};
-  },[open,contextVersion,contactId,conversationId,messageId,historical]);
+  },[open,contextVersion,contactId,conversationId,messageId,historical,imageHint]);
   if(!CRM_PRIVATE_DOCUMENT_PILOT_ENABLED)return null;
   if(!available){
     if(!inConversation)return null;

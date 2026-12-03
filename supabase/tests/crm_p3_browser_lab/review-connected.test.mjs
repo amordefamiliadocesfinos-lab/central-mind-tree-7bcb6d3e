@@ -21,14 +21,14 @@ const ports=createLabPorts({labOnly:true,api:env.API_URL,anon:env.ANON_KEY,servi
 const manifest=JSON.parse(readFileSync('dist/manifest.json'));
 const allowed=new Set(manifest.assets.map(a=>'/'+a.path));allowed.add('/');
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.wasm':'application/wasm','.gz':'application/octet-stream','.json':'application/json'};
-const external=[],pageErrors=[];let delayRead=false,readStarted=false,revokeAfterRead=false,reads=0,holdPdfBody=false,bodyPending=false,workerDuringBody=false;
+const external=[],pageErrors=[];let delayRead=false,readStarted=false,revokeAfterRead=false,reads=0,holdPdfBody=false,bodyPending=false,workerDuringBody=false,holdImageRead=false,imageReadPending=false,ocrDuringRead=false;
 const server=createServer(async(req,res)=>{
  const path=req.url;const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob: data:; style-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"};
  try{
   if(req.method==='POST'&&['/lab/ocr/authorize','/lab/ocr/read'].includes(path)){
    const ctl=new AbortController();res.once('close',()=>{if(!res.writableEnded)ctl.abort()});
    const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1024){res.writeHead(404,headers);return res.end()}chunks.push(chunk)}
-   if(path.endsWith('/read')){readStarted=true;reads++;if(delayRead)await new Promise(r=>setTimeout(r,900))}
+   if(path.endsWith('/read')){readStarted=true;reads++;if(delayRead)await new Promise(r=>setTimeout(r,900));if(holdImageRead){holdImageRead=false;imageReadPending=true;try{for(let i=0;i<100&&!ocrDuringRead&&!res.destroyed;i++)await new Promise(r=>setTimeout(r,30));}finally{imageReadPending=false}}}
    const response=await reviewGateway(new Request('http://127.0.0.1'+path,{method:'POST',headers:{authorization:req.headers.authorization||''},body:Buffer.concat(chunks),signal:ctl.signal}),ports,conf,path.endsWith('/read')?'read':'authorize');
    if(path.endsWith('/read')&&response.ok&&revokeAfterRead){revokeAfterRead=false;revoke()}
    if(ctl.signal.aborted||res.destroyed){await response.body?.cancel();return}
@@ -43,6 +43,7 @@ const server=createServer(async(req,res)=>{
   }
   if(req.method!=='GET'||!allowed.has(path)){res.writeHead(404,headers);return res.end()}
   if(path==='/pdf/pdf.worker.mjs'&&bodyPending)workerDuringBody=true;
+  if(path==='/ocr/worker.min.js'&&imageReadPending)ocrDuringRead=true;
   const file=path==='/'?'review.html':path.slice(1);
   res.writeHead(200,{...headers,'Content-Type':types[extname(file)]||'application/octet-stream'});res.end(readFileSync(resolve('dist',file)));
  }catch{if(!res.headersSent)res.writeHead(404,headers);res.end()}
@@ -178,7 +179,7 @@ try{
    const imageAsset=sql("SELECT asset_id FROM crm_p2_private.reservations WHERE receipt_id='"+imageEvent.receiptId+"' AND state='ready';");assert.ok(imageAsset);
    const imageCtx={...ctx,assetId:imageAsset,messageId:newMessage};
    await open(conf,imageCtx,b);await begin();await waitText('indisponível');await empty();
-   await open(conf,imageCtx,a);await begin();await waitText('Análise concluída');assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
+   await open({...conf,imageHint:true},imageCtx,a);ocrDuringRead=false;holdImageRead=true;await begin();await waitText('Análise concluída');assert.equal(ocrDuringRead,true,'OCR engine starts while authorized image read is pending');await findings.getByRole('button',{name:/Maior etapa:/}).click();assert.match(await findings.textContent(),/Inicialização OCR completa \(inclui tempo em paralelo; não somar ao total\): \d+\.\d{2} s/);console.log('CRM_IMG01_OCR_OVERLAP_PASS',mime);assert.match(await findings.textContent(),/Itapema/);assert.match(await findings.textContent(),/Trufas/);await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
    console.log('CRM_PRE_P4_PRIVATE_IMAGE_PASS',mime);
   }
  }

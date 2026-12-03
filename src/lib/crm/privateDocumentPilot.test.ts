@@ -131,3 +131,11 @@ test('historical scope reads run concurrently after actor verification and both 
  const ctl=new AbortController();ctl.abort();
  assert.equal(await verifyHistoricalScope(scope,ctl.signal,{...immediate,getActor:async()=>{throw Error('aborted must not query')}}),null);
 });
+
+ test('private read reports session and endpoint response durations without changing request or authorization',async()=>{
+ const observed:Array<{name:string;ms:number}>=[];let calls=0;
+ const api=createCrmPrivateReviewTransport({...defaults,enabled:true,request:async(url,opts)=>{calls++;assert.equal(String(url),defaults.projectUrl+'/functions/v1/crm-private-document-review');assert.equal(JSON.parse(String(opts?.body)).purpose,'ocr');return new Response('fixture',{headers:{'content-type':'image/png'}})}});
+ const ctx={...scope,assetId:uid(4)};
+ await api.request('authorize',ctx,signal,(name,ms)=>observed.push({name,ms}));assert.equal(observed.length,0);
+ await api.request('read',ctx,signal,(name,ms)=>observed.push({name,ms}));assert.equal(calls,2);assert.deepEqual(observed.map(x=>x.name),['Sessão local','Resposta do serviço privado']);assert.ok(observed.every(x=>Number.isFinite(x.ms)&&x.ms>=0));
+ });
