@@ -156,9 +156,9 @@ END $bind$;
 REVOKE ALL ON FUNCTION fin_e3_card_private.bind_owner_challenge(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION fin_e3_card_private.bind_owner_challenge(uuid,uuid,uuid) TO authenticated;
 CREATE FUNCTION public.fin_g3_owner_card_bind_candidate_v1(p_id uuid,p_factor uuid,p_challenge uuid)
-RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $
+RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $bind_api$
  SELECT fin_e3_card_private.bind_owner_challenge(p_id,p_factor,p_challenge)
-$;
+$bind_api$;
 REVOKE ALL ON FUNCTION public.fin_g3_owner_card_bind_candidate_v1(uuid,uuid,uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION public.fin_g3_owner_card_bind_candidate_v1(uuid,uuid,uuid) TO authenticated;
 
