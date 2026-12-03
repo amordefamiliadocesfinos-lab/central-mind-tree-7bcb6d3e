@@ -111,12 +111,17 @@ BEGIN
  h2:=result->>'payload_hash';
  EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.actor','',true);
  BEGIN PERFORM fin_e3_operations_private.approve_operation(t,actor,sess,'invoice',h,'fixture');RAISE EXCEPTION 'unexpected wrong scope';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation approval scope mismatch' THEN RAISE;END IF;END;
+ result:=fin_e3_operations_private.review_operation(t);
+ IF result->>'contract' IS DISTINCT FROM 'fin-e3-owner-review-v1' OR result->>'actor_id' IS DISTINCT FROM actor::text OR result->>'session_id' IS DISTINCT FROM sess::text OR result->>'payload_hash' IS DISTINCT FROM h OR result->'payload' IS DISTINCT FROM fin_e3_operations_private.normalize_payload('transfer',payload) THEN RAISE EXCEPTION 'exact owner review mismatch';END IF;
  approval:=fin_e3_operations_private.approve_operation(t,actor,sess,'transfer',h,'fixture');
  result:=fin_e3_operations_private.approve_operation(t,actor,sess,'transfer',h,'fixture');
  IF (result->>'replayed')::boolean IS DISTINCT FROM true OR result->>'expires_at' IS DISTINCT FROM approval->>'expires_at' THEN RAISE EXCEPTION 'approval replay changed expiry'; END IF;
  PERFORM fin_e3_operations_private.approve_operation(i,actor,sess,'invoice',h2,'fixture');
  PERFORM set_config('fin_fixture.actor',actor::text,true);PERFORM set_config('fin_fixture.session',foreign_sess::text,true);
  EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.fin_e3_request_operation_v1(gen_random_uuid(),'transfer',payload||jsonb_build_object('note','other device'));RAISE EXCEPTION 'unexpected duplicate transfer';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation scope already claimed; review required' THEN RAISE;END IF;END;
+ BEGIN PERFORM public.fin_e3_request_operation_v1(gen_random_uuid(),'invoice',jsonb_build_object('card_id',card,'source_id',a,'movement_date',d+1,'period_start',d,'period_end',d,'items',jsonb_build_array(jsonb_build_object('id',e,'value','32.17','paid','0.00','due_date',d))));RAISE EXCEPTION 'unexpected overlapping invoice';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation scope already claimed; review required' THEN RAISE;END IF;END;
+ BEGIN PERFORM fin_e3_operations_private.review_operation(t);RAISE EXCEPTION 'unexpected private owner review';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  BEGIN PERFORM public.fin_e3_operation_status_v1(t);RAISE EXCEPTION 'unexpected foreign status';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation request unavailable' THEN RAISE;END IF;END;
  BEGIN PERFORM public.fin_e3_apply_operation_v1(t);RAISE EXCEPTION 'unexpected foreign session';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected operation approval required' THEN RAISE;END IF;END;
  EXECUTE 'RESET ROLE';PERFORM set_config('fin_fixture.session',sess::text,true);
@@ -139,6 +144,7 @@ BEGIN
  UPDATE fin_e3_operations_private.requests SET approved_at=statement_timestamp()-interval '2 hours',approved_until=statement_timestamp()-interval '1 hour' WHERE id=t;
  EXECUTE 'SET LOCAL ROLE authenticated';
  IF (public.fin_e3_operation_status_v1(t)->>'state') IS DISTINCT FROM 'executed' THEN RAISE EXCEPTION 'expired approval erased receipt'; END IF;
+ BEGIN PERFORM public.fin_e3_request_operation_v1(gen_random_uuid(),'transfer',payload);RAISE EXCEPTION 'unexpected duplicate completed transfer';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'operation scope already claimed; review required' THEN RAISE;END IF;END;
  BEGIN PERFORM public.fin_e3_apply_operation_v1(t);RAISE EXCEPTION 'unexpected expired apply';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'protected operation approval required' THEN RAISE;END IF;END;
  EXECUTE 'RESET ROLE';
  IF (SELECT count(*) FROM public.financial_entries)<>ne+2 OR (SELECT count(*) FROM public.financial_movements)<>nm+3
@@ -146,6 +152,8 @@ BEGIN
  OR (SELECT current_balance FROM public.financial_accounts WHERE id=b) IS DISTINCT FROM before_b+15.12-32.17
  OR (SELECT current_balance FROM public.financial_accounts WHERE id=card) IS DISTINCT FROM before_card
  OR NOT EXISTS(SELECT 1 FROM public.financial_entries WHERE id=e AND value_paid=32.17 AND payment_date=d) THEN RAISE EXCEPTION 'operation readback mismatch'; END IF;
+ IF (SELECT count(*) FROM fin_e3_operations_private.requests WHERE id IN(t,i))<>2 OR (SELECT count(*) FROM fin_e3_operations_private.operation_claims WHERE request_id IN(t,i))<>2 OR (SELECT count(*) FROM fin_e3_operations_private.requests)<>2 THEN RAISE EXCEPTION 'collision left orphan request';END IF;
+ IF EXISTS(SELECT 1 FROM (VALUES('anon'),('authenticated'),('service_role')) v(role_name) WHERE has_table_privilege(role_name,'fin_e3_operations_private.operation_claims','SELECT,INSERT,UPDATE,DELETE') OR has_function_privilege(role_name,'fin_e3_operations_private.review_operation(uuid)','EXECUTE')) THEN RAISE EXCEPTION 'private review ACL leak';END IF;
  IF has_function_privilege('authenticated','fin_e3_operations_private.approve_operation(uuid,uuid,uuid,text,text,text)','EXECUTE') OR has_table_privilege('authenticated','fin_e3_operations_private.requests','SELECT,INSERT,UPDATE') OR has_function_privilege('anon','public.fin_e3_apply_operation_v1(uuid)','EXECUTE') OR has_function_privilege('service_role','public.fin_e3_apply_operation_v1(uuid)','EXECUTE') OR has_function_privilege('anon','public.fin_e3_operation_status_v1(uuid)','EXECUTE') OR has_function_privilege('service_role','public.fin_e3_operation_status_v1(uuid)','EXECUTE') THEN RAISE EXCEPTION 'operation ACL leak'; END IF;
  PERFORM set_config('fin_fixture.actor','',true);PERFORM set_config('fin_fixture.session','',true);
  RAISE NOTICE 'PASS P04 atomic transfer/invoice, exact approval, session scope, idempotence and cash readback';
