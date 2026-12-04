@@ -30,7 +30,7 @@ export function crmUniqueOfficialTask(contactId:string, rows:readonly CrmContinu
   return active.length===1?active[0]:null;
 }
 /** Do not derive a clock time from legacy defaults or manufacture an obligation. */
-export type CrmContinuityEvidence = {resultCode:string|null;resultAt:string|null;lastInboundAt:string|null;stage:string|null;status:string|null;needsReply:boolean;returnAt:string|null;blocked:boolean};
+export type CrmContinuityEvidence = {conversationId:string|null;resultCode:string|null;resultAt:string|null;lastInboundAt:string|null;lastMessageAt:string|null;stage:string|null;status:string|null;needsReply:boolean;returnAt:string|null;blocked:boolean};
 
 export function crmContinuityBasis(input:{contactId:string;scope:string;action:CrmRecordedAction|null;rows:readonly CrmContinuityTask[]|null;restricted:boolean;evidence?:CrmContinuityEvidence|null}):CrmContinuityBasis|null {
   if(input.restricted||!input.action||input.action.contactId!==input.contactId||input.evidence?.blocked)return null;
@@ -38,7 +38,7 @@ export function crmContinuityBasis(input:{contactId:string;scope:string;action:C
     // No task is not itself a fact. Only the explicit recorded intent plus a compatible recorded Result can ground a future return.
     const e=input.evidence;
     if(!e||!input.rows||input.rows.some(t=>t.contact_id===input.contactId&&t.source==='crm_next_action'&& !['concluído','concluida','concluido'].includes(t.status)))return null;
-    if(e.needsReply||e.status!=='open'||e.returnAt||input.action.dueAt)return null;
+    if(!e.conversationId||e.needsReply||e.status!=='open'||e.returnAt||input.action.dueAt||!e.stage||['perdido','fechado'].includes(normalizeCrmStage(e.stage)))return null;
     const result=getCanonicalResult(e.resultCode);
     const action=getCanonicalNextAction('CRM-PA-014');
     if(!result||!action||input.action.title?.trim()!==action.label||!e.resultAt||!Number.isFinite(Date.parse(e.resultAt)))return null;
@@ -46,7 +46,7 @@ export function crmContinuityBasis(input:{contactId:string;scope:string;action:C
     // Check whether a human-provided future moment could be legal; the preview does not assert one is already agreed.
     const decision=getCrmTransition({result:result.code,currentStage:normalizeCrmStage(e.stage),currentNextAction:action.code,currentNextActionDate:null,currentReturnAt:null,conversationStatus:e.status,needsReply:e.needsReply,operationalContext:{hasLegitimateFutureReason:true,hasConcreteReturnMoment:true,supportedNextAction:action.code}});
     if(decision.nextAction.value!==action.code||decision.handoff.required||!['REQUIRED_FUTURE','OPTIONAL_FUTURE'].includes(decision.temporal.policy)||!action.canBeFuture)return null;
-    return {key:JSON.stringify([input.scope,input.action,e]),taskId:null,title:action.label,day:null,time:null,assignedTo:null,reason:decision.nextAction.reason};
+    return {key:JSON.stringify([input.scope,input.action,e]),taskId:null,title:action.label,day:null,time:null,assignedTo:null,reason:`Resultado registrado: ${result.label}. Retomada compatível com a intenção registrada; confirme a necessidade e o momento.`};
   }
   const task=crmUniqueOfficialTask(input.contactId,input.rows);
   if(!task||!task.title?.trim()||task.title.trim()!==input.action.title?.trim())return null;
@@ -56,4 +56,11 @@ export function crmContinuityBasis(input:{contactId:string;scope:string;action:C
 }
 export function crmContinuityStillCurrent(expected:CrmContinuityBasis, fresh:CrmContinuityBasis|null):boolean {
   return fresh!==null&&expected.key===fresh.key;
+}
+
+/** Compare official reads; never turn missing/failed reads into approval. */
+export function crmContinuityFactsMatch(e:CrmContinuityEvidence, row:{id:string;status:string|null;needs_reply:boolean|null;return_at:string|null;last_inbound_at:string|null;last_message_at:string|null}|null, result:{interaction_date:string;event_metadata:unknown}|null):boolean{
+ const same=(a:string|null,b:string|null)=>a===b||Boolean(a&&b&&Number.isFinite(Date.parse(a))&&Date.parse(a)===Date.parse(b));
+ const code=result?.event_metadata&&typeof result.event_metadata==='object'&&'result_code' in result.event_metadata?result.event_metadata.result_code:null;
+ return Boolean(row&&result&&row.id===e.conversationId&&row.status===e.status&&row.needs_reply===e.needsReply&&same(row.return_at,e.returnAt)&&same(row.last_inbound_at,e.lastInboundAt)&&same(row.last_message_at,e.lastMessageAt)&&code===e.resultCode&&same(result.interaction_date,e.resultAt));
 }
