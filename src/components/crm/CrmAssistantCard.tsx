@@ -33,6 +33,8 @@ interface CrmAssistantCardProps {
   documentEvidence?: CrmDocumentAssistantEvidence | null;
   audioEvidence?: CrmAudioEvidence | null;
   onDismissAudioEvidence?:()=>void;
+  videoEvidence?: CrmAudioEvidence | null;
+  onDismissVideoEvidence?:()=>void;
   documentContactType?: string | null;
   documentMessages?: CrmDocumentContextMessage[];
   onDismissDocumentEvidence?: () => void;
@@ -50,7 +52,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -59,7 +61,7 @@ export function CrmAssistantCard({
     setRepurchaseDismissed(false);
     setShowRepurchaseDetails(false);
   }, [analysis?.repurchase?.reason]);
-  if (!analyzing && !analysis && !error && !documentEvidence && !audioEvidence && !invalidated) return null;
+  if (!analyzing && !analysis && !error && !documentEvidence && !audioEvidence && !videoEvidence && !invalidated) return null;
 
   const itemSummary = documentEvidence ? summarizeCrmDocumentItems(documentEvidence) : null;
   const commercialSections = documentEvidence ? structureCrmDocumentFields(documentEvidence) : [];
@@ -96,14 +98,15 @@ export function CrmAssistantCard({
       </div>
 
       {invalidated && !analyzing && !analysis && <div role="status" className="rounded border p-2 text-xs">Contexto alterado. Sugestões anteriores indisponíveis. <Button size="sm" variant="outline" onClick={onRetry}>Reanalisar</Button></div>}
-      {audioEvidence&&<section aria-label={audioEvidence.modality==='video'?'Evidência de vídeo':'Evidência de áudio'} className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
-          <div className="flex items-start justify-between gap-2"><p className="font-semibold">{audioEvidence.modality==='video'?'Evidência de vídeo conferida':'Evidência de áudio conferida'}</p><button type="button" className="underline text-muted-foreground" onClick={onDismissAudioEvidence}>{audioEvidence.modality==='video'?'Remover vídeo':'Remover áudio'}</button></div>
+      {(documentEvidence||audioEvidence||videoEvidence)&&<div aria-label="Evidências multimodais" className="flex flex-wrap items-center gap-1.5 rounded border bg-background px-2 py-1.5 text-xs"><span className="font-semibold mr-1">Evidências conferidas</span>{documentEvidence&&<span className="rounded bg-muted px-2 py-0.5">Documento</span>}{audioEvidence&&<span className="rounded bg-muted px-2 py-0.5">Áudio</span>}{videoEvidence&&<span className="rounded bg-muted px-2 py-0.5">Vídeo</span>}<span className="ml-auto text-muted-foreground">Somente nesta sessão</span></div>}
+      {[{evidence:audioEvidence,dismiss:onDismissAudioEvidence},{evidence:videoEvidence,dismiss:onDismissVideoEvidence}].map(({evidence:audioEvidence,dismiss})=>audioEvidence&&<section key={audioEvidence.messageId} aria-label={audioEvidence.modality==='video'?'Evidência de vídeo':'Evidência de áudio'} className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
+          <div className="flex items-start justify-between gap-2"><p className="font-semibold">{audioEvidence.modality==='video'?'Evidência de vídeo conferida':'Evidência de áudio conferida'}</p><button type="button" className="underline text-muted-foreground" onClick={dismiss}>{audioEvidence.modality==='video'?'Remover vídeo':'Remover áudio'}</button></div>
           <p className="text-muted-foreground">{audioEvidence.transcript?(audioEvidence.origin==='local_recognition'?'Reconhecimento local conferido':audioEvidence.origin==='local_reviewed'?'Reconhecimento local editado pelo operador':'Transcrição manual do operador'):'Texto de quadro conferido'} · somente nesta sessão.</p>
           {audioEvidence.topics.length>0&&<div className="space-y-1"><p className="font-semibold">Assuntos mencionados — conferir contexto</p>{audioEvidence.topics.map(topic=><div key={topic.label}><p className="font-medium">{topic.label}</p><p className="break-words">{topic.excerpt}</p></div>)}</div>}
           {audioEvidence.modality==='video'&&!!audioEvidence.frames?.length&&<div className="space-y-1 border-t pt-2"><p className="font-semibold">Texto nos quadros conferidos</p>{audioEvidence.frames.map(frame=><div key={frame.seconds}><p className="font-medium">{formatVideoTime(frame.seconds)} · OCR {frame.confidence}/100</p><p className="whitespace-pre-wrap break-words">{frame.text}</p></div>)}</div>}
           <details><summary className="cursor-pointer font-medium">Ver transcrição e fonte</summary>{audioEvidence.transcript&&<><p className="whitespace-pre-wrap break-words">{audioEvidence.transcript}</p>{audioEvidence.modality==='video'&&<p className="text-muted-foreground">Fala da faixa sonora, sem localização por frase.</p>}</>}<p className="text-muted-foreground break-all">Mensagem: {audioEvidence.messageId}</p></details>
           <p className="text-muted-foreground">Consulta local: não confirma acordo, pedido, pagamento ou resolução, não modifica as sugestões canônicas e não envia a transcrição à IA externa.</p>
-        </section>}
+        </section>)}
       {documentEvidence && (
         <section aria-label="Evidência documental" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
           <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p></div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
