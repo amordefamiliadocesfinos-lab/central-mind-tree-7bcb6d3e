@@ -6,7 +6,6 @@ import { Input } from '@/components/ui/input';
 
 type Account = {
  id: string; name: string; mode: string; generation: number | null;
- cutover_receipt_id: string | null; cutover_receipt_expires_at: string | null;
  pending_orders: number; open_refresh: number; open_ship: number; open_label: number;
  lease_present: boolean; halted: boolean; enabled: boolean | null; paused: boolean | null;
 };
@@ -25,11 +24,9 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
  const starting=a.mode==='legacy'&&a.generation===0;
  const finishing=a.mode==='transitioning'&&Number.isSafeInteger(a.generation)&&a.generation!>0;
  const drained=a.lease_present===false&&a.halted===false&&a.pending_orders===0&&a.open_refresh===0&&a.open_ship===0&&a.open_label===0;
- const receiptValid=!!a.cutover_receipt_id&&Date.parse(a.cutover_receipt_expires_at??'')>Date.now();
- const canSubmit=admin&&migrationEnabled&&(starting||(finishing&&drained&&receiptValid&&a.enabled===true&&a.paused===false));
+ const canSubmit=admin&&migrationEnabled&&(starting||(finishing&&drained&&a.enabled===true&&a.paused===false));
  async function submit(){
   if(!canSubmit||!user||!confirmed||!evidencePattern.test(evidence)||uncertain||lock.current)return;
-  if(finishing&&Date.parse(a.cutover_receipt_expires_at??'')<=Date.now()){setNotice('Recibo expirado. Consulte o Core.');return;}
   lock.current=true;setBusy(true);setConfirmed(false);
   const request=crypto.randomUUID();let dispatched=false;
   try{
@@ -38,7 +35,7 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
    const rpc=supabase.rpc.bind(supabase) as unknown as (name:'begin_shopee_engine_transition'|'finish_shopee_engine_transition',args:Record<string,unknown>)=>Promise<{data:unknown;error:unknown}>;
    const args={p_account:a.id,p_expected_generation:a.generation,p_request:request,p_evidence:evidence};
    dispatched=true;
-   const {data,error}=await rpc(starting?'begin_shopee_engine_transition':'finish_shopee_engine_transition',starting?args:{...args,p_receipt:a.cutover_receipt_id});
+   const {data,error}=await rpc(starting?'begin_shopee_engine_transition':'finish_shopee_engine_transition',starting?args:{...args,p_receipt:null});
    if(error)throw error;
    const result=data as {status?:string;generation?:number}|null;
    if(!result||!['recorded','already_recorded'].includes(result.status??'')||result.generation!==(a.generation??-1)+1){
@@ -53,15 +50,14 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
  if(!admin||(!starting&&!finishing))return null;
  return <div className="border-t pt-2 space-y-2 text-xs">
   <p>Fila pendente: {a.pending_orders} · Envios em aberto: {a.open_ship} · Etiquetas em aberto: {a.open_label} · OAuth em aberto: {a.open_refresh}</p>
-  {finishing&&<p>Recibo independente: {receiptValid?'Disponível até '+new Date(a.cutover_receipt_expires_at!).toLocaleString('pt-BR'):'Não disponível ou expirado'}. A autorização é conferida novamente pelo Core.</p>}
   {!migrationEnabled ? <p className="text-muted-foreground">Migração desabilitada nesta versão.</p> :
    <details><summary className="cursor-pointer font-medium">{starting?'Iniciar transição controlada':'Finalizar transição para D11'}</summary>
     <div className="mt-2 space-y-2">
-     <p>{starting?'A transição bloqueia novos efeitos pelos motores; não comprova a drenagem das rotas antigas.':'A finalização admite a conta no motor universal. Exige recibo independente e política vigente.'}</p>
+     <p>{starting?'A transição bloqueia novos efeitos pelos motores; não comprova a drenagem das rotas antigas.':'Confirme que as execuções legadas desta conta foram desativadas e terminaram. O Core verifica as operações em aberto e a política vigente.'}</p>
      <label className="block">Referência da decisão
       <Input value={evidence} maxLength={300} disabled={busy||uncertain||!canSubmit} onChange={e=>{setEvidence(e.target.value);setConfirmed(false);}}/>
      </label>
-     <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} disabled={busy||uncertain||!canSubmit} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo esta ação exclusivamente para {a.name}, geração {a.generation}.</label>
+     <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} disabled={busy||uncertain||!canSubmit} onChange={e=>setConfirmed(e.target.checked)}/>{finishing?'Confirmo que a execução legada foi desativada e não há chamada em andamento para':'Confirmo o início da transição exclusivamente para'} {a.name}, geração {a.generation}.</label>
      <Button type="button" disabled={!canSubmit||busy||uncertain||!confirmed||!evidencePattern.test(evidence)} onClick={()=>void submit()}>{busy?'Registrando…':starting?'Registrar início':'Registrar finalização'}</Button>
     </div>
    </details>}
