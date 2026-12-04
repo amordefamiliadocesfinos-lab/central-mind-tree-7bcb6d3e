@@ -121,3 +121,28 @@ console.log('G654_CANONICAL_AUTH_PAUSE_AND_NO_REPEAT_PASS');
  assert.equal((await rpc('shopee_g655_directed',{...reserve3,p_operation:'finish',p_code:'detail_exact_version'})).data?.status,'finished');
  assert.equal((await rpc('shopee_g655_directed',{...reserve3,p_operation:'scope'})).data?.status,'refused');
  console.log('G655_SERVICE_ROLE_RUNTIME_PASS');
+
+ // G656 uses separate opt-in and the SAME durable ledger, never a second reservation table.
+ const m656=spawnSync('psql',[...psqlArgs,'-f','supabase/proposals/G6_5_6_SHOPEE_PRISCILA_DIRECTED_UNAPPLIED.sql'],{encoding:'utf8',timeout:10000});
+ assert.equal(m656.status,0,m656.stderr);
+ sql("NOTIFY pgrst, 'reload schema';");await new Promise(r=>setTimeout(r,1500));
+ const configuredOther=await rpc('append_shopee_cycle_policy_revision',{p_account:other,p_expected_revision:0,p_request:randomUUID(),p_operation:'configure',p_config:config,p_evidence:'fixture/g656'},token,anon);
+ assert.equal(configuredOther.data?.status,'recorded');
+ const admissionOther=json(fn('read_shadow_admission',foreign));assert.equal(admissionOther.mode,'d11');assert.equal(admissionOther.accountId,other);
+ const wOther=Number(sql(fn('claim_shadow_work',foreign)));assert.ok(wOther>0);
+ assert.equal(sql(fn('finish_shadow_work',foreign,wOther,'shadow_would_request_core_selection')),'true');
+ const lOther=await rpc('acquire_shopee_engine_preflight',{p_account:other});assert.equal(lOther.data?.status,'acquired');
+ const aOther={...args3,p_account:other,p_lease:lOther.data.lease_id,p_revision:1,p_since:new Date(Date.now()-300000).toISOString(),p_until:new Date(Date.now()+60000).toISOString()};
+ const fn656='shopee_g656_priscila_directed';
+ for(const [tk,ky] of [[anon,anon],[token,anon]])assert.ok((await rpc(fn656,aOther,tk,ky)).status>=400);
+ assert.equal((await rpc(fn656,{...aOther,p_account:account})).data?.status,'refused');
+ assert.equal((await rpc(fn656,{...aOther,p_lease:live.lease_id})).data?.status,'refused');
+ assert.equal((await rpc('shopee_g655_directed',aOther)).data?.status,'refused');
+ const picked=await rpc(fn656,aOther);assert.equal(picked.data?.status,'scope');assert.equal(picked.data.scope.event.eventKey,foreign);
+ const rOther={...aOther,p_operation:'reserve',p_key:foreign,p_generation:0};
+ assert.equal((await rpc(fn656,{...rOther,p_key:k3})).data?.status,'refused');
+ const both=await Promise.all([rpc(fn656,rOther),rpc(fn656,rOther)]);assert.equal(both.filter(x=>x.data?.status==='scope').length,1);
+ assert.equal((await rpc(fn656,{...rOther,p_operation:'finish',p_code:'detail_exact_version'})).data?.status,'finished');
+ assert.equal((await rpc(fn656,{...rOther,p_operation:'scope'})).data?.status,'refused');
+ assert.equal((await rpc(fn656,{...aOther,p_until:new Date(Date.now()-1000).toISOString()})).data?.status,'refused');
+ console.log('G656_PRISCILA_CANONICAL_ISOLATION_PASS');
