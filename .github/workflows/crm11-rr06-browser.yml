@@ -3,6 +3,13 @@ on:
   pull_request:
     paths:
       - 'tests/crm11_rr06/**'
+      - 'tests/crm15_s2/**'
+      - 'src/lib/crm/continuityReview.ts'
+      - 'src/lib/crm/nextAction.ts'
+      - 'src/lib/crm/attendanceCommandSafety*'
+      - 'src/components/crm/ContactTasksPanel.tsx'
+      - 'src/components/crm/ContactProfileOverview.tsx'
+      - 'src/pages/ContatosInbox.tsx'
       - '.github/workflows/crm11-rr06-browser.yml'
 permissions:
   contents: read
@@ -18,6 +25,8 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci
+      - name: S2 synthetic writer assertions
+        run: node tests/crm15_s2/assignment.mjs
       - name: Install isolated browser runner
         run: |
           npm install --prefix "$RUNNER_TEMP/crm11-browser" --no-save --package-lock=false playwright@1.58.2
