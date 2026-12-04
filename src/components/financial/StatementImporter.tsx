@@ -12,6 +12,7 @@ import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList, CommandI
 import { useToast } from '@/hooks/use-toast';
 import { FinancialAccount, FinancialCategory } from '@/hooks/useFinancial';
 import { supabase } from '@/integrations/supabase/client';
+import { CardRegularizationPreview } from './CardRegularizationPreview';
 import { Upload, FileText, Trash2, Loader2, AlertTriangle, CheckCircle2, XCircle, Sparkles, User, Package, X, Info } from 'lucide-react';
 import { addDays, format, parse as parseDate, isValid, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
@@ -1156,6 +1157,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <div className="flex flex-wrap justify-between items-center gap-2"><span>{selectedCardPurchases.length} selecionada(s) · {moneyCents(selectedCardPurchases.reduce((n,r)=>n+r.cents,0))}</span><Button disabled={!canImportCard} onClick={handleCardImport}>{importing?'Processando…':'Registrar compras selecionadas'}</Button></div>
               </div>
             )}
+            <CardRegularizationPreview accountId={accountId} lines={cardReview.rows}/>
             {cardReady&&residualSchemaReady&&<section className="rounded border p-3 space-y-2">
               <strong>Revisão protegida de pendências da fatura</strong>
               <p className="text-xs text-muted-foreground">Use o código da revisão aprovada para este arquivo e sessão. Não libera duplicidades automaticamente.</p>
