@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {spawn,spawnSync} from 'node:child_process';
+test('G654 durable event and lease uniqueness in independent PostgreSQL sessions',{skip:process.env.SHOPEE_PUSH_G654_TEST!=='1',timeout:45000},async()=>{
+ assert.equal(process.env.PGHOST,'127.0.0.1');assert.equal(process.env.PGDATABASE,'push_g654_disposable');assert.equal(process.env.PGUSER,'postgres');
+ for(const k of ['PGSERVICE','PGSERVICEFILE','PGHOSTADDR'])assert.ok(!process.env[k]);
+ const run=s=>spawnSync('psql',['-X','-v','ON_ERROR_STOP=1','-Atq'],{input:s,encoding:'utf8',timeout:5000});
+ const q=s=>{const r=run(s);assert.equal(r.status,0,r.stderr);return r.stdout.trim();};
+ const a='d26c7a30-aa4a-4441-8012-600d70453689',l='00000000-0000-4000-8000-000000000101',m='00000000-0000-4000-8000-000000000102',k='a'.repeat(64),j='b'.repeat(64);
+ q("DO $$ BEGIN IF EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='shopee_push_private') THEN RAISE EXCEPTION 'not fresh'; END IF; END $$;");
+ q("DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $$;");
+ // Authority fixtures deliberately model the existing read contracts; no production connection.
+ q(`CREATE SCHEMA shopee_push_private;
+ CREATE TABLE shopee_push_private.inbox(event_key text PRIMARY KEY,account_id uuid,shop_id bigint,partner_id bigint,order_sn text,order_status text,update_time bigint);
+ CREATE TABLE shopee_push_private.outbox(event_key text PRIMARY KEY,dispatch_state text);
+ CREATE TABLE public.fixture_scope(lease uuid,revision integer,generation integer,active boolean);
+ INSERT INTO public.fixture_scope VALUES('${l}',1,1,true);
+ INSERT INTO shopee_push_private.inbox VALUES('${k}','${a}',1357031949,2047685,'FIXTURE123','PROCESSED',100),('${j}','${a}',1357031949,2047685,'FIXTURE456','PROCESSED',101);
+ INSERT INTO shopee_push_private.outbox VALUES('${k}','dispatched'),('${j}','dispatched');
+ CREATE FUNCTION shopee_push_private.event_in_live_scope(text) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
+ CREATE FUNCTION public.read_shopee_engine_scope(uuid) RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_object('account_id',$1,'shop_id',1357031949,'partner_id',2047685,'mode','d11','generation',generation) FROM public.fixture_scope WHERE active $$;
+ CREATE FUNCTION public.admit_shopee_cycle_policy(uuid,text) RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_object('revision',revision) FROM public.fixture_scope WHERE active $$;
+ CREATE FUNCTION public.read_shopee_d11_discovery_scope(uuid,uuid,integer) RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_object('channel_account_id',$1,'shop_id',1357031949,'partner_id',2047685,'lease_id',lease,'revision',revision,'lease_started_at',now()-interval '1 second','expires_at',now()+interval '1 minute') FROM public.fixture_scope WHERE active AND lease=$2 AND revision=$3 $$;`);
+ q(readFileSync(new URL('../../../supabase/proposals/G6_5_4_SHOPEE_PUSH_DIRECTED_READ_UNAPPLIED.sql',import.meta.url),'utf8'));
+ const reserve=(key,lease=l)=>"SELECT coalesce(shopee_push_private.reserve_directed_read('"+key+"','"+lease+"',1,1),'null'::jsonb);";
+ const finish=(key,lease=l)=>"SELECT shopee_push_private.finish_directed_read('"+key+"','"+lease+"',1,1,'detail_exact_version');";
+ for(const role of ['anon','authenticated','service_role']){assert.notEqual(run("SET ROLE "+role+"; "+reserve(k)).status,0);}
+ const concurrent=s=>new Promise((resolve,reject)=>{const p=spawn('psql',['-X','-v','ON_ERROR_STOP=1','-Atq']);let o='',e='';p.stdout.on('data',x=>o+=x);p.stderr.on('data',x=>e+=x);p.on('error',reject);p.on('close',c=>c===0?resolve(JSON.parse(o.trim())):reject(Error(e)));p.stdin.end(s);});
+ const a1=await Promise.all([concurrent(reserve(k)),concurrent(reserve(k))]);assert.equal(a1.filter(Boolean).length,1);
+ assert.equal(q(reserve(k)),'null');assert.equal(q(reserve(j)),'null');assert.equal(q(finish(k,m)),'f');assert.equal(q(finish(k)),'t');assert.equal(q(finish(k)),'f');
+ q("UPDATE public.fixture_scope SET lease='"+m+"';");
+ assert.equal(q(reserve(k,m)),'null');assert.notEqual(q(reserve(j,m)),'null');
+ q("UPDATE public.fixture_scope SET active=false;");
+ assert.equal(q(finish(j,m)),'f');
+ assert.equal(q("SELECT count(*) FROM shopee_push_private.directed_read_attempt;"),'2');
+ assert.equal(q("SELECT count(*) FROM shopee_push_private.directed_read_attempt WHERE finished_at IS NULL;"),'1');
+ q("UPDATE public.fixture_scope SET active=true;");
+ assert.equal(q(reserve(j,m)),'null');
+ console.log('G654_DURABLE_CONCURRENCY_PASS');
+});

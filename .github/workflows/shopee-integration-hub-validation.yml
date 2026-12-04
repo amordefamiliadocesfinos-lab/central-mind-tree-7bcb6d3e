@@ -301,6 +301,17 @@ jobs:
           export PGDATABASE=push_g35_disposable
           SHOPEE_PUSH_G35_TEST=1 node --test services/integration-hub/tests/shopee-push-g35-integrated-postgres.test.mjs
 
+      - name: G6.5.4 directed read reservation proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_g654_disposable
+          trap 'dropdb --if-exists push_g654_disposable' EXIT
+          export PGDATABASE=push_g654_disposable
+          SHOPEE_PUSH_G654_TEST=1 node --test services/integration-hub/tests/shopee-push-directed-read-postgres.test.mjs
+
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
 
