@@ -749,12 +749,12 @@ export default function ContatosInbox() {
       });
     }
 
+    for(const item of merged)item.continuityTask=continuityReadError?null:crmUniqueOfficialTask(item.id,continuityRows.get(item.id)??[]);
     if (signal.aborted) return null;
-    const withContinuity=merged.map(item=>({...item,continuityTask:continuityReadError?null:crmUniqueOfficialTask(item.id,continuityRows.get(item.id)??[])}));
-    setItems(withContinuity);
+    setItems(merged);
     hasLoadedInboxRef.current = true;
     setLoading(false);
-    return withContinuity;
+    return merged;
 
   }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id, activeUserId, isLinked]);
 
