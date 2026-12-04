@@ -281,8 +281,43 @@ SELECT set_config('request.jwt.claim.sub','',false);
 DO $$ BEGIN
  IF (SELECT count(*) FROM public.nucleo_expectation_stage_acts)<>8 OR NOT EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts WHERE act='implantar_etapa:S2' AND scope LIKE '%1111111111111111111111111111111111111111%') OR EXISTS(SELECT 1 FROM map_legacy p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a)) THEN RAISE EXCEPTION 'generic decisions or legacy preservation failed'; END IF;
 END $$;
+COMMIT;
+BEGIN;
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ 'dfe47290-4f2b-4d72-9428-6a105e320b63',w.id,w.updated_at,w.next_action,
+ E'EXP04 entrega X7\nFixture partial delivery and evidence.',
+ 'Review partial fixture.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='CRM-SA';
+SELECT id AS deliveryx FROM public.nucleo_development_events WHERE registration_request_id='dfe47290-4f2b-4d72-9428-6a105e320b63' \gset
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','avaliar_etapa:X7',:'deliveryx','parcialmente_atendido','Partial delivery needs improvement');
+DO $$ BEGIN IF jsonb_array_length(public.nucleo_exp04_stage_options('4d5f1494-064c-4b1a-8c74-d5615806102e')->'options')<>0 THEN RAISE EXCEPTION 'partial or copied historical marker permits progression'; END IF; END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+COMMIT;
+BEGIN;
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ 'dfe47290-4f2b-4d72-9428-6a105e320b64',w.id,w.updated_at,w.next_action,
+ E'EXP04 entrega X7\nRevised fixture delivery and evidence.',
+ 'Review revised fixture.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='CRM-SA';
+SELECT id AS revised FROM public.nucleo_development_events WHERE registration_request_id='dfe47290-4f2b-4d72-9428-6a105e320b64' \gset
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','avaliar_etapa:X7:'||:'revised',:'revised','atendido','Accept corrected delivery');
+DO $$ DECLARE j jsonb; BEGIN
+ j:=public.nucleo_exp04_stage_options('4d5f1494-064c-4b1a-8c74-d5615806102e');
+ IF jsonb_array_length(j->'options')<>1 OR j->'options'->0->>'act'<>'autorizar_etapa:S4'
+ OR NOT EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts WHERE act='avaliar_etapa:X7' AND outcome='parcialmente_atendido')
+ THEN RAISE EXCEPTION 'revised delivery or prior history failed %',j; END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
 ROLLBACK;
-SELECT 'PASS EXP04 MAP: dynamic S2/X7, independent deploy, exact delivery, no extra gate, legacy intact';
+SELECT 'PASS EXP04 MAP: dynamic S2/X7/S4, revised delivery, independent deploy, exact delivery, no extra gate, legacy intact';
 \else
 ROLLBACK;
 \endif
