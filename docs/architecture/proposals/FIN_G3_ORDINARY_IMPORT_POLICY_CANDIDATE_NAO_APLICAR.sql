@@ -15,7 +15,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg
  AND EXISTS(SELECT 1 FROM public.financial_accounts a WHERE a.id=p_account AND a.is_active AND a.type='cartao'));
 $ready$;
 -- Pure canonical identity calculation only; grants no access to financial rows.
-GRANT EXECUTE ON FUNCTION fin_e3_card_private.statement_hash(uuid,date,numeric,text,text) TO authenticated;
+GRANT EXECUTE ON FUNCTION fin_e3_card_private.statement_hash(uuid,date,numeric,text,text,text) TO authenticated;
 CREATE OR REPLACE FUNCTION fin_e3_card_private.import_purchases(p_account uuid,p_file_name text,p_rows jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $card$
 DECLARE r record; a public.financial_accounts%ROWTYPE; e public.financial_entries%ROWTYPE;
