@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import { clearCrmNextAction, completeCrmNextAction, CRM_TASK_SOURCE, setCrmNextAction } from '@/lib/crm/nextAction';
 import { clearCrmReactivation, CRM_REACTIVATION_SOURCE, setCrmReactivation } from '@/lib/crm/reactivation';
 import { hasConfirmedCrmTask, classifyCrmTaskDisplayStatus, type CrmTaskReadbackExpectation } from '@/lib/crm/attendanceCommandSafety';
+import { crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, type CrmContinuityBasis } from '@/lib/crm/continuityReview';
 
 interface Task {
   id: string;
@@ -40,7 +41,7 @@ const PRESETS = [
 
 type TaskKind = 'next_action' | 'reactivation';
 
-export function ContactTasksPanel({ contactId, commercialOptOut = false, continuityKey, currentAction }: { contactId: string; commercialOptOut?: boolean; continuityKey?: string; currentAction?: { contactId: string; title: string | null; dueAt: string | null; source: 'official_task' | 'contact' } | null }) {
+export function ContactTasksPanel({ contactId, commercialOptOut = false, continuityKey, currentAction, onContinuitySaved, onReviewChange }: { contactId: string; commercialOptOut?: boolean; continuityKey?: string; currentAction?: { contactId: string; title: string | null; dueAt: string | null; source: 'official_task' | 'contact' } | null; onContinuitySaved?: () => void; onReviewChange?: (active:boolean)=>void }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,6 +70,10 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   const [date, setDate] = useState<Date | undefined>();
   const [time, setTime] = useState('');
   const [assignee, setAssignee] = useState<string>('');
+  const [continuityReview,setContinuityReview]=useState<CrmContinuityBasis|null>(null);
+  const [preparing,setPreparing]=useState(false);
+  const preparingRef=useRef(false);
+  useEffect(()=>{onReviewChange?.(Boolean(continuityReview&&showForm));return()=>onReviewChange?.(false)},[continuityReview,showForm,onReviewChange]);
 
   const fetchTasks = useCallback(async () => {
     const sequence = ++readSequence.current;
@@ -93,7 +98,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   }, [contactId, currentScope]);
 
   useEffect(() => {
-    setTasks([]); setShowForm(false); setTitle(''); setDate(undefined); setTime(''); setAssignee(''); setTaskKind('next_action');
+    setContinuityReview(null); setTasks([]); setShowForm(false); setTitle(''); setDate(undefined); setTime(''); setAssignee(''); setTaskKind('next_action');
     supabase.from('app_users').select('id, name').eq('is_active', true).order('name').then(({ data }) => {
       setUsers((data || []) as AppUser[]);
     });
@@ -104,6 +109,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   useEffect(() => { void fetchTasks(); }, [fetchTasks]);
 
   const resetForm = () => {
+    setContinuityReview(null);
     setTitle(''); setDate(undefined); setTime(''); setAssignee(''); setTaskKind('next_action'); setShowForm(false);
   };
 
@@ -130,24 +136,40 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
     if (current.status === 'reading' && hasConfirmedCrmTask(current.expected, rows)) {
       putReceipt(id, { ...current, status: 'confirmed', elapsedMs: Math.round(performance.now() - current.startedAt) });
       toast.success('Obrigação gravada e conferida na lista oficial.');
+      onContinuitySaved?.();
     }
   };
   const createTask = async () => {
     const previous = receiptsRef.current[contactId];
-    if (previous && previous.status !== 'confirmed') return;
+    if (preparingRef.current || (previous && previous.status !== 'confirmed')) return;
     if (!title.trim()) { toast.error('Informe um título'); return; }
     if (!date) { toast.error('Defina a data da próxima ação'); return; }
+    if (continuityReview && !time) { toast.error('Defina o horário, sem presumir uma hora'); return; }
+    const assignment=taskKind==='next_action'?crmAssignmentSelection(assignee):undefined;
+    if(typeof assignment==='string'&&!users.some(u=>u.id===assignment)){toast.error('Responsável não está disponível');return;}
     const dueAt = new Date(`${format(date, 'yyyy-MM-dd')}T${time || '09:00'}:00`);
     if (Number.isNaN(dueAt.getTime())) { toast.error('Data inválida'); return; }
     const id = contactId;
-    const expected: CrmTaskReadbackExpectation = { contactId: id, source: taskKind === 'reactivation' ? CRM_REACTIVATION_SOURCE : CRM_TASK_SOURCE, title: title.trim(), day: format(dueAt,'yyyy-MM-dd'), time: format(dueAt,'HH:mm') };
+    if(continuityReview){
+      const scope=currentScope;
+      preparingRef.current=true;setPreparing(true);
+      try{
+        const rows=await fetchTasks();
+        const fresh=crmContinuityBasis({contactId:id,scope,action:currentAction??null,rows,restricted:commercialOptOut});
+        if(currentScopeRef.current!==scope||!crmContinuityStillCurrent(continuityReview,fresh)){
+          toast.warning('Obrigação alterada ou leitura indisponível. Revise novamente; nada foi gravado.');return;
+        }
+      }catch(error){console.error(error);toast.warning('Não foi possível conferir a obrigação; nada foi gravado.');return;}
+      finally{preparingRef.current=false;setPreparing(false)}
+    }
+    const expected: CrmTaskReadbackExpectation = { contactId: id, source: taskKind === 'reactivation' ? CRM_REACTIVATION_SOURCE : CRM_TASK_SOURCE, title: title.trim(), day: format(dueAt,'yyyy-MM-dd'), time: format(dueAt,'HH:mm'), assignedTo: assignment===undefined?continuityReview?.assignedTo:assignment };
     const attempt: Receipt = { expected, status:'writing', startedAt: performance.now() };
     putReceipt(id, attempt);
     try {
       if (taskKind === 'reactivation') {
         await setCrmReactivation(contactId, { title: title.trim(), dueAt: dueAt.toISOString() });
       } else {
-        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString() });
+        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString(), assignedTo:assignment });
       }
     } catch (error) {
       console.error(error);
@@ -193,6 +215,13 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   const tasksCurrent = !loading && !readError && readScope === currentScope;
   const overdueCount = tasksCurrent ? tasks.filter(t => classifyCrmTaskDisplayStatus(t.status) === 'active' && t.scheduled_date && isBefore(parseISO(t.scheduled_date), today)).length : 0;
   const action = currentAction?.contactId === contactId ? currentAction : null;
+  const basis=crmContinuityBasis({contactId,scope:currentScope,action,rows:tasksCurrent?tasks:null,restricted:commercialOptOut});
+  const staleReview=Boolean(continuityReview&&!crmContinuityStillCurrent(continuityReview,basis));
+  const openContinuityReview=()=>{
+    if(!basis||showForm||blocked||preparingRef.current)return;
+    setContinuityReview(basis);setTaskKind('next_action');setTitle(basis.title);
+    setDate(basis.day?parseISO(basis.day):undefined);setTime(basis.time??'');setAssignee('');setShowForm(true);
+  };
   const sortedTasks = [...tasks].sort((a,b) => ({active:0,review:1,historical:2}[classifyCrmTaskDisplayStatus(a.status)] - {active:0,review:1,historical:2}[classifyCrmTaskDisplayStatus(b.status)]));
 
   return (
@@ -250,7 +279,9 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
       {/* Form */}
       {showForm && (
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
+          {continuityReview&&<div className="space-y-1 text-xs" aria-label="Revisão de continuidade"><p className="font-semibold">Revisar obrigação existente · ainda não registrada</p><p>O formulário atualiza a obrigação oficial, sem registrar novo Resultado. Confira título, prazo e responsável antes de confirmar.</p><p>Responsável registrado: {continuityReview.assignedTo?(users.find(u=>u.id===continuityReview.assignedTo)?.name??'Atribuído · identificação indisponível'):'Não atribuído'}</p>{staleReview&&<p role="status" className="text-destructive">Contexto alterado ou leitura indisponível. Cancele e revise novamente; sua edição foi preservada.</p>}</div>}
           <Input
+            disabled={preparing||blocked}
             placeholder={taskKind === 'reactivation' ? 'Motivo da reativação...' : 'Próxima ação...'}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -266,36 +297,39 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0 pointer-events-auto" align="start">
-                <Calendar mode="single" selected={date} onSelect={setDate} initialFocus locale={ptBR} className="p-3 pointer-events-auto" />
+                <Calendar mode="single" selected={date} onSelect={value=>{if(!preparing&&!blocked)setDate(value)}} initialFocus locale={ptBR} className="p-3 pointer-events-auto" />
               </PopoverContent>
             </Popover>
             <div className="relative">
               <Clock className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground pointer-events-none" />
               <Input
                 type="time"
+                disabled={preparing||blocked}
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
                 className="h-9 text-xs pl-7"
               />
             </div>
           </div>
-          <Select value={assignee} onValueChange={setAssignee}>
+          {taskKind==='next_action'&&<Select value={assignee||'__preserve__'} onValueChange={setAssignee} disabled={preparing||blocked}>
             <SelectTrigger className="h-9 text-xs">
               <User className="h-3 w-3 mr-1.5" />
               <SelectValue placeholder="Responsável (opcional)" />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="__preserve__" className="text-xs">Manter responsável existente</SelectItem>
+              <SelectItem value="__unassigned__" className="text-xs">Sem responsável (explícito)</SelectItem>
               {users.map(u => (
                 <SelectItem key={u.id} value={u.id} className="text-xs">{u.name}</SelectItem>
               ))}
             </SelectContent>
-          </Select>
+          </Select>}
           <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={resetForm}>
+            <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={preparing||blocked} onClick={resetForm}>
               <X className="h-3 w-3 mr-1" /> Cancelar
             </Button>
-            <Button size="sm" className="h-7 text-xs" onClick={createTask} disabled={!title.trim() || blocked}>
-              {taskKind === 'reactivation' ? 'Programar reativação' : 'Criar próxima ação'}
+            <Button size="sm" className="h-7 text-xs" onClick={createTask} disabled={!title.trim() || blocked || preparing || staleReview}>
+              {continuityReview?'Confirmar continuidade':taskKind === 'reactivation' ? 'Programar reativação' : 'Criar próxima ação'}
             </Button>
           </div>
         </div>
@@ -305,6 +339,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
         <div className="rounded-md border p-2 text-xs space-y-1">
           <p className="font-medium">{action.source === 'official_task' ? 'Obrigação oficial na Inbox' : 'Próxima Ação registrada no contato'}</p>
           <p>{action.title || 'Sem título registrado'}{action.dueAt ? ' · ' + new Date(action.dueAt).toLocaleString('pt-BR') : ' · sem prazo registrado'}</p>
+          {basis&&!showForm&&!blocked&&<Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={openContinuityReview}>Revisar continuidade</Button>}
           {action.source === 'contact' && <p className="text-muted-foreground">Referência de continuidade; não equivale a uma tarefa agendada. Confira o trabalho ainda necessário.</p>}
         </div>
       )}
