@@ -19,6 +19,8 @@ import { recentCommercialReferences } from '@/lib/crm/recentCommercialReference'
 import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, canReviewPrivateConversationAttachment } from '@/lib/crm/privateDocumentPilot';
 import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentReview';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
+import { CrmAudioReview } from './CrmAudioReview';
+import { audioAttachmentReference, sameAudioScope, type CrmAudioEvidence } from '@/lib/crm/audioReview';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
 import { advanceCrmSuggestionEpoch, createCrmSuggestionHandoff, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
@@ -113,6 +115,28 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   } | null>(null);
   const [followUpCycle, setFollowUpCycle] = useState<FollowUpCycleState | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [audioEvidence,setAudioEvidence]=useState<CrmAudioEvidence|null>(null);
+  const audioScopeRef=useRef({contactId,conversationId,knownConversationId});
+  audioScopeRef.current={contactId,conversationId,knownConversationId};
+  const onAudioEvidence=(scope:{contactId:string;conversationId:string;messageId:string},evidence:CrmAudioEvidence|null)=>{
+    const current=audioScopeRef.current;
+    if(current.contactId!==scope.contactId||current.conversationId!==scope.conversationId||(current.knownConversationId&&current.knownConversationId!==scope.conversationId))return;
+    setAudioEvidence(previous=>evidence??(sameAudioScope(previous,scope)?null:previous));
+    if(evidence)onAssistantRequested?.();
+  };
+  useEffect(()=>{setAudioEvidence(null)},[contactId,knownConversationId,conversationId]);
+  useEffect(()=>{
+    let actor:string|null|undefined;
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
+      const currentActor=session?.user.id??null;
+      if(event==='SIGNED_OUT'||(actor!==undefined&&actor!==currentActor))setAudioEvidence(null);
+      actor=currentActor;
+    });
+    return()=>subscription.unsubscribe();
+  },[]);
+  useEffect(()=>{
+    setAudioEvidence(evidence=>evidence&&messages.some(m=>m.id===evidence.messageId&&m.conversation_id===evidence.conversationId&&!!audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m))?evidence:null);
+  },[messages]);
   const [commercialOptOut, setCommercialOptOut] = useState(() => knownCommercialOptOut ?? false);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -655,15 +679,18 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                       <img src={m.media_url} alt={m.media_caption || 'Imagem recebida'} className="max-h-72 rounded-md object-contain" loading="lazy" />
                     </a>
                   )}
-                  {m.media_url && m.message_type === 'audio' && (
+                  {m.media_url && ['audio','ptt','voice'].includes(m.message_type) && (
                     <audio controls preload="metadata" className="mb-1 max-w-full" src={m.media_url}>
                       Seu navegador não conseguiu reproduzir este áudio.
                     </audio>
                   )}
+                  {conversationMeta?.channel==='whatsapp'&&conversationId&&conversationId===m.conversation_id&&(!knownConversationId||knownConversationId===conversationId)&&audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m)&&(
+                    <CrmAudioReview key={'audio|'+contactId+'|'+conversationId+'|'+m.id} scope={{contactId,conversationId,messageId:m.id}} onEvidence={onAudioEvidence} active={sameAudioScope(audioEvidence,{contactId,conversationId,messageId:m.id})}/>
+                  )}
                   {m.media_url && m.message_type === 'video' && (
                     <video controls preload="metadata" className="mb-1 max-h-72 max-w-full rounded-md" src={m.media_url} />
                   )}
-                  {m.media_url && !['image', 'audio', 'video'].includes(m.message_type) && (
+                  {m.media_url && !['image', 'audio', 'ptt', 'voice', 'video'].includes(m.message_type) && (
                     <a href={m.media_url} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-1 underline underline-offset-2">
                       <FileText className="h-4 w-4" /> {m.media_filename || 'Abrir anexo'}
                     </a>
@@ -717,6 +744,8 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           <CrmAssistantCard
           analyzing={analyzing}
           documentEvidence={documentEvidence?.contactId===contactId && documentEvidence.conversationId===conversationId ? documentEvidence : null}
+          audioEvidence={audioEvidence?.contactId===contactId&&audioEvidence.conversationId===conversationId&&(!knownConversationId||knownConversationId===conversationId)?audioEvidence:null}
+          onDismissAudioEvidence={()=>setAudioEvidence(null)}
           documentContactType={documentContactType}
           documentMessages={messages}
           onDismissDocumentEvidence={onDismissDocumentEvidence}

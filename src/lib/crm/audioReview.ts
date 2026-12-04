@@ -1,0 +1,118 @@
+import type { CrmPrivateReviewScope } from './privateDocumentPilot';
+import { verifyHistoricalScope } from './historicalDocumentReview';
+export { verifyHistoricalScope };
+
+export const CRM_AUDIO_MAX_BYTES = 10 * 1024 * 1024;
+export const CRM_AUDIO_MAX_SECONDS = 120;
+export const CRM_AUDIO_MAX_TEXT = 8000;
+export const CRM_AUDIO_LANGUAGE = 'pt-BR';
+export type AudioAttachment = { sender:string; message_type:string; media_url?:string|null; media_mime_type?:string|null };
+export type AudioReference = { url:string; mime:string; actorId:string };
+export type AudioOrigin = 'local_recognition'|'local_reviewed'|'operator_transcription';
+export type CrmAudioEvidence = CrmPrivateReviewScope & { transcript:string; origin:AudioOrigin; topics:{label:string;excerpt:string}[] };
+const uuid=(s:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+const mimes=new Set(['audio/ogg','audio/opus','audio/mpeg','audio/mp4','audio/aac','audio/wav','audio/x-wav','audio/webm','audio/flac','audio/x-m4a']);
+export const audioMime=(value:string|null|undefined)=>value?.split(';')[0].trim().toLowerCase()??'';
+export function audioAttachmentReference(projectUrl:string,m:AudioAttachment){
+ if(m.sender!=='customer'||!['audio','ptt','voice'].includes(m.message_type)||!m.media_url)return null;
+ const mime=audioMime(m.media_mime_type);
+ if(!mimes.has(mime))return null;
+ try{
+  const project=new URL(projectUrl),url=new URL(m.media_url),prefix='/storage/v1/object/public/media/';
+  if(project.protocol!=='https:'||! /^[a-z0-9]+\.supabase\.co$/.test(project.hostname)||project.port||project.username||project.password||project.pathname!=='/'||project.search||project.hash)return null;
+  const raw=m.media_url.slice(project.origin.length);
+  if(url.origin!==project.origin||url.username||url.password||url.search||url.hash||!raw.startsWith(prefix)||raw!==url.pathname)return null;
+  const key=raw.slice(prefix.length);
+  if(!key||key.length>1024||key.split('/').some(p=>!p||! /^[A-Za-z0-9_.-]+$/.test(p)||p==='.'||p==='..'))return null;
+  return {url:url.href,mime};
+ }catch{return null}
+}
+export function sameAudioScope(a:CrmPrivateReviewScope|null|undefined,b:CrmPrivateReviewScope){return !!a&&a.contactId===b.contactId&&a.conversationId===b.conversationId&&a.messageId===b.messageId}
+export function sameAudioReference(a:AudioReference|null,b:AudioReference|null){return !!a&&!!b&&a.url===b.url&&a.mime===b.mime&&a.actorId===b.actorId}
+export function projectAudioEvidence(scope:CrmPrivateReviewScope,text:string,origin:AudioOrigin):CrmAudioEvidence|null{
+ if(![scope.contactId,scope.conversationId,scope.messageId].every(uuid)||!['local_recognition','local_reviewed','operator_transcription'].includes(origin))return null;
+ const transcript=text.trim();
+ if(!transcript||transcript.length>CRM_AUDIO_MAX_TEXT||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(transcript))return null;
+ const lines=transcript.split(/[\n]+|(?<=[.!?])\s+/).filter(Boolean);
+ const categories:[string,RegExp][]=[
+  ['Pedido ou produto',/\b(pedido|comprar|produto|trufas?|alfajor(?:es)?|quantidade|caixas?)\b/i],
+  ['Valores ou pagamento',/\b(preço|precos?|valor|pagamento|pagar|pix|boleto|parcelas?|reais)\b|R\$/i],
+  ['Prazo ou entrega',/\b(entrega|entregar|frete|prazo|amanhã|hoje|semana|retorno|ligar)\b/i],
+  ['Dúvida ou dificuldade',/\b(dúvida|problema|reclamação|caro|desconto|troca|avaria)\b/i],
+ ];
+ const topics=categories.flatMap(([label,rule])=>{const line=lines.find(x=>rule.test(x));return line&&line.length<=320?[{label,excerpt:line}]:[]});
+ return {...scope,transcript,origin,topics};
+}
+export async function readAudioBytes(ref:AudioReference,signal:AbortSignal,request:typeof fetch=fetch){
+ if(signal.aborted)throw new Error('cancelled');
+ const response=await request(ref.url,{method:'GET',signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
+ const contentType=audioMime(response.headers.get('content-type')),declaredLength=Number(response.headers.get('content-length'));
+ if(!response.ok||!response.body||contentType!==ref.mime||declaredLength>CRM_AUDIO_MAX_BYTES||signal.aborted){await response.body?.cancel().catch(()=>{});throw new Error('audio_unavailable')}
+ const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
+ try{
+  for(;;){const {value,done}=await reader.read();if(signal.aborted)throw new Error('cancelled');if(done)break;
+   size+=value.byteLength;if(size>CRM_AUDIO_MAX_BYTES)throw new Error('audio_limit');chunks.push(value)}
+ }finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
+ if(!size)throw new Error('audio_unavailable');
+ const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
+ return bytes.buffer;
+}
+type SpeechResult={isFinal:boolean;0?:{transcript?:string}};
+type LocalSpeech={
+ processLocally:boolean;lang:string;continuous:boolean;interimResults:boolean;
+ onstart:(()=>void)|null;onend:(()=>void)|null;onerror:((e:unknown)=>void)|null;
+ onresult:((event:{resultIndex:number;results:ArrayLike<SpeechResult>})=>void)|null;
+ start:(track:MediaStreamTrack)=>void;stop:()=>void;abort:()=>void;
+};
+type LocalSpeechConstructor={new():LocalSpeech;available:(o:{langs:string[];processLocally:true})=>Promise<string>;install?:(o:{langs:string[];processLocally:true})=>Promise<boolean>};
+export function localSpeechConstructor():LocalSpeechConstructor|null{
+ if(typeof window==='undefined')return null;
+ const host=window as unknown as {SpeechRecognition?:LocalSpeechConstructor;webkitSpeechRecognition?:LocalSpeechConstructor};
+ const C=host.SpeechRecognition??host.webkitSpeechRecognition;
+ if(!C||typeof C.available!=='function')return null;
+ try{const instance=new C();return 'processLocally' in instance?C:null}catch{return null}
+}
+const languageOptions={langs:[CRM_AUDIO_LANGUAGE],processLocally:true as const};
+export async function localAudioAvailability(C=localSpeechConstructor()){
+ if(!C)return 'unsupported';
+ try{return await C.available(languageOptions)}catch{return 'unsupported'}
+}
+export async function prepareLocalAudioLanguage(C=localSpeechConstructor()){
+ if(!C?.install)return false;
+ return C.install(languageOptions);
+}
+/** Local browser recognition only; no remote or microphone fallback. Audio is
+ * played exclusively into an isolated MediaStreamDestination, not speakers. */
+export async function recognizeLocalAudio(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C=localSpeechConstructor()):Promise<string>{
+ if(!C||signal.aborted||await localAudioAvailability(C)!=='available')throw new Error('local_unavailable');
+ if(signal.aborted||!Number.isFinite(buffer.duration)||buffer.duration<=0||buffer.duration>CRM_AUDIO_MAX_SECONDS)throw new Error('audio_limit');
+ const recognition=new C();
+ if(!('processLocally' in recognition))throw new Error('local_unavailable');
+ recognition.processLocally=true;
+ if(recognition.processLocally!==true)throw new Error('local_unavailable');
+ recognition.lang=CRM_AUDIO_LANGUAGE;recognition.continuous=true;recognition.interimResults=false;
+ const source=context.createBufferSource(),destination=context.createMediaStreamDestination();
+ source.buffer=buffer;source.connect(destination);
+ const track=destination.stream.getAudioTracks()[0];
+ if(!track||track.kind!=='audio'||track.readyState!=='live'){source.disconnect();destination.disconnect();destination.stream.getTracks().forEach(t=>t.stop());throw new Error('local_unavailable')}
+ return new Promise<string>((resolve,reject)=>{
+  let settled=false,started=false,played=false;const parts=new Map<number,string>();
+  const timer=setTimeout(()=>finish(new Error('local_timeout')),Math.ceil(buffer.duration*1000)+25000);
+  const abort=()=>finish(new Error('cancelled'));
+  function finish(error?:Error){
+   if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',abort);
+   recognition.onstart=null;recognition.onend=null;recognition.onerror=null;recognition.onresult=null;source.onended=null;
+   try{recognition.abort()}catch{}try{source.stop()}catch{}source.disconnect();destination.disconnect();destination.stream.getTracks().forEach(t=>t.stop());
+   const text=[...parts.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]).join('\n').trim();
+   if(error||!played||!text||text.length>CRM_AUDIO_MAX_TEXT)reject(error??new Error('recognition_incomplete'));else resolve(text);
+  }
+  signal.addEventListener('abort',abort,{once:true});
+  recognition.onstart=()=>{if(settled||started)return;started=true;try{source.start()}catch{finish(new Error('audio_unavailable'))}};
+  source.onended=()=>{if(settled)return;played=true;try{recognition.stop()}catch{finish(new Error('recognition_incomplete'))}};
+  recognition.onresult=e=>{if(settled)return;for(let i=e.resultIndex;i<e.results.length;i++){const result=e.results[i];if(result.isFinal&&result[0]?.transcript)parts.set(i,result[0].transcript.trim())}};
+  recognition.onerror=()=>finish(new Error('recognition_failed'));
+  recognition.onend=()=>finish();
+  if(signal.aborted){abort();return}
+  try{recognition.start(track)}catch{finish(new Error('local_unavailable'))}
+ });
+}
