@@ -56,7 +56,7 @@ BEGIN
  BEGIN INSERT INTO public.nucleo_expectation_decisions(expectation_id,return_request,decision,note,proposal) VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','ca888888-8888-4888-8888-444444444445','aprovar','Wrong return test',p); RAISE EXCEPTION 'wrong return accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN INSERT INTO public.nucleo_expectation_decisions(expectation_id,return_request,decision,note,proposal) VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','ca888888-8888-4888-8888-444444444444','aprovar','Collision test',p); RAISE EXCEPTION 'collision accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
  IF EXISTS(SELECT 1 FROM public.nucleo_expectation_decisions WHERE expectation_id='4d5f1494-064c-4b1a-8c74-d5615806102e') THEN RAISE EXCEPTION 'decision leaked after collision'; END IF;
- p:=jsonb_set(p,'{code}','"CRM-SA"');
+ p:=jsonb_set(jsonb_set(p,'{code}','"CRM-SA"'),'{map}',to_jsonb(E'S0 — Inventário por diferença.\nS1 — Atendimento integrado.\nS2 — Continuidade supervisionada.\nX7 — Etapa adicional de teste.\nS4 — Automação controlada.'));
  INSERT INTO public.nucleo_expectation_decisions(expectation_id,return_request,decision,note,proposal) VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','ca888888-8888-4888-8888-444444444444','aprovar','Approve initial scope only',p);
  BEGIN INSERT INTO public.nucleo_expectation_decisions(expectation_id,return_request,decision,note,proposal) VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','ca888888-8888-4888-8888-444444444444','aprovar','Duplicate decision',p); RAISE EXCEPTION 'replay accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
  BEGIN UPDATE public.nucleo_expectation_decisions SET note='Altered decision'; RAISE EXCEPTION 'decision mutable'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
@@ -203,5 +203,87 @@ DO $$ BEGIN
  THEN RAISE EXCEPTION 'S1 implantation fixture failed'; END IF;
 END $$;
 
+
+-- This is an isolated CI database; commit the fixture to exercise chronological events
+-- across real transactions (recorded_at uses now(), decided_at uses clock_timestamp()).
+\if :{?exp04_map}
+COMMIT;
+BEGIN;
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ 'dfe47290-4f2b-4d72-9428-6a105e320b61',w.id,w.updated_at,w.next_action,
+ 'Fixture deferred residual and proposal S2 only.',
+ 'Wait for manager decision S2.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='CRM-SA';
+CREATE TEMP TABLE map_legacy AS SELECT act,to_jsonb(a) AS state FROM public.nucleo_expectation_stage_acts a;
+CREATE TEMP TABLE map_before AS SELECT id,to_jsonb(w) AS state FROM public.nucleo_development_workstreams w;
+CREATE TEMP TABLE map_events AS SELECT id,to_jsonb(e) AS state FROM public.nucleo_development_events e;
+SELECT id AS bridge FROM public.nucleo_development_events WHERE registration_request_id='dfe47290-4f2b-4d72-9428-6a105e320b61' \gset
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+DO $$ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; j jsonb; BEGIN
+ j:=public.nucleo_exp04_stage_options(p);
+ IF jsonb_array_length(j->'stages')<>5 OR jsonb_array_length(j->'options')<>1 OR j->'options'->0->>'act'<>'autorizar_etapa:S2' THEN RAISE EXCEPTION 'map S2 unavailable %',j; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_etapa:X7',(j->'options'->0->>'event_id')::uuid,'autorizado','Skip S2 test only'); RAISE EXCEPTION 'skip accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_etapa:S2',gen_random_uuid(),'autorizado','Wrong event test only'); RAISE EXCEPTION 'wrong anchor accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_etapa:UNKNOWN',(j->'options'->0->>'event_id')::uuid,'autorizado','Unknown stage test only'); RAISE EXCEPTION 'unknown stage accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+DO $$ BEGIN
+ BEGIN PERFORM public.nucleo_exp04_stage_options('4d5f1494-064c-4b1a-8c74-d5615806102e'); RAISE EXCEPTION 'unauthorized projection'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','autorizar_etapa:S2',:'bridge','autorizado','Authorize development fixture');
+DO $$ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; BEGIN
+ IF jsonb_array_length(public.nucleo_exp04_stage_options(p)->'options')<>0 THEN RAISE EXCEPTION 'automatic progression'; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_etapa:S2',current_setting('test.exp04_s1')::uuid,'autorizado','Duplicate S2 test'); RAISE EXCEPTION 'duplicate accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM map_legacy p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a))
+ OR EXISTS(SELECT 1 FROM map_before p FULL JOIN public.nucleo_development_workstreams w ON p.id=w.id WHERE p.state IS DISTINCT FROM to_jsonb(w))
+ OR EXISTS(SELECT 1 FROM map_events p FULL JOIN public.nucleo_development_events e ON p.id=e.id WHERE p.state IS DISTINCT FROM to_jsonb(e))
+ THEN RAISE EXCEPTION 'authorization altered historical state'; END IF;
+END $$;
+COMMIT;
+BEGIN;
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ 'dfe47290-4f2b-4d72-9428-6a105e320b62',w.id,w.updated_at,w.next_action,
+ E'EXP04 entrega S2\nFixture delivery and tests.\nEXP04 revisão: 1111111111111111111111111111111111111111',
+ 'Evaluate S2 technical fixture.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='CRM-SA';
+SELECT id AS delivery2 FROM public.nucleo_development_events WHERE registration_request_id='dfe47290-4f2b-4d72-9428-6a105e320b62' \gset
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+DO $$ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; j jsonb; h uuid; BEGIN
+ j:=public.nucleo_exp04_stage_options(p); h:=(j->'options'->0->>'event_id')::uuid;
+ IF jsonb_array_length(j->'options')<>1 OR j->'options'->0->>'act'<>'avaliar_etapa:S2' THEN RAISE EXCEPTION 'evaluation unavailable %',j; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'implantar_etapa:S2',h,'autorizado','Skip evaluation test'); RAISE EXCEPTION 'skip evaluation accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'avaliar_etapa:S2',h,'parcialmente_atendido','Partial fixture decision');
+ IF jsonb_array_length(public.nucleo_exp04_stage_options(p)->'options')<>0 THEN RAISE EXCEPTION 'partial allowed progression'; END IF;
+ RAISE SQLSTATE 'P1234' USING MESSAGE='rollback partial'; EXCEPTION WHEN SQLSTATE 'P1234' THEN NULL; END;
+END $$;
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','avaliar_etapa:S2',:'delivery2','atendido','Accept exact fixture');
+DO $$ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; j jsonb; BEGIN
+ j:=public.nucleo_exp04_stage_options(p);
+ IF jsonb_array_length(j->'options')<>2 OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(j->'options') o WHERE o->>'act'='autorizar_etapa:X7') OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(j->'options') o WHERE o->>'act'='implantar_etapa:S2') THEN RAISE EXCEPTION 'map next stage and separate optional deployment failed %',j; END IF;
+END $$;
+-- Next map stage without a compulsory deployment gate. Different stage code proves generic routing.
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','autorizar_etapa:X7',:'delivery2','autorizado','Proceed without compulsory deploy');
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('4d5f1494-064c-4b1a-8c74-d5615806102e','implantar_etapa:S2',:'delivery2','autorizado','Separate deployment fixture');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.nucleo_expectation_stage_acts)<>8 OR NOT EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts WHERE act='implantar_etapa:S2' AND scope LIKE '%1111111111111111111111111111111111111111%') OR EXISTS(SELECT 1 FROM map_legacy p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a)) THEN RAISE EXCEPTION 'generic decisions or legacy preservation failed'; END IF;
+END $$;
 ROLLBACK;
+SELECT 'PASS EXP04 MAP: dynamic S2/X7, independent deploy, exact delivery, no extra gate, legacy intact';
+\else
+ROLLBACK;
+\endif
 SELECT 'PASS EXP04 S1 and legacy: independent acts, no auto authorization, exact delivery, partial blocks, immutable decision and M3 preservation';
