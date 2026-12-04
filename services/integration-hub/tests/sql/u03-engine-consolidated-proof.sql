@@ -76,6 +76,7 @@ INSERT INTO public.shopee_cycle_state(channel_account_id,time_from,time_to)
  FROM public.channel_accounts WHERE id IN ('8a8ad166-0317-4597-8be6-e43fb46b4d1b','d26c7a30-aa4a-4441-8012-600d70453689','f81cb160-badf-4382-863e-b8fd78bdfe7a');
 -- Apply the actual proposal inside this disposable transaction.
 \ir ../../../../supabase/proposals/U03_SHOPEE_ENGINE_UNIVERSAL_UNAPPLIED.sql
+\ir ../../../../drizzle/migrations/0022_sho_u04_u05_simplify_cutover.sql
 -- Prove F12 legacy acquisition and drain via exact official ACK. No staged
 -- orders here: an empty completed page is reconciled by the original ACK.
 SELECT set_config('request.jwt.claims','{"role":"service_role"}',true);
@@ -91,7 +92,7 @@ END $$;
 RESET ROLE;
 -- Two controlled, synthetic migrations through the authenticated author.
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
-DO $$ DECLARE a uuid; x jsonb; q uuid; cut bigint; BEGIN
+DO $$ DECLARE a uuid; x jsonb; cut bigint; BEGIN
  FOREACH a IN ARRAY ARRAY['8a8ad166-0317-4597-8be6-e43fb46b4d1b'::uuid,'b4027369-5abf-4ac1-ab24-862334fae892'::uuid] LOOP
   SET LOCAL ROLE authenticated;
   x:=public.begin_shopee_engine_transition(a,0,gen_random_uuid(),'fixture/migration');
@@ -100,18 +101,14 @@ DO $$ DECLARE a uuid; x jsonb; q uuid; cut bigint; BEGIN
   x:=public.append_shopee_cycle_policy_revision(a,0,gen_random_uuid(),'configure',jsonb_build_object(
   'capabilities',jsonb_build_object('discover',true,'intake',true,'ship',false,'label',false,'refresh',false),
   'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',cut,'expires_at',clock_timestamp()+interval '1 day',
-  'fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff','shipping_evidence_ref','fixture/logistics','document_type','NORMAL_AIR_WAYBILL'),'fixture/policy');
+  'fiscal_mode',CASE WHEN a='8a8ad166-0317-4597-8be6-e43fb46b4d1b' THEN 'pj_shopee_issuer' ELSE 'cpf_no_invoice_step' END,'shipping_mode','simple_dropoff','shipping_evidence_ref','fixture/logistics','document_type','NORMAL_AIR_WAYBILL'),'fixture/policy');
   IF x->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'policy failed: %',x; END IF;
-  RESET ROLE;
-  -- Proof issuer is synthetic owner only. No production receipt created.
-  INSERT INTO shopee_engine_private.cutover_receipts(channel_account_id,generation,policy_revision,history_cutoff,runtime_digest,evidence_ref,verified_at,expires_at)
-   VALUES(a,1,1,cut,repeat('a',64),'fixture/drained',clock_timestamp(),clock_timestamp()+interval '5 minutes') RETURNING id INTO q;
-  SET LOCAL ROLE authenticated;
-  x:=public.finish_shopee_engine_transition(a,1,gen_random_uuid(),q,'fixture/final');
+  x:=public.finish_shopee_engine_transition(a,1,gen_random_uuid(),NULL,'fixture/final');
   IF x->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'finish failed: %',x; END IF;
   RESET ROLE;
  END LOOP;
 END $$;
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM shopee_engine_private.cutover_receipts) THEN RAISE EXCEPTION 'unexpected cutover receipt'; END IF; END $$;
 -- Four account selector fairness and independence, same scheduler contract.
 UPDATE public.shopee_cycle_state SET updated_at=clock_timestamp()-interval '1 hour'
  WHERE channel_account_id IN ('8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892','d26c7a30-aa4a-4441-8012-600d70453689','f81cb160-badf-4382-863e-b8fd78bdfe7a');
@@ -137,3 +134,4 @@ END $$;
 RESET ROLE;
 ROLLBACK;
 \echo U03.5 exact consolidated proposal and four-account scheduler proof passed
+\echo SHO_U04_U05_FOUR_ACCOUNT_NO_RECEIPT_PASS

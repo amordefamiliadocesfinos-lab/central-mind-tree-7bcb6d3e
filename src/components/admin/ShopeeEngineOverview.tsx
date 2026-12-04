@@ -10,7 +10,6 @@ type EngineAccount = {
  generation: number | null; shop_id: number | null; policy_revision: number | null;
  enabled: boolean | null; paused: boolean | null; expires_at: string | null;
  history_cutoff: number | null; fiscal_mode: string | null; shipping_mode: string | null;
- cutover_receipt_id: string | null; cutover_receipt_expires_at: string | null;
  pending_orders: number; open_refresh: number; open_ship: number; open_label: number;
  lease_present: boolean; halted: boolean; access_current: boolean;
  refresh_current: boolean; authorization_current: boolean;

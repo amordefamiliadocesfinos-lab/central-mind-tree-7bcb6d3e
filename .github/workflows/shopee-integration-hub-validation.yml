@@ -398,6 +398,7 @@ jobs:
           { echo 'BEGIN;'; cat "$GITHUB_WORKSPACE/supabase/proposals/U03_SHOPEE_ENGINE_UNIVERSAL_UNAPPLIED.sql"; echo 'COMMIT;'; } > "$u03migration"
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$u03migration"
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -c "NOTIFY pgrst, 'reload schema';"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -1 -f "$GITHUB_WORKSPACE/drizzle/migrations/0022_sho_u04_u05_simplify_cutover.sql"
           node scripts/shopee-d11-local/verify-u03-auth.mjs
           # G6.5.4: apply only to this already-verified disposable local DB.
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$GITHUB_WORKSPACE/drizzle/migrations/0009_e2_7_shopee_push_persistence.sql"
