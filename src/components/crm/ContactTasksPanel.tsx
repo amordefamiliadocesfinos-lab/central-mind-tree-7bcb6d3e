@@ -147,6 +147,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
     if (!title.trim()) { toast.error('Informe um título'); return; }
     if (!date) { toast.error('Defina a data da próxima ação'); return; }
     if (continuityReview?.taskId===null && title.trim()!==continuityReview.title) { toast.error('Mantenha a ação canônica revisada'); return; }
+    if (continuityReview?.taskId===null && !assignee) { toast.error('Escolha um responsável ou declare sem responsável'); return; }
     if (continuityReview && !time) { toast.error('Defina o horário, sem presumir uma hora'); return; }
     const assignment=taskKind==='next_action'?crmAssignmentSelection(assignee):undefined;
     if(typeof assignment==='string'&&!users.some(u=>u.id===assignment)){toast.error('Responsável não está disponível');return;}
@@ -233,7 +234,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   const openContinuityReview=()=>{
     if(!basis||showForm||blocked||preparingRef.current)return;
     setContinuityReview(basis);setTaskKind('next_action');setTitle(basis.title);
-    setDate(basis.day?parseISO(basis.day):undefined);setTime(basis.time??'');setAssignee('');setShowForm(true);
+    setDate(basis.day?parseISO(basis.day):undefined);setTime(basis.time??'');setAssignee(basis.taskId?'__preserve__':'');setShowForm(true);
   };
   const sortedTasks = [...tasks].sort((a,b) => ({active:0,review:1,historical:2}[classifyCrmTaskDisplayStatus(a.status)] - {active:0,review:1,historical:2}[classifyCrmTaskDisplayStatus(b.status)]));
 
@@ -302,7 +303,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
             autoFocus
           />
           <div className="grid grid-cols-2 gap-2">
-            <Popover>
+            {continuityReview?<Input type="date" aria-label="Data da próxima ação" value={date?format(date,'yyyy-MM-dd'):''} disabled={preparing||blocked} onChange={e=>setDate(e.target.value?parseISO(e.target.value):undefined)} className="h-9 text-xs"/>:<Popover>
               <PopoverTrigger asChild>
                 <Button variant="outline" size="sm" className={cn("h-9 justify-start text-xs font-normal", !date && "text-muted-foreground")}>
                   <CalendarIcon className="h-3 w-3 mr-1.5" />
@@ -312,7 +313,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
               <PopoverContent className="w-auto p-0 pointer-events-auto" align="start">
                 <Calendar mode="single" selected={date} onSelect={value=>{if(!preparing&&!blocked)setDate(value)}} initialFocus locale={ptBR} className="p-3 pointer-events-auto" />
               </PopoverContent>
-            </Popover>
+            </Popover>}
             <div className="relative">
               <Clock className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground pointer-events-none" />
               <Input
@@ -325,13 +326,13 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
               />
             </div>
           </div>
-          {taskKind==='next_action'&&<Select value={assignee||'__preserve__'} onValueChange={setAssignee} disabled={preparing||blocked}>
+          {taskKind==='next_action'&&<Select value={assignee||(continuityReview?.taskId===null?'':'__preserve__')} onValueChange={setAssignee} disabled={preparing||blocked}>
             <SelectTrigger aria-label="Responsável da tarefa" className="h-9 text-xs">
               <User className="h-3 w-3 mr-1.5" />
               <SelectValue placeholder="Responsável (opcional)" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__preserve__" className="text-xs">Manter responsável existente</SelectItem>
+              {continuityReview?.taskId!==null&&<SelectItem value="__preserve__" className="text-xs">Manter responsável existente</SelectItem>}
               <SelectItem value="__unassigned__" className="text-xs">Sem responsável (explícito)</SelectItem>
               {users.map(u => (
                 <SelectItem key={u.id} value={u.id} className="text-xs">{u.name}</SelectItem>
