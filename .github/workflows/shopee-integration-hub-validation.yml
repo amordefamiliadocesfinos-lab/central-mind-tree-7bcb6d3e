@@ -399,6 +399,12 @@ jobs:
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$u03migration"
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -c "NOTIFY pgrst, 'reload schema';"
           node scripts/shopee-d11-local/verify-u03-auth.mjs
+          # G6.5.4: apply only to this already-verified disposable local DB.
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$GITHUB_WORKSPACE/drizzle/migrations/0009_e2_7_shopee_push_persistence.sql"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$GITHUB_WORKSPACE/drizzle/migrations/0015_e2_8_g35_shopee_push_core_runtime_monitor.sql"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$GITHUB_WORKSPACE/supabase/proposals/G6_5_4_SHOPEE_PUSH_DIRECTED_READ_UNAPPLIED.sql"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -c "NOTIFY pgrst, 'reload schema';"
+          node scripts/shopee-d11-local/verify-directed-read.mjs
           mkdir -p "$GITHUB_WORKSPACE/test-results/u03"
           cp "$u03migration" "$GITHUB_WORKSPACE/test-results/u03/"
           sha256sum "$u03migration" | cut -d' ' -f1 > "$GITHUB_WORKSPACE/test-results/u03/sha256.txt"

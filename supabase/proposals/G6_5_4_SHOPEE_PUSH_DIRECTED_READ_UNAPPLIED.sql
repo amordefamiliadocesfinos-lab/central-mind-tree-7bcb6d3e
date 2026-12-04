@@ -51,6 +51,10 @@ CREATE FUNCTION shopee_push_private.reserve_directed_read(p_key text,p_lease uui
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE s jsonb; n integer;
 BEGIN
+ IF current_setting('transaction_isolation')<>'read committed' THEN RETURN NULL; END IF;
+ -- Same canonical account-row lock used by D11 lease acquisition and policy authoring.
+ PERFORM 1 FROM public.shopee_cycle_state WHERE channel_account_id='d26c7a30-aa4a-4441-8012-600d70453689'::uuid FOR UPDATE;
+ IF NOT FOUND THEN RETURN NULL; END IF;
  s:=shopee_push_private.directed_read_scope(p_key,p_lease,p_revision,p_generation);
  IF s IS NULL THEN RETURN NULL; END IF;
  INSERT INTO shopee_push_private.directed_read_attempt(event_key,lease_id,policy_revision,engine_generation)
@@ -67,7 +71,9 @@ RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE n integer;
 BEGIN
  IF p_code IS NULL OR p_code NOT IN ('detail_exact_version','detail_older_version','detail_same_version_conflict','detail_newer_same_status','detail_newer_changed_status','detail_unconfirmed','read_unconfirmed','scope_changed') THEN RETURN false; END IF;
- IF shopee_push_private.directed_read_scope(p_key,p_lease,p_revision,p_generation) IS NULL THEN RETURN false; END IF;
+ IF current_setting('transaction_isolation')<>'read committed' THEN RETURN false; END IF;
+ PERFORM 1 FROM public.shopee_cycle_state WHERE channel_account_id='d26c7a30-aa4a-4441-8012-600d70453689'::uuid FOR UPDATE;
+ IF NOT FOUND OR shopee_push_private.directed_read_scope(p_key,p_lease,p_revision,p_generation) IS NULL THEN RETURN false; END IF;
  UPDATE shopee_push_private.directed_read_attempt SET finished_at=clock_timestamp(),result_code=p_code
  WHERE event_key=p_key AND lease_id=p_lease AND policy_revision=p_revision AND engine_generation=p_generation AND finished_at IS NULL;
  GET DIAGNOSTICS n=ROW_COUNT;

@@ -15,6 +15,8 @@ test('G654 durable event and lease uniqueness in independent PostgreSQL sessions
  CREATE TABLE shopee_push_private.inbox(event_key text PRIMARY KEY,account_id uuid,shop_id bigint,partner_id bigint,order_sn text,order_status text,update_time bigint);
  CREATE TABLE shopee_push_private.outbox(event_key text PRIMARY KEY,dispatch_state text);
  CREATE TABLE public.fixture_scope(lease uuid,revision integer,generation integer,active boolean);
+ CREATE TABLE public.shopee_cycle_state(channel_account_id uuid PRIMARY KEY);
+ INSERT INTO public.shopee_cycle_state VALUES('${a}');
  INSERT INTO public.fixture_scope VALUES('${l}',1,1,true);
  INSERT INTO shopee_push_private.inbox VALUES('${k}','${a}',1357031949,2047685,'FIXTURE123','PROCESSED',100),('${j}','${a}',1357031949,2047685,'FIXTURE456','PROCESSED',101);
  INSERT INTO shopee_push_private.outbox VALUES('${k}','dispatched'),('${j}','dispatched');
