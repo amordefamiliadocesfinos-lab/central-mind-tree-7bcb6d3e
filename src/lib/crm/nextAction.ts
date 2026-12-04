@@ -1,6 +1,7 @@
 import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { refreshCrmLiveContext } from './liveContext';
+import { crmAssignmentPatch } from './continuityReview';
 import { classifyTemporalFact, evaluateTemporalAuthority } from './temporalAuthority';
 
 const CRM_ROOT_NODE_ID = 'd7c76db8-b7e0-4ce1-87ca-21275c346326';
@@ -9,12 +10,15 @@ export const CRM_TASK_SOURCE = 'crm_next_action';
 export interface CrmNextAction {
   title: string | null | undefined;
   dueAt: string | null | undefined;
+  /** Omitted preserves existing assignment. Null explicitly clears it. */
+  assignedTo?: string | null;
 }
 
 export interface SetCrmNextActionInput {
   contactId: string;
   title: string;
   dueAt: string;
+  assignedTo?: string | null;
   /** Use somente quando a ação é um retorno operacional desta conversa. */
   conversationId?: string | null;
   syncConversationReturn?: boolean;
@@ -118,6 +122,7 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
     scheduled_date: format(due, 'yyyy-MM-dd'),
     due_date: format(due, 'yyyy-MM-dd'),
     scheduled_time: format(due, 'HH:mm'),
+    ...crmAssignmentPatch(action.assignedTo),
     updated_at: new Date().toISOString(),
   };
 
@@ -173,7 +178,7 @@ export async function setCrmNextAction(input: SetCrmNextActionInput) {
   }).eq('id', input.contactId);
   if (contactError) throw contactError;
 
-  await syncCrmNextActionTask(input.contactId, { title, dueAt });
+  await syncCrmNextActionTask(input.contactId, { title, dueAt, assignedTo: input.assignedTo });
 
   // A substituição já é segura pela tarefa única; o histórico torna o
   // reagendamento explicável sem criar uma segunda obrigação pendente.
