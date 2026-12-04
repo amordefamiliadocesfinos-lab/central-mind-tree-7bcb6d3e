@@ -12,6 +12,9 @@ import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList, CommandI
 import { useToast } from '@/hooks/use-toast';
 import { FinancialAccount, FinancialCategory } from '@/hooks/useFinancial';
 import { supabase } from '@/integrations/supabase/client';
+import { CardRegularizationPreview } from './CardRegularizationPreview';
+import { CardOwnerReview } from './CardOwnerReview';
+import { decodeCardWriterStatus } from '@/lib/financial/cardOwnerStatus';
 import { Upload, FileText, Trash2, Loader2, AlertTriangle, CheckCircle2, XCircle, Sparkles, User, Package, X, Info } from 'lucide-react';
 import { addDays, format, parse as parseDate, isValid, parseISO } from 'date-fns';
 import * as XLSX from 'xlsx';
@@ -446,6 +449,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [cardDraft,setCardDraft]=useState<ReturnType<typeof prepareCardPurchases>|null>(null);
   const [cardChoices,setCardChoices]=useState<Record<string,{selected:boolean;categoryId:string}>>({});
   const [cardReady,setCardReady]=useState(false);
+  const [legacyReviewReady,setLegacyReviewReady]=useState(false);
+  const [ownerReviewReady,setOwnerReviewReady]=useState(false);
   const [residualId,setResidualId]=useState('');
   type ResidualRow={hash:string;mode:'new'|'link'|'date';source_date:string;due_date:string|null;description:string;amount:string|number;category_id:string;entry_id?:string};
   type ResidualPreview={contract:string;id:string;account_id:string;file_name:string;file_digest:string;rows:ResidualRow[];expires_at:string;receipt:unknown};
@@ -459,8 +464,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const requestingAuthorizationRef=useRef(false);
   useEffect(()=>{setAuthorizationRequest(null);},[open,accountId]);
   useEffect(()=>{
-    let active=true;setCardReady(false);
-    if(open&&originType==='cartao'&&accountId)void Promise.resolve((supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId})).then(({data,error})=>{if(active)setCardReady(!error&&data?.contract==='fin-e3-card-v1'&&data?.ready===true&&data?.account_id===accountId);},()=>{if(active)setCardReady(false);});
+    let active=true;setCardReady(false);setLegacyReviewReady(false);setOwnerReviewReady(false);
+    if(open&&originType==='cartao'&&accountId)void Promise.resolve((supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId})).then(({data,error})=>{if(active){const status=decodeCardWriterStatus(data,accountId,error);setCardReady(status.ordinary);setLegacyReviewReady(status.legacyReview);setOwnerReviewReady(status.ownerReview);}},()=>{if(active){setCardReady(false);setLegacyReviewReady(false);setOwnerReviewReady(false);}});
     return()=>{active=false;};
   },[open,originType,accountId,cardStatusRefresh]);
   const [writerReady,setWriterReady]=useState(false);
@@ -904,7 +909,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     let submitted=false;
     try{
       const {data:status,error:statusError}=await (supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId});
-      if(statusError||status?.contract!=='fin-e3-card-v1'||status?.ready!==true||status?.account_id!==accountId){setCardReady(false);throw Error('Escritor de cartão indisponível.');}
+      if(!decodeCardWriterStatus(status,accountId,statusError).ordinary){setCardReady(false);setOwnerReviewReady(false);setLegacyReviewReady(false);throw Error('Escritor de cartão indisponível.');}
       const payload=selectedCardPurchases.map(r=>({mode:'new',type:'pagar',hash:r.hash,description:r.description,external_id:r.externalId,movement_date:r.date,value:(r.cents/100).toFixed(2),category_id:cardChoices[r.hash].categoryId}));
       submitted=true;
       const {data,error}=await (supabase.rpc as any)('fin_e3_import_card_purchases_v1',{p_account:accountId,p_file_name:file.name,p_rows:payload});
@@ -922,7 +927,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   };
 
   const readReviewedResidual=async()=>{
-    if(!file||!cardReview||!cardReady||submitting.current||readingRef.current||!residualId.trim())return;
+    if(!file||!cardReview||!legacyReviewReady||submitting.current||readingRef.current||!residualId.trim())return;
     submitting.current=true;setImporting(true);setResidualPreview(null);setResidualConfirmed(false);
     try{
       const id=residualId.trim();
@@ -937,7 +942,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     finally{submitting.current=false;setImporting(false);}
   };
   const applyReviewedResidual=async()=>{
-    if(!residualPreview||!residualConfirmed||!cardReady||reviewRequired||submitting.current||readingRef.current)return;
+    if(!residualPreview||!residualConfirmed||!legacyReviewReady||reviewRequired||submitting.current||readingRef.current)return;
     submitting.current=true;setImporting(true);let submitted=false;
     try{
       submitted=true;
@@ -1118,6 +1123,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           <section className="space-y-3">
             <div className="rounded border p-3 space-y-1">
               <strong>{cardReady?'Conferência e seleção de compras OFX':'Conferência de fatura OFX — somente leitura'}</strong>
+              {ownerReviewReady&&<p className="text-sm">Sessão com autoridade financeira do proprietário. Não exige solicitação temporária para registrar compras ou confirmar uma revisão.</p>}
               <p className="text-sm">{accounts.find(a=>a.id===accountId)?.name} · {cardReview.header.start||'Início não informado'} a {cardReview.header.end||'Fim não informado'}</p>
               <p className="text-xs text-muted-foreground">Correspondência histórica por identificador e conta selecionada; não confirma a quitação bancária. A conferência não altera o Financeiro.</p>
             </div>
@@ -1156,7 +1162,11 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <div className="flex flex-wrap justify-between items-center gap-2"><span>{selectedCardPurchases.length} selecionada(s) · {moneyCents(selectedCardPurchases.reduce((n,r)=>n+r.cents,0))}</span><Button disabled={!canImportCard} onClick={handleCardImport}>{importing?'Processando…':'Registrar compras selecionadas'}</Button></div>
               </div>
             )}
-            {cardReady&&residualSchemaReady&&<section className="rounded border p-3 space-y-2">
+            {ownerReviewReady&&residualSchemaReady&&file?<CardOwnerReview accountId={accountId} file={file} lines={cardReview.rows} categories={activeCategories} disabled={importing||reviewRequired}
+              onBusyChange={busy=>{submitting.current=busy;setImporting(busy);}}
+              onImported={()=>{submitting.current=false;onImported?.();handleClose();}}
+              onUncertain={()=>{setReviewRequired(true);onImported?.();}}/>:<CardRegularizationPreview accountId={accountId} lines={cardReview.rows}/>}
+            {legacyReviewReady&&!ownerReviewReady&&residualSchemaReady&&<section className="rounded border p-3 space-y-2">
               <strong>Revisão protegida de pendências da fatura</strong>
               <p className="text-xs text-muted-foreground">Use o código da revisão aprovada para este arquivo e sessão. Não libera duplicidades automaticamente.</p>
               <div className="flex gap-2"><Input aria-label="Código da revisão" value={residualId} disabled={importing||reviewRequired} onChange={e=>{setResidualId(e.target.value);setResidualPreview(null);setResidualConfirmed(false);}} placeholder="Código da revisão aprovada"/><Button variant="outline" disabled={importing||reviewRequired||!residualId.trim()} onClick={readReviewedResidual}>Conferir revisão</Button></div>
