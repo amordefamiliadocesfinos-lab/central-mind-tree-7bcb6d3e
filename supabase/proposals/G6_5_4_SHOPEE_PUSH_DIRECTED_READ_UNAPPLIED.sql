@@ -51,6 +51,7 @@ CREATE FUNCTION shopee_push_private.reserve_directed_read(p_key text,p_lease uui
 RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE s jsonb; n integer;
 BEGIN
+ IF NOT shopee_engine_private.lock_effect_scope('d26c7a30-aa4a-4441-8012-600d70453689'::uuid,1357031949,2047685,'d11',p_generation,p_lease,p_revision) THEN RETURN NULL; END IF;
  s:=shopee_push_private.directed_read_scope(p_key,p_lease,p_revision,p_generation);
  IF s IS NULL THEN RETURN NULL; END IF;
  INSERT INTO shopee_push_private.directed_read_attempt(event_key,lease_id,policy_revision,engine_generation)
@@ -67,6 +68,7 @@ RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE n integer;
 BEGIN
  IF p_code IS NULL OR p_code NOT IN ('detail_exact_version','detail_older_version','detail_same_version_conflict','detail_newer_same_status','detail_newer_changed_status','detail_unconfirmed','read_unconfirmed','scope_changed') THEN RETURN false; END IF;
+ IF NOT shopee_engine_private.lock_effect_scope('d26c7a30-aa4a-4441-8012-600d70453689'::uuid,1357031949,2047685,'d11',p_generation,p_lease,p_revision) THEN RETURN false; END IF;
  IF shopee_push_private.directed_read_scope(p_key,p_lease,p_revision,p_generation) IS NULL THEN RETURN false; END IF;
  UPDATE shopee_push_private.directed_read_attempt SET finished_at=clock_timestamp(),result_code=p_code
  WHERE event_key=p_key AND lease_id=p_lease AND policy_revision=p_revision AND engine_generation=p_generation AND finished_at IS NULL;
