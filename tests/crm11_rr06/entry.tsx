@@ -17,7 +17,7 @@ import { getMetaWindowPresentation, hasMetaWindowEvidenceMismatch, isMetaCustome
 import {advanceCrmSuggestionEpoch,createCrmSuggestionHandoff,decideCrmSuggestion,emptyCrmSuggestionReview,getCrmDraftPreparationDecision,type CrmSuggestionEpoch} from '../../src/lib/crm/suggestionReview';
 import {resolveCrmAttendanceOpenRequest} from '../../src/lib/crm/resultRegistrationPresentation';
 import {CrmAssistantCard,type CrmAssistantAnalysis} from '../../src/components/crm/CrmAssistantCard';
-import { crmAssignmentPatch, crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, crmUniqueOfficialTask, type CrmContinuityTask } from '../../src/lib/crm/continuityReview';
+import { crmAssignmentPatch, crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, crmContinuityFactsMatch, crmUniqueOfficialTask, type CrmContinuityTask } from '../../src/lib/crm/continuityReview';
 function assert(ok: unknown, label: string) { if (!ok) throw Error(label); }
 const due='2026-12-03T12:00:00Z';
 const receipt: CrmWriteReceipt={contactId:'lab-a',conversationId:'conv-a',kind:'result',label:'Reposição solicitada',resultCode:'CRM-RES-032',recordedAt:'2026-12-02T20:00:00Z',actionTitle:'Conduzir nova compra',dueAt:null,status:'reading',startedAtMs:100,sessionScope:'lab-only'};
@@ -102,6 +102,16 @@ async function verifyPure() {
  const expected={contactId:'lab-a',source:'crm_next_action',title:'Retomar contato',day:'2026-12-05',time:'14:30',assignedTo:'user-a',taskId:'task-a'};
  const row={...task,title:'Retomar contato'};
  check(hasConfirmedCrmTask(expected,[row])&&!hasConfirmedCrmTask(expected,[{...row,assigned_to:'user-b'}])&&!hasConfirmedCrmTask(expected,[{...row,id:'other'}]),'S2 readback responsável e identidade');
+ const e={conversationId:'conv-a',resultCode:'CRM-RES-008',resultAt:'2026-12-03T12:00:00Z',lastInboundAt:'2026-12-03T10:00:00Z',lastMessageAt:'2026-12-03T11:00:00Z',stage:'negociacao',status:'open',needsReply:false,returnAt:null,blocked:false};
+ const unscheduled={...input,action:{...input.action,source:'contact' as const},rows:[],evidence:e};
+ const planned=crmContinuityBasis(unscheduled);
+ check(planned?.taskId===null&&planned.day===null&&planned.time===null&&planned.assignedTo===null,'S2 preparação sem tarefa com intenção canônica registrada');
+ check(crmContinuityBasis({...unscheduled,action:null})===null&&crmContinuityBasis({...unscheduled,evidence:{...e,resultCode:'CRM-RES-002'}})===null,'S2 ausência ou incompatibilidade de fundamento');
+ check(crmContinuityBasis({...unscheduled,evidence:{...e,lastInboundAt:'2026-12-04T12:00:00Z'}})===null&&crmContinuityBasis({...unscheduled,evidence:{...e,needsReply:true}})===null,'S2 fato posterior ou resposta pendente impede retomada');
+ check(crmContinuityBasis({...unscheduled,rows:[task]})===null&&crmContinuityBasis({...unscheduled,rows:null})===null,'S2 não substitui obrigação existente nem leitura ausente');
+ const conv={id:'conv-a',status:'open',needs_reply:false,return_at:null,last_inbound_at:e.lastInboundAt,last_message_at:e.lastMessageAt};
+ const fact={interaction_date:e.resultAt,event_metadata:{result_code:e.resultCode}};
+ check(crmContinuityFactsMatch(e,conv,fact)&&!crmContinuityFactsMatch(e,{...conv,needs_reply:true},fact)&&!crmContinuityFactsMatch(e,conv,null),'S2 fatos oficiais conferidos antes da confirmação');
  return checked;
 }
 function Lab(){
