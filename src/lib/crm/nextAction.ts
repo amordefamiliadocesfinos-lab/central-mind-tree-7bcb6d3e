@@ -192,14 +192,18 @@ export async function setCrmNextAction(input: SetCrmNextActionInput) {
         { kind: 'next_action', dependency: 'conversation_context', scheduledAt: previousDueAt },
       )
     : null;
-  const { error: contactError } = await supabase.from('contacts').update({
+  const contactUpdate = supabase.from('contacts').update({
     next_action_text: title,
     next_action_date: dueAt,
     // Compatibilidade temporária com os filtros e cartões legados.
     next_contact_date: dueAt,
     updated_at: new Date().toISOString(),
   }).eq('id', input.contactId);
-  if (contactError) throw contactError;
+  if(input.expectedTaskId===null){
+    const {data,error}=await contactUpdate.eq('next_action_text',input.expectedContactTitle!).eq('commercial_opt_out',false).is('next_action_date',null).is('next_contact_date',null).select('id').maybeSingle();
+    if(error)throw error;
+    if(data?.id!==input.contactId)throw new Error('Intenção registrada alterada durante a confirmação. Efeito a conferir.');
+  }else{const {error}=await contactUpdate;if(error)throw error;}
 
   await syncCrmNextActionTask(input.contactId, { title, dueAt, assignedTo: input.assignedTo, expectedTaskId:input.expectedTaskId });
 
