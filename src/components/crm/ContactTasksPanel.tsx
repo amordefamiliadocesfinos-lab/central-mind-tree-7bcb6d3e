@@ -15,7 +15,7 @@ import { toast } from 'sonner';
 import { clearCrmNextAction, completeCrmNextAction, CRM_TASK_SOURCE, setCrmNextAction } from '@/lib/crm/nextAction';
 import { clearCrmReactivation, CRM_REACTIVATION_SOURCE, setCrmReactivation } from '@/lib/crm/reactivation';
 import { hasConfirmedCrmTask, classifyCrmTaskDisplayStatus, type CrmTaskReadbackExpectation } from '@/lib/crm/attendanceCommandSafety';
-import { crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, type CrmContinuityBasis } from '@/lib/crm/continuityReview';
+import { crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, type CrmContinuityBasis, type CrmContinuityEvidence } from '@/lib/crm/continuityReview';
 
 interface Task {
   id: string;
@@ -41,13 +41,13 @@ const PRESETS = [
 
 type TaskKind = 'next_action' | 'reactivation';
 
-export function ContactTasksPanel({ contactId, commercialOptOut = false, continuityKey, currentAction, onContinuitySaved, onReviewChange }: { contactId: string; commercialOptOut?: boolean; continuityKey?: string; currentAction?: { contactId: string; title: string | null; dueAt: string | null; source: 'official_task' | 'contact' } | null; onContinuitySaved?: () => void; onReviewChange?: (active:boolean)=>void }) {
+export function ContactTasksPanel({ contactId, commercialOptOut = false, continuityKey, currentAction, continuityEvidence, onContinuitySaved, onReviewChange }: { contactId: string; commercialOptOut?: boolean; continuityKey?: string; currentAction?: { contactId: string; title: string | null; dueAt: string | null; source: 'official_task' | 'contact' } | null; continuityEvidence?: CrmContinuityEvidence | null; onContinuitySaved?: () => void; onReviewChange?: (active:boolean)=>void }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState(false);
   const [readScope, setReadScope] = useState<string | null>(null);
-  const currentScope = JSON.stringify([contactId,continuityKey??'',currentAction??null,commercialOptOut]);
+  const currentScope = JSON.stringify([contactId,continuityKey??'',currentAction??null,commercialOptOut,continuityEvidence??null]);
   const currentScopeRef = useRef(currentScope);
   currentScopeRef.current = currentScope;
   const [showForm, setShowForm] = useState(false);
@@ -146,32 +146,34 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
     if (preparingRef.current || (previous && previous.status !== 'confirmed')) return;
     if (!title.trim()) { toast.error('Informe um título'); return; }
     if (!date) { toast.error('Defina a data da próxima ação'); return; }
+    if (continuityReview?.taskId===null && title.trim()!==continuityReview.title) { toast.error('Mantenha a ação canônica revisada'); return; }
     if (continuityReview && !time) { toast.error('Defina o horário, sem presumir uma hora'); return; }
     const assignment=taskKind==='next_action'?crmAssignmentSelection(assignee):undefined;
     if(typeof assignment==='string'&&!users.some(u=>u.id===assignment)){toast.error('Responsável não está disponível');return;}
     const dueAt = new Date(`${format(date, 'yyyy-MM-dd')}T${time || '09:00'}:00`);
     if (Number.isNaN(dueAt.getTime())) { toast.error('Data inválida'); return; }
+    if(continuityReview?.taskId===null&&dueAt.getTime()<=Date.now()){toast.error('Defina um momento futuro para a retomada');return;}
     const id = contactId;
     if(continuityReview){
       const scope=currentScope;
       preparingRef.current=true;setPreparing(true);
       try{
         const rows=await fetchTasks();
-        const fresh=crmContinuityBasis({contactId:id,scope,action:currentAction??null,rows,restricted:commercialOptOut});
+        const fresh=crmContinuityBasis({contactId:id,scope,action:currentAction??null,rows,restricted:commercialOptOut,evidence:continuityEvidence});
         if(!mountedRef.current||currentScopeRef.current!==scope||!crmContinuityStillCurrent(continuityReview,fresh)){
           toast.warning('Obrigação alterada ou leitura indisponível. Revise novamente; nada foi gravado.');return;
         }
       }catch(error){console.error(error);toast.warning('Não foi possível conferir a obrigação; nada foi gravado.');return;}
       finally{preparingRef.current=false;setPreparing(false)}
     }
-    const expected: CrmTaskReadbackExpectation = { contactId: id, source: taskKind === 'reactivation' ? CRM_REACTIVATION_SOURCE : CRM_TASK_SOURCE, title: title.trim(), day: format(dueAt,'yyyy-MM-dd'), time: format(dueAt,'HH:mm'), assignedTo: assignment===undefined?continuityReview?.assignedTo:assignment, taskId:continuityReview?.taskId };
+    const expected: CrmTaskReadbackExpectation = { contactId: id, source: taskKind === 'reactivation' ? CRM_REACTIVATION_SOURCE : CRM_TASK_SOURCE, title: title.trim(), day: format(dueAt,'yyyy-MM-dd'), time: format(dueAt,'HH:mm'), assignedTo: assignment===undefined?continuityReview?.assignedTo:assignment, taskId:continuityReview?.taskId??undefined };
     const attempt: Receipt = { expected, status:'writing', startedAt: performance.now() };
     putReceipt(id, attempt);
     try {
       if (taskKind === 'reactivation') {
         await setCrmReactivation(contactId, { title: title.trim(), dueAt: dueAt.toISOString() });
       } else {
-        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString(), assignedTo:assignment,expectedTaskId:continuityReview?.taskId });
+        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString(), assignedTo:assignment,expectedTaskId:continuityReview?.taskId,expectedContactTitle:continuityReview?.taskId===null?continuityReview.title:undefined });
       }
     } catch (error) {
       console.error(error);
@@ -217,7 +219,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   const tasksCurrent = !loading && !readError && readScope === currentScope;
   const overdueCount = tasksCurrent ? tasks.filter(t => classifyCrmTaskDisplayStatus(t.status) === 'active' && t.scheduled_date && isBefore(parseISO(t.scheduled_date), today)).length : 0;
   const action = currentAction?.contactId === contactId ? currentAction : null;
-  const basis=crmContinuityBasis({contactId,scope:currentScope,action,rows:tasksCurrent?tasks:null,restricted:commercialOptOut});
+  const basis=crmContinuityBasis({contactId,scope:currentScope,action,rows:tasksCurrent?tasks:null,restricted:commercialOptOut,evidence:continuityEvidence});
   const staleReview=Boolean(continuityReview&&!crmContinuityStillCurrent(continuityReview,basis));
   const openContinuityReview=()=>{
     if(!basis||showForm||blocked||preparingRef.current)return;
@@ -281,9 +283,9 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
       {/* Form */}
       {showForm && (
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
-          {continuityReview&&<div className="space-y-1 text-xs" aria-label="Revisão de continuidade"><p className="font-semibold">Revisar obrigação existente · ajustes ainda não registrados</p><p>O formulário atualiza a obrigação oficial, sem registrar novo Resultado. Confira título, prazo e responsável antes de confirmar.</p><p>Responsável registrado: {continuityReview.assignedTo?(users.find(u=>u.id===continuityReview.assignedTo)?.name??'Atribuído · identificação indisponível'):'Não atribuído'}</p>{staleReview&&<p role="status" className="text-destructive">Contexto alterado ou leitura indisponível. Cancele e revise novamente; sua edição foi preservada.</p>}</div>}
+          {continuityReview&&<div className="space-y-1 text-xs" aria-label="Revisão de continuidade"><p className="font-semibold">{continuityReview.taskId?'Revisar obrigação existente · ajustes ainda não registrados':'Preparar retomada · nenhuma tarefa registrada'}</p><p>{continuityReview.taskId?'O formulário atualiza a obrigação oficial, sem registrar novo Resultado.':'Intenção registrada e Resultado compatível. Confirme motivo, data, horário e responsável antes de programar. Não registra novo Resultado.'}</p>{continuityReview.reason&&<p>Motivo canônico: {continuityReview.reason}</p>}<p>Responsável registrado: {continuityReview.assignedTo?(users.find(u=>u.id===continuityReview.assignedTo)?.name??'Atribuído · identificação indisponível'):'Não atribuído'}</p>{staleReview&&<p role="status" className="text-destructive">Contexto alterado ou leitura indisponível. Cancele e revise novamente; sua edição foi preservada.</p>}</div>}
           <Input
-            disabled={preparing||blocked}
+            disabled={preparing||blocked||continuityReview?.taskId===null}
             placeholder={taskKind === 'reactivation' ? 'Motivo da reativação...' : 'Próxima ação...'}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -328,7 +330,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
           </Select>}
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={preparing} onClick={resetForm}>
-              <X className="h-3 w-3 mr-1" /> Cancelar
+              <X className="h-3 w-3 mr-1" /> {continuityReview?'Rejeitar revisão / cancelar':'Cancelar'}
             </Button>
             <Button size="sm" className="h-7 text-xs" onClick={createTask} disabled={!title.trim() || blocked || preparing || staleReview}>
               {continuityReview?'Confirmar continuidade':taskKind === 'reactivation' ? 'Programar reativação' : 'Criar próxima ação'}
@@ -341,7 +343,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
         <div className="rounded-md border p-2 text-xs space-y-1">
           <p className="font-medium">{action.source === 'official_task' ? 'Obrigação oficial na Inbox' : 'Próxima Ação registrada no contato'}</p>
           <p>{action.title || 'Sem título registrado'}{basis?` · ${basis.day??'sem data'}${basis.time?' às '+basis.time:' · horário não definido'}`:action.source==='official_task'?' · confira prazo na lista oficial':action.dueAt?' · '+new Date(action.dueAt).toLocaleString('pt-BR'):' · sem prazo registrado'}</p>
-          {basis&&!showForm&&!blocked&&<Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={openContinuityReview}>Revisar continuidade</Button>}
+          {basis&&!showForm&&!blocked&&<Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={openContinuityReview}>{basis.taskId?'Revisar continuidade':'Preparar retomada'}</Button>}
           {action.source === 'contact' && <p className="text-muted-foreground">Referência de continuidade; não equivale a uma tarefa agendada. Confira o trabalho ainda necessário.</p>}
         </div>
       )}
