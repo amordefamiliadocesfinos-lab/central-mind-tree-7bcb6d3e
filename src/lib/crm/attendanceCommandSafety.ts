@@ -86,16 +86,18 @@ export interface CrmTaskReadbackExpectation {
   title: string;
   day: string;
   time: string;
+  assignedTo?: string | null;
 }
 export function hasConfirmedCrmTask(expectation: CrmTaskReadbackExpectation, rows: readonly {
   contact_id: string | null; source: string | null; title: string; status: string;
-  scheduled_date: string | null; scheduled_time: string | null;
+  scheduled_date: string | null; scheduled_time: string | null; assigned_to?: string | null;
 }[] | null): boolean {
   if (!rows) return false;
   const active = rows.filter(row => row.contact_id === expectation.contactId
     && row.source === expectation.source && ['pendente','andamento'].includes(row.status));
   return active.length === 1 && active[0].title === expectation.title
-    && active[0].scheduled_date === expectation.day && active[0].scheduled_time?.slice(0,5) === expectation.time;
+    && active[0].scheduled_date === expectation.day && active[0].scheduled_time?.slice(0,5) === expectation.time
+    && (expectation.assignedTo === undefined || active[0].assigned_to === expectation.assignedTo);
 }
 
 /** RR01: recorded status, not a claim of actual task execution. */
