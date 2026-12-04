@@ -6,6 +6,7 @@ on:
       - 'src/lib/crm/privateDocumentPilot*'
       - 'src/lib/crm/audioReview*'
       - 'src/lib/crm/videoReview*'
+      - 'src/lib/crm/multimodalEvidence*'
       - 'src/components/crm/CrmAudioReview.tsx'
       - 'src/components/crm/CrmPrivateDocumentPilot.tsx'
       - 'src/components/crm/CrmOperationalDocumentAccess.tsx'
@@ -40,6 +41,8 @@ jobs:
           node --test /tmp/crm-audio-review.mjs
           npx esbuild src/lib/crm/videoReview.test.ts --bundle --platform=node --format=esm --outfile=/tmp/crm-video-review.mjs
           node --test /tmp/crm-video-review.mjs
+          npx esbuild src/lib/crm/multimodalEvidence.test.ts --bundle --platform=node --format=esm --outfile=/tmp/crm-multimodal-evidence.mjs
+          node --test /tmp/crm-multimodal-evidence.mjs
       - run: npm run build
   candidate-package:
     runs-on: ubuntu-24.04

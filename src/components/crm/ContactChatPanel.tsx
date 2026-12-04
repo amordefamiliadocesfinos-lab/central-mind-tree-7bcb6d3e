@@ -21,6 +21,7 @@ import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentRevie
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { CrmAudioReview } from './CrmAudioReview';
 import { audioAttachmentReference, sameAudioScope, type CrmAudioEvidence } from '@/lib/crm/audioReview';
+import { mediaModality, updateMediaEvidence, visibleMediaEvidence, retainAvailableMediaEvidence, type CrmMediaEvidenceSlots } from '@/lib/crm/multimodalEvidence';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
 import { advanceCrmSuggestionEpoch, createCrmSuggestionHandoff, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
@@ -115,27 +116,32 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   } | null>(null);
   const [followUpCycle, setFollowUpCycle] = useState<FollowUpCycleState | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [audioEvidence,setAudioEvidence]=useState<CrmAudioEvidence|null>(null);
+  const [mediaEvidence,setMediaEvidence]=useState<CrmMediaEvidenceSlots>([]);
+  const visibleMedia=visibleMediaEvidence(mediaEvidence,{contactId,conversationId,knownConversationId});
+  const audioEvidence=visibleMedia.find(e=>mediaModality(e)==='audio')??null;
+  const videoEvidence=visibleMedia.find(e=>mediaModality(e)==='video')??null;
+  const videoPlayers=useRef(new Map<string,HTMLVideoElement>());
   const audioScopeRef=useRef({contactId,conversationId,knownConversationId});
   audioScopeRef.current={contactId,conversationId,knownConversationId};
   const onAudioEvidence=(scope:{contactId:string;conversationId:string;messageId:string},evidence:CrmAudioEvidence|null)=>{
     const current=audioScopeRef.current;
     if(current.contactId!==scope.contactId||current.conversationId!==scope.conversationId||(current.knownConversationId&&current.knownConversationId!==scope.conversationId))return;
-    setAudioEvidence(previous=>evidence??(sameAudioScope(previous,scope)?null:previous));
+    if(evidence&&!sameAudioScope(evidence,scope))return;
+    setMediaEvidence(previous=>updateMediaEvidence(previous,current,scope,evidence));
     if(evidence)onAssistantRequested?.();
   };
-  useEffect(()=>{setAudioEvidence(null)},[contactId,knownConversationId,conversationId]);
+  useEffect(()=>{setMediaEvidence([])},[contactId,knownConversationId,conversationId]);
   useEffect(()=>{
     let actor:string|null|undefined;
     const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
       const currentActor=session?.user.id??null;
-      if(event==='SIGNED_OUT'||(actor!==undefined&&actor!==currentActor))setAudioEvidence(null);
+      if(event==='SIGNED_OUT'||(actor!==undefined&&actor!==currentActor))setMediaEvidence([]);
       actor=currentActor;
     });
     return()=>subscription.unsubscribe();
   },[]);
   useEffect(()=>{
-    setAudioEvidence(evidence=>evidence&&messages.some(m=>m.id===evidence.messageId&&m.conversation_id===evidence.conversationId&&!!audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m,evidence.modality==='video'?'video':'audio'))?evidence:null);
+    setMediaEvidence(previous=>retainAvailableMediaEvidence(previous,import.meta.env.VITE_SUPABASE_URL,messages));
   },[messages]);
   const [commercialOptOut, setCommercialOptOut] = useState(() => knownCommercialOptOut ?? false);
   const [loading, setLoading] = useState(true);
@@ -688,10 +694,10 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                     <CrmAudioReview key={'audio|'+contactId+'|'+conversationId+'|'+m.id} scope={{contactId,conversationId,messageId:m.id}} onEvidence={onAudioEvidence} active={sameAudioScope(audioEvidence,{contactId,conversationId,messageId:m.id})}/>
                   )}
                   {m.media_url && m.message_type === 'video' && (
-                    <video controls preload="metadata" className="mb-1 max-h-72 max-w-full rounded-md" src={m.media_url} />
+                    <video ref={element=>{if(element)videoPlayers.current.set(m.id,element);else videoPlayers.current.delete(m.id)}} controls preload="metadata" className="mb-1 max-h-72 max-w-full rounded-md" src={m.media_url} />
                   )}
                   {conversationMeta?.channel==='whatsapp'&&conversationId&&conversationId===m.conversation_id&&(!knownConversationId||knownConversationId===conversationId)&&audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m,'video')&&(
-                    <CrmAudioReview key={'video|'+contactId+'|'+conversationId+'|'+m.id} mode="video" scope={{contactId,conversationId,messageId:m.id}} onEvidence={onAudioEvidence} active={sameAudioScope(audioEvidence,{contactId,conversationId,messageId:m.id})}/>
+                    <CrmAudioReview key={'video|'+contactId+'|'+conversationId+'|'+m.id} mode="video" scope={{contactId,conversationId,messageId:m.id}} onEvidence={onAudioEvidence} active={sameAudioScope(videoEvidence,{contactId,conversationId,messageId:m.id})} getVideoTime={()=>{const player=videoPlayers.current.get(m.id);return player&&player.readyState>=1?player.currentTime:null}}/>
                   )}
                   {m.media_url && !['image', 'audio', 'ptt', 'voice', 'video'].includes(m.message_type) && (
                     <a href={m.media_url} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-1 underline underline-offset-2">
@@ -747,8 +753,10 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           <CrmAssistantCard
           analyzing={analyzing}
           documentEvidence={documentEvidence?.contactId===contactId && documentEvidence.conversationId===conversationId ? documentEvidence : null}
-          audioEvidence={audioEvidence?.contactId===contactId&&audioEvidence.conversationId===conversationId&&(!knownConversationId||knownConversationId===conversationId)?audioEvidence:null}
-          onDismissAudioEvidence={()=>setAudioEvidence(null)}
+          audioEvidence={audioEvidence}
+          videoEvidence={videoEvidence}
+          onDismissAudioEvidence={()=>{if(audioEvidence)onAudioEvidence(audioEvidence,null)}}
+          onDismissVideoEvidence={()=>{if(videoEvidence)onAudioEvidence(videoEvidence,null)}}
           documentContactType={documentContactType}
           documentMessages={messages}
           onDismissDocumentEvidence={onDismissDocumentEvidence}
