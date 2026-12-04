@@ -95,6 +95,17 @@ BEGIN
    SELECT * INTO e FROM public.financial_entries WHERE id=r.entry_id FOR UPDATE;
    IF e.id IS NULL OR e.value_paid<>0 OR e.payment_date IS NOT NULL OR e.is_conciliated OR EXISTS(SELECT 1 FROM public.financial_movements WHERE entry_id=e.id) THEN RAISE EXCEPTION 'reviewed target changed or settled'; END IF;
    IF r.mode='link' THEN
+    -- The explicit target is in the snapshot, but another identical manual
+    -- obligation could have appeared outside the source-date window.
+    IF e.purchase_order_id IS NULL AND (SELECT count(*) FROM public.financial_entries m
+      WHERE m.lifecycle_status='active' AND m.type='pagar' AND m.account_id=q.account_id
+      AND m.purchase_order_id IS NULL AND m.order_id IS NULL
+      AND m.import_hash IS NULL AND m.import_source IS NULL
+      AND m.value=r.amount AND m.due_date=r.due_date AND m.category_id=r.category_id
+      AND lower(btrim(m.description))=lower(btrim(r.description))
+      AND m.value_paid=0 AND m.payment_date IS NULL AND NOT m.is_conciliated
+      AND NOT EXISTS(SELECT 1 FROM public.financial_movements fm WHERE fm.entry_id=m.id))<>1
+    THEN RAISE EXCEPTION 'reviewed manual link no longer unique'; END IF;
     UPDATE public.financial_entries SET account_id=q.account_id,category_id=r.category_id,import_source='extrato_cartao',import_file_name=q.file_name,import_file_type='ofx',imported_at=clock_timestamp(),imported_by=auth.uid()::text,import_hash=r.hash,import_external_id=r.hash,import_transaction_date=r.source_date,updated_at=now() WHERE id=e.id;
    ELSE
     UPDATE public.financial_entries SET due_date=r.due_date,import_transaction_date=r.source_date,competence_date=coalesce(e.competence_date,r.source_date),updated_at=now() WHERE id=e.id;
