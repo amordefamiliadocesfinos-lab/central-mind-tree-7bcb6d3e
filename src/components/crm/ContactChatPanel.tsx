@@ -135,7 +135,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     return()=>subscription.unsubscribe();
   },[]);
   useEffect(()=>{
-    setAudioEvidence(evidence=>evidence&&messages.some(m=>m.id===evidence.messageId&&m.conversation_id===evidence.conversationId&&!!audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m))?evidence:null);
+    setAudioEvidence(evidence=>evidence&&messages.some(m=>m.id===evidence.messageId&&m.conversation_id===evidence.conversationId&&!!audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m,evidence.modality==='video'?'video':'audio'))?evidence:null);
   },[messages]);
   const [commercialOptOut, setCommercialOptOut] = useState(() => knownCommercialOptOut ?? false);
   const [loading, setLoading] = useState(true);
@@ -689,6 +689,9 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                   )}
                   {m.media_url && m.message_type === 'video' && (
                     <video controls preload="metadata" className="mb-1 max-h-72 max-w-full rounded-md" src={m.media_url} />
+                  )}
+                  {conversationMeta?.channel==='whatsapp'&&conversationId&&conversationId===m.conversation_id&&(!knownConversationId||knownConversationId===conversationId)&&audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m,'video')&&(
+                    <CrmAudioReview key={'video|'+contactId+'|'+conversationId+'|'+m.id} mode="video" scope={{contactId,conversationId,messageId:m.id}} onEvidence={onAudioEvidence} active={sameAudioScope(audioEvidence,{contactId,conversationId,messageId:m.id})}/>
                   )}
                   {m.media_url && !['image', 'audio', 'ptt', 'voice', 'video'].includes(m.message_type) && (
                     <a href={m.media_url} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-1 underline underline-offset-2">

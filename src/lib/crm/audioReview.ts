@@ -9,14 +9,15 @@ export const CRM_AUDIO_LANGUAGE = 'pt-BR';
 export type AudioAttachment = { sender:string; message_type:string; media_url?:string|null; media_mime_type?:string|null };
 export type AudioReference = { url:string; mime:string; actorId:string };
 export type AudioOrigin = 'local_recognition'|'local_reviewed'|'operator_transcription';
-export type CrmAudioEvidence = CrmPrivateReviewScope & { transcript:string; origin:AudioOrigin; topics:{label:string;excerpt:string}[] };
+export type CrmVideoFrameEvidence={seconds:number;text:string;confidence:number};
+export type CrmAudioEvidence = CrmPrivateReviewScope & { transcript:string; origin:AudioOrigin; topics:{label:string;excerpt:string}[]; modality?:'video'; frames?:CrmVideoFrameEvidence[] };
 const uuid=(s:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const mimes=new Set(['audio/ogg','audio/opus','audio/mpeg','audio/mp4','audio/aac','audio/wav','audio/x-wav','audio/webm','audio/flac','audio/x-m4a']);
 export const audioMime=(value:string|null|undefined)=>value?.split(';')[0].trim().toLowerCase()??'';
-export function audioAttachmentReference(projectUrl:string,m:AudioAttachment){
- if(m.sender!=='customer'||!['audio','ptt','voice'].includes(m.message_type)||!m.media_url)return null;
+export function audioAttachmentReference(projectUrl:string,m:AudioAttachment,mode:'audio'|'video'='audio'){
+ if(m.sender!=='customer'||!(mode==='video'?m.message_type==='video':['audio','ptt','voice'].includes(m.message_type))||!m.media_url)return null;
  const mime=audioMime(m.media_mime_type);
- if(!mimes.has(mime))return null;
+ if(!(mode==='video'?['video/mp4','video/webm','video/quicktime'].includes(mime):mimes.has(mime)))return null;
  try{
   const project=new URL(projectUrl),url=new URL(m.media_url),prefix='/storage/v1/object/public/media/';
   if(project.protocol!=='https:'||! /^[a-z0-9]+\.supabase\.co$/.test(project.hostname)||project.port||project.username||project.password||project.pathname!=='/'||project.search||project.hash)return null;
@@ -43,15 +44,15 @@ export function projectAudioEvidence(scope:CrmPrivateReviewScope,text:string,ori
  const topics=categories.flatMap(([label,rule])=>{const line=lines.find(x=>rule.test(x));return line&&line.length<=320?[{label,excerpt:line}]:[]});
  return {...scope,transcript,origin,topics};
 }
-export async function readAudioBytes(ref:AudioReference,signal:AbortSignal,request:typeof fetch=fetch){
+export async function readAudioBytes(ref:AudioReference,signal:AbortSignal,request:typeof fetch=fetch,maxBytes=CRM_AUDIO_MAX_BYTES){
  if(signal.aborted)throw new Error('cancelled');
  const response=await request(ref.url,{method:'GET',signal,credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
  const contentType=audioMime(response.headers.get('content-type')),declaredLength=Number(response.headers.get('content-length'));
- if(!response.ok||!response.body||contentType!==ref.mime||declaredLength>CRM_AUDIO_MAX_BYTES||signal.aborted){await response.body?.cancel().catch(()=>{});throw new Error('audio_unavailable')}
+ if(!response.ok||!response.body||contentType!==ref.mime||declaredLength>maxBytes||signal.aborted){await response.body?.cancel().catch(()=>{});throw new Error('audio_unavailable')}
  const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
  try{
   for(;;){const {value,done}=await reader.read();if(signal.aborted)throw new Error('cancelled');if(done)break;
-   size+=value.byteLength;if(size>CRM_AUDIO_MAX_BYTES)throw new Error('audio_limit');chunks.push(value)}
+   size+=value.byteLength;if(size>maxBytes)throw new Error('audio_limit');chunks.push(value)}
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
  if(!size)throw new Error('audio_unavailable');
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
