@@ -8,7 +8,7 @@ import { ShopeeEngineMigrationControl } from './ShopeeEngineMigrationControl';
 type EngineAccount = {
  id: string; name: string; mode: 'legacy' | 'transitioning' | 'd11' | 'unknown';
  generation: number | null; shop_id: number | null; policy_revision: number | null;
- enabled: boolean | null; paused: boolean | null; expires_at: string | null;
+ enabled: boolean | null; paused: boolean | null; expires_at: string | null; policy_permanent?: boolean;
  history_cutoff: number | null; fiscal_mode: string | null; shipping_mode: string | null;
  pending_orders: number; open_refresh: number; open_ship: number; open_label: number;
  lease_present: boolean; halted: boolean; access_current: boolean;
@@ -52,7 +52,7 @@ export function ShopeeEngineOverview() {
   <div className="flex flex-wrap items-center justify-between gap-2">
    <div><h3 className="font-semibold">Shopee — autoridade das contas</h3>
     <p className="text-xs text-muted-foreground">Consulta autenticada. Não inicia migração, não altera políticas nem pedidos.</p></div>
-   <Button type="button" variant="outline" disabled={busy} onClick={() => void load()}>{busy?'Conferindo…':'Conferir quatro contas'}</Button>
+   <Button type="button" variant="outline" disabled={busy} onClick={() => void load()}>{busy?'Conferindo…':'Conferir contas Shopee'}</Button>
   </div>
   {checked && <p className="text-xs text-muted-foreground">Core consultado: {formatDate(checked)}</p>}
   {notice && <p role="status" className="text-sm">{notice}</p>}
@@ -66,7 +66,7 @@ export function ShopeeEngineOverview() {
      <dt>Shop ID</dt><dd>{a.shop_id ?? '—'}</dd>
      <dt>Geração</dt><dd>{a.generation ?? '—'}</dd>
      <dt>Política / revisão</dt><dd>{a.policy_revision == null?'Não registrada':(a.paused?'Pausada':a.enabled?'Habilitada':'Inativa')+' · '+a.policy_revision}</dd>
-     <dt>Vigência</dt><dd>{formatDate(a.expires_at)}</dd>
+     <dt>Vigência</dt><dd>{a.policy_permanent===true?'Permanente até pausa':formatDate(a.expires_at)}</dd>
      <dt>Corte histórico</dt><dd>{formatDate(a.history_cutoff==null?null:a.history_cutoff*1000)}</dd>
      <dt>Perfil fiscal</dt><dd>{a.fiscal_mode ?? 'Não comprovado'}</dd>
      <dt>Logística</dt><dd>{a.shipping_mode ?? 'Não comprovada'}</dd>

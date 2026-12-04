@@ -132,6 +132,42 @@ DO $$ DECLARE seen uuid[]:='{}'; a uuid; x jsonb; l uuid; rev integer; i integer
  THEN RAISE EXCEPTION 'legacy F12 bypass'; END IF;
 END $$;
 RESET ROLE;
+-- U06: apply the actual incremental SQL after the old cutover proof.
+\ir ../../../../drizzle/migrations/0024_sho_u06_permanent_cycle_policy.sql
+-- Only disposable historical fixtures: make all old policy deadlines elapsed.
+UPDATE public.shopee_cycle_policy_revisions SET authorized_at=clock_timestamp()-interval '60 days',expires_at=clock_timestamp()-interval '30 days';
+SET LOCAL ROLE service_role;
+DO $$ DECLARE a uuid; x jsonb; l uuid; seen uuid[]:='{}'; i integer; BEGIN
+ FOR i IN 1..4 LOOP
+  x:=public.select_shopee_engine_account(); a:=(x->>'account_id')::uuid;
+  IF a IS NULL OR a=ANY(seen) THEN RAISE EXCEPTION 'permanent fairness failed %',x; END IF;
+  seen:=array_append(seen,a);
+  x:=public.acquire_shopee_engine_preflight(a); l:=(x->>'lease_id')::uuid;
+  IF x->>'status' IS DISTINCT FROM 'acquired' OR (x->>'expires_at')::timestamptz>clock_timestamp()+interval '5 minutes' THEN RAISE EXCEPTION 'permanent lease invalid %',x; END IF;
+  IF public.finish_shopee_d11_preflight(a,l,1,NULL,'d11_preflight_no_candidate')->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'release failed'; END IF;
+ END LOOP;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
+SET LOCAL ROLE authenticated;
+DO $$ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; r jsonb; q uuid:=gen_random_uuid(); cfg jsonb; BEGIN
+ r:=public.read_shopee_engine_admin_accounts();
+ IF (SELECT count(*) FROM jsonb_array_elements(r->'accounts') x WHERE x->>'policy_permanent'='true' AND x->'expires_at'='null'::jsonb AND x->>'name' IN ('SHOPEE ADÃO','SHOPEE VIVIANE','SHOPEE CELIVIO','SHOPEE PRISCILA'))<>4 THEN RAISE EXCEPTION 'permanent admin projection mismatch %',r; END IF;
+ cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',false,'label',false,'refresh',false),'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-60,'expires_at','infinity','fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff','shipping_evidence_ref','SHO-D11/fixture','document_type','NORMAL_AIR_WAYBILL');
+ r:=public.append_shopee_cycle_policy_revision(a,1,q,'configure',cfg,'SHO-D11/fixture');
+ IF r->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'permanent authoring failed %',r; END IF;
+ IF public.append_shopee_cycle_policy_revision(a,1,q,'configure',cfg,'SHO-D11/fixture')->>'status' IS DISTINCT FROM 'already_recorded' THEN RAISE EXCEPTION 'replay refused'; END IF;
+ r:=public.append_shopee_cycle_policy_revision(a,2,gen_random_uuid(),'pause',NULL,'SHO-D11/pause');
+ IF r->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'pause refused %',r; END IF;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF public.admit_shopee_cycle_policy('d26c7a30-aa4a-4441-8012-600d70453689','intake') IS NOT NULL THEN RAISE EXCEPTION 'paused account admitted'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.shopee_cycle_policy_revisions WHERE channel_account_id='d26c7a30-aa4a-4441-8012-600d70453689' AND revision=2 AND expires_at='infinity'::timestamptz) THEN RAISE EXCEPTION 'indefinite decision missing'; END IF;
+END $$;
+UPDATE public.shopee_oauth_connections SET authorization_expires_at=clock_timestamp()-interval '1 second' WHERE channel_account_id='f81cb160-badf-4382-863e-b8fd78bdfe7a';
+DO $$ BEGIN IF public.admit_shopee_cycle_policy('f81cb160-badf-4382-863e-b8fd78bdfe7a','intake') IS NOT NULL THEN RAISE EXCEPTION 'expired Shopee authorization admitted'; END IF; END $$;
+\echo SHO_U06_PERMANENT_POLICY_FOUR_ACCOUNTS_PASS
 ROLLBACK;
 \echo U03.5 exact consolidated proposal and four-account scheduler proof passed
 \echo SHO_U04_U05_FOUR_ACCOUNT_NO_RECEIPT_PASS

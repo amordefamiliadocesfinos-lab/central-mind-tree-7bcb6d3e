@@ -2,19 +2,16 @@ import { useRef, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 
 type Account = {
  id: string; name: string; mode: string; generation: number | null;
  pending_orders: number; open_refresh: number; open_ship: number; open_label: number;
  lease_present: boolean; halted: boolean; enabled: boolean | null; paused: boolean | null;
 };
-const evidencePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/#-]{0,299}$/;
 // U04/U05 approved for operation. Authorization remains in the authenticated Core RPCs.
 
 export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Account;onRecorded:()=>void}) {
  const {user,appUser}=useAuth();
- const [evidence,setEvidence]=useState('');
  const [confirmed,setConfirmed]=useState(false);
  const [busy,setBusy]=useState(false);
  const [uncertain,setUncertain]=useState(false);
@@ -26,9 +23,9 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
  const drained=a.lease_present===false&&a.halted===false&&a.pending_orders===0&&a.open_refresh===0&&a.open_ship===0&&a.open_label===0;
  const canSubmit=admin&&(starting||(finishing&&drained&&a.enabled===true&&a.paused===false));
  async function submit(){
-  if(!canSubmit||!user||!confirmed||!evidencePattern.test(evidence)||uncertain||lock.current)return;
+  if(!canSubmit||!user||!confirmed||uncertain||lock.current)return;
   lock.current=true;setBusy(true);setConfirmed(false);
-  const request=crypto.randomUUID();let dispatched=false;
+  const request=crypto.randomUUID();const evidence=`SHO-D11/${starting?'begin':'finish'}/${request}`;let dispatched=false;
   try{
    const session=await supabase.auth.getUser();
    if(session.error||session.data.user?.id!==user.id)throw Error('session');
@@ -53,11 +50,9 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
   <details><summary className="cursor-pointer font-medium">{starting?'Iniciar transição controlada':'Finalizar transição para D11'}</summary>
     <div className="mt-2 space-y-2">
      <p>{starting?'A transição bloqueia novos efeitos pelos motores; não comprova a drenagem das rotas antigas.':'Confirme que as execuções legadas desta conta foram desativadas e terminaram. O Core verifica as operações em aberto e a política vigente.'}</p>
-     <label className="block">Referência da decisão
-      <Input value={evidence} maxLength={300} disabled={busy||uncertain||!canSubmit} onChange={e=>{setEvidence(e.target.value);setConfirmed(false);}}/>
-     </label>
+     <p>Protocolo gerado automaticamente.</p>
      <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} disabled={busy||uncertain||!canSubmit} onChange={e=>setConfirmed(e.target.checked)}/>{finishing?'Confirmo que a execução legada foi desativada e não há chamada em andamento para':'Confirmo o início da transição exclusivamente para'} {a.name}, geração {a.generation}.</label>
-     <Button type="button" disabled={!canSubmit||busy||uncertain||!confirmed||!evidencePattern.test(evidence)} onClick={()=>void submit()}>{busy?'Registrando…':starting?'Registrar início':'Registrar finalização'}</Button>
+     <Button type="button" disabled={!canSubmit||busy||uncertain||!confirmed} onClick={()=>void submit()}>{busy?'Registrando…':starting?'Registrar início':'Registrar finalização'}</Button>
     </div>
   </details>
   {notice&&<p role="status" className="break-words">{notice}</p>}

@@ -12,7 +12,19 @@ test('migration keeps real authenticated actor, confirmation, serialization and 
  assert.match(source,/ADMINISTRADOR/);
  assert.match(source,/supabase.auth.getUser\(\)/);
  assert.match(source,/session.data.user\?\.id!==user.id/);
- assert.match(source,/!confirmed\|\|!evidencePattern.test\(evidence\)\|\|uncertain\|\|lock.current/);
+ assert.match(source,/!confirmed\|\|uncertain\|\|lock.current/);
  assert.match(source,/p_receipt:null/);
  assert.match(source,/a.open_refresh===0&&a.open_ship===0&&a.open_label===0/);
+});
+
+const policy=readFileSync(new URL('../../src/components/admin/ShopeeCyclePolicyControl.tsx',import.meta.url),'utf8');
+const overview=readFileSync(new URL('../../src/components/admin/ShopeeEngineOverview.tsx',import.meta.url),'utf8');
+test('permanent decision and automatic references without manual input',()=>{
+ assert.doesNotMatch(policy,/Vigência \(1 a 29 dias\)|setDays|setEvidence/);
+ assert.doesNotMatch(source,/setEvidence|evidencePattern/);
+ assert.match(policy,/expires_at: 'infinity'/);
+ assert.match(policy,/SHO-D11\/\$\{operation\}\/\$\{request\}/);
+ assert.match(source,/SHO-D11\//);
+ assert.match(overview,/policy_permanent===true/);
+ assert.match(policy,/await requireSession\(\)/);
 });
