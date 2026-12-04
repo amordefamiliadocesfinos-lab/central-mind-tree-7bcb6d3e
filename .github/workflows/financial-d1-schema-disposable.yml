@@ -1,5 +1,7 @@
 name: Financeiro D1 schema candidate disposable
 on:
+  push:
+    branches: ['lab/g3-v03-test']
   workflow_dispatch:
   pull_request:
     branches: [main]
