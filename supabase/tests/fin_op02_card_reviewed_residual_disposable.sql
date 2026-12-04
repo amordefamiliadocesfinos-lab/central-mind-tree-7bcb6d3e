@@ -71,7 +71,10 @@ BEGIN
 END $test$;
 
 
--- Test-only parity with existing production category read privilege.
+-- Test-only parity with existing production privileges; confirmed by catalog read.
+-- This transaction is rolled back. No production ACL changes or access to auth tables.
+GRANT USAGE ON SCHEMA auth TO authenticated;
+GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
 GRANT SELECT ON public.financial_categories TO authenticated;
 \ir ../../docs/architecture/proposals/FIN_G3_ORDINARY_IMPORT_POLICY_CANDIDATE_NAO_APLICAR.sql
 DO $ordinary$
