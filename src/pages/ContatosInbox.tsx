@@ -54,6 +54,7 @@ import { getCrmInboxOrientation, getCrmOrientationShortcut, prepareCrmSupervised
 import { getCrmPostResultGuidance, type CrmPostResultGuidance } from '@/lib/crm/postResultGuidance';
 import { getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint } from '@/lib/crm/socialEventReview';
 import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
+import { crmUniqueOfficialTask, type CrmContinuityTask } from '@/lib/crm/continuityReview';
 import { evaluateCrmHandoffEvidence, type CrmOrderLookup, type CrmReferencedOrder } from '@/lib/crm/handoffEvidence';
 import { evaluateCrmOperationalActionEvidence, type CrmOrderSeparationEvidenceRow, type CrmSeparationLookup } from '@/lib/crm/handoffOperationalAction';
 import { evaluateCrmHandoffQueueEvidence } from '@/lib/crm/handoffQueueEvidence';
@@ -77,6 +78,7 @@ interface InboxItem {
   needs_reply: boolean;
   attendance_state: string | null;
   assigned_to: string | null;
+  continuityTask?: CrmContinuityTask | null;
   status: string;
   channel: string | null;
   platform_name: string | null;
@@ -238,6 +240,7 @@ export default function ContatosInbox() {
   const [leadPanelOpen, setLeadPanelOpen] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [contextTab, setContextTab] = useState<'assistant' | 'lead' | 'action'>('lead');
+  const [continuityReviewRequest,setContinuityReviewRequest]=useState(0);
   const [documentEvidence, setDocumentEvidence] = useState<CrmDocumentAssistantEvidence | null>(null);
   const [assistantPortalTarget, setAssistantPortalTarget] = useState<HTMLDivElement | null>(null);
   const [actionPortalTarget, setActionPortalTarget] = useState<HTMLDivElement | null>(null);
@@ -497,9 +500,9 @@ export default function ContatosInbox() {
     // Tarefas oficiais são a mesma obrigação exibida no contato e em Tarefas
     // CRM. Carregá-las aqui também cobre conversas resolvidas ou antigas que
     // ficaram fora da página recente da Inbox.
-    const { data: scheduledCrmTasks } = await supabase
+    const { data: scheduledCrmTasks, error: continuityReadError } = await supabase
       .from('tasks')
-      .select('contact_id, source, title, scheduled_date, scheduled_time, due_date')
+      .select('id, contact_id, source, status, title, scheduled_date, scheduled_time, due_date, assigned_to')
       .in('source', ['crm_next_action', 'crm_reactivation'])
       .is('deleted_at', null)
       .neq('status', 'concluído')
@@ -508,6 +511,11 @@ export default function ContatosInbox() {
     // A existência da tarefa oficial independe do vencimento. Isso mantém
     // a obrigação na Inbox quando a IA já a reconhece sem data.
     const officialTasks = indexCrmOperationalTasks(scheduledCrmTasks || []);
+    const continuityRows=new Map<string,CrmContinuityTask[]>();
+    if(!continuityReadError)for(const task of scheduledCrmTasks??[]){
+      if(!task.contact_id||task.source!=='crm_next_action'||!['pendente','andamento'].includes(task.status))continue;
+      const rows=continuityRows.get(task.contact_id)??[];rows.push(task);continuityRows.set(task.contact_id,rows);
+    }
     const officialTaskContactIds = new Set<string>();
     const reactivationByContact = new Map<string, string>();
     const nextActionByContact = new Map<string, string>();
@@ -742,10 +750,11 @@ export default function ContatosInbox() {
     }
 
     if (signal.aborted) return null;
-    setItems(merged);
+    const withContinuity=merged.map(item=>({...item,continuityTask:continuityReadError?null:crmUniqueOfficialTask(item.id,continuityRows.get(item.id)??[])}));
+    setItems(withContinuity);
     hasLoadedInboxRef.current = true;
     setLoading(false);
-    return merged;
+    return withContinuity;
 
   }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id, activeUserId, isLinked]);
 
@@ -2292,7 +2301,7 @@ export default function ContatosInbox() {
                     knownLastInboundAt={selected.last_inbound_at}
                     onWindowRefreshRequested={() => load().then(() => undefined)}
                     knownCommercialOptOut={selected.commercial_opt_out}
-                    suggestionProjectionStamp={JSON.stringify([receiptScope,selected.id,selected.conversation_id,selected.last_message_at,selected.last_inbound_at,selected.last_outbound_at,selected.last_result_code,selected.last_result_at,selected.next_action_title,selected.next_action_date,selected.next_action_text,selected.official_task_present,selected.needs_reply,selected.assigned_to,selected.commercial_opt_out])}
+                    suggestionProjectionStamp={JSON.stringify([receiptScope,selected.id,selected.conversation_id,selected.last_message_at,selected.last_inbound_at,selected.last_outbound_at,selected.last_result_code,selected.last_result_at,selected.next_action_title,selected.next_action_date,selected.next_action_text,selected.official_task_present,selected.needs_reply,selected.assigned_to,selected.continuityTask,selected.commercial_opt_out])}
                     onSuggestionEpochChanged={setAssistantReviewEpoch}
                     heightClassName="min-h-0 flex-1"
                     assistantPortalTarget={!isMobile && leadPanelOpen ? assistantPortalTarget : null}
@@ -2431,10 +2440,19 @@ export default function ContatosInbox() {
               <div ref={setActionPortalTarget} className={cn('space-y-2 p-3', contextTab !== 'action' && 'hidden')} role="region" aria-label="Ação de atendimento" />
               <div ref={setAssistantPortalTarget} className={cn('space-y-2 p-3', contextTab !== 'assistant' && 'hidden')} role="region" aria-label="Assistente CRM">
                 <p className="text-xs text-muted-foreground">As sugestões aparecem aqui ao solicitar uma análise da conversa.</p>
+                {selectedOrientation?.obligation&&<section aria-label="Continuidade registrada" className="rounded-md border bg-background p-2 text-xs space-y-1">
+                  <p className="font-semibold">Continuidade comercial · contexto registrado</p>
+                  <p>{selectedOrientation.obligation.title||'Título a conferir'}</p>
+                  {selected.continuityTask?<><p>Prazo da tarefa: {selected.continuityTask.scheduled_date||'sem data'}{selected.continuityTask.scheduled_time?' · '+selected.continuityTask.scheduled_time.slice(0,5):' · horário não definido'}</p><p>Responsável da tarefa: {selected.continuityTask.assigned_to?'Atribuído — conferir na ficha':'Não atribuído'}</p></>:<p>Obrigação única não conferida nesta leitura; não presumir prazo ou responsável.</p>}
+                  <p>Responsável do atendimento: {selected.assigned_to?'Atribuído':'Não atribuído'} · distinto da tarefa.</p>
+                  <p className="text-muted-foreground">Contexto existente, não nova sugestão nem confirmação de execução.</p>
+                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={()=>{if(!guardProfileExit())return;setContinuityReviewRequest(v=>v+1);setContextTab('lead')}}>Conferir continuidade na ficha</Button>
+                </section>}
               </div>
               <div className={cn('space-y-3 p-3', contextTab !== 'lead' && 'hidden')} role="region" aria-label="Ficha do contato">
                 <ContactProfileOverview contact={leadContact} conversationId={selected.conversation_id} onSaved={onProfileSaved} onEditingChange={onProfileEditingChange} onPhotoChange={updateSelectedPhoto} onDocumentEvidenceChange={onDocumentEvidenceChange}
-                  continuityKey={JSON.stringify([selected.id, selected.conversation_id, selected.last_result_at, selected.last_result_code, selected.official_task_present, selected.next_action_title, selected.next_action_text, selected.next_action_date, selected.return_at])}
+                  continuityReviewRequest={continuityReviewRequest} onContinuitySaved={()=>{void load()}}
+                  continuityKey={JSON.stringify([selected.id, selected.conversation_id, selected.last_result_at, selected.last_result_code, selected.official_task_present, selected.next_action_title, selected.next_action_text, selected.next_action_date, selected.return_at, selected.assigned_to, selected.continuityTask, selected.last_message_at, selected.last_inbound_at, selected.last_outbound_at, selected.commercial_opt_out])}
                   currentAction={selectedOrientation?.obligation ? { contactId: selected.id, ...selectedOrientation.obligation } : null} />
                 <InboxNoteBlock contactId={selected.id} conversationId={selected.conversation_id} onSaved={load} onRegisterSale={() => setSaleOpen(true)} />
 
