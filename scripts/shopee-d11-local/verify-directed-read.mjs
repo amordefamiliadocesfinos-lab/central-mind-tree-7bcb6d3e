@@ -95,3 +95,29 @@ assert.equal(sql(fn('finish_directed_read',key2,next.lease_id,1,0,'detail_exact_
 assert.equal(json(fn('reserve_directed_read',key2,next.lease_id,1,0)),null);
 assert.equal(sql('SELECT count(*) FROM shopee_push_private.directed_read_attempt WHERE finished_at IS NULL'),'1');
 console.log('G654_CANONICAL_AUTH_PAUSE_AND_NO_REPEAT_PASS');
+
+ // G655 runtime authority proof: apply proposal only after prior assertions.
+ const migration=spawnSync('psql',[...psqlArgs,'-f','supabase/proposals/G6_5_5_SHOPEE_DIRECTED_RUNTIME_UNAPPLIED.sql'],{encoding:'utf8',timeout:10000});
+ assert.equal(migration.status,0,migration.stderr);
+ sql("NOTIFY pgrst, 'reload schema';");
+ await new Promise(r=>setTimeout(r,1500));
+ // Reconfigure through actual local author; release old fixture lease via canonical finish.
+ const released=await rpc('finish_shopee_d11_preflight',{p_account:account,p_lease:next.lease_id,p_revision:1,p_candidate:next.candidate_order_sn,p_code:'d11_preflight_unavailable'});
+ assert.equal(released.data?.status,'finished');
+ assert.equal((await author('configure',2,config)).data?.status,'recorded');
+ const k3=event('G655FIXTURE3');
+ await new Promise(r=>setTimeout(r,1100));
+ const disp=json('SELECT shopee_push_private.claim_dispatch()');assert.equal(disp.eventKey,k3);assert.equal(sql(fn('finish_dispatch',k3,disp.generation,'accepted')),'true');
+ const wg=Number(sql(fn('claim_shadow_work',k3)));assert.ok(wg>0);
+ assert.equal(sql(fn('finish_shadow_work',k3,wg,'shadow_would_request_core_selection')),'true');
+ const live=await acquire();assert.equal(live.policy_revision,3);
+ const args3={p_operation:'select',p_account:account,p_lease:live.lease_id,p_revision:3,p_since:new Date(Date.now()-60000).toISOString(),p_until:new Date(Date.now()+60000).toISOString(),p_key:null,p_generation:null,p_code:null};
+ for(const [tk,ky] of [[anon,anon],[token,anon]])assert.ok((await rpc('shopee_g655_directed',args3,tk,ky)).status>=400);
+ const chosen=await rpc('shopee_g655_directed',args3);assert.equal(chosen.status,200);assert.equal(chosen.data?.status,'scope');assert.equal(chosen.data.scope.event.eventKey,k3);
+ const reserve3={...args3,p_operation:'reserve',p_key:k3,p_generation:0};
+ const rr=await Promise.all([rpc('shopee_g655_directed',reserve3),rpc('shopee_g655_directed',reserve3)]);
+ assert.equal(rr.filter(x=>x.data?.status==='scope').length,1);
+ assert.equal((await rpc('shopee_g655_directed',{...reserve3,p_operation:'scope'})).data?.status,'scope');
+ assert.equal((await rpc('shopee_g655_directed',{...reserve3,p_operation:'finish',p_code:'detail_exact_version'})).data?.status,'finished');
+ assert.equal((await rpc('shopee_g655_directed',{...reserve3,p_operation:'scope'})).data?.status,'refused');
+ console.log('G655_SERVICE_ROLE_RUNTIME_PASS');

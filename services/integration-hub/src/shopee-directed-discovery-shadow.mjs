@@ -7,7 +7,7 @@ const action='shopee.d11.directed.shadow';
 export function createDirectedDiscoveryShadow({getEnv=k=>process.env[k],call=callCoreBridgeAction,now=Date.now,
  makeRead=makeDirectedReadCandidate,observe=()=>{}}={}){
  return async({accountId,leaseId,revision,deadline}={})=>{
-  if(getEnv('SHOPEE_G655_DIRECTED_SHADOW_ENABLED')!=='true'||accountId!==account||deadline-now()<40000)return;
+  if(getEnv('SHOPEE_G655_DIRECTED_SHADOW_ENABLED')!=='true'||accountId!==account||!Number.isFinite(deadline)||deadline-now()<40000)return;
   const end=now()+12000;
   const invoke=async(operation,a={})=>{
    const remaining=end-now();if(remaining<100)return null;

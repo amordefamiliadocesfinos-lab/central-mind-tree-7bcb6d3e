@@ -79,3 +79,15 @@ test('D11 private route is default off and rejects caller identity, body and que
  const r=await handleRequest(request,deps);assert.equal(r.status,200);assert.equal(calls,1);
  assert.deepEqual(JSON.parse(r.body),{status:'ok',code:'label_attached',orders_written:0,effects:0,queue_outcome:'complete',reconciliation_required:false,physical_handoff_confirmed:false});
 });
+
+test('G655 optional shadow failure preserves canonical discovery and skips other accounts',async()=>{
+ const pilot='d26c7a30-aa4a-4441-8012-600d70453689';
+ for(const [account,flag,expected] of [[pilot,'true',['shadow','discover']],[pilot,'false',['discover']],[A,'true',['discover']]]){
+  const calls=[];
+  const run=createD11RecurringRound({enabled:true,now:()=>N,getEnv:k=>k==='SHOPEE_D11_RECURRING_ENABLED'?'true':k==='SHOPEE_G655_DIRECTED_SHADOW_ENABLED'?flag:undefined,
+   adapters:{acquirePreflight:async()=>({status:'acquired',channel_account_id:account,lease_id:L,policy_revision:1,work_budget_ms:48000,expires_at:new Date(N+120000).toISOString(),candidate_order_sn:null})},
+   refresh:async()=>({ok:true,code:'d11_oauth_current'}),directedShadow:async()=>{calls.push('shadow');throw Error('fixture');},
+   discover:async()=>{calls.push('discover');return {ok:true,code:'d11_discovery_checkpointed',ordersWritten:0,effects:0,leaseReleased:true};}});
+  assert.equal((await run({accountId:account,discoveryTurn:true})).ok,true);assert.deepEqual(calls,expected);
+ }
+});
