@@ -35,3 +35,7 @@ jobs:
         env:
           CRM11_PLAYWRIGHT: ${{ runner.temp }}/crm11-browser/node_modules/playwright/index.mjs
         run: node tests/crm11_rr06/browser.mjs
+      - name: S2 integrated continuity browser
+        env:
+          CRM11_PLAYWRIGHT: ${{ runner.temp }}/crm11-browser/node_modules/playwright/index.mjs
+        run: node tests/crm15_s2/browser.mjs
