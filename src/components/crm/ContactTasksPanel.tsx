@@ -47,7 +47,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState(false);
   const [readScope, setReadScope] = useState<string | null>(null);
-  const currentScope = `${contactId}|${continuityKey ?? ''}`;
+  const currentScope = JSON.stringify([contactId,continuityKey??'',currentAction??null,commercialOptOut]);
   const currentScopeRef = useRef(currentScope);
   currentScopeRef.current = currentScope;
   const [showForm, setShowForm] = useState(false);
@@ -58,6 +58,8 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   const currentContactRef = useRef(contactId);
   currentContactRef.current = contactId;
   const readSequence = useRef(0);
+  const mountedRef=useRef(false);
+  useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;readSequence.current++}},[]);
   const receipt = receipts[contactId];
   const blocked = Boolean(receipt && receipt.status !== 'confirmed');
   const putReceipt = (id: string, value: Receipt) => {
@@ -156,20 +158,20 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
       try{
         const rows=await fetchTasks();
         const fresh=crmContinuityBasis({contactId:id,scope,action:currentAction??null,rows,restricted:commercialOptOut});
-        if(currentScopeRef.current!==scope||!crmContinuityStillCurrent(continuityReview,fresh)){
+        if(!mountedRef.current||currentScopeRef.current!==scope||!crmContinuityStillCurrent(continuityReview,fresh)){
           toast.warning('Obrigação alterada ou leitura indisponível. Revise novamente; nada foi gravado.');return;
         }
       }catch(error){console.error(error);toast.warning('Não foi possível conferir a obrigação; nada foi gravado.');return;}
       finally{preparingRef.current=false;setPreparing(false)}
     }
-    const expected: CrmTaskReadbackExpectation = { contactId: id, source: taskKind === 'reactivation' ? CRM_REACTIVATION_SOURCE : CRM_TASK_SOURCE, title: title.trim(), day: format(dueAt,'yyyy-MM-dd'), time: format(dueAt,'HH:mm'), assignedTo: assignment===undefined?continuityReview?.assignedTo:assignment };
+    const expected: CrmTaskReadbackExpectation = { contactId: id, source: taskKind === 'reactivation' ? CRM_REACTIVATION_SOURCE : CRM_TASK_SOURCE, title: title.trim(), day: format(dueAt,'yyyy-MM-dd'), time: format(dueAt,'HH:mm'), assignedTo: assignment===undefined?continuityReview?.assignedTo:assignment, taskId:continuityReview?.taskId };
     const attempt: Receipt = { expected, status:'writing', startedAt: performance.now() };
     putReceipt(id, attempt);
     try {
       if (taskKind === 'reactivation') {
         await setCrmReactivation(contactId, { title: title.trim(), dueAt: dueAt.toISOString() });
       } else {
-        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString(), assignedTo:assignment });
+        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString(), assignedTo:assignment,expectedTaskId:continuityReview?.taskId });
       }
     } catch (error) {
       console.error(error);
@@ -188,7 +190,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   };
 
   const toggleDone = async (task: Task) => {
-    if (receiptsRef.current[contactId] && receiptsRef.current[contactId].status !== 'confirmed') return;
+    if (preparingRef.current || (receiptsRef.current[contactId] && receiptsRef.current[contactId].status !== 'confirmed')) return;
     if (task.source === CRM_TASK_SOURCE && !task.status.includes('concl')) {
       await completeCrmNextAction(contactId);
       fetchTasks();
@@ -205,7 +207,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
   };
 
   const deleteTask = async (task: Task) => {
-    if (receiptsRef.current[contactId] && receiptsRef.current[contactId].status !== 'confirmed') return;
+    if (preparingRef.current || (receiptsRef.current[contactId] && receiptsRef.current[contactId].status !== 'confirmed')) return;
     if (task.source === CRM_REACTIVATION_SOURCE) await clearCrmReactivation(contactId);
     else await clearCrmNextAction(contactId);
     fetchTasks();
@@ -279,7 +281,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
       {/* Form */}
       {showForm && (
         <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
-          {continuityReview&&<div className="space-y-1 text-xs" aria-label="Revisão de continuidade"><p className="font-semibold">Revisar obrigação existente · ainda não registrada</p><p>O formulário atualiza a obrigação oficial, sem registrar novo Resultado. Confira título, prazo e responsável antes de confirmar.</p><p>Responsável registrado: {continuityReview.assignedTo?(users.find(u=>u.id===continuityReview.assignedTo)?.name??'Atribuído · identificação indisponível'):'Não atribuído'}</p>{staleReview&&<p role="status" className="text-destructive">Contexto alterado ou leitura indisponível. Cancele e revise novamente; sua edição foi preservada.</p>}</div>}
+          {continuityReview&&<div className="space-y-1 text-xs" aria-label="Revisão de continuidade"><p className="font-semibold">Revisar obrigação existente · ajustes ainda não registrados</p><p>O formulário atualiza a obrigação oficial, sem registrar novo Resultado. Confira título, prazo e responsável antes de confirmar.</p><p>Responsável registrado: {continuityReview.assignedTo?(users.find(u=>u.id===continuityReview.assignedTo)?.name??'Atribuído · identificação indisponível'):'Não atribuído'}</p>{staleReview&&<p role="status" className="text-destructive">Contexto alterado ou leitura indisponível. Cancele e revise novamente; sua edição foi preservada.</p>}</div>}
           <Input
             disabled={preparing||blocked}
             placeholder={taskKind === 'reactivation' ? 'Motivo da reativação...' : 'Próxima ação...'}
@@ -325,7 +327,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
             </SelectContent>
           </Select>}
           <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={preparing||blocked} onClick={resetForm}>
+            <Button size="sm" variant="ghost" className="h-7 text-xs" disabled={preparing} onClick={resetForm}>
               <X className="h-3 w-3 mr-1" /> Cancelar
             </Button>
             <Button size="sm" className="h-7 text-xs" onClick={createTask} disabled={!title.trim() || blocked || preparing || staleReview}>
@@ -338,7 +340,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
       {action && (
         <div className="rounded-md border p-2 text-xs space-y-1">
           <p className="font-medium">{action.source === 'official_task' ? 'Obrigação oficial na Inbox' : 'Próxima Ação registrada no contato'}</p>
-          <p>{action.title || 'Sem título registrado'}{action.dueAt ? ' · ' + new Date(action.dueAt).toLocaleString('pt-BR') : ' · sem prazo registrado'}</p>
+          <p>{action.title || 'Sem título registrado'}{basis?` · ${basis.day??'sem data'}${basis.time?' às '+basis.time:' · horário não definido'}`:action.source==='official_task'?' · confira prazo na lista oficial':action.dueAt?' · '+new Date(action.dueAt).toLocaleString('pt-BR'):' · sem prazo registrado'}</p>
           {basis&&!showForm&&!blocked&&<Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={openContinuityReview}>Revisar continuidade</Button>}
           {action.source === 'contact' && <p className="text-muted-foreground">Referência de continuidade; não equivale a uma tarefa agendada. Confira o trabalho ainda necessário.</p>}
         </div>
@@ -364,7 +366,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
                 overdue && "border-destructive/50 bg-destructive/5",
                 isDone && "opacity-60"
               )}>
-                <Checkbox checked={isDone} disabled={blocked} onCheckedChange={() => toggleDone(t)} className="mt-0.5" />
+                <Checkbox checked={isDone} disabled={blocked||preparing} onCheckedChange={() => toggleDone(t)} className="mt-0.5" />
                 <div className="flex-1 min-w-0">
                   <p className={cn("font-medium", isDone && "line-through")}>{t.title}</p>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[10px] text-muted-foreground">
@@ -387,7 +389,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
                     )}
                   </div>
                 </div>
-                <Button size="icon" variant="ghost" className="h-6 w-6 opacity-0 group-hover:opacity-100" disabled={blocked} onClick={() => deleteTask(t)} title={t.source === CRM_REACTIVATION_SOURCE ? 'Cancelar reativação' : 'Cancelar próxima ação'}>
+                <Button size="icon" variant="ghost" className="h-6 w-6 opacity-0 group-hover:opacity-100" disabled={blocked||preparing} onClick={() => deleteTask(t)} title={t.source === CRM_REACTIVATION_SOURCE ? 'Cancelar reativação' : 'Cancelar próxima ação'}>
                   <Trash2 className="h-3 w-3" />
                 </Button>
               </div>
