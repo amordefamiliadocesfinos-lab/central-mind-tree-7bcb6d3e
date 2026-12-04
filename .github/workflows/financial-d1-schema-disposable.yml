@@ -1,8 +1,10 @@
 name: Financeiro D1 schema candidate disposable
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
+      - 'supabase/tests/g3_v03_lab/**'
       - 'docs/architecture/proposals/FIN_D1_SCHEMA_CANDIDATE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_D1_PRODUCTION_CLOSING_CONSUMER_NAO_APLICAR.sql'
       - 'supabase/tests/fin_d1_schema_compatibility_disposable.sql'
@@ -157,6 +159,24 @@ jobs:
         env:
           PGPASSWORD: localtest
         run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_op02_card_reviewed_residual_disposable.sql
+
+      - name: G3 V03 laboratory integration (rollback fixture)
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: localtest
+          PGDATABASE: fin_e3_disposable
+          PYTHONUTF8: '1'
+        run: |
+          set -euo pipefail
+          python3 supabase/tests/g3_v03_lab/03_preparador_lab.py . /tmp/g3-v03-prepare.sql
+          diff -u supabase/tests/g3_v03_lab/03_generated_prepare.sql /tmp/g3-v03-prepare.sql
+          cat /tmp/g3-v03-prepare.sql
+          python3 supabase/tests/g3_v03_lab/07_patch_importer_lab.py . > /tmp/g3-v03-importer.diff
+          cat /tmp/g3-v03-importer.diff
+          psql -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/tests/g3_v03_lab/05_test_integrado.sql 2>&1 | tee /tmp/g3-v03-sql.log
+          grep -F 'PASS G3 V03 LAB: independent decisions, scoped writes, link, replay, revocation, zero cash' /tmp/g3-v03-sql.log
+          grep -x 'ROLLBACK' /tmp/g3-v03-sql.log
 
       - name: Concurrent protected operation request claims
         env:
