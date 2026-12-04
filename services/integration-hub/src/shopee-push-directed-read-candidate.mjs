@@ -34,13 +34,13 @@ export function makeDirectedReadCandidate({enabled=false,reserve,readScope,finis
    if(!await same())return result('directed_scope_changed');
    const c=await readConnection({channel_account_id:hint.accountId},{timeoutMs:Math.max(1,Math.min(5000,deadline-now()))});
    if(c?.ok!==true||Number(c.payload?.shop_id)!==hint.shopId||Number(c.payload?.partner_id)!==hint.partnerId||
-    !(Date.parse(c.payload?.access_token_expires_at)>now()+60000))return record('read_unconfirmed');
+    !(Date.parse(c.payload?.access_token_expires_at)>now()+60000))return await record('read_unconfirmed');
    const partnerKey=getEnv('SHOPEE_LIVE_PARTNER_KEY'),cryptoKey=getEnv('SHOPEE_LIVE_TOKEN_ENCRYPTION_KEY');
-   if(!partnerKey||!cryptoKey)return record('read_unconfirmed');
+   if(!partnerKey||!cryptoKey)return await record('read_unconfirmed');
    const accessToken=await decryptToken(c.payload.access_token_ciphertext,cryptoKey);
    if(!accessToken||!await same())return result('directed_scope_changed');
    const budget=Math.min(5000,deadline-now()-1000,Date.parse(s.expiresAt)-now()-1000);
-   if(budget<=0)return record('read_unconfirmed');
+   if(budget<=0)return await record('read_unconfirmed');
    const signal=AbortSignal.timeout(budget);
    let d;
    try{
@@ -50,13 +50,13 @@ export function makeDirectedReadCandidate({enabled=false,reserve,readScope,finis
       if(signal.aborted||url.origin!=='https://partner.shopeemobile.com'||url.pathname!=='/api/v2/order/get_order_detail'||!await same()||signal.aborted)throw Error('scope_changed');
       return fetchImpl(url,{...init,method:'GET',redirect:'error',signal});
      }});
-   }catch{return record('read_unconfirmed');}
-   if(signal.aborted)return record('read_unconfirmed');
+   }catch{return await record('read_unconfirmed');}
+   if(signal.aborted)return await record('read_unconfirmed');
    const rows=d?.payload?.response?.order_list;
-   if(d?.response?.ok!==true||parseShopeeError(d?.payload)||!REQUEST.test(d?.payload?.request_id??'')||!Array.isArray(rows)||rows.length!==1)return record('detail_unconfirmed');
+   if(d?.response?.ok!==true||parseShopeeError(d?.payload)||typeof d?.payload?.request_id!=='string'||!REQUEST.test(d.payload.request_id)||!Array.isArray(rows)||rows.length!==1)return await record('detail_unconfirmed');
    const o=rows[0];
    const c2=comparePushHintDetail(hint,{accountId:hint.accountId,shopId:hint.shopId,partnerId:hint.partnerId,orderSn:o?.order_sn,status:o?.order_status,updateTime:o?.update_time});
-   return record(c2.code==='hint_invalid'?'detail_unconfirmed':c2.code);
+   return await record(c2.code==='hint_invalid'?'detail_unconfirmed':c2.code);
   }catch{return result(reserved?'directed_receipt_unconfirmed':'directed_reservation_unconfirmed');}
  };
 }
