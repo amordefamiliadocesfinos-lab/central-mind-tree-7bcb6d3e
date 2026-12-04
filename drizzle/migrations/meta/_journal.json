@@ -183,6 +183,13 @@
       "when": 1796407460933,
       "tag": "0025_sho_u06_apply_pending_0024_noop",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796418704132,
+      "tag": "0026_nucleo_exp04_map_schema",
+      "breakpoints": true
     }
   ]
 }
