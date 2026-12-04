@@ -7,6 +7,7 @@ on:
       - 'services/integration-hub/tests/sql/u03-engine-*.mjs'
       - 'supabase/proposals/U03_SHOPEE_ENGINE_UNIVERSAL_UNAPPLIED.sql'
       - 'drizzle/migrations/0022_sho_u04_u05_simplify_cutover.sql'
+      - 'drizzle/migrations/0024_sho_u06_permanent_cycle_policy.sql'
       - 'src/components/admin/ShopeeEngineMigrationControl.tsx'
       - 'src/components/admin/ShopeeEngineOverview.tsx'
       - '.github/workflows/shopee-u03-engine-authority.yml'

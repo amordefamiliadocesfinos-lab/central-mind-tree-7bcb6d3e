@@ -169,6 +169,13 @@
       "when": 1796403185989,
       "tag": "0023_sho_u04_u05_simplify_cutover",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796406200000,
+      "tag": "0024_sho_u06_permanent_cycle_policy",
+      "breakpoints": true
     }
   ]
 }
