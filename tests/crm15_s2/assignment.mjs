@@ -84,8 +84,8 @@ assert.equal(tasks[0].assigned_to,'user-a');
 console.log('PASS S2_ZERO_ROW_NOT_SUCCESS');
 `;
 const result=await build({stdin:{contents:entry,resolveDir:process.cwd(),sourcefile:'crm15-s2-test.ts',loader:'ts'},bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'isolated-s2-adapter',setup(b){
- b.onResolve({filter:/^(s2fixture:client|@\\/integrations\\/supabase\\/client)$/},()=>({path:'client',namespace:'s2fixture'}));
- b.onResolve({filter:/^\\.\\/liveContext$/},()=>({path:'liveContext',namespace:'s2fixture'}));
+ b.onResolve({filter:/^(s2fixture:client|@\/integrations\/supabase\/client)$/},()=>({path:'client',namespace:'s2fixture'}));
+ b.onResolve({filter:/^\.\/liveContext$/},()=>({path:'liveContext',namespace:'s2fixture'}));
  b.onLoad({filter:/./,namespace:'s2fixture'},args=>({contents:args.path==='client'?mock:'export function refreshCrmLiveContext(){}',loader:'js'}));
 }}]});
 await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
