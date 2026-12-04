@@ -8,7 +8,7 @@ export let mutations=[];
 let race=false;
 let zeroUpdate=false;
 export function reset(rows=[],options={}) {
- tasks=rows.map(row=>({...row}));contacts=[{id:'a',next_action_text:null,next_action_date:null,next_contact_date:null}];mutations=[];
+ tasks=rows.map(row=>({...row}));contacts=[{id:'a',next_action_text:options.recordedTitle??null,next_action_date:null,next_contact_date:null,commercial_opt_out:false,funnel_status:'negociacao'}];mutations=[];
  race=!!options.race;zeroUpdate=!!options.zeroUpdate;
 }
 class Query {
@@ -82,6 +82,21 @@ reset([row],{zeroUpdate:true});
 await assert.rejects(syncCrmNextActionTask('a',{...input,expectedTaskId:'official',assignedTo:'user-b'}),/Efeito a conferir/);
 assert.equal(tasks[0].assigned_to,'user-a');
 console.log('PASS S2_ZERO_ROW_NOT_SUCCESS');
+const futureDue=new Date(Date.now()+86400000*5).toISOString();
+const materialize={contactId:'a',title:'Retomar contato',dueAt:futureDue,expectedTaskId:null,expectedContactTitle:'Retomar contato',expectedContactStage:'negociacao'};
+reset([],{recordedTitle:'Retomar contato'});
+await setCrmNextAction(materialize);
+assert.equal(tasks.length,1);assert.equal(tasks[0].assigned_to,null);
+console.log('PASS S2_MATERIALIZE_RECORDED_INTENT');
+reset([],{recordedTitle:'Outro título'});
+await assert.rejects(setCrmNextAction(materialize),/não está mais válida/);assert.equal(mutations.length,0);
+console.log('PASS S2_REFUSE_CHANGED_INTENT');
+reset([row],{recordedTitle:'Retomar contato'});
+await assert.rejects(setCrmNextAction(materialize),/Já existe obrigação/);assert.equal(mutations.length,0);
+console.log('PASS S2_REFUSE_EXISTING_TASK');
+reset([],{race:true,recordedTitle:'Retomar contato'});
+await assert.rejects(setCrmNextAction({...materialize,assignedTo:'user-b'}));assert.equal(tasks.length,1);assert.equal(tasks[0].assigned_to,'prior');
+console.log('PASS S2_NO_OVERWRITE_CONCURRENT_TASK');
 `;
 const result=await build({stdin:{contents:entry,resolveDir:process.cwd(),sourcefile:'crm15-s2-test.ts',loader:'ts'},bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'isolated-s2-adapter',setup(b){
  b.onResolve({filter:/^(s2fixture:client|@\/integrations\/supabase\/client)$/},()=>({path:'client',namespace:'s2fixture'}));
