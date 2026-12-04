@@ -329,7 +329,7 @@ SELECT * FROM nucleo_u06f_private.register_co_return('ca888888-8888-4888-8888-88
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
 INSERT INTO public.nucleo_expectation_decisions(expectation_id,return_request,decision,note,proposal)
- VALUES('ca888888-8888-4888-8888-777777777777','ca888888-8888-4888-8888-888888888888','aprovar','Approve generic initial consultation',jsonb_build_object('code','GEN-MAP','title','Generic map fixture','specialist','Fixture specialist','expected_result','Fixture expected result','map',E'E01 — Diagnóstico de teste\nE02 — Entrega diferente','initial_scope','E01 — Consultar exclusivamente o inventário','acceptance','Inventory evidence'));
+ VALUES('ca888888-8888-4888-8888-777777777777','ca888888-8888-4888-8888-888888888888','aprovar','Approve generic initial consultation',jsonb_build_object('code','CRM-GEN','title','Generic map fixture','specialist','Fixture specialist','expected_result','Fixture expected result','map',E'E01 — Diagnóstico de teste\nE02 — Entrega diferente','initial_scope','E01 — Consultar exclusivamente o inventário','acceptance','Inventory evidence'));
 DO $$ DECLARE j jsonb; BEGIN
  j:=public.nucleo_exp04_stage_options('ca888888-8888-4888-8888-777777777777');
  IF jsonb_array_length(j->'stages')<>2 OR jsonb_array_length(j->'options')<>0 THEN RAISE EXCEPTION 'new front initial approval does not authorize later stages %',j; END IF;
@@ -342,7 +342,7 @@ SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucle
  'ca888888-8888-4888-8888-999999999999',w.id,w.updated_at,w.next_action,
  E'EXP04 entrega E01\nGeneric consultative delivery evidence.',
  'Evaluate initial consultation fixture.',
- 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='GEN-MAP';
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='CRM-GEN';
 SELECT id AS deliverygen FROM public.nucleo_development_events WHERE registration_request_id='ca888888-8888-4888-8888-999999999999' \gset
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
