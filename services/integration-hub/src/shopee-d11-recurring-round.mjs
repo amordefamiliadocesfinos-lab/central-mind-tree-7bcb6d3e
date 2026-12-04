@@ -1,3 +1,4 @@
+import {createDirectedDiscoveryShadow} from './shopee-directed-discovery-shadow.mjs';
 // Single bounded round on the existing Core lease and queue. Reuse discovery,
 // intake, protected shipping and label executors. Internal caller only.
 import {createD11BridgeAdapters} from './shopee-d11-bridge-adapter.mjs';
@@ -18,6 +19,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
  preflight=createD11RecurringPreflight({enabled,intakeCommitEnabled,now,call,adapters}),
  discover=createD11DiscoveryPage({enabled,now,call,getEnv,adapters}),
  refresh=createD11Refresh({enabled,now,call,getEnv,adapters}),
+ directedShadow=createDirectedDiscoveryShadow({getEnv,now,call,observe:x=>console.info(JSON.stringify(x))}),
  makeShip=createD11ShipExecutor,makeLabel=createD11LabelExecutor}={}){
  return async function run({accountId,discoveryTurn=false}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_round_disabled');
@@ -58,6 +60,9 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
   if(scope.orderSn===null||discoveryTurn){
    try{
     if(!within())return finish(scope.orderSn===null?'d11_preflight_no_candidate':'d11_preflight_budget_exhausted',result(false,'d11_round_budget_exhausted'));
+    if(getEnv('SHOPEE_G655_DIRECTED_SHADOW_ENABLED')==='true'&&accountId==='d26c7a30-aa4a-4441-8012-600d70453689'&&deadline-now()>=40000){
+     try{await directedShadow({...scope,deadline});}catch{/* Optional shadow never replaces discovery. */}
+    }
     const d=await discover({...scope,deadline});
     if(d?.ok===true&&d.code==='d11_discovery_checkpointed'&&d.leaseReleased===true&&d.ordersWritten===0&&d.effects===0)return {...d,physicalHandoffConfirmed:false};
     if(!d||d.checkpointAttempted||d.ok===true)return result(false,'d11_discovery_checkpoint_unconfirmed',{reconciliationRequired:true,leaseReleased:false});
