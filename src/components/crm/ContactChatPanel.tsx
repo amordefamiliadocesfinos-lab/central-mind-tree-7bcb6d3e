@@ -125,7 +125,18 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     if(evidence)onAssistantRequested?.();
   };
   useEffect(()=>{setAudioEvidence(null)},[contactId,knownConversationId,conversationId]);
-  useEffect(()=>{const {data:{subscription}}=supabase.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'||event==='SIGNED_IN'||event==='USER_UPDATED')setAudioEvidence(null)});return()=>subscription.unsubscribe()},[]);
+  useEffect(()=>{
+    let actor:string|null|undefined;
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
+      const currentActor=session?.user.id??null;
+      if(event==='SIGNED_OUT'||(actor!==undefined&&actor!==currentActor))setAudioEvidence(null);
+      actor=currentActor;
+    });
+    return()=>subscription.unsubscribe();
+  },[]);
+  useEffect(()=>{
+    setAudioEvidence(evidence=>evidence&&messages.some(m=>m.id===evidence.messageId&&m.conversation_id===evidence.conversationId&&!!audioAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m))?evidence:null);
+  },[messages]);
   const [commercialOptOut, setCommercialOptOut] = useState(() => knownCommercialOptOut ?? false);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
@@ -668,7 +679,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                       <img src={m.media_url} alt={m.media_caption || 'Imagem recebida'} className="max-h-72 rounded-md object-contain" loading="lazy" />
                     </a>
                   )}
-                  {m.media_url && m.message_type === 'audio' && (
+                  {m.media_url && ['audio','ptt','voice'].includes(m.message_type) && (
                     <audio controls preload="metadata" className="mb-1 max-w-full" src={m.media_url}>
                       Seu navegador não conseguiu reproduzir este áudio.
                     </audio>
@@ -679,7 +690,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                   {m.media_url && m.message_type === 'video' && (
                     <video controls preload="metadata" className="mb-1 max-h-72 max-w-full rounded-md" src={m.media_url} />
                   )}
-                  {m.media_url && !['image', 'audio', 'video'].includes(m.message_type) && (
+                  {m.media_url && !['image', 'audio', 'ptt', 'voice', 'video'].includes(m.message_type) && (
                     <a href={m.media_url} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-1 underline underline-offset-2">
                       <FileText className="h-4 w-4" /> {m.media_filename || 'Abrir anexo'}
                     </a>

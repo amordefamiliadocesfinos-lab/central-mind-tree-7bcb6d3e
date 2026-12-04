@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {audioAttachmentReference,projectAudioEvidence,sameAudioScope,sameAudioReference,localAudioAvailability,recognizeLocalAudio,readAudioBytes,CRM_AUDIO_MAX_BYTES} from './audioReview';
+import {audioAttachmentReference,projectAudioEvidence,sameAudioScope,sameAudioReference,verifyHistoricalScope,localAudioAvailability,recognizeLocalAudio,readAudioBytes,CRM_AUDIO_MAX_BYTES} from './audioReview';
 const project='https://example.supabase.co';
 const row={sender:'customer',message_type:'audio',media_mime_type:'audio/ogg; codecs=opus',media_url:project+'/storage/v1/object/public/media/whatsapp/a.ogg'};
 const scope={contactId:'10000000-0000-4000-8000-000000000001',conversationId:'10000000-0000-4000-8000-000000000002',messageId:'10000000-0000-4000-8000-000000000003'};
@@ -46,4 +46,14 @@ test('MM02 native recognition is local and receives only explicit media track',a
  class Unsupported extends Fake{static available=async()=> 'unavailable';start(){throw Error('must not start')}}
  await assert.rejects(recognizeLocalAudio(ctx,{duration:1} as AudioBuffer,new AbortController().signal,Unsupported as any),/local_unavailable/);
  assert.equal(await localAudioAvailability(null),'unsupported');
+});
+
+test('MM02 exact authenticated scope and revocation',async()=>{
+ const signal=new AbortController().signal;
+ const ports={getActor:async()=>scope.contactId,readConversation:async()=>true,readMessage:async()=>row,getSessionActor:async()=>scope.contactId};
+ assert.equal((await verifyHistoricalScope(scope,signal,ports))?.actorId,scope.contactId);
+ assert.equal(await verifyHistoricalScope(scope,signal,{...ports,readConversation:async()=>false}),null);
+ assert.equal(await verifyHistoricalScope(scope,signal,{...ports,readMessage:async()=>null}),null);
+ assert.equal(await verifyHistoricalScope(scope,signal,{...ports,getSessionActor:async()=>scope.messageId}),null);
+ const ctl=new AbortController();ctl.abort();assert.equal(await verifyHistoricalScope(scope,ctl.signal,ports),null);
 });

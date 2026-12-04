@@ -21,10 +21,16 @@ export function CrmAudioReview({scope,onEvidence,active}:{scope:CrmPrivateReview
  const pending=useRef<AbortController|null>(null),reference=useRef<AudioReference|null>(null),callback=useRef(onEvidence);
  callback.current=onEvidence;
  const clear=()=>{pending.current?.abort();pending.current=null;reference.current=null;setBusy(false);setText('');setAutomatic('');setChecked(false);setNotice('');setElapsed(null);setLanguageNeeded(false)};
+ // No per-message auth listener until the operator opens or analyzes this audio.
+ useEffect(()=>()=>{pending.current?.abort();reference.current=null},[scope.contactId,scope.conversationId,scope.messageId]);
+ const engaged=open||busy;
  useEffect(()=>{
-  const {data:{subscription}}=supabase.auth.onAuthStateChange(event=>{if(event==='SIGNED_OUT'||event==='SIGNED_IN'||event==='USER_UPDATED'){clear();setOpen(false);callback.current(scope,null)}});
-  return ()=>{pending.current?.abort();subscription.unsubscribe();reference.current=null};
- },[scope.contactId,scope.conversationId,scope.messageId]);
+  if(!engaged)return;
+  const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{
+   if(event==='SIGNED_OUT'||(reference.current&&session?.user.id!==reference.current.actorId)){clear();setOpen(false);callback.current(scope,null)}
+  });
+  return ()=>subscription.unsubscribe();
+ },[engaged,scope.contactId,scope.conversationId,scope.messageId]);
  const run=async(mode:'open'|'transcribe'|'confirm')=>{
   if(pending.current)return;
   const ctl=new AbortController();pending.current=ctl;setBusy(true);setNotice('');setLanguageNeeded(false);
@@ -33,7 +39,7 @@ export function CrmAudioReview({scope,onEvidence,active}:{scope:CrmPrivateReview
   const current=()=>pending.current===ctl&&!ctl.signal.aborted;
   try{
    // Resume from the operator's gesture before any network awaits.
-   if(mode==='transcribe'){ctx=new AudioContext();await ctx.resume()}
+   if(mode==='transcribe'){ctx=new AudioContext();const localContext=ctx;ctl.signal.addEventListener('abort',()=>{void localContext.close().catch(()=>{})},{once:true});await ctx.resume()}
    const verified=await resolveAudio(scope,ctl.signal);
    if(!current())return;
    if(!verified||(reference.current&&!sameAudioReference(reference.current,verified)))throw new Error('scope');
