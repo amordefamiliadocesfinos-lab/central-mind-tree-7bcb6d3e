@@ -15,7 +15,7 @@ import { toast } from 'sonner';
 import { clearCrmNextAction, completeCrmNextAction, CRM_TASK_SOURCE, setCrmNextAction } from '@/lib/crm/nextAction';
 import { clearCrmReactivation, CRM_REACTIVATION_SOURCE, setCrmReactivation } from '@/lib/crm/reactivation';
 import { hasConfirmedCrmTask, classifyCrmTaskDisplayStatus, type CrmTaskReadbackExpectation } from '@/lib/crm/attendanceCommandSafety';
-import { crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, type CrmContinuityBasis, type CrmContinuityEvidence } from '@/lib/crm/continuityReview';
+import { crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, crmContinuityFactsMatch, type CrmContinuityBasis, type CrmContinuityEvidence } from '@/lib/crm/continuityReview';
 
 interface Task {
   id: string;
@@ -158,6 +158,15 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
       const scope=currentScope;
       preparingRef.current=true;setPreparing(true);
       try{
+        if(continuityReview.taskId===null){
+          const e=continuityEvidence;
+          if(!e?.conversationId)return;
+          const [conversation,result]=await Promise.all([
+            supabase.from('service_conversations').select('id,status,needs_reply,return_at,last_inbound_at,last_message_at').eq('id',e.conversationId).eq('contact_id',id).maybeSingle(),
+            supabase.from('contact_history').select('interaction_date,event_metadata').eq('contact_id',id).not('event_metadata->>result_code','is',null).neq('event_code','stage_changed').order('interaction_date',{ascending:false}).limit(1).maybeSingle(),
+          ]);
+          if(conversation.error||result.error||!crmContinuityFactsMatch(e,conversation.data,result.data)){toast.warning('Fatos comerciais alterados ou não conferidos. Nada foi gravado.');return;}
+        }
         const rows=await fetchTasks();
         const fresh=crmContinuityBasis({contactId:id,scope,action:currentAction??null,rows,restricted:commercialOptOut,evidence:continuityEvidence});
         if(!mountedRef.current||currentScopeRef.current!==scope||!crmContinuityStillCurrent(continuityReview,fresh)){
@@ -173,7 +182,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
       if (taskKind === 'reactivation') {
         await setCrmReactivation(contactId, { title: title.trim(), dueAt: dueAt.toISOString() });
       } else {
-        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString(), assignedTo:assignment,expectedTaskId:continuityReview?.taskId,expectedContactTitle:continuityReview?.taskId===null?continuityReview.title:undefined });
+        await setCrmNextAction({ contactId, title: title.trim(), dueAt: dueAt.toISOString(), assignedTo:assignment,expectedTaskId:continuityReview?.taskId,expectedContactTitle:continuityReview?.taskId===null?continuityReview.title:undefined,expectedContactStage:continuityReview?.taskId===null?continuityEvidence?.stage:undefined });
       }
     } catch (error) {
       console.error(error);
@@ -308,6 +317,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
               <Clock className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground pointer-events-none" />
               <Input
                 type="time"
+                aria-label="Horário da próxima ação"
                 disabled={preparing||blocked}
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
@@ -316,7 +326,7 @@ export function ContactTasksPanel({ contactId, commercialOptOut = false, continu
             </div>
           </div>
           {taskKind==='next_action'&&<Select value={assignee||'__preserve__'} onValueChange={setAssignee} disabled={preparing||blocked}>
-            <SelectTrigger className="h-9 text-xs">
+            <SelectTrigger aria-label="Responsável da tarefa" className="h-9 text-xs">
               <User className="h-3 w-3 mr-1.5" />
               <SelectValue placeholder="Responsável (opcional)" />
             </SelectTrigger>
