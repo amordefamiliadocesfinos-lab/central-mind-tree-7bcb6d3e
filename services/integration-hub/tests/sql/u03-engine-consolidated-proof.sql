@@ -108,7 +108,7 @@ DO $$ DECLARE a uuid; x jsonb; cut bigint; BEGIN
   RESET ROLE;
  END LOOP;
 END $$;
-DO $ BEGIN IF EXISTS(SELECT 1 FROM shopee_engine_private.cutover_receipts) THEN RAISE EXCEPTION 'unexpected cutover receipt'; END IF; END $;
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM shopee_engine_private.cutover_receipts) THEN RAISE EXCEPTION 'unexpected cutover receipt'; END IF; END $$;
 -- Four account selector fairness and independence, same scheduler contract.
 UPDATE public.shopee_cycle_state SET updated_at=clock_timestamp()-interval '1 hour'
  WHERE channel_account_id IN ('8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892','d26c7a30-aa4a-4441-8012-600d70453689','f81cb160-badf-4382-863e-b8fd78bdfe7a');
