@@ -15,11 +15,12 @@ export function validateDirectedPayload(p){
  if(p.operation==='finish'){keys.push('code');if(!codes.has(p.code))return false;}
  return Object.keys(p).length===keys.length&&keys.every(k=>Object.hasOwn(p,k));
 }
-export async function executeDirectedAction(core,p,{getEnv=()=>undefined,now=Date.now}={}){
+/** @param {any} core @param {any} p @param {{getEnv?:(key:string)=>string|undefined,now?:()=>number}} options */
+export async function executeDirectedAction(core,p,{getEnv=(_key)=>undefined,now=Date.now}={}){
  const fail=()=>({status:503,body:{error:'directed_shadow_unavailable'}});
  if(!validateDirectedPayload(p))return {status:400,body:{error:'directed_shadow_invalid'}};
  if(!['SHOPEE_G655_DIRECTED_SHADOW_ENABLED','SHOPEE_D11_BRIDGE_ENABLED','SHOPEE_U03_BRIDGE_ENABLED','SHOPEE_U03_ADMISSION_ENABLED'].every(k=>getEnv(k)==='true'))return fail();
- const since=getEnv('SHOPEE_G655_PILOT_SINCE'),until=getEnv('SHOPEE_G655_PILOT_UNTIL'),t=now(),a=Date.parse(since),b=Date.parse(until);
+ const since=getEnv('SHOPEE_G655_PILOT_SINCE'),until=getEnv('SHOPEE_G655_PILOT_UNTIL'),t=now(),a=Date.parse(since??''),b=Date.parse(until??'');
  if(typeof since!=='string'||typeof until!=='string'||!Number.isFinite(a)||!Number.isFinite(b)||a>t||b<=t||b-a>86400000)return fail();
  try{
   const r=await core.rpc('shopee_g655_directed',{p_operation:p.operation,p_account:p.channel_account_id,p_lease:p.lease_id,p_revision:p.revision,p_since:since,p_until:until,p_key:p.event_key??null,p_generation:p.generation??null,p_code:p.code??null});
