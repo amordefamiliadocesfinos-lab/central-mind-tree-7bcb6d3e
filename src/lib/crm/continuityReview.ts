@@ -1,3 +1,8 @@
+import { getCanonicalNextAction } from './canonical/nextActions';
+import { getCanonicalResult } from './canonical/results';
+import { getCrmTransition } from './canonical/transitions';
+import { normalizeCrmStage } from './model';
+
 /** S2: local review of a recorded CRM obligation. No writer or inferred facts. */
 export type CrmContinuityTask = {
   id: string;
@@ -10,7 +15,7 @@ export type CrmContinuityTask = {
   assigned_to: string | null;
 };
 export type CrmRecordedAction = {contactId:string; title:string|null; dueAt:string|null; source:'official_task'|'contact'};
-export type CrmContinuityBasis = {key:string;taskId:string;title:string;day:string|null;time:string|null;assignedTo:string|null};
+export type CrmContinuityBasis = {key:string;taskId:string|null;title:string;day:string|null;time:string|null;assignedTo:string|null;reason?:string};
 
 /** Empty selection means preserve; explicit unassigned is not the same as omission. */
 export function crmAssignmentPatch(assignedTo?:string|null): {assigned_to?:string|null} {
@@ -25,8 +30,24 @@ export function crmUniqueOfficialTask(contactId:string, rows:readonly CrmContinu
   return active.length===1?active[0]:null;
 }
 /** Do not derive a clock time from legacy defaults or manufacture an obligation. */
-export function crmContinuityBasis(input:{contactId:string;scope:string;action:CrmRecordedAction|null;rows:readonly CrmContinuityTask[]|null;restricted:boolean}):CrmContinuityBasis|null {
-  if(input.restricted||!input.action||input.action.contactId!==input.contactId||input.action.source!=='official_task')return null;
+export type CrmContinuityEvidence = {resultCode:string|null;resultAt:string|null;lastInboundAt:string|null;stage:string|null;status:string|null;needsReply:boolean;returnAt:string|null;blocked:boolean};
+
+export function crmContinuityBasis(input:{contactId:string;scope:string;action:CrmRecordedAction|null;rows:readonly CrmContinuityTask[]|null;restricted:boolean;evidence?:CrmContinuityEvidence|null}):CrmContinuityBasis|null {
+  if(input.restricted||!input.action||input.action.contactId!==input.contactId||input.evidence?.blocked)return null;
+  if(input.action.source==='contact'){
+    // No task is not itself a fact. Only the explicit recorded intent plus a compatible recorded Result can ground a future return.
+    const e=input.evidence;
+    if(!e||!input.rows||input.rows.some(t=>t.contact_id===input.contactId&&t.source==='crm_next_action'&& !['concluído','concluida','concluido'].includes(t.status)))return null;
+    if(e.needsReply||e.status!=='open'||e.returnAt||input.action.dueAt)return null;
+    const result=getCanonicalResult(e.resultCode);
+    const action=getCanonicalNextAction('CRM-PA-014');
+    if(!result||!action||input.action.title?.trim()!==action.label||!e.resultAt||!Number.isFinite(Date.parse(e.resultAt)))return null;
+    if(e.lastInboundAt&&(!Number.isFinite(Date.parse(e.lastInboundAt))||Date.parse(e.lastInboundAt)>Date.parse(e.resultAt)))return null;
+    // Check whether a human-provided future moment could be legal; the preview does not assert one is already agreed.
+    const decision=getCrmTransition({result:result.code,currentStage:normalizeCrmStage(e.stage),currentNextAction:action.code,currentNextActionDate:null,currentReturnAt:null,conversationStatus:e.status,needsReply:e.needsReply,operationalContext:{hasLegitimateFutureReason:true,hasConcreteReturnMoment:true,supportedNextAction:action.code}});
+    if(decision.nextAction.value!==action.code||decision.handoff.required||!['REQUIRED_FUTURE','OPTIONAL_FUTURE'].includes(decision.temporal.policy)||!action.canBeFuture)return null;
+    return {key:JSON.stringify([input.scope,input.action,e]),taskId:null,title:action.label,day:null,time:null,assignedTo:null,reason:decision.nextAction.reason};
+  }
   const task=crmUniqueOfficialTask(input.contactId,input.rows);
   if(!task||!task.title?.trim()||task.title.trim()!==input.action.title?.trim())return null;
   const day=task.scheduled_date&&/^\d{4}-\d{2}-\d{2}$/.test(task.scheduled_date)?task.scheduled_date:null;
