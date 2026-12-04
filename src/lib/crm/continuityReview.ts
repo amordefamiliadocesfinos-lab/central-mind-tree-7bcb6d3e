@@ -1,0 +1,38 @@
+/** S2: local review of a recorded CRM obligation. No writer or inferred facts. */
+export type CrmContinuityTask = {
+  id: string;
+  contact_id: string | null;
+  source: string | null;
+  status: string;
+  title: string | null;
+  scheduled_date: string | null;
+  scheduled_time: string | null;
+  assigned_to: string | null;
+};
+export type CrmRecordedAction = {contactId:string; title:string|null; dueAt:string|null; source:'official_task'|'contact'};
+export type CrmContinuityBasis = {key:string;taskId:string;title:string;day:string|null;time:string|null;assignedTo:string|null};
+
+/** Empty selection means preserve; explicit unassigned is not the same as omission. */
+export function crmAssignmentPatch(assignedTo?:string|null): {assigned_to?:string|null} {
+  return assignedTo === undefined ? {} : {assigned_to:assignedTo};
+}
+export function crmAssignmentSelection(value:string):string|null|undefined {
+  return value === '' || value === '__preserve__' ? undefined : value === '__unassigned__' ? null : value;
+}
+export function crmUniqueOfficialTask(contactId:string, rows:readonly CrmContinuityTask[]|null):CrmContinuityTask|null {
+  if(!rows)return null;
+  const active=rows.filter(t=>t.contact_id===contactId&&t.source==='crm_next_action'&&['pendente','andamento'].includes(t.status));
+  return active.length===1?active[0]:null;
+}
+/** Do not derive a clock time from legacy defaults or manufacture an obligation. */
+export function crmContinuityBasis(input:{contactId:string;scope:string;action:CrmRecordedAction|null;rows:readonly CrmContinuityTask[]|null;restricted:boolean}):CrmContinuityBasis|null {
+  if(input.restricted||!input.action||input.action.contactId!==input.contactId||input.action.source!=='official_task')return null;
+  const task=crmUniqueOfficialTask(input.contactId,input.rows);
+  if(!task||!task.title?.trim()||task.title.trim()!==input.action.title?.trim())return null;
+  const day=task.scheduled_date&&/^\d{4}-\d{2}-\d{2}$/.test(task.scheduled_date)?task.scheduled_date:null;
+  const time=task.scheduled_time?.match(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/)?task.scheduled_time.slice(0,5):null;
+  return {key:JSON.stringify([input.scope,input.action,task.id,task.status,task.title,task.scheduled_date,task.scheduled_time,task.assigned_to]),taskId:task.id,title:task.title,day,time,assignedTo:task.assigned_to};
+}
+export function crmContinuityStillCurrent(expected:CrmContinuityBasis, fresh:CrmContinuityBasis|null):boolean {
+  return fresh!==null&&expected.key===fresh.key;
+}
