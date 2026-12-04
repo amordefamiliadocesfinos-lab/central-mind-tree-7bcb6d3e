@@ -1,6 +1,7 @@
 import { describeCrmDocumentContext, summarizeCrmDocumentItems, structureCrmDocumentFields, type CrmDocumentContextMessage, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { Button } from '@/components/ui/button';
 import type { CrmAudioEvidence } from '@/lib/crm/audioReview';
+import { formatVideoTime } from '@/lib/crm/videoReview';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
@@ -95,11 +96,12 @@ export function CrmAssistantCard({
       </div>
 
       {invalidated && !analyzing && !analysis && <div role="status" className="rounded border p-2 text-xs">Contexto alterado. Sugestões anteriores indisponíveis. <Button size="sm" variant="outline" onClick={onRetry}>Reanalisar</Button></div>}
-      {audioEvidence&&<section aria-label="Evidência de áudio" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
-          <div className="flex items-start justify-between gap-2"><p className="font-semibold">Evidência de áudio conferida</p><button type="button" className="underline text-muted-foreground" onClick={onDismissAudioEvidence}>Remover áudio</button></div>
-          <p className="text-muted-foreground">{audioEvidence.origin==='local_recognition'?'Reconhecimento local conferido':audioEvidence.origin==='local_reviewed'?'Reconhecimento local editado pelo operador':'Transcrição manual do operador'} · somente nesta sessão.</p>
+      {audioEvidence&&<section aria-label={audioEvidence.modality==='video'?'Evidência de vídeo':'Evidência de áudio'} className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
+          <div className="flex items-start justify-between gap-2"><p className="font-semibold">{audioEvidence.modality==='video'?'Evidência de vídeo conferida':'Evidência de áudio conferida'}</p><button type="button" className="underline text-muted-foreground" onClick={onDismissAudioEvidence}>{audioEvidence.modality==='video'?'Remover vídeo':'Remover áudio'}</button></div>
+          <p className="text-muted-foreground">{audioEvidence.transcript?(audioEvidence.origin==='local_recognition'?'Reconhecimento local conferido':audioEvidence.origin==='local_reviewed'?'Reconhecimento local editado pelo operador':'Transcrição manual do operador'):'Texto de quadro conferido'} · somente nesta sessão.</p>
           {audioEvidence.topics.length>0&&<div className="space-y-1"><p className="font-semibold">Assuntos mencionados — conferir contexto</p>{audioEvidence.topics.map(topic=><div key={topic.label}><p className="font-medium">{topic.label}</p><p className="break-words">{topic.excerpt}</p></div>)}</div>}
-          <details><summary className="cursor-pointer font-medium">Ver transcrição e fonte</summary><p className="whitespace-pre-wrap break-words">{audioEvidence.transcript}</p><p className="text-muted-foreground break-all">Mensagem: {audioEvidence.messageId}</p></details>
+          {audioEvidence.modality==='video'&&!!audioEvidence.frames?.length&&<div className="space-y-1 border-t pt-2"><p className="font-semibold">Texto nos quadros conferidos</p>{audioEvidence.frames.map(frame=><div key={frame.seconds}><p className="font-medium">{formatVideoTime(frame.seconds)} · OCR {frame.confidence}/100</p><p className="whitespace-pre-wrap break-words">{frame.text}</p></div>)}</div>}
+          <details><summary className="cursor-pointer font-medium">Ver transcrição e fonte</summary>{audioEvidence.transcript&&<><p className="whitespace-pre-wrap break-words">{audioEvidence.transcript}</p>{audioEvidence.modality==='video'&&<p className="text-muted-foreground">Fala da faixa sonora, sem localização por frase.</p>}</>}<p className="text-muted-foreground break-all">Mensagem: {audioEvidence.messageId}</p></details>
           <p className="text-muted-foreground">Consulta local: não confirma acordo, pedido, pagamento ou resolução, não modifica as sugestões canônicas e não envia a transcrição à IA externa.</p>
         </section>}
       {documentEvidence && (
