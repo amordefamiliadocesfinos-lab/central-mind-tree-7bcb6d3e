@@ -1,9 +1,10 @@
--- Native Drizzle migration proposed for review. No automatic activation or owner grant.
+-- Native Drizzle migration: initial owner designation explicitly confirmed by the proprietor.
+-- Bootstrap is pinned to one Auth identity; it does not authorize any other operator or existing request.
 -- Merge requires review of the actual owner authority boundary and authentication.
 -- This file must not be used to authorize a previously refused operation.
 -- Explicit application-owner policy: one separately provisioned, revocable owner capability.
 -- Never grants or infers ownership from a legacy admin role, another capability, or a shared session.
--- No seed, no grant to agents, no payment/transfer changes, no financial data changes at installation.
+-- One owner capability bootstrap only; no grant to agents, no payment/transfer changes, no financial data changes at installation.
 -- Keeps the old protected request/approval path and its ACLs for all other actors.
 -- This migration defines policy, not approval of any existing request or financial operation.
 ALTER TABLE public.app_admin_capabilities DROP CONSTRAINT app_admin_capabilities_capability_check;
@@ -12,6 +13,32 @@ ALTER TABLE public.app_admin_capabilities ADD CONSTRAINT app_admin_capabilities_
 CREATE UNIQUE INDEX IF NOT EXISTS app_admin_capabilities_single_fin_g3_owner
  ON public.app_admin_capabilities(capability)
  WHERE capability='finance_g3_owner' AND active AND revoked_at IS NULL;
+-- Bootstrap the explicitly designated owner once. Never infer a new owner from
+-- the current holders of other administrative capabilities; never revive a
+-- revoked designation. No credential, email, token or password is stored here.
+DO $bootstrap$
+DECLARE designated_owner constant uuid := '701c0612-a2da-4a8e-b9f1-4322d801ca8c';
+BEGIN
+ LOCK TABLE public.app_admin_capabilities IN SHARE ROW EXCLUSIVE MODE;
+ IF EXISTS(SELECT 1 FROM public.app_admin_capabilities
+   WHERE capability='finance_g3_owner' AND auth_user_id<>designated_owner AND active AND revoked_at IS NULL)
+ THEN RAISE EXCEPTION 'finance G3 owner designation conflicts with existing authority'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.app_admin_capabilities
+   WHERE capability='finance_g3_owner' AND auth_user_id=designated_owner)
+ THEN
+  IF (SELECT count(*) FROM public.app_users a JOIN auth.users u ON u.id=a.auth_user_id
+      WHERE a.auth_user_id=designated_owner AND a.is_active AND a.role='Administrador'
+      AND a.access_model='legacy' AND u.is_anonymous IS FALSE)<>1
+     OR (SELECT count(DISTINCT capability) FROM public.app_admin_capabilities
+      WHERE auth_user_id=designated_owner AND capability IN ('nucleo_manage','provision_users')
+      AND active AND revoked_at IS NULL)<>2
+  THEN RAISE EXCEPTION 'finance G3 designated owner identity not confirmed in target environment'; END IF;
+  -- NULL grantor identifies deployment-time provisioning rather than a
+  -- fabricated authenticated application actor. Owner decision: PR #1544.
+  INSERT INTO public.app_admin_capabilities(auth_user_id,capability,active,granted_by_auth_user_id)
+  VALUES(designated_owner,'finance_g3_owner',true,NULL);
+ END IF;
+END $bootstrap$;
 ALTER TABLE fin_e3_card_private.reviewed_residuals ADD COLUMN IF NOT EXISTS owner_capability_id uuid;
 ALTER TABLE fin_e3_card_private.reviewed_residuals ALTER COLUMN authorization_request_id DROP NOT NULL, ALTER COLUMN approved_until DROP NOT NULL;
 DO $check$
