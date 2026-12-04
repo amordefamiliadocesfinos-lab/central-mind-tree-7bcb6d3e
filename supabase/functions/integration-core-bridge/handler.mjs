@@ -1,3 +1,4 @@
+import { DIRECTED_ACTION, validateDirectedPayload } from './directed-shadow-bridge.mjs';
 import { U03_ACTIONS, validateU03Payload } from './u03-engine-bridge.mjs';
 import { D11_ACTIONS, validateD11Payload } from './d11-bridge.mjs';
 const LEGACY_MAX_BODY_BYTES = 1024;
@@ -13,6 +14,7 @@ const POSITIVE_INTEGER_TEXT = /^[1-9]\d{0,18}$/;
 const encoder = new TextEncoder();
 
 const LIVE_ACTIONS = new Set([
+  DIRECTED_ACTION,
   ...D11_ACTIONS,
   ...U03_ACTIONS,
   'shopee.cycle.acquire',
@@ -97,6 +99,7 @@ function validateActionPayload(payload, nowMs, universalAdmission = false) {
   }
 
   if (!LIVE_ACTIONS.has(payload.action)) return false;
+  if (payload.action === DIRECTED_ACTION) return validateDirectedPayload(payload);
   if (U03_ACTIONS.includes(payload.action)) return validateU03Payload(payload);
   if (D11_ACTIONS.includes(payload.action)) {
     if (!validateD11Payload(payload,{universalAdmission})) return false;

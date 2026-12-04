@@ -1,3 +1,4 @@
+import { DIRECTED_ACTION, executeDirectedAction } from './directed-shadow-bridge.mjs';
 import { U03_ACTIONS, executeU03Action } from './u03-engine-bridge.mjs';
 import { D11_ACTIONS, executeD11BridgeAction, isD11BridgeActionEnabled } from './d11-bridge.mjs';
 import { sanitizeIntakeSnapshot, canonicalShopeeChannelAccount } from './shopee-intake-read-shared.mjs';
@@ -303,6 +304,10 @@ async function executeAction(payload: Record<string, unknown>) {
   const core = coreClient();
   if (!core) return { status: 503, body: { error: 'core_unavailable' } };
 
+
+  if (payload.action === DIRECTED_ACTION) {
+    return executeDirectedAction(core, payload, { getEnv: (key: string) => Deno.env.get(key) });
+  }
 
   // U03 uses the same HMAC boundary; never activate through D11 read flags.
   if (typeof payload.action === 'string' && U03_ACTIONS.includes(payload.action)) {
