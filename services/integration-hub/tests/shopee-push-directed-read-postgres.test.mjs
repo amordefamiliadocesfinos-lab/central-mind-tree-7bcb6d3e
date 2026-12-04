@@ -12,12 +12,14 @@ test('G654 durable event and lease uniqueness in independent PostgreSQL sessions
  q("DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $$;");
  // Authority fixtures deliberately model the existing read contracts; no production connection.
  q(`CREATE SCHEMA shopee_push_private;
+ CREATE SCHEMA shopee_engine_private;
  CREATE TABLE shopee_push_private.inbox(event_key text PRIMARY KEY,account_id uuid,shop_id bigint,partner_id bigint,order_sn text,order_status text,update_time bigint);
  CREATE TABLE shopee_push_private.outbox(event_key text PRIMARY KEY,dispatch_state text);
  CREATE TABLE public.fixture_scope(lease uuid,revision integer,generation integer,active boolean);
  INSERT INTO public.fixture_scope VALUES('${l}',1,1,true);
  INSERT INTO shopee_push_private.inbox VALUES('${k}','${a}',1357031949,2047685,'FIXTURE123','PROCESSED',100),('${j}','${a}',1357031949,2047685,'FIXTURE456','PROCESSED',101);
  INSERT INTO shopee_push_private.outbox VALUES('${k}','dispatched'),('${j}','dispatched');
+ CREATE FUNCTION shopee_engine_private.lock_effect_scope(uuid,bigint,bigint,text,integer,uuid,integer) RETURNS boolean LANGUAGE sql AS $ SELECT EXISTS(SELECT 1 FROM public.fixture_scope WHERE active AND lease=$6 AND revision=$7 AND generation=$5) $;
  CREATE FUNCTION shopee_push_private.event_in_live_scope(text) RETURNS boolean LANGUAGE sql AS $$ SELECT true $$;
  CREATE FUNCTION public.read_shopee_engine_scope(uuid) RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_object('account_id',$1,'shop_id',1357031949,'partner_id',2047685,'mode','d11','generation',generation) FROM public.fixture_scope WHERE active $$;
  CREATE FUNCTION public.admit_shopee_cycle_policy(uuid,text) RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_object('revision',revision) FROM public.fixture_scope WHERE active $$;
