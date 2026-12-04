@@ -152,7 +152,7 @@ SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; r jsonb; q uuid:=gen_random_uuid(); cfg jsonb; BEGIN
  r:=public.read_shopee_engine_admin_accounts();
- IF (SELECT count(*) FROM jsonb_array_elements(r->'accounts') x WHERE x->>'policy_permanent'='true' AND x->'expires_at'='null'::jsonb)<>4 THEN RAISE EXCEPTION 'permanent admin projection mismatch %',r; END IF;
+ IF (SELECT count(*) FROM jsonb_array_elements(r->'accounts') x WHERE x->>'policy_permanent'='true' AND x->'expires_at'='null'::jsonb AND x->>'name' IN ('SHOPEE ADÃO','SHOPEE VIVIANE','SHOPEE CELIVIO','SHOPEE PRISCILA'))<>4 THEN RAISE EXCEPTION 'permanent admin projection mismatch %',r; END IF;
  cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',false,'label',false,'refresh',false),'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-60,'expires_at','infinity','fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff','shipping_evidence_ref','SHO-D11/fixture','document_type','NORMAL_AIR_WAYBILL');
  r:=public.append_shopee_cycle_policy_revision(a,1,q,'configure',cfg,'SHO-D11/fixture');
  IF r->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'permanent authoring failed %',r; END IF;
