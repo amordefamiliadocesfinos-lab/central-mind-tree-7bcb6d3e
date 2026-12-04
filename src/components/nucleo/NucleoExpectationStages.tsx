@@ -4,6 +4,7 @@ import {supabase} from "@/integrations/supabase/client";
 import {Button} from "@/components/ui/button";
 import {Textarea} from "@/components/ui/textarea";
 import {CheckCircle2,Lock,Clock} from "lucide-react";
+import NucleoMapStageDecisions from "./NucleoMapStageDecisions";
 const db=supabase as unknown as SupabaseClient;
 const pilot="4d5f1494-064c-4b1a-8c74-d5615806102e";
 const s1Request="59d80c16-7e21-45bc-aea9-cde151900003";
@@ -49,11 +50,11 @@ export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontI
    setNote("");setConfirmed(false);setChoice("");
   }catch(e){setError(e instanceof Error?e.message:"Decisão não confirmada.");}finally{lock.current=false;setBusy(false);}
  };
- if(frontId!==pilot)return null;
+ if(frontId!==pilot)return <NucleoMapStageDecisions uid={uid} frontId={frontId}/>;
  return <section className="rounded-xl border border-[#d2e3fc] bg-[#edf4ff] p-3 sm:p-4 space-y-3 dark:bg-slate-800 dark:border-slate-700" aria-label="Etapas do desenvolvimento">
  <h5 className="font-semibold text-[#174ea6] dark:text-blue-200">Etapas do desenvolvimento</h5>
- <p className="text-xs text-muted-foreground">Piloto S0 → avaliação S1 → decisão de implantação. Não altera a avaliação global da frente.</p>
- <div className="grid grid-cols-5 gap-1" aria-label="Cinco etapas do mapa">{["S0","S1","S2","S3","S4"].map((s,i)=><div key={s} className={"rounded-md p-2 text-center text-xs font-semibold "+(i===0&&assessment?.outcome==="atendido"?"bg-[#dff5e6] text-[#137333]":i===0&&delivery?"bg-[#fef7e0] text-[#795500]":i===1&&authorization?"bg-[#d2e3fc] text-[#174ea6]":"bg-muted text-muted-foreground")}>{s}</div>)}</div>
+ <p className="text-xs text-muted-foreground">Decisões históricas S0/S1 e continuidade pelo mapa aprovado. Não altera a avaliação global da frente.</p>
+ <div className="grid grid-cols-2 gap-1" aria-label="Etapas históricas">{["S0","S1"].map((s,i)=><div key={s} className={"rounded-md p-2 text-center text-xs font-semibold "+(i===0&&assessment?.outcome==="atendido"?"bg-[#dff5e6] text-[#137333]":i===0&&delivery?"bg-[#fef7e0] text-[#795500]":i===1&&authorization?"bg-[#d2e3fc] text-[#174ea6]":"bg-muted text-muted-foreground")}>{s}</div>)}</div>
  {error&&<p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
  {!ready&&!error&&<p role="status">Consultando etapas…</p>}
  {ready&&<><div className="rounded-lg border bg-card p-3 space-y-2"><p className="flex gap-2 items-center font-medium text-sm">{assessment?.outcome==="atendido"?<CheckCircle2 className="h-4 w-4 text-[#137333]"/>:<Clock className="h-4 w-4 text-[#795500]"/>}S0 — Diagnóstico funcional</p><p className="text-sm">{assessment?labels[assessment.outcome]:delivery?"Entrega registrada — avaliar":"Entrega exata indisponível; decisão bloqueada"}</p>{delivery&&<details><summary className="cursor-pointer text-sm font-medium">Ver entrega e evidências</summary><div className="mt-2 text-sm space-y-2 [overflow-wrap:anywhere] whitespace-pre-wrap"><p>{delivery.after_state.achieved_result}</p><p>{delivery.after_state.result_evidence}</p></div></details>}{assessment&&<details><summary className="cursor-pointer text-xs">Ver decisão registrada</summary><p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{assessment.note}</p></details>}</div>
@@ -67,7 +68,7 @@ export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontI
  {s1Assessment&&s1Assessment.outcome!=="atendido"&&<p className="text-sm">Implantação bloqueada pela avaliação da S1; nova entrega requer decisão posterior.</p>}
  {implantation&&<details><summary>Autorização de implantação registrada</summary><p className="whitespace-pre-wrap text-sm">{implantation.scope}{"\n"}{implantation.note}</p></details>}
  </div>}
- <p className="text-xs text-muted-foreground">S2–S4 permanecem não autorizadas. Nenhuma ação automática ou produtiva.</p>
+ {implantation&&<><p className="text-xs text-muted-foreground">S1 técnica atendida; provas operacionais residuais adiadas conforme decisão do gestor. Nenhuma autorização automática de etapa posterior.</p><NucleoMapStageDecisions uid={uid} frontId={frontId}/></>}
  {canDecide&&!error&&<div className="rounded-lg border bg-card p-3 space-y-3">
  <p className="font-semibold text-sm">{next==="avaliar_s0"?"Avaliar somente S0":next==="autorizar_s1"?"Autorizar S1":next==="avaliar_s1"?"Avaliar somente entrega S1":"Autorizar implantação S1"}</p>
  {isAssessment?<fieldset className="space-y-2"><legend className="sr-only">{next==="avaliar_s1"?"Avaliação da S1":"Avaliação da S0"}</legend>{Object.entries(labels).map(([key,label])=><label key={key} className="flex items-center gap-2 text-sm"><input type="radio" name={"exp04-assessment-"+next} checked={choice===key} disabled={busy} onChange={()=>{setChoice(key);setConfirmed(false);}}/>{label}</label>)}</fieldset>:<p className="text-sm leading-relaxed">{next==="autorizar_s1"?scope:"Autorizar somente integração/publicação do candidato vinculado, após reconciliação técnica e de autoridade, mantendo os controles de segurança e publicação vigentes. A investigação dos alertas segue em paralelo; não é parecer favorável. Sem piloto real ou S2–S4."}</p>}
