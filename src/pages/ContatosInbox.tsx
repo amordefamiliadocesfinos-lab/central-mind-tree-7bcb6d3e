@@ -963,7 +963,7 @@ export default function ContatosInbox() {
   const selectedOrientation = selected
     ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)))
     : null;
-  const continuityEvidence=selected?{resultCode:selected.last_result_code,resultAt:selected.last_result_at,lastInboundAt:selected.last_inbound_at,stage:selected.funnel_status,status:selected.status,needsReply:selected.needs_reply,returnAt:selected.return_at,blocked:selectedIsOutOfQueue||selected.commercial_opt_out||Boolean(selected.handoff_required)||writeBlocked}:null;
+  const continuityEvidence=selected?{conversationId:selected.conversation_id||null,lastMessageAt:selected.last_message_at,resultCode:selected.last_result_code,resultAt:selected.last_result_at,lastInboundAt:selected.last_inbound_at,stage:selected.funnel_status,status:selected.status,needsReply:selected.needs_reply,returnAt:selected.return_at,blocked:selectedIsOutOfQueue||selected.commercial_opt_out||Boolean(selected.handoff_required)||writeBlocked||conversationScope!=='commercial'}:null;
   const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null; unavailable?: boolean } | null>(null);
   const socialReviewKey = selected?.conversation_id ?? null;
