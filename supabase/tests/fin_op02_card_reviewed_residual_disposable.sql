@@ -70,4 +70,50 @@ BEGIN
  RAISE NOTICE 'PASS reviewed residual: exact snapshot, real session, reviewed new, existing purchase link, date separation, replay, no new cash';
 END $test$;
 
+
+-- Test-only parity with existing production privileges; confirmed by catalog read.
+-- This transaction is rolled back. No production ACL changes or access to auth tables.
+GRANT USAGE ON SCHEMA auth TO authenticated;
+GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
+GRANT SELECT ON public.financial_categories TO authenticated;
+\ir ../../docs/architecture/proposals/FIN_G3_ORDINARY_IMPORT_POLICY_CANDIDATE_NAO_APLICAR.sql
+DO $ordinary$
+DECLARE actor uuid; sess uuid:=gen_random_uuid(); cat uuid; card uuid:='00000000-0000-0000-0000-000000000013'; bank uuid:='00000000-0000-0000-0000-000000000012'; h text; p jsonb; res jsonb; ne bigint; nm bigint; balances jsonb;
+BEGIN
+ SELECT auth_user_id INTO actor FROM public.app_users WHERE role='Administrador' AND access_model='legacy' AND is_active AND auth_user_id IN(SELECT id FROM auth.users WHERE NOT is_anonymous) ORDER BY auth_user_id LIMIT 1;
+ SELECT id INTO STRICT cat FROM public.financial_categories WHERE name='Fixture expense';
+ INSERT INTO auth.sessions VALUES(sess,actor,now()+interval '2 hours');
+ UPDATE fin_e3_card_private.authorizations SET enabled=false WHERE actor_id=actor AND account_id=card;
+ SELECT count(*) INTO ne FROM public.financial_entries; SELECT count(*) INTO nm FROM public.financial_movements; SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ h:=fin_e3_card_private.statement_hash(card,date '2030-02-14',81.35,'pagar','Fixture ordinary purchase','ORDINARY-1');
+ p:=jsonb_build_array(jsonb_build_object('mode','new','type','pagar','hash',h,'description','Fixture ordinary purchase','external_id','ORDINARY-1','movement_date','2030-02-14','value','81.35','category_id',cat));
+ PERFORM set_config('fin_fixture.jwt_role','authenticated',true); PERFORM set_config('fin_fixture.actor',actor::text,true); PERFORM set_config('fin_fixture.session',sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ res:=public.fin_e3_card_writer_status_v1(card);
+ IF (res->>'ordinary_ready')::boolean IS DISTINCT FROM true OR (res->>'ready')::boolean IS DISTINCT FROM false THEN RAISE EXCEPTION 'ordinary and residual authority not separated'; END IF;
+ IF (public.fin_e3_card_writer_status_v1(bank)->>'ordinary_ready')::boolean IS DISTINCT FROM false THEN RAISE EXCEPTION 'bank incorrectly ready'; END IF;
+ EXECUTE 'RESET ROLE';
+ -- Demonstrate the caller's existing INSERT permission is still enforced.
+ CREATE POLICY ordinary_fixture_deny_insert ON public.financial_entries AS RESTRICTIVE FOR INSERT TO authenticated WITH CHECK(false);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',p); RAISE EXCEPTION 'unexpected RLS bypass'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ EXECUTE 'RESET ROLE';
+ DROP POLICY ordinary_fixture_deny_insert ON public.financial_entries;
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ res:=public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',p);
+ IF (res->>'new_count')::int IS DISTINCT FROM 1 THEN RAISE EXCEPTION 'ordinary import count mismatch'; END IF;
+ IF (public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',p)->>'new_count')::int IS DISTINCT FROM 0 THEN RAISE EXCEPTION 'ordinary replay failed'; END IF;
+ IF (public.fin_e3_card_writer_status_v1(card)->>'ready')::boolean IS DISTINCT FROM false THEN RAISE EXCEPTION 'ordinary operation enabled protected residual'; END IF;
+ EXECUTE 'RESET ROLE';
+ UPDATE auth.sessions SET not_after=clock_timestamp()-interval '1 minute' WHERE id=sess;
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ IF (public.fin_e3_card_writer_status_v1(card)->>'ordinary_ready')::boolean IS DISTINCT FROM false THEN RAISE EXCEPTION 'expired session ready'; END IF;
+ BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',p); RAISE EXCEPTION 'unexpected expired session import'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'ordinary card import not authorized' THEN RAISE; END IF; END;
+ EXECUTE 'RESET ROLE';
+ IF (SELECT count(*) FROM public.financial_entries)<>ne+1 OR (SELECT count(*) FROM public.financial_movements)<>nm OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances THEN RAISE EXCEPTION 'ordinary import changed cash or unexpected facts'; END IF;
+ IF (SELECT prosecdef FROM pg_proc WHERE oid='fin_e3_card_private.import_purchases(uuid,text,jsonb)'::regprocedure) THEN RAISE EXCEPTION 'ordinary writer elevated'; END IF;
+ PERFORM set_config('fin_fixture.actor','',true); PERFORM set_config('fin_fixture.session','',true);
+ RAISE NOTICE 'PASS ordinary policy: existing session and RLS, no temporary approval, exact replay, protected residual unchanged, zero cash';
+END $ordinary$;
+
 ROLLBACK;

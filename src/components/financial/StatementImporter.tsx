@@ -446,6 +446,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [cardDraft,setCardDraft]=useState<ReturnType<typeof prepareCardPurchases>|null>(null);
   const [cardChoices,setCardChoices]=useState<Record<string,{selected:boolean;categoryId:string}>>({});
   const [cardReady,setCardReady]=useState(false);
+  const [residualReady,setResidualReady]=useState(false);
   const [residualId,setResidualId]=useState('');
   type ResidualRow={hash:string;mode:'new'|'link'|'date';source_date:string;due_date:string|null;description:string;amount:string|number;category_id:string;entry_id?:string};
   type ResidualPreview={contract:string;id:string;account_id:string;file_name:string;file_digest:string;rows:ResidualRow[];expires_at:string;receipt:unknown};
@@ -459,8 +460,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const requestingAuthorizationRef=useRef(false);
   useEffect(()=>{setAuthorizationRequest(null);},[open,accountId]);
   useEffect(()=>{
-    let active=true;setCardReady(false);
-    if(open&&originType==='cartao'&&accountId)void Promise.resolve((supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId})).then(({data,error})=>{if(active)setCardReady(!error&&data?.contract==='fin-e3-card-v1'&&data?.ready===true&&data?.account_id===accountId);},()=>{if(active)setCardReady(false);});
+    let active=true;setCardReady(false);setResidualReady(false);
+    if(open&&originType==='cartao'&&accountId)void Promise.resolve((supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId})).then(({data,error})=>{if(active){const valid=!error&&data?.contract==='fin-e3-card-v1'&&data?.account_id===accountId;setResidualReady(valid&&data?.ready===true);setCardReady(valid&&(data?.ordinary_ready===true||(data?.ordinary_ready===undefined&&data?.ready===true)));}},()=>{if(active){setCardReady(false);setResidualReady(false);}});
     return()=>{active=false;};
   },[open,originType,accountId,cardStatusRefresh]);
   const [writerReady,setWriterReady]=useState(false);
@@ -884,7 +885,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   }, [rows]);
 
   const requestCardAuthorization=async()=>{
-    if(!open||originType!=='cartao'||!accountId||cardReady||requestingAuthorizationRef.current)return;
+    if(!open||originType!=='cartao'||!accountId||residualReady||requestingAuthorizationRef.current)return;
     requestingAuthorizationRef.current=true;setRequestingAuthorization(true);
     try{
       const {data,error}=await (supabase.rpc as any)('fin_e3_request_card_authorization_v1',{p_account:accountId});
@@ -904,7 +905,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     let submitted=false;
     try{
       const {data:status,error:statusError}=await (supabase.rpc as any)('fin_e3_card_writer_status_v1',{p_account:accountId});
-      if(statusError||status?.contract!=='fin-e3-card-v1'||status?.ready!==true||status?.account_id!==accountId){setCardReady(false);throw Error('Escritor de cartão indisponível.');}
+      if(statusError||status?.contract!=='fin-e3-card-v1'||(status?.ordinary_ready!==true&&!(status?.ordinary_ready===undefined&&status?.ready===true))||status?.account_id!==accountId){setCardReady(false);throw Error('Escritor de cartão indisponível.');}
       const payload=selectedCardPurchases.map(r=>({mode:'new',type:'pagar',hash:r.hash,description:r.description,external_id:r.externalId,movement_date:r.date,value:(r.cents/100).toFixed(2),category_id:cardChoices[r.hash].categoryId}));
       submitted=true;
       const {data,error}=await (supabase.rpc as any)('fin_e3_import_card_purchases_v1',{p_account:accountId,p_file_name:file.name,p_rows:payload});
@@ -922,7 +923,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   };
 
   const readReviewedResidual=async()=>{
-    if(!file||!cardReview||!cardReady||submitting.current||readingRef.current||!residualId.trim())return;
+    if(!file||!cardReview||!residualReady||submitting.current||readingRef.current||!residualId.trim())return;
     submitting.current=true;setImporting(true);setResidualPreview(null);setResidualConfirmed(false);
     try{
       const id=residualId.trim();
@@ -937,7 +938,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     finally{submitting.current=false;setImporting(false);}
   };
   const applyReviewedResidual=async()=>{
-    if(!residualPreview||!residualConfirmed||!cardReady||reviewRequired||submitting.current||readingRef.current)return;
+    if(!residualPreview||!residualConfirmed||!residualReady||reviewRequired||submitting.current||readingRef.current)return;
     submitting.current=true;setImporting(true);let submitted=false;
     try{
       submitted=true;
@@ -1146,17 +1147,18 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                     <SelectTrigger className="w-48"><SelectValue placeholder="Escolha a categoria"/></SelectTrigger><SelectContent>{activeCategories.filter(c=>['pagar','ambos'].includes(c.type)).map(c=><SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>)}
-                {!cardReady&&<div className="rounded border p-3 space-y-2">
-                  <p role="status" className="text-sm font-medium">Autorização temporária necessária</p>
-                  <p className="text-xs text-muted-foreground">A solicitação é vinculada à sua sessão e a este cartão. Ela não libera acesso nem grava compras. A aprovação é realizada pelo canal protegido do proprietário.</p>
-                  {authorizationRequest?.accountId===accountId&&<div className="text-sm space-y-1"><p>Solicitação pendente</p><p className="font-mono text-xs break-all select-all">{authorizationRequest.requestId}</p><p className="text-xs text-muted-foreground">Válida até {new Date(authorizationRequest.expiresAt).toLocaleString('pt-BR')}. Envie somente o código ao responsável pela aprovação.</p></div>}
-                  <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={requestingAuthorization||importing} onClick={requestCardAuthorization}>{requestingAuthorization?'Solicitando…':'Solicitar autorização'}</Button><Button variant="outline" disabled={requestingAuthorization||importing} onClick={()=>setCardStatusRefresh(n=>n+1)}>Verificar liberação</Button></div>
-                </div>}
+                {!cardReady&&<p role="status" className="text-sm text-muted-foreground">Registro de compras indisponível para esta sessão ou cartão.</p>}
                 {reviewRequired&&<p role="alert">Resultado não confirmado. Confira o Financeiro e releia o arquivo.</p>}
                 <div className="flex flex-wrap justify-between items-center gap-2"><span>{selectedCardPurchases.length} selecionada(s) · {moneyCents(selectedCardPurchases.reduce((n,r)=>n+r.cents,0))}</span><Button disabled={!canImportCard} onClick={handleCardImport}>{importing?'Processando…':'Registrar compras selecionadas'}</Button></div>
               </div>
             )}
-            {cardReady&&residualSchemaReady&&<section className="rounded border p-3 space-y-2">
+                {!residualReady&&residualSchemaReady&&<div className="rounded border p-3 space-y-2">
+                  <p role="status" className="text-sm font-medium">Autorização para revisão excepcional</p>
+                  <p className="text-xs text-muted-foreground">Necessária somente para a revisão protegida de compras ambíguas, vínculos e vencimentos. Não é uma exigência adicional para compras novas autorizadas.</p>
+                  {authorizationRequest?.accountId===accountId&&<div className="text-sm space-y-1"><p>Solicitação pendente</p><p className="font-mono text-xs break-all select-all">{authorizationRequest.requestId}</p><p className="text-xs text-muted-foreground">Válida até {new Date(authorizationRequest.expiresAt).toLocaleString('pt-BR')}. Envie somente o código ao responsável pela aprovação.</p></div>}
+                  <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={requestingAuthorization||importing} onClick={requestCardAuthorization}>{requestingAuthorization?'Solicitando…':'Solicitar autorização'}</Button><Button variant="outline" disabled={requestingAuthorization||importing} onClick={()=>setCardStatusRefresh(n=>n+1)}>Verificar liberação</Button></div>
+                </div>}
+            {residualReady&&residualSchemaReady&&<section className="rounded border p-3 space-y-2">
               <strong>Revisão protegida de pendências da fatura</strong>
               <p className="text-xs text-muted-foreground">Use o código da revisão aprovada para este arquivo e sessão. Não libera duplicidades automaticamente.</p>
               <div className="flex gap-2"><Input aria-label="Código da revisão" value={residualId} disabled={importing||reviewRequired} onChange={e=>{setResidualId(e.target.value);setResidualPreview(null);setResidualConfirmed(false);}} placeholder="Código da revisão aprovada"/><Button variant="outline" disabled={importing||reviewRequired||!residualId.trim()} onClick={readReviewedResidual}>Conferir revisão</Button></div>
