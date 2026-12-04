@@ -10,7 +10,7 @@ type Account = {
  lease_present: boolean; halted: boolean; enabled: boolean | null; paused: boolean | null;
 };
 const evidencePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/#-]{0,299}$/;
-const migrationEnabled = import.meta.env.VITE_SHOPEE_U03_ADMIN_WRITES_ENABLED === 'true';
+// U04/U05 approved for operation. Authorization remains in the authenticated Core RPCs.
 
 export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Account;onRecorded:()=>void}) {
  const {user,appUser}=useAuth();
@@ -24,7 +24,7 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
  const starting=a.mode==='legacy'&&a.generation===0;
  const finishing=a.mode==='transitioning'&&Number.isSafeInteger(a.generation)&&a.generation!>0;
  const drained=a.lease_present===false&&a.halted===false&&a.pending_orders===0&&a.open_refresh===0&&a.open_ship===0&&a.open_label===0;
- const canSubmit=admin&&migrationEnabled&&(starting||(finishing&&drained&&a.enabled===true&&a.paused===false));
+ const canSubmit=admin&&(starting||(finishing&&drained&&a.enabled===true&&a.paused===false));
  async function submit(){
   if(!canSubmit||!user||!confirmed||!evidencePattern.test(evidence)||uncertain||lock.current)return;
   lock.current=true;setBusy(true);setConfirmed(false);
@@ -50,8 +50,7 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
  if(!admin||(!starting&&!finishing))return null;
  return <div className="border-t pt-2 space-y-2 text-xs">
   <p>Fila pendente: {a.pending_orders} · Envios em aberto: {a.open_ship} · Etiquetas em aberto: {a.open_label} · OAuth em aberto: {a.open_refresh}</p>
-  {!migrationEnabled ? <p className="text-muted-foreground">Migração desabilitada nesta versão.</p> :
-   <details><summary className="cursor-pointer font-medium">{starting?'Iniciar transição controlada':'Finalizar transição para D11'}</summary>
+  <details><summary className="cursor-pointer font-medium">{starting?'Iniciar transição controlada':'Finalizar transição para D11'}</summary>
     <div className="mt-2 space-y-2">
      <p>{starting?'A transição bloqueia novos efeitos pelos motores; não comprova a drenagem das rotas antigas.':'Confirme que as execuções legadas desta conta foram desativadas e terminaram. O Core verifica as operações em aberto e a política vigente.'}</p>
      <label className="block">Referência da decisão
@@ -60,7 +59,7 @@ export function ShopeeEngineMigrationControl({account:a,onRecorded}:{account:Acc
      <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed} disabled={busy||uncertain||!canSubmit} onChange={e=>setConfirmed(e.target.checked)}/>{finishing?'Confirmo que a execução legada foi desativada e não há chamada em andamento para':'Confirmo o início da transição exclusivamente para'} {a.name}, geração {a.generation}.</label>
      <Button type="button" disabled={!canSubmit||busy||uncertain||!confirmed||!evidencePattern.test(evidence)} onClick={()=>void submit()}>{busy?'Registrando…':starting?'Registrar início':'Registrar finalização'}</Button>
     </div>
-   </details>}
+  </details>
   {notice&&<p role="status" className="break-words">{notice}</p>}
  </div>;
 }

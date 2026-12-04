@@ -48,7 +48,7 @@ jobs:
           src/App.tsx
 
       - name: Scoped route security unit tests
-        run: node --experimental-strip-types --test tests/admin/scoped-route-policy.test.mjs tests/admin/provision-identity-guard.test.mjs tests/admin/rollout-module-policy.test.mjs tests/admin/grant-reconciliation.test.mjs tests/admin/operational-profile-recovery.test.mjs
+        run: node --experimental-strip-types --test tests/admin/scoped-route-policy.test.mjs tests/admin/provision-identity-guard.test.mjs tests/admin/rollout-module-policy.test.mjs tests/admin/grant-reconciliation.test.mjs tests/admin/operational-profile-recovery.test.mjs tests/admin/shopee-engine-migration-control.test.mjs
 
       - name: TypeScript
         run: npx tsc --noEmit -p tsconfig.app.json
@@ -101,7 +101,7 @@ jobs:
           src/pages/AdminUsers.tsx
           src/App.tsx
       - name: Restricted route tests
-        run: node --experimental-strip-types --test tests/admin/scoped-route-policy.test.mjs tests/admin/provision-identity-guard.test.mjs tests/admin/rollout-module-policy.test.mjs tests/admin/grant-reconciliation.test.mjs tests/admin/operational-profile-recovery.test.mjs
+        run: node --experimental-strip-types --test tests/admin/scoped-route-policy.test.mjs tests/admin/provision-identity-guard.test.mjs tests/admin/rollout-module-policy.test.mjs tests/admin/grant-reconciliation.test.mjs tests/admin/operational-profile-recovery.test.mjs tests/admin/shopee-engine-migration-control.test.mjs
       - name: Branch TypeScript
         run: npx tsc --noEmit -p tsconfig.app.json
       - name: Branch Build
