@@ -6,7 +6,7 @@ ALTER TABLE public.nucleo_expectation_stage_acts
 ALTER TABLE public.nucleo_expectation_stage_acts
  ADD CONSTRAINT nucleo_expectation_stage_acts_act_check CHECK (
   act IN ('avaliar_s0','autorizar_s1','avaliar_s1','autorizar_implantacao_s1')
-  OR act ~ '^(autorizar_etapa:[A-Z][A-Z0-9_-]{0,15}|avaliar_etapa:[A-Z][A-Z0-9_-]{0,15}(:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?|implantar_etapa:[A-Z][A-Z0-9_-]{0,15})),
+  OR act ~ '^(autorizar_etapa:[A-Z][A-Z0-9_-]{0,15}|avaliar_etapa:[A-Z][A-Z0-9_-]{0,15}(:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?|implantar_etapa:[A-Z][A-Z0-9_-]{0,15})$'),
  ADD CONSTRAINT nucleo_expectation_stage_acts_check CHECK (
   ((act IN ('avaliar_s0','avaliar_s1') OR act LIKE 'avaliar_etapa:%') AND outcome IN ('atendido','parcialmente_atendido','nao_atendido') AND scope='')
   OR ((act IN ('autorizar_s1','autorizar_implantacao_s1') OR act LIKE 'autorizar_etapa:%' OR act LIKE 'implantar_etapa:%') AND outcome='autorizado' AND btrim(scope)<>''));
@@ -128,7 +128,7 @@ DECLARE w public.nucleo_development_workstreams%ROWTYPE; h public.nucleo_develop
 BEGIN
  IF TG_OP<>'INSERT' OR auth.uid() IS NULL OR NOT EXISTS(SELECT 1 FROM public.app_admin_capabilities c WHERE c.auth_user_id=auth.uid() AND c.capability='nucleo_manage' AND c.active AND c.revoked_at IS NULL)
  THEN RAISE EXCEPTION 'EXP04 manager and immutable insert required' USING ERRCODE='42501'; END IF;
- IF NEW.act ~ '^(autorizar_etapa|avaliar_etapa|implantar_etapa):[A-Z][A-Z0-9_-]{0,15}$' THEN
+ IF NEW.act ~ '^(autorizar_etapa:[A-Z][A-Z0-9_-]{0,15}|avaliar_etapa:[A-Z][A-Z0-9_-]{0,15}(:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})?|implantar_etapa:[A-Z][A-Z0-9_-]{0,15})$' THEN
   PERFORM pg_advisory_xact_lock(hashtextextended('exp04-stage:'||NEW.front_id::text,0));
   PERFORM 1 FROM public.nucleo_development_workstreams WHERE id=NEW.front_id FOR SHARE;
   -- Preserve uniqueness/error semantics without creating a second writer.
