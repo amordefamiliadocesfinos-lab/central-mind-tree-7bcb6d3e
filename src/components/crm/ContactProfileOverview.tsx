@@ -142,10 +142,12 @@ interface ProfileProps {
   onPhotoChange?: (photo: string | null) => Promise<void> | void;
   onDocumentEvidenceChange?: CrmDocumentEvidenceChange;
   continuityKey?: string;
+  continuityReviewRequest?: number;
+  onContinuitySaved?: () => void;
   currentAction?: { contactId: string; title: string | null; dueAt: string | null; source: 'official_task' | 'contact' } | null;
 }
 
-export function ContactProfileOverview({ contact, onSaved, onEditingChange, conversationId, onPhotoChange, onDocumentEvidenceChange, continuityKey, currentAction }: ProfileProps) {
+export function ContactProfileOverview({ contact, onSaved, onEditingChange, conversationId, onPhotoChange, onDocumentEvidenceChange, continuityKey, currentAction, continuityReviewRequest, onContinuitySaved }: ProfileProps) {
   const [activeEdit, setActiveEdit] = useState<string | null>(null);
   const { activePlatforms } = usePlatforms();
   const [draft, setDraft] = useState<Partial<Contact>>({});
@@ -155,6 +157,9 @@ export function ContactProfileOverview({ contact, onSaved, onEditingChange, conv
   const [actionWhen, setActionWhen] = useState('');
   const [mediaBusy, setMediaBusy] = useState(false);
   const [suggestionReviewActive, setSuggestionReviewActive] = useState(false);
+  const [taskReviewActive,setTaskReviewActive]=useState(false);
+  const [commitmentsOpen,setCommitmentsOpen]=useState(false);
+  useEffect(()=>{if(continuityReviewRequest)setCommitmentsOpen(true)},[continuityReviewRequest]);
   const [confirmActive, setConfirmActive] = useState(false);
   const baselineRef = useRef<Contact | null>(contact);
   const draftRef = useRef<Partial<Contact>>({});
@@ -178,11 +183,13 @@ export function ContactProfileOverview({ contact, onSaved, onEditingChange, conv
     errorsRef.current.clear();
     setMediaBusy(false);
     setConfirmActive(false);
+    setTaskReviewActive(false);
+    setCommitmentsOpen(false);
   }, [contact?.id]);
 
   useEffect(() => {
-    onEditingChange?.(activeEdit !== null || mediaBusy || suggestionReviewActive);
-  }, [activeEdit, mediaBusy, suggestionReviewActive, onEditingChange]);
+    onEditingChange?.(activeEdit !== null || mediaBusy || suggestionReviewActive || taskReviewActive);
+  }, [activeEdit, mediaBusy, suggestionReviewActive, taskReviewActive, onEditingChange]);
 
   useEffect(() => () => {
     Object.values(pendingRef.current).forEach(clearTimeout);
@@ -444,7 +451,7 @@ export function ContactProfileOverview({ contact, onSaved, onEditingChange, conv
           onSavedRef.current?.(updated);
         }} />
       {SECTIONS.map((section, index) => (
-        <Collapsible key={contact.id + '-' + section.key} defaultOpen={index === 0} className="rounded-lg border">
+        <Collapsible key={contact.id + '-' + section.key} defaultOpen={index === 0} {...(section.key==='compromissos'?{open:commitmentsOpen,onOpenChange:(open:boolean)=>{if(open||!taskReviewActive)setCommitmentsOpen(open)}}:{})} className="rounded-lg border">
           <div className="flex items-center gap-1 pr-2">
             <CollapsibleTrigger asChild>
               <button type="button" className="group flex min-w-0 flex-1 items-center justify-between gap-2 px-3 py-2 text-left text-xs font-semibold hover:bg-muted/60"
@@ -593,7 +600,7 @@ export function ContactProfileOverview({ contact, onSaved, onEditingChange, conv
                   size="sm" className="w-full whitespace-normal text-xs">
                   {contact.commercial_opt_out ? 'Remover opt-out comercial' : 'Marcar: não deseja contato comercial'}
                 </Button>
-                <ContactTasksPanel contactId={contact.id} commercialOptOut={Boolean(contact.commercial_opt_out)} continuityKey={continuityKey} currentAction={currentAction} />
+                <ContactTasksPanel contactId={contact.id} commercialOptOut={Boolean(contact.commercial_opt_out)} continuityKey={continuityKey} currentAction={currentAction} onReviewChange={setTaskReviewActive} onContinuitySaved={onContinuitySaved} />
               </div>
             )}
             {section.key === 'principal' && !activeEdit && (
