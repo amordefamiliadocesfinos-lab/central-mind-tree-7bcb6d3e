@@ -12,6 +12,8 @@ export interface CrmNextAction {
   dueAt: string | null | undefined;
   /** Omitted preserves existing assignment. Null explicitly clears it. */
   assignedTo?: string | null;
+  /** Review must update the same active task, never create a replacement. */
+  expectedTaskId?: string;
 }
 
 export interface SetCrmNextActionInput {
@@ -19,6 +21,8 @@ export interface SetCrmNextActionInput {
   title: string;
   dueAt: string;
   assignedTo?: string | null;
+  /** Review must update the same active task, never create a replacement. */
+  expectedTaskId?: string;
   /** Use somente quando a ação é um retorno operacional desta conversa. */
   conversationId?: string | null;
   syncConversationReturn?: boolean;
@@ -87,7 +91,7 @@ function requireValidAction(action: CrmNextAction) {
 export async function syncCrmNextActionTask(contactId: string, action: CrmNextAction) {
   const { data: pending, error: findError } = await supabase
     .from('tasks')
-    .select('id')
+    .select('id,status')
     .eq('contact_id', contactId)
     .eq('source', CRM_TASK_SOURCE)
     .is('deleted_at', null)
@@ -101,6 +105,8 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
   if (duplicates.length > 0) {
     throw new Error('Mais de uma Próxima Ação oficial ativa para o contato. Reconciliação supervisionada necessária.');
   }
+
+  if(action.expectedTaskId&&existing?.id!==action.expectedTaskId)throw new Error('Obrigação revisada não está mais ativa. Confira o contexto.');
 
   if (!action.title || !action.dueAt) {
     if (existing?.id) {
@@ -118,7 +124,7 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
     contact_id: contactId,
     node_id: CRM_ROOT_NODE_ID,
     source: CRM_TASK_SOURCE,
-    status: 'pendente',
+    status: action.expectedTaskId && existing ? existing.status : 'pendente',
     scheduled_date: format(due, 'yyyy-MM-dd'),
     due_date: format(due, 'yyyy-MM-dd'),
     scheduled_time: format(due, 'HH:mm'),
@@ -127,6 +133,12 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
   };
 
   if (existing?.id) {
+    if(action.expectedTaskId){
+      const {data,error}=await supabase.from('tasks').update(payload).eq('id',existing.id).eq('contact_id',contactId).eq('source',CRM_TASK_SOURCE).eq('status',existing.status).is('deleted_at',null).select('id').maybeSingle();
+      if(error)throw error;
+      if(data?.id!==existing.id)throw new Error('Obrigação alterada durante a gravação. Efeito a conferir.');
+      return;
+    }
     const { error } = await supabase.from('tasks').update(payload).eq('id', existing.id);
     if (error) throw error;
     return;
@@ -178,7 +190,7 @@ export async function setCrmNextAction(input: SetCrmNextActionInput) {
   }).eq('id', input.contactId);
   if (contactError) throw contactError;
 
-  await syncCrmNextActionTask(input.contactId, { title, dueAt, assignedTo: input.assignedTo });
+  await syncCrmNextActionTask(input.contactId, { title, dueAt, assignedTo: input.assignedTo, expectedTaskId:input.expectedTaskId });
 
   // A substituição já é segura pela tarefa única; o histórico torna o
   // reagendamento explicável sem criar uma segunda obrigação pendente.
