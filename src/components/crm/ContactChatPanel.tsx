@@ -22,6 +22,7 @@ import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { CrmAudioReview } from './CrmAudioReview';
 import { audioAttachmentReference, sameAudioScope, type CrmAudioEvidence } from '@/lib/crm/audioReview';
 import { mediaModality, updateMediaEvidence, visibleMediaEvidence, retainAvailableMediaEvidence, type CrmMediaEvidenceSlots } from '@/lib/crm/multimodalEvidence';
+import { buildReviewedMediaGuidance } from '@/lib/crm/reviewedMediaGuidance';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
 import { advanceCrmSuggestionEpoch, createCrmSuggestionHandoff, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
@@ -179,6 +180,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     ? isInstagramCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow)
     : isMetaCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow));
   const windowPresentation = getMetaWindowPresentation(conversationMeta?.last_inbound_at, clockNow);
+  const reviewedGuidance=useMemo(()=>buildReviewedMediaGuidance({contactId,conversationId,knownConversationId,messages,document:documentEvidence,audio:audioEvidence,video:videoEvidence,loading,canPrepareReply:!commercialOptOut&&!outboundBlocked&&!metaWindowClosed&&conversationMeta?.channel==='whatsapp'&&isCustomerReply}),[contactId,conversationId,knownConversationId,messages,documentEvidence,audioEvidence,videoEvidence,loading,commercialOptOut,outboundBlocked,metaWindowClosed,conversationMeta?.channel,isCustomerReply]);
   const windowEvidenceMismatch = Boolean(!isInstagramConversation && knownConversationId && conversationId === knownConversationId && conversationMeta && hasMetaWindowEvidenceMismatch(knownLastInboundAt, conversationMeta.last_inbound_at));
 
   useEffect(() => {
@@ -188,7 +190,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
 
   // S1.2: observed local context, not a server transaction or durable revision.
   const messageStamp = useMemo(()=>JSON.stringify(messages.map(m=>[m.id,m.conversation_id,m.sender,m.content,m.created_at,m.delivery_status,m.message_type,m.media_caption])),[messages]);
-  const contextStamp=JSON.stringify([contactId,knownConversationId,conversationId,loading,messageStamp,funnelStage,conversationMeta,knownCommercialOptOut,commercialOptOut,suggestionProjectionStamp]);
+  const contextStamp=JSON.stringify([contactId,knownConversationId,conversationId,loading,messageStamp,funnelStage,conversationMeta,knownCommercialOptOut,commercialOptOut,suggestionProjectionStamp,documentEvidence,audioEvidence,videoEvidence,reviewedGuidance.draft]);
   const epochRef=useRef<CrmSuggestionEpoch|null>(null);
   const contextEpoch=advanceCrmSuggestionEpoch(epochRef.current,contextStamp);
   epochRef.current=contextEpoch;
@@ -760,6 +762,8 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           documentContactType={documentContactType}
           documentMessages={messages}
           onDismissDocumentEvidence={onDismissDocumentEvidence}
+          reviewedGuidance={reviewedGuidance}
+          onPrepareReviewedReply={()=>{if(!reviewedGuidance.draft||loading||commercialOptOut||outboundBlocked||metaWindowClosed||!isCustomerReply||!prepareSuggestedDraft(reviewedGuidance.draft,contextEpoch))return;composerRef.current?.focus();toast.success('Rascunho local baseado na mídia — revise antes de enviar');}}
           analysis={analyzedAt===contextEpoch?analysis:null}
           error={analysisError}
           invalidated={analysisInvalidated}
