@@ -963,6 +963,7 @@ export default function ContatosInbox() {
   const selectedOrientation = selected
     ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)))
     : null;
+  const continuityEvidence=selected?{resultCode:selected.last_result_code,resultAt:selected.last_result_at,lastInboundAt:selected.last_inbound_at,stage:selected.funnel_status,status:selected.status,needsReply:selected.needs_reply,returnAt:selected.return_at,blocked:selectedIsOutOfQueue||selected.commercial_opt_out||Boolean(selected.handoff_required)||writeBlocked}:null;
   const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null; unavailable?: boolean } | null>(null);
   const socialReviewKey = selected?.conversation_id ?? null;
@@ -2443,7 +2444,7 @@ export default function ContatosInbox() {
                 {selectedOrientation?.obligation&&<section aria-label="Continuidade registrada" className="rounded-md border bg-background p-2 text-xs space-y-1">
                   <p className="font-semibold">Continuidade comercial · contexto registrado</p>
                   <p>{selectedOrientation.obligation.title||'Título a conferir'}</p>
-                  {selected.continuityTask?<><p>Prazo da tarefa: {selected.continuityTask.scheduled_date||'sem data'}{selected.continuityTask.scheduled_time?' · '+selected.continuityTask.scheduled_time.slice(0,5):' · horário não definido'}</p><p>Responsável da tarefa: {selected.continuityTask.assigned_to?'Atribuído — conferir na ficha':'Não atribuído'}</p></>:<p>Obrigação única não conferida nesta leitura; não presumir prazo ou responsável.</p>}
+                  {selected.continuityTask?<><p>Prazo da tarefa: {selected.continuityTask.scheduled_date||'sem data'}{selected.continuityTask.scheduled_time?' · '+selected.continuityTask.scheduled_time.slice(0,5):' · horário não definido'}</p><p>Responsável da tarefa: {selected.continuityTask.assigned_to?'Atribuído — conferir na ficha':'Não atribuído'}</p></>:<p>{selectedOrientation.obligation.source==='contact'?'Intenção registrada no contato; confira na ficha se há fundamento para programar uma retomada.':'Obrigação única não conferida nesta leitura; não presumir prazo ou responsável.'}</p>}
                   <p>Responsável do atendimento: {selected.assigned_to?'Atribuído':'Não atribuído'} · distinto da tarefa.</p>
                   <p className="text-muted-foreground">Contexto existente, não nova sugestão nem confirmação de execução.</p>
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={()=>{if(!guardProfileExit())return;setContinuityReviewRequest(v=>v+1);setContextTab('lead')}}>Conferir continuidade na ficha</Button>
@@ -2451,7 +2452,7 @@ export default function ContatosInbox() {
               </div>
               <div className={cn('space-y-3 p-3', contextTab !== 'lead' && 'hidden')} role="region" aria-label="Ficha do contato">
                 <ContactProfileOverview contact={leadContact} conversationId={selected.conversation_id} onSaved={onProfileSaved} onEditingChange={onProfileEditingChange} onPhotoChange={updateSelectedPhoto} onDocumentEvidenceChange={onDocumentEvidenceChange}
-                  continuityReviewRequest={continuityReviewRequest} onContinuitySaved={()=>{void load()}}
+                  continuityReviewRequest={continuityReviewRequest} continuityEvidence={continuityEvidence} onContinuitySaved={()=>{void load()}}
                   continuityKey={JSON.stringify([selected.id, selected.conversation_id, selected.last_result_at, selected.last_result_code, selected.official_task_present, selected.next_action_title, selected.next_action_text, selected.next_action_date, selected.return_at, selected.assigned_to, selected.continuityTask, selected.last_message_at, selected.last_inbound_at, selected.last_outbound_at, selected.commercial_opt_out])}
                   currentAction={selectedOrientation?.obligation ? { contactId: selected.id, ...selectedOrientation.obligation } : null} />
                 <InboxNoteBlock contactId={selected.id} conversationId={selected.conversation_id} onSaved={load} onRegisterSale={() => setSaleOpen(true)} />
