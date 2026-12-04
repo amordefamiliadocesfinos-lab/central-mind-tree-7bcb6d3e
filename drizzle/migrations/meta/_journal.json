@@ -162,6 +162,13 @@
       "when": 1796402500000,
       "tag": "0022_sho_u04_u05_simplify_cutover",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796403185989,
+      "tag": "0023_sho_u04_u05_simplify_cutover",
+      "breakpoints": true
     }
   ]
 }
