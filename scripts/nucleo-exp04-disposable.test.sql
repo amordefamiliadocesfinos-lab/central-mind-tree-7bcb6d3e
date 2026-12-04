@@ -316,6 +316,47 @@ DO $$ DECLARE j jsonb; BEGIN
 END $$;
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub','',false);
+
+-- A different approved front and different map codes, same capability and engine.
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_manager_expectations(id,module_id,original_text,priority) VALUES('ca888888-8888-4888-8888-777777777777','ca888888-8888-4888-8888-111111111111','Generic map fixture','normal');
+INSERT INTO public.nucleo_coordination_orders(id,expectation_id,module_id,workstream_id,title,instruction,expected_result,priority)
+VALUES('ca888888-8888-4888-8888-777777777777','ca888888-8888-4888-8888-777777777777','ca888888-8888-4888-8888-111111111111','ca888888-8888-4888-8888-222222222222','Diagnóstico de expectativa do gestor','Investigue exclusivamente a expectativa original abaixo, reconcilie patrimônio e mapa, indique frente existente ou proposta de nova, evidências, diferença residual e menor evolução. Não altere código, dados, permissões ou produção. Não autoriza desenvolvimento.'||chr(10)||chr(10)||'Generic map fixture','Parecer fundamentado com necessidade original preservada, diagnóstico, proposta de frente e mapa incremental, critérios de aceite e próxima decisão do gestor.','normal');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+SELECT * FROM nucleo_u06f_private.register_co_return('ca888888-8888-4888-8888-888888888888','ca888888-8888-4888-8888-777777777777','CRM','ca888888-8888-4888-8888-222222222222','entregue','Generic map report','Fixture evidence','None');
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_expectation_decisions(expectation_id,return_request,decision,note,proposal)
+ VALUES('ca888888-8888-4888-8888-777777777777','ca888888-8888-4888-8888-888888888888','aprovar','Approve generic initial consultation',jsonb_build_object('code','GEN-MAP','title','Generic map fixture','specialist','Fixture specialist','expected_result','Fixture expected result','map',E'E01 — Diagnóstico de teste\nE02 — Entrega diferente','initial_scope','E01 — Consultar exclusivamente o inventário','acceptance','Inventory evidence'));
+DO $$ DECLARE j jsonb; BEGIN
+ j:=public.nucleo_exp04_stage_options('ca888888-8888-4888-8888-777777777777');
+ IF jsonb_array_length(j->'stages')<>2 OR jsonb_array_length(j->'options')<>0 THEN RAISE EXCEPTION 'new front initial approval does not authorize later stages %',j; END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+COMMIT;
+BEGIN;
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ 'ca888888-8888-4888-8888-999999999999',w.id,w.updated_at,w.next_action,
+ E'EXP04 entrega E01\nGeneric consultative delivery evidence.',
+ 'Evaluate initial consultation fixture.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='GEN-MAP';
+SELECT id AS deliverygen FROM public.nucleo_development_events WHERE registration_request_id='ca888888-8888-4888-8888-999999999999' \gset
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('ca888888-8888-4888-8888-777777777777','avaliar_etapa:E01',:'deliverygen','atendido','Accept generic consultation');
+DO $$ DECLARE j jsonb; BEGIN
+ j:=public.nucleo_exp04_stage_options('ca888888-8888-4888-8888-777777777777');
+ IF jsonb_array_length(j->'options')<>1 OR j->'options'->0->>'act'<>'autorizar_etapa:E02' THEN RAISE EXCEPTION 'second map progression unavailable %',j; END IF;
+END $$;
+INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note)
+ VALUES('ca888888-8888-4888-8888-777777777777','autorizar_etapa:E02',:'deliverygen','autorizado','Authorize second map development');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+SELECT 'PASS EXP04 TRANSVERSAL: second approved front E01/E02 without CRM IDs or code changes';
 ROLLBACK;
 SELECT 'PASS EXP04 MAP: dynamic S2/X7/S4, revised delivery, independent deploy, exact delivery, no extra gate, legacy intact';
 \else
