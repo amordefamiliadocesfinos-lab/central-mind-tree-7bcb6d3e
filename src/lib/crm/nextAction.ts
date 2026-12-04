@@ -2,6 +2,7 @@ import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { refreshCrmLiveContext } from './liveContext';
 import { crmAssignmentPatch } from './continuityReview';
+import { normalizeCrmStage } from './model';
 import { classifyTemporalFact, evaluateTemporalAuthority } from './temporalAuthority';
 
 const CRM_ROOT_NODE_ID = 'd7c76db8-b7e0-4ce1-87ca-21275c346326';
@@ -28,6 +29,7 @@ export interface SetCrmNextActionInput {
   syncConversationReturn?: boolean;
   /** Materialização de intenção já registrada, sem substituir tarefa concorrente. */
   expectedContactTitle?: string;
+  expectedContactStage?: string|null;
 }
 
 async function syncMatchingConversationReturn(input: {
@@ -171,12 +173,12 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
 export async function setCrmNextAction(input: SetCrmNextActionInput) {
   const { title, dueAt } = requireValidAction(input);
   const { data: currentContact, error: currentContactError } = await supabase.from('contacts')
-    .select('next_action_text, next_action_date, next_contact_date, commercial_opt_out')
+    .select('next_action_text, next_action_date, next_contact_date, commercial_opt_out, funnel_status')
     .eq('id', input.contactId)
     .maybeSingle();
   if (currentContactError) throw currentContactError;
   if(input.expectedTaskId===null){
-    if(!currentContact||currentContact.commercial_opt_out||!input.expectedContactTitle||currentContact.next_action_text!==input.expectedContactTitle||title!==input.expectedContactTitle||currentContact.next_action_date||currentContact.next_contact_date||Date.parse(dueAt)<=Date.now())throw new Error('Intenção de retomada não está mais válida. Revise o contexto.');
+    if(!currentContact||currentContact.commercial_opt_out||(input.expectedContactStage!==undefined&&normalizeCrmStage(currentContact.funnel_status)!==normalizeCrmStage(input.expectedContactStage))||!input.expectedContactTitle||currentContact.next_action_text!==input.expectedContactTitle||title!==input.expectedContactTitle||currentContact.next_action_date||currentContact.next_contact_date||Date.parse(dueAt)<=Date.now())throw new Error('Intenção de retomada não está mais válida. Revise o contexto.');
     const {data:active,error}=await supabase.from('tasks').select('id').eq('contact_id',input.contactId).eq('source',CRM_TASK_SOURCE).is('deleted_at',null).in('status',['pendente','andamento']);
     if(error)throw error;
     if(active?.length)throw new Error('Já existe obrigação ativa. Revise o contexto.');
