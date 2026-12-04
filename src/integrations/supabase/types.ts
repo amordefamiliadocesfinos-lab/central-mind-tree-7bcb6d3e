@@ -18220,6 +18220,20 @@ export type Database = {
         }
         Returns: Json
       }
+      shopee_g655_directed: {
+        Args: {
+          p_account: string
+          p_code: string
+          p_generation: number
+          p_key: string
+          p_lease: string
+          p_operation: string
+          p_revision: number
+          p_since: string
+          p_until: string
+        }
+        Returns: Json
+      }
       shopee_push_dispatch_claim: {
         Args: Record<PropertyKey, never>
         Returns: Json
