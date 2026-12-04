@@ -228,10 +228,15 @@ try{
    assert.ok(evidence.fields.every(h=>h.page===1&&h.source==='ocr'&&h.line>=8));assert.ok(evidence.fields[1].line>evidence.fields[0].line);
    const stats=await page.evaluate(()=>window.historicalStats());assert.equal(stats.reads,1);assert.ok(stats.verifications>=6);
    assert.ok(!('textPages' in evidence));console.log('CRM_IMG031_HISTORICAL_PREAMBLE_HANDOFF_PASS',mime);
+   const structured=await page.evaluate(()=>window.readHistoricalCommercialStructure());
+   assert.deepEqual(structured.map(s=>s.id),['dates','amounts']);
+   assert.deepEqual(structured.flatMap(s=>s.fields.flatMap(f=>f.occurrences)),[evidence.fields[1],evidence.fields[0]]);
+   console.log('CRM_IMG032_HISTORICAL_STRUCTURE_PASS',mime);
    await page.evaluate(()=>window.revokeHistoricalReview());await waitText('Autorização indisponível');await empty();
    assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);
    assert.equal(await page.evaluate(x=>window.openHistoricalReview(x.scope,x.actor,x.mime,false),{scope:legacyScope,actor:b.id,mime}),false);
    assert.equal((await page.evaluate(()=>window.historicalStats())).reads,0);
+   assert.equal(await page.evaluate(()=>window.readHistoricalCommercialStructure()),null);
    console.log('CRM_IMG031_HISTORICAL_SCOPE_REVOCATION_PASS',mime);
   }
  }

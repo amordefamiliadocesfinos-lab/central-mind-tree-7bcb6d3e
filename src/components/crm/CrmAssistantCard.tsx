@@ -1,4 +1,4 @@
-import { describeCrmDocumentContext, summarizeCrmDocumentItems, type CrmDocumentContextMessage, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
+import { describeCrmDocumentContext, summarizeCrmDocumentItems, structureCrmDocumentFields, type CrmDocumentContextMessage, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { Button } from '@/components/ui/button';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -58,6 +58,7 @@ export function CrmAssistantCard({
   if (!analyzing && !analysis && !error && !documentEvidence && !invalidated) return null;
 
   const itemSummary = documentEvidence ? summarizeCrmDocumentItems(documentEvidence) : null;
+  const commercialSections = documentEvidence ? structureCrmDocumentFields(documentEvidence) : [];
   const documentContext = documentEvidence ? describeCrmDocumentContext(documentEvidence,documentContactType,documentMessages) : null;
   const currency = (cents:number) => (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
   const result = analysis?.result ?? null;
@@ -96,7 +97,17 @@ export function CrmAssistantCard({
           <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p></div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
           <p className="text-muted-foreground">{documentEvidence.origin==='historical_reference'?'Referência histórica da mensagem · autenticidade não verificada':'Fonte documental privada'} · somente nesta sessão · não é declaração do cliente.</p>
           {documentEvidence.partial && <p role="status">Leitura parcial. Confira o original.</p>}
-          {documentEvidence.fields.map((field,i)=><div key={i} className="break-words border-t pt-1"><p><strong>{field.label}:</strong> {field.value}</p><p className="text-muted-foreground">Página {field.page}, linha {field.line} · {field.source==='pdf_text'?'Texto PDF':'OCR'}</p></div>)}
+          {commercialSections.map(section=><section key={section.id} aria-label={section.title} className="space-y-1 border-t pt-2">
+            <p className="font-semibold">{section.title}</p>
+            {section.id==='unlinked'&&<p className="text-muted-foreground">Campos avulsos: não associam produto, quantidade e preço a uma mesma linha de item. Confira o original.</p>}
+            {section.fields.map(group=><div key={group.label} className="break-words">
+              <p className="font-medium">{group.label}</p>
+              {group.distinctLiteralValues&&<p role="status" className="text-amber-700 dark:text-amber-300">Há valores textuais distintos para este campo. Confira as fontes; nenhum valor foi escolhido.</p>}
+              {group.occurrences.map((field,i)=><div key={i} className="pl-2">
+                <p>{field.value}</p><p className="text-muted-foreground">Página {field.page}, linha {field.line} · {field.source==='pdf_text'?'Texto PDF':'OCR'}</p>
+              </div>)}
+            </div>)}
+          </section>)}
           {itemSummary && itemSummary.count>0 && <div className="space-y-1 border-t pt-2">
             <p className="font-semibold">{itemSummary.count} itens conferidos{itemSummary.complete?'':' · leitura parcial'}</p>
             {itemSummary.quantities.map(q=><p key={q.unit}>{q.quantity.toLocaleString('pt-BR',{maximumFractionDigits:3})} {q.unit}</p>)}
@@ -105,7 +116,7 @@ export function CrmAssistantCard({
             {itemSummary.ambiguousTotal&&<p role="status">Há totais declarados distintos. Confira as fontes.</p>}
             {itemSummary.differenceCents!==null&&itemSummary.differenceCents!==0&&<p role="status" className="font-medium text-amber-700 dark:text-amber-300">Diferença de {currency(Math.abs(itemSummary.differenceCents))} entre total declarado e soma das linhas. Confira o original; descontos, frete ou arredondamento não foram verificados.</p>}
             <details><summary className="cursor-pointer font-medium">Ver produtos e fontes</summary>
-              {(documentEvidence.items??[]).map((item,i)=><div key={i} className="border-t py-1 break-words"><p className="font-medium">{item.product}{item.code?' · '+item.code:''}</p><p>{item.quantity} {item.unit??''} · Unitário {item.unitPrice} · Total {item.lineTotal}</p><p className="text-muted-foreground">Página {item.page} · {item.rowKind==='text'?'linhas '+item.row+'–'+item.endLine:'linha geométrica '+item.row}</p></div>)}
+              {(documentEvidence.items??[]).map((item,i)=><div key={i} className="border-t py-1 break-words"><p className="font-medium">{item.product}{item.code?' · '+item.code:''}</p><p>{item.quantity} {item.unit??''} · Unitário {item.unitPrice} · Total {item.lineTotal}</p><p className="text-muted-foreground">Página {item.page} · {item.rowKind==='text'?'linhas '+item.row+'–'+item.endLine:'linha geométrica '+item.row} · Texto PDF</p></div>)}
             </details>
           </div>}
           {documentEvidence.itemsPartial&&<p role="status">Itens incompletos ou ambíguos. Não concluir a conferência pelo total parcial.</p>}

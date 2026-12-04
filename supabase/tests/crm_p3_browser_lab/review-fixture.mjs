@@ -1,10 +1,11 @@
 import {mountDocumentReview} from './review-panel.mjs';
 import {mountHistoricalDocumentReview} from './panel-entry.mjs';
 import {createHistoricalDocumentTransport,verifyHistoricalScope} from './historical-test-transport.mjs';
-import {projectCrmDocumentEvidence} from './historical-test-evidence.mjs';
+import {projectCrmDocumentEvidence,structureCrmDocumentFields} from './historical-test-evidence.mjs';
 import {scannedPdf,image} from './fixture.mjs';
 let panel,token='',documentEvidence=null;
 window.readDocumentEvidence=()=>documentEvidence;
+window.readHistoricalCommercialStructure=()=>documentEvidence?.fields?structureCrmDocumentFields(documentEvidence):null;
 window.syntheticPdf=async()=>Array.from(await scannedPdf());
 window.syntheticImage=async(mime,variant)=>Array.from(await image(mime,variant));
 window.openReview=(config,ctx,jwt)=>{panel?.destroy();token=jwt;panel=mountDocumentReview(document.getElementById('review'),config,ctx,()=>token,undefined,value=>{documentEvidence=value})};

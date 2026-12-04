@@ -95,3 +95,14 @@ test('IMG03.1 DG04 preserves bounded scope, unique title, candidates, order, con
  const pdf=await summaryResult(prefixedCard,90,'application/pdf');assert.equal(pdf.hints.length,0);assert.equal(pdf.imageQuality,undefined);
  console.log('CRM_IMG031_PREAMBLE_GUARDS_PASS');
 });
+
+test('IMG03.2 image loose product and quantity fields remain literal, with no inferred item table',async()=>{
+ const raw='Pedido de venda 123\nProduto: Trufas\nQuantidade: 30\nValor unitário: R$ 1,00\nValor total: R$ 30,00';
+ for(const mime of ['image/png','image/jpeg']){
+  const r=await summaryResult(raw,90,mime);
+  assert.equal(r.documentKind,'Pedido');assert.equal(r.documentItems.length,0);
+  assert.deepEqual(r.hints.map(h=>[h.label,h.value,h.line]).sort((a,b)=>a[2]-b[2]),[['Produto','Trufas',2],['Quantidade declarada','30',3],['Valor unitário','R$ 1,00',4],['Valor total','R$ 30,00',5]]);
+  assert.equal(r.authority,'consultivo_nao_homologado');
+ }
+ console.log('CRM_IMG032_NO_INFERRED_IMAGE_TABLE_PASS');
+});
