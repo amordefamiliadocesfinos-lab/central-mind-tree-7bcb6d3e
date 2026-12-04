@@ -13,7 +13,7 @@ export interface CrmNextAction {
   /** Omitted preserves existing assignment. Null explicitly clears it. */
   assignedTo?: string | null;
   /** Review must update the same active task, never create a replacement. */
-  expectedTaskId?: string;
+  expectedTaskId?: string | null;
 }
 
 export interface SetCrmNextActionInput {
@@ -22,10 +22,12 @@ export interface SetCrmNextActionInput {
   dueAt: string;
   assignedTo?: string | null;
   /** Review must update the same active task, never create a replacement. */
-  expectedTaskId?: string;
+  expectedTaskId?: string | null;
   /** Use somente quando a ação é um retorno operacional desta conversa. */
   conversationId?: string | null;
   syncConversationReturn?: boolean;
+  /** Materialização de intenção já registrada, sem substituir tarefa concorrente. */
+  expectedContactTitle?: string;
 }
 
 async function syncMatchingConversationReturn(input: {
@@ -106,6 +108,7 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
     throw new Error('Mais de uma Próxima Ação oficial ativa para o contato. Reconciliação supervisionada necessária.');
   }
 
+  if(action.expectedTaskId===null&&existing)throw new Error('Já existe obrigação ativa. Revise o contexto.');
   if(action.expectedTaskId&&existing?.id!==action.expectedTaskId)throw new Error('Obrigação revisada não está mais ativa. Confira o contexto.');
 
   if (!action.title || !action.dueAt) {
@@ -146,7 +149,7 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
 
   const { error } = await supabase.from('tasks').insert(payload);
   if (!error) return;
-  if (error.code !== '23505') throw error;
+  if (error.code !== '23505' || action.expectedTaskId===null) throw error;
 
   // Outra requisição criou a tarefa após nossa leitura. O índice parcial
   // garante uma única linha ativa; reutilizá-la é seguro e não perde histórico.
@@ -168,10 +171,16 @@ export async function syncCrmNextActionTask(contactId: string, action: CrmNextAc
 export async function setCrmNextAction(input: SetCrmNextActionInput) {
   const { title, dueAt } = requireValidAction(input);
   const { data: currentContact, error: currentContactError } = await supabase.from('contacts')
-    .select('next_action_text, next_action_date, next_contact_date')
+    .select('next_action_text, next_action_date, next_contact_date, commercial_opt_out')
     .eq('id', input.contactId)
     .maybeSingle();
   if (currentContactError) throw currentContactError;
+  if(input.expectedTaskId===null){
+    if(!currentContact||currentContact.commercial_opt_out||!input.expectedContactTitle||currentContact.next_action_text!==input.expectedContactTitle||title!==input.expectedContactTitle||currentContact.next_action_date||currentContact.next_contact_date||Date.parse(dueAt)<=Date.now())throw new Error('Intenção de retomada não está mais válida. Revise o contexto.');
+    const {data:active,error}=await supabase.from('tasks').select('id').eq('contact_id',input.contactId).eq('source',CRM_TASK_SOURCE).is('deleted_at',null).in('status',['pendente','andamento']);
+    if(error)throw error;
+    if(active?.length)throw new Error('Já existe obrigação ativa. Revise o contexto.');
+  }
   const previousDueAt = currentContact?.next_action_date ?? currentContact?.next_contact_date ?? null;
   const previousTitle = currentContact?.next_action_text ?? null;
   const isReschedule = Boolean(previousDueAt && (previousDueAt !== dueAt || previousTitle !== title));
