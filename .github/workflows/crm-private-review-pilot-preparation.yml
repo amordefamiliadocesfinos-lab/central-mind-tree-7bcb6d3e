@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'src/lib/crm/privateDocumentPilot*'
+      - 'src/lib/crm/audioReview*'
+      - 'src/components/crm/CrmAudioReview.tsx'
       - 'src/components/crm/CrmPrivateDocumentPilot.tsx'
       - 'src/components/crm/CrmOperationalDocumentAccess.tsx'
       - 'src/pages/ContatosInbox.tsx'
@@ -33,6 +35,8 @@ jobs:
         run: |
           npx esbuild src/lib/crm/privateDocumentPilot.test.ts --bundle --platform=node --format=esm --jsx=automatic --outfile=/tmp/crm-private-pilot.mjs
           node --test /tmp/crm-private-pilot.mjs
+          npx esbuild src/lib/crm/audioReview.test.ts --bundle --platform=node --format=esm --outfile=/tmp/crm-audio-review.mjs
+          node --test /tmp/crm-audio-review.mjs
       - run: npm run build
   candidate-package:
     runs-on: ubuntu-24.04

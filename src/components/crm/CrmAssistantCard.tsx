@@ -1,5 +1,6 @@
 import { describeCrmDocumentContext, summarizeCrmDocumentItems, structureCrmDocumentFields, type CrmDocumentContextMessage, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { Button } from '@/components/ui/button';
+import type { CrmAudioEvidence } from '@/lib/crm/audioReview';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
@@ -29,6 +30,8 @@ export interface CrmAssistantAnalysis {
 interface CrmAssistantCardProps {
   analyzing: boolean;
   documentEvidence?: CrmDocumentAssistantEvidence | null;
+  audioEvidence?: CrmAudioEvidence | null;
+  onDismissAudioEvidence?:()=>void;
   documentContactType?: string | null;
   documentMessages?: CrmDocumentContextMessage[];
   onDismissDocumentEvidence?: () => void;
@@ -46,7 +49,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -55,7 +58,7 @@ export function CrmAssistantCard({
     setRepurchaseDismissed(false);
     setShowRepurchaseDetails(false);
   }, [analysis?.repurchase?.reason]);
-  if (!analyzing && !analysis && !error && !documentEvidence && !invalidated) return null;
+  if (!analyzing && !analysis && !error && !documentEvidence && !audioEvidence && !invalidated) return null;
 
   const itemSummary = documentEvidence ? summarizeCrmDocumentItems(documentEvidence) : null;
   const commercialSections = documentEvidence ? structureCrmDocumentFields(documentEvidence) : [];
@@ -92,6 +95,13 @@ export function CrmAssistantCard({
       </div>
 
       {invalidated && !analyzing && !analysis && <div role="status" className="rounded border p-2 text-xs">Contexto alterado. Sugestões anteriores indisponíveis. <Button size="sm" variant="outline" onClick={onRetry}>Reanalisar</Button></div>}
+      {audioEvidence&&<section aria-label="Evidência de áudio" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
+          <div className="flex items-start justify-between gap-2"><p className="font-semibold">Evidência de áudio conferida</p><button type="button" className="underline text-muted-foreground" onClick={onDismissAudioEvidence}>Remover áudio</button></div>
+          <p className="text-muted-foreground">{audioEvidence.origin==='local_recognition'?'Reconhecimento local conferido':audioEvidence.origin==='local_reviewed'?'Reconhecimento local editado pelo operador':'Transcrição manual do operador'} · somente nesta sessão.</p>
+          {audioEvidence.topics.length>0&&<div className="space-y-1"><p className="font-semibold">Assuntos mencionados — conferir contexto</p>{audioEvidence.topics.map(topic=><div key={topic.label}><p className="font-medium">{topic.label}</p><p className="break-words">{topic.excerpt}</p></div>)}</div>}
+          <details><summary className="cursor-pointer font-medium">Ver transcrição e fonte</summary><p className="whitespace-pre-wrap break-words">{audioEvidence.transcript}</p><p className="text-muted-foreground break-all">Mensagem: {audioEvidence.messageId}</p></details>
+          <p className="text-muted-foreground">Consulta local: não confirma acordo, pedido, pagamento ou resolução, não modifica as sugestões canônicas e não envia a transcrição à IA externa.</p>
+        </section>}
       {documentEvidence && (
         <section aria-label="Evidência documental" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
           <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p></div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
