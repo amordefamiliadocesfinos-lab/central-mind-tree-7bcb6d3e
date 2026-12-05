@@ -16844,6 +16844,16 @@ export type Database = {
         Args: { p_account: string }
         Returns: Json
       }
+      fin_g3_prepare_owner_residual_v1: {
+        Args: {
+          p_account: string
+          p_file_digest: string
+          p_file_name: string
+          p_id: string
+          p_payload: Json
+        }
+        Returns: Json
+      }
       fin_op02_apply_reviewed_residual_v1: {
         Args: { p_id: string }
         Returns: Json
