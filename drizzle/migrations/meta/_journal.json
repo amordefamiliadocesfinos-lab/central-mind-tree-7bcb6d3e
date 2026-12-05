@@ -218,6 +218,13 @@
       "when": 1796487600000,
       "tag": "0030_finance_agent_gateway_support",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796487600001,
+      "tag": "0031_finance_agent_apply_pending_0030_verified",
+      "breakpoints": true
     }
   ]
 }
