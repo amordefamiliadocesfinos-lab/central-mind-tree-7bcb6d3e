@@ -2,6 +2,7 @@ import { describeCrmDocumentContext, summarizeCrmDocumentItems, structureCrmDocu
 import { Button } from '@/components/ui/button';
 import type { CrmAudioEvidence } from '@/lib/crm/audioReview';
 import { formatVideoTime } from '@/lib/crm/videoReview';
+import type { ReviewedMediaGuidance } from '@/lib/crm/reviewedMediaGuidance';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
@@ -38,6 +39,8 @@ interface CrmAssistantCardProps {
   documentContactType?: string | null;
   documentMessages?: CrmDocumentContextMessage[];
   onDismissDocumentEvidence?: () => void;
+  reviewedGuidance?:ReviewedMediaGuidance;
+  onPrepareReviewedReply?:()=>void;
   analysis: CrmAssistantAnalysis | null;
   error: boolean;
   invalidated?: boolean;
@@ -52,7 +55,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, reviewedGuidance, onPrepareReviewedReply, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -145,6 +148,11 @@ export function CrmAssistantCard({
           <p className="text-muted-foreground">Análise local consultiva. Não confirma venda, pagamento ou cadastro, não altera a sugestão canônica da conversa e não envia dados a IA externa.</p>
         </section>
       )}
+      {!!reviewedGuidance?.guidance.length&&<section aria-label="Orientação comercial multimodal" className="space-y-2 rounded-md border bg-background p-2 text-xs">
+        <div><p className="font-semibold">Orientação comercial a partir dos anexos</p><p className="text-muted-foreground">Regras locais sobre evidências conferidas. Não é uma decisão canônica nem uma análise da IA externa.</p></div>
+        {reviewedGuidance.guidance.map(g=><div key={g.category} className="space-y-1 border-t pt-2"><p className="font-medium">{g.title}</p><p>{g.instruction}</p><details><summary className="cursor-pointer text-muted-foreground">Ver trechos e fontes ({g.sources.length})</summary>{g.sources.map((s,i)=><div key={i} className="border-l pl-2 mt-1"><p className="whitespace-pre-wrap break-words">{s.excerpt}</p><p className="text-muted-foreground">{s.modality} · {s.location}</p><p className="text-muted-foreground break-all">Mensagem: {s.messageId}</p></div>)}</details></div>)}
+        {reviewedGuidance.draft&&onPrepareReviewedReply&&<div className="space-y-1 border-t pt-2"><p className="font-medium">Rascunho local para revisão</p><p className="whitespace-pre-wrap">{reviewedGuidance.draft}</p><Button type="button" size="sm" variant="outline" disabled={analyzing} onClick={onPrepareReviewedReply}>Preparar rascunho multimodal</Button><p className="text-muted-foreground">Usa o campo de mensagem existente, sem envio automático. Confirme o contexto e adapte a resposta.</p></div>}
+      </section>}
       {!analyzing && (analysis || error) && (
         <div className="rounded border border-dashed px-2 py-1 text-xs text-muted-foreground">
           <div className="flex items-center justify-between gap-2">
