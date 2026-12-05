@@ -1,6 +1,6 @@
 # Gateway autenticado do agente financeiro
 
-Implementação sobre a main que já contém 0027–0029. Instalação não realizada em produção. O destino em `openapi-finance-agent.json` vem de `supabase/config.toml`: `xkskyutmtlhivvpfxkjg`. Confirme que esse projeto é o backend financeiro esperado antes de publicar; para outro destino, ajuste `servers[0].url`.
+Implementação sobre a main que já contém 0027–0029. As migrations 0030 e 0031 foram registradas no ledger de produção pelo fluxo nativo Lovable Cloud; os smoke tests do endpoint retornaram 401 sem credencial e 200 com credencial, com os cinco campos de list_reference_data. O destino em `openapi-finance-agent.json` vem de `supabase/config.toml`: `xkskyutmtlhivvpfxkjg`. Confirme que esse projeto é o backend financeiro esperado antes de publicar; para outro destino, ajuste `servers[0].url`.
 
 ## Contrato
 
@@ -45,6 +45,8 @@ São 11 testes: oito de handler, um cenário de integração SQL com várias con
 
 ## Deploy
 
+No Lovable Cloud gerenciado, utilize a esteira nativa de migrations e deploy seletivo, com o secret configurado na interface privada. A rota CLI abaixo é alternativa somente quando houver acesso administrativo direto ao mesmo backend; não crie outro projeto ou ledger. A migration 0031 verifica os objetos da 0030 e a preservação da 0029. Não reaplique migrations já registradas.
+
 Use a cópia que inclui todos os arquivos deste pacote. Requer Deno, Node/npm para executar o CLI, credencial de administração do Supabase e URL administrativa **do mesmo banco** para a migration. O código usa o ledger Drizzle, não o ledger de `supabase/migrations`. O snapshot vazio segue o padrão existente até 0029 (`drizzle/schema.ts` deliberadamente vazio); não rode `drizzle push` para esta alteração.
 
 Os comandos e flags abaixo foram conferidos com `supabase 3.5.0 --help`, `functions deploy --help` e `secrets set --help`.
@@ -55,13 +57,13 @@ $financeProjectRef = 'xkskyutmtlhivvpfxkjg'
 npx --yes supabase@3.5.0 login
 ```
 
-Disponibilize `LOVABLE_DB_MIGRATION_URL` no ambiente por seu gerenciador de segredos. Não cole a URL em chat ou a versione. Confira o histórico do banco e aplique somente a 0030:
+Disponibilize `LOVABLE_DB_MIGRATION_URL` no ambiente por seu gerenciador de segredos. Não cole a URL em chat ou a versione. Confira o histórico do banco e aplique somente as migrations pendentes 0030–0031:
 
 ```powershell
 deno run --config supabase/functions/finance-agent-gateway/deno.json --frozen --allow-env --allow-net --allow-read scripts/deploy-finance-agent-migration.ts
 ```
 
-O runner só prossegue se a última entrada do ledger `drizzle.__drizzle_migrations` corresponder exatamente ao hash/timestamp da 0029; uma 0030 já aplicada é no-op. Divergência interrompe antes de mudar schema. Se a plataforma usa outro schema/tabela para seu ledger, adapte a consulta ao ledger real após verificá-lo; não crie uma segunda história nem aplique SQL manualmente para contornar essa checagem. O runner usa o migrator Drizzle para registrar SQL e histórico na mesma transação. Outros deployments devem respeitar a janela de migration e o mesmo lock de implantação.
+O runner exige a cadeia exata de hash/timestamp da 0029 até a última entrada registrada (0029, 0030 ou 0031). Aplica somente as migrations pendentes e confere o ledger após o migrator; com ambas registradas, é no-op. Divergência interrompe antes de mudar schema. Se a plataforma usa outro schema/tabela para seu ledger, adapte a consulta ao ledger real após verificá-lo; não crie uma segunda história nem aplique SQL manualmente para contornar essa checagem. O runner usa o migrator Drizzle para registrar SQL e histórico na mesma transação. Outros deployments devem respeitar a janela de migration e o mesmo lock de implantação.
 
 Gere a chave no ambiente do operador e envie via arquivo temporário:
 
@@ -97,4 +99,4 @@ Invoke-RestMethod -Uri $financeUrl -Method Post -ContentType application/json -H
 
 Importe `openapi-finance-agent.json` nas Actions. Selecione autenticação **API Key → Bearer** e transfira `$financeApiKey` pelo fluxo privado de configuração de credenciais. Nunca use `SUPABASE_SERVICE_ROLE_KEY` nas Actions. O schema já usa o endpoint configurado neste repositório; ajustar `servers` é necessário somente se o destino mudar. A operação mista está marcada `x-openai-isConsequential=true` porque contém escritas. A importação real na interface das Actions não foi executada nesta entrega.
 
-Após salvar a chave no gerenciador de segredos e nas Actions, remova a variável da sessão (`Remove-Variable financeApiKey`). Para desativar imediatamente a API, remova/rotacione `CHATGPT_FINANCE_API_KEY` ou revogue a capability pelo fluxo administrativo existente. Preserve a tabela de auditoria. O escopo entregue inclui instruções; merge, aplicação da migration e publicação não foram executados.
+Após salvar a chave no gerenciador de segredos e nas Actions, remova a variável da sessão (`Remove-Variable financeApiKey`). Para desativar imediatamente a API, remova/rotacione `CHATGPT_FINANCE_API_KEY` ou revogue a capability pelo fluxo administrativo existente. Preserve a tabela de auditoria. A publicação e a leitura autenticada em produção foram comprovadas pelos smoke tests do proprietário. A aprovação da revisão final e o merge devem ser registrados no PR #1547; a configuração da Action permanece uma etapa separada.
