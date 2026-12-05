@@ -51,3 +51,7 @@ const journal = {'a|c':readback!, 'b|d':later, 'e|f':{...timed,contactId:'e',con
 const entries = listCrmSessionReceipts(journal,'auth-a|operator-a');
 assert(entries.length === 2 && entries[0][0] === 'b|d' && entries[1][1] === readback, 'RR05: comprovante anterior acessível ao avançar; ordenação e identidade');
 assert(listCrmSessionReceipts(journal,null).length === 0 && listCrmSessionReceipts(journal,'other').length === 1, 'RR05: isolar mudança de identidade');
+
+assert(hasConfirmedCrmTask({...expectation,assignedTo:'user-a'},[{...task,assigned_to:'user-a'}]), 'S2: responsável escolhido conferido');
+assert(!hasConfirmedCrmTask({...expectation,assignedTo:'user-a'},[{...task,assigned_to:'user-b'}]), 'S2: responsável divergente não confirma');
+assert(!hasConfirmedCrmTask({...expectation,assignedTo:null},[task]) && hasConfirmedCrmTask({...expectation,assignedTo:null},[{...task,assigned_to:null}]), 'S2: ausência de leitura não confirma retirada explícita');

@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AttendanceActionBar } from '../../src/components/crm/AttendanceActionBar';
 import type { CrmAttendanceOpenRequest } from '../../src/lib/crm/resultRegistrationPresentation';
-import { finalizeCrmWriteReceipt, listCrmSessionReceipts, type CrmWriteReceipt } from '../../src/lib/crm/attendanceCommandSafety';
+import { finalizeCrmWriteReceipt, listCrmSessionReceipts, hasConfirmedCrmTask, type CrmWriteReceipt } from '../../src/lib/crm/attendanceCommandSafety';
 import { getCrmInboxNavigationBlockReason, getCrmPendingActionRecovery } from '../../src/lib/crm/crmGlobalNavigation';
 import { getPostSaleDeliveryReview, evaluatePostSaleApproach } from '../../src/lib/crm/postSaleApproach';
 import { recentCommercialReferences } from '../../src/lib/crm/recentCommercialReference';
@@ -17,6 +17,7 @@ import { getMetaWindowPresentation, hasMetaWindowEvidenceMismatch, isMetaCustome
 import {advanceCrmSuggestionEpoch,createCrmSuggestionHandoff,decideCrmSuggestion,emptyCrmSuggestionReview,getCrmDraftPreparationDecision,type CrmSuggestionEpoch} from '../../src/lib/crm/suggestionReview';
 import {resolveCrmAttendanceOpenRequest} from '../../src/lib/crm/resultRegistrationPresentation';
 import {CrmAssistantCard,type CrmAssistantAnalysis} from '../../src/components/crm/CrmAssistantCard';
+import { crmAssignmentPatch, crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, crmContinuityFactsMatch, crmUniqueOfficialTask, type CrmContinuityTask } from '../../src/lib/crm/continuityReview';
 function assert(ok: unknown, label: string) { if (!ok) throw Error(label); }
 const due='2026-12-03T12:00:00Z';
 const receipt: CrmWriteReceipt={contactId:'lab-a',conversationId:'conv-a',kind:'result',label:'Reposição solicitada',resultCode:'CRM-RES-032',recordedAt:'2026-12-02T20:00:00Z',actionTitle:'Conduzir nova compra',dueAt:null,status:'reading',startedAtMs:100,sessionScope:'lab-only'};
@@ -86,6 +87,31 @@ async function verifyPure() {
  check(reads.length===2,'PE03.3 segunda leitura fresca');
  reads[1]('fresh');check(await second==='fresh','PE03.3 pedido posterior não recebe snapshot antigo');
  queue.stop();
+ const task:CrmContinuityTask={id:'task-a',contact_id:'lab-a',source:'crm_next_action',status:'andamento',title:'Retomar contato',scheduled_date:'2026-12-05',scheduled_time:'14:30:00',assigned_to:'user-a'};
+ const input={contactId:'lab-a',scope:'A|conv-a',action:{contactId:'lab-a',title:'Retomar contato',dueAt:null,source:'official_task' as const},rows:[task],restricted:false};
+ const basis=crmContinuityBasis(input);
+ check(basis?.taskId==='task-a'&&basis.time==='14:30'&&basis.assignedTo==='user-a','S2 revisão independente de novo Resultado');
+ check(crmContinuityBasis({...input,rows:[{...task,scheduled_time:null}]})?.time===null,'S2 horário ausente não inventado');
+ check(crmContinuityBasis({...input,restricted:true})===null&&crmContinuityBasis({...input,rows:null})===null,'S2 opt-out e leitura ausente');
+ check(crmContinuityBasis({...input,action:{...input.action,source:'contact'}})===null,'S2 intenção não é tarefa oficial');
+ check(crmContinuityBasis({...input,rows:[task,{...task,id:'dup'}]})===null&&crmUniqueOfficialTask('lab-b',[task])===null,'S2 duplicidade e contato divergente');
+ check(!!basis&&!crmContinuityStillCurrent(basis,crmContinuityBasis({...input,scope:'B'}))&&!crmContinuityStillCurrent(basis,crmContinuityBasis({...input,rows:[{...task,assigned_to:'user-b'}]})),'S2 invalida mudança de contexto e responsável');
+ check(!!basis&&!crmContinuityStillCurrent(basis,crmContinuityBasis({...input,rows:[{...task,scheduled_time:'15:30:00'}]})),'S2 invalida mudança de prazo');
+ check(Object.keys(crmAssignmentPatch()).length===0&&crmAssignmentPatch(null).assigned_to===null&&crmAssignmentPatch('user-b').assigned_to==='user-b','S2 preservar, remover ou atribuir explicitamente');
+ check(crmAssignmentSelection('__preserve__')===undefined&&crmAssignmentSelection('__unassigned__')===null,'S2 seleção não presume atribuição');
+ const expected={contactId:'lab-a',source:'crm_next_action',title:'Retomar contato',day:'2026-12-05',time:'14:30',assignedTo:'user-a',taskId:'task-a'};
+ const row={...task,title:'Retomar contato'};
+ check(hasConfirmedCrmTask(expected,[row])&&!hasConfirmedCrmTask(expected,[{...row,assigned_to:'user-b'}])&&!hasConfirmedCrmTask(expected,[{...row,id:'other'}]),'S2 readback responsável e identidade');
+ const e={conversationId:'conv-a',resultCode:'CRM-RES-008',resultAt:'2026-12-03T12:00:00Z',lastInboundAt:'2026-12-03T10:00:00Z',lastMessageAt:'2026-12-03T11:00:00Z',stage:'negociacao',status:'open',needsReply:false,returnAt:null,blocked:false};
+ const unscheduled={...input,action:{...input.action,source:'contact' as const},rows:[],evidence:e};
+ const planned=crmContinuityBasis(unscheduled);
+ check(planned?.taskId===null&&planned.day===null&&planned.time===null&&planned.assignedTo===null,'S2 preparação sem tarefa com intenção canônica registrada');
+ check(crmContinuityBasis({...unscheduled,action:null})===null&&crmContinuityBasis({...unscheduled,evidence:{...e,resultCode:'CRM-RES-002'}})===null,'S2 ausência ou incompatibilidade de fundamento');
+ check(crmContinuityBasis({...unscheduled,evidence:{...e,lastInboundAt:'2026-12-04T12:00:00Z'}})===null&&crmContinuityBasis({...unscheduled,evidence:{...e,needsReply:true}})===null,'S2 fato posterior ou resposta pendente impede retomada');
+ check(crmContinuityBasis({...unscheduled,rows:[task]})===null&&crmContinuityBasis({...unscheduled,rows:null})===null,'S2 não substitui obrigação existente nem leitura ausente');
+ const conv={id:'conv-a',status:'open',needs_reply:false,return_at:null,last_inbound_at:e.lastInboundAt,last_message_at:e.lastMessageAt};
+ const fact={interaction_date:e.resultAt,event_metadata:{result_code:e.resultCode}};
+ check(crmContinuityFactsMatch(e,conv,fact)&&!crmContinuityFactsMatch(e,{...conv,needs_reply:true},fact)&&!crmContinuityFactsMatch(e,conv,null),'S2 fatos oficiais conferidos antes da confirmação');
  return checked;
 }
 function Lab(){
