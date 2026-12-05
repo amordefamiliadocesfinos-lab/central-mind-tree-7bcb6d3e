@@ -74,3 +74,20 @@ export function selectF24PreparationHistory(exerciseId:string, rows:F24HistoryRo
     sets:same.map(row=>({loadValue:row.loadValue!,loadUnit:row.loadUnit as "kg"|"lb",reps:row.reps!,
       rir:row.rir!==null&&Number.isFinite(row.rir)&&row.rir>=0?row.rir:null}))};
 }
+
+/** Latest explicitly identified equipment from a factual prior exercise.
+ * A suggestion, never confirmation of the current occurrence. */
+export function selectF24PreviousEquipment(exerciseId:string, rows:F24HistoryRow[]):string|null {
+ const identified=rows.filter(row=>row.exerciseId===exerciseId && normalized(row.equipmentLabel).length>=2 &&
+  Number.isFinite(Date.parse(row.sessionStartedAt)) && Number.isFinite(Date.parse(row.completedAt??"")))
+  .sort((a,b)=>Date.parse(b.sessionStartedAt)-Date.parse(a.sessionStartedAt)||
+    Date.parse(b.completedAt!)-Date.parse(a.completedAt!)||a.workoutExerciseId.localeCompare(b.workoutExerciseId));
+ return identified[0]?.equipmentLabel?.trim()??null;
+}
+/** Only explicit catalogue evidence can identify a free-load exercise.
+ * Missing, mixed or ambiguous equipment remains subject to optional identification. */
+export function isF24FreeLoadExercise(equipment:Array<{requirement_type:string;equipmentItem:{equipment_type:string}|null}>|undefined):boolean {
+ if(!equipment?.length||equipment.some(e=>!e.equipmentItem))return false;
+ const allowed=new Set(["free_weight","bar","bench","bodyweight"]);
+ return equipment.every(e=>allowed.has(e.equipmentItem!.equipment_type));
+}
