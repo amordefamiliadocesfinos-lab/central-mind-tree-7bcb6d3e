@@ -60,3 +60,6 @@ verify_jwt = false
 
 [functions.shopee-push-runtime]
 verify_jwt = false
+
+[functions.finance-agent-gateway]
+verify_jwt = false

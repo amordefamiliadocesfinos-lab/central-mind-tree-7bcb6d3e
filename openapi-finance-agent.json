@@ -1,0 +1,575 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Financeiro G3 Agent Gateway",
+    "version": "1.0.0",
+    "description": "Gateway limitado ao proprietário financeiro. Sem SQL arbitrário, exclusão ou pagamento. Criação aceita contas não cartão; vínculos de cartão preservam obrigação, pedido, parcela e vencimento existentes."
+  },
+  "servers": [
+    {
+      "url": "https://xkskyutmtlhivvpfxkjg.supabase.co",
+      "description": "Projeto configurado no repositório. Confirme o destino antes do deploy."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/functions/v1/finance-agent-gateway": {
+      "post": {
+        "operationId": "financeAgentGateway",
+        "summary": "Consultar ou executar uma ação financeira delimitada",
+        "description": "Use list_reference_data para identificar IDs de contas, categorias e obrigações. A paginação usa limit/offset; continue até receber menos que limit. query_uncategorized filtra por due_date. batch_update_categories é atômico e rejeita fatos liquidados ou importados do cartão. create_transaction cria obrigação não paga em conta não cartão. link_card_obligation vincula uma compra OFX à obrigação exata existente, preservando pedido, parcela e vencimento; não cria obrigação nem muda caixa. Não invente FITID, arquivo ou digest. Retentativas de criação/vínculo devem usar a mesma idempotency_key. Uma chave usada com outro conteúdo retorna conflito.",
+        "x-openai-isConsequential": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReferenceRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/QueryRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CategoryRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LinkRequest"
+                  }
+                ]
+              },
+              "examples": {
+                "references": {
+                  "value": {
+                    "action": "list_reference_data",
+                    "payload": {
+                      "limit": 100,
+                      "offset": 0
+                    }
+                  }
+                },
+                "uncategorized": {
+                  "value": {
+                    "action": "query_uncategorized",
+                    "payload": {
+                      "from_date": "2026-12-01",
+                      "to_date": "2026-12-31",
+                      "limit": 100
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Sucesso",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "JSON ou schema inválido",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Credencial inválida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Autoridade do proprietário ausente ou revogada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Somente POST",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflito, duplicidade, lock ocupado ou retentativa necessária",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Corpo excede 256 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Exige application/json",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Regra financeira rejeitada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Erro interno",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Gateway indisponível",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "CHATGPT_FINANCE_API_KEY; nunca use SERVICE_ROLE_KEY nas Actions."
+      }
+    },
+    "schemas": {
+      "ReferencePayload": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "QueryPayload": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "default": 100
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000,
+            "default": 0
+          },
+          "from_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "CategoryItem": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "context": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "transaction_id",
+          "category_id"
+        ],
+        "additionalProperties": false
+      },
+      "CategoryPayload": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 300,
+            "items": {
+              "$ref": "#/components/schemas/CategoryItem"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "CreatePayload": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "pagar",
+              "receber"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,8})\\.[0-9]{2}$",
+            "description": "Valor positivo em reais, com duas casas decimais. Ex.: 528.88."
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "account_id",
+          "category_id",
+          "type",
+          "description",
+          "amount",
+          "due_date"
+        ],
+        "additionalProperties": false
+      },
+      "LinkItem": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID exato da obrigação existente, que já contém pedido e parcela. Não é um ID novo."
+          },
+          "category_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "source_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,8})\\.[0-9]{2}$",
+            "description": "Valor positivo em reais, com duas casas decimais. Ex.: 528.88."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "external_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "transaction_id",
+          "category_id",
+          "source_date",
+          "due_date",
+          "amount",
+          "description",
+          "external_id"
+        ],
+        "additionalProperties": false
+      },
+      "LinkPayload": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "file_name": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 255,
+            "pattern": "\\.[oO][fF][xX]$"
+          },
+          "file_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "SHA-256 do arquivo OFX real."
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/LinkItem"
+            }
+          }
+        },
+        "required": [
+          "account_id",
+          "file_name",
+          "file_digest",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "code"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "Response": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Referências: accounts, categories, open_obligations, limit e offset. Consulta: rows, limit e offset. Mutação: affected_count, replayed e recibo ou transaction_id."
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "additionalProperties": false
+      },
+      "ReferenceRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "list_reference_data"
+            ]
+          },
+          "payload": {
+            "$ref": "#/components/schemas/ReferencePayload"
+          }
+        },
+        "required": [
+          "action",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "QueryRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "query_uncategorized"
+            ]
+          },
+          "payload": {
+            "$ref": "#/components/schemas/QueryPayload"
+          }
+        },
+        "required": [
+          "action",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "CategoryRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "batch_update_categories"
+            ]
+          },
+          "payload": {
+            "$ref": "#/components/schemas/CategoryPayload"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "Reutilize somente para repetir exatamente a mesma ação e payload. Obrigatória para criação e vínculo."
+          }
+        },
+        "required": [
+          "action",
+          "payload"
+        ],
+        "additionalProperties": false
+      },
+      "CreateRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "create_transaction"
+            ]
+          },
+          "payload": {
+            "$ref": "#/components/schemas/CreatePayload"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "Reutilize somente para repetir exatamente a mesma ação e payload. Obrigatória para criação e vínculo."
+          }
+        },
+        "required": [
+          "action",
+          "payload",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "LinkRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "link_card_obligation"
+            ]
+          },
+          "payload": {
+            "$ref": "#/components/schemas/LinkPayload"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "Reutilize somente para repetir exatamente a mesma ação e payload. Obrigatória para criação e vínculo."
+          }
+        },
+        "required": [
+          "action",
+          "payload",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

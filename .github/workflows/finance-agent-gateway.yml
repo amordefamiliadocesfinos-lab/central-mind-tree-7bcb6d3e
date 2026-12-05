@@ -1,0 +1,22 @@
+name: Finance agent gateway
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/finance-agent-gateway/**'
+      - 'drizzle/migrations/0030_finance_agent_gateway_support.sql'
+      - 'scripts/deploy-finance-agent-migration.ts'
+      - 'openapi-finance-agent.json'
+      - '.github/workflows/finance-agent-gateway.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.6
+      - run: deno task --config supabase/functions/finance-agent-gateway/deno.json test
+      - run: deno task --config supabase/functions/finance-agent-gateway/deno.json check

@@ -1,0 +1,8 @@
+{
+  "lock": true,
+  "nodeModulesDir": "none",
+  "tasks": {
+    "test": "deno test --frozen --allow-read --allow-env handler.test.ts integration.test.ts contract.test.ts",
+    "check": "deno check --frozen index.ts ../../../scripts/deploy-finance-agent-migration.ts"
+  }
+}
