@@ -219,7 +219,7 @@ body:has(.sau-workout-vivid[data-cch-focus="true"]) [data-cch-health-main] {
     padding-inline: 5px;
     font-size: 16px;
   }
-  .sau-workout-vivid[data-cch-focus="true"] .sau-save-result > button {
+  .sau-workout-vivid[data-cch-focus="true"] .sau-save-result > div > button:first-child {
     min-height: 44px;
   }
   .sau-workout-vivid[data-cch-focus="true"] .sau-result-explanation {
@@ -312,7 +312,7 @@ body:has(.sau-workout-vivid[data-cch-focus="true"]) [data-cch-health-main] {
   .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-heading :is(h3, h2) { margin-top: 0; line-height: 1.15; }
   .sau-workout-vivid[data-cch-focus="true"] .sau-exercise-heading [class*="items-center"] { min-height: 44px; }
   .sau-workout-vivid[data-cch-focus="true"] .sau-result-fields > div > * + * { margin-top: 2px; }
-  .sau-workout-vivid[data-cch-focus="true"] .sau-save-result[data-sau-saved="true"] > button {
+  .sau-workout-vivid[data-cch-focus="true"] .sau-save-result[data-sau-saved="true"] > div > button:first-child {
     min-height: 0; height: auto; padding-block: 3px; font-size: 12px; line-height: 1.25;
   }
   .sau-workout-vivid[data-cch-focus="true"] .sau-save-result[data-sau-saved="true"] .sau-result-explanation {

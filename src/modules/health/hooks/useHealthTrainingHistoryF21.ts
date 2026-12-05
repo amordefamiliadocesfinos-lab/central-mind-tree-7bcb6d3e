@@ -40,6 +40,7 @@ export type HistoryWorkoutSetF21 = {
   rir: number | null;
   rest_seconds: number | null;
   work_seconds: number | null;
+  notes?: string | null;
   completed_at: string | null;
 };
 
@@ -199,7 +200,7 @@ export function useHealthTrainingHistoryF21(
           ? db
               .from("health_workout_sets")
               .select(
-                "id,workout_exercise_id,session_id,set_number,load_value,load_unit,reps,rir,rest_seconds,completed_at,status",
+                "id,workout_exercise_id,session_id,set_number,load_value,load_unit,reps,rir,rest_seconds,completed_at,status,notes",
               )
               .in("session_id", workoutIds)
               .eq("status", "completed")
@@ -296,6 +297,7 @@ export function useHealthTrainingHistoryF21(
         rest_seconds:
           raw.rest_seconds == null ? null : Number(raw.rest_seconds),
         work_seconds: workSecondsBySet.get(String(raw.id)) ?? null,
+        notes: raw.notes == null ? null : String(raw.notes),
         completed_at:
           raw.completed_at == null ? null : String(raw.completed_at),
       });
