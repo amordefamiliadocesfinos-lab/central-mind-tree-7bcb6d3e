@@ -17873,6 +17873,7 @@ export type Database = {
         Args: { p_grant_id: string }
         Returns: boolean
       }
+      nucleo_exp04_stage_options: { Args: { p_front: string }; Returns: Json }
       nucleo_identity_assignments_read: {
         Args: { module_id: string }
         Returns: Json
