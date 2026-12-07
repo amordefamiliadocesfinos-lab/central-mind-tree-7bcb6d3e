@@ -89,3 +89,56 @@ test('R02 prioritizes only the latest eligible inbound audio of the exact loaded
  assert.equal(check([m],'instagram'),null);assert.equal(check([m],'whatsapp',true),null);assert.equal(check([m],'whatsapp',false,'other'),null);
  assert.equal(check([{...m,media_url:'https://outside.test/a.ogg'}]),null);
 });
+
+test('R03 preserves cumulative interim draft without duplicating superseded words',async()=>{
+ const track={kind:'audio',readyState:'live',stop(){}};
+ const source={buffer:null,onended:null as null|(()=>void),connect(){},disconnect(){},start(){queueMicrotask(()=>source.onended?.())},stop(){}};
+ const dest={channelCount:2,stream:{getAudioTracks:()=>[track],getTracks:()=>[track]},disconnect(){}};
+ const ctx={createBufferSource:()=>source,createMediaStreamDestination:()=>dest} as unknown as AudioContext;
+ let partial=0;
+ class Fake{
+  static available=async()=> 'available';
+  processLocally=false;lang='';continuous=false;interimResults=false;
+  onstart:any;onend:any;onerror:any;onresult:any;
+  start(t:unknown){assert.equal(t,track);assert.equal(dest.channelCount,1);assert.equal(this.interimResults,true);this.onstart()}
+  stop(){
+   this.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'Quero trufas'}},{isFinal:false,0:{transcript:'entrega'}}]});
+   this.onresult({resultIndex:1,results:[{isFinal:true,0:{transcript:'Quero trufas'}},{isFinal:false,0:{transcript:'entrega amanhã'}}]});
+   this.onend();
+  }
+  abort(){}
+ }
+ assert.equal(await recognizeLocalAudio(ctx,{duration:1} as AudioBuffer,new AbortController().signal,Fake as any,undefined,()=>partial++),'Quero trufas\nentrega amanhã');
+ assert.equal(partial,1);
+});
+test('R03 retries empty completed recognition and reports empty after both attempts',async()=>{
+ let attempts=0,retries=0;
+ const track={kind:'audio',readyState:'live',stop(){}};
+ const ctx={createBufferSource:()=>{const s={buffer:null,onended:null as null|(()=>void),connect(){},disconnect(){},start(){queueMicrotask(()=>s.onended?.())},stop(){}};return s},createMediaStreamDestination:()=>({channelCount:2,stream:{getAudioTracks:()=>[track],getTracks:()=>[track]},disconnect(){}})} as unknown as AudioContext;
+ class Fake{
+  static available=async()=> 'available';
+  processLocally=false;lang='';continuous=false;interimResults=false;
+  onstart:any;onend:any;onerror:any;onresult:any;
+  start(){attempts++;this.onstart()}
+  stop(){this.onend()}
+  abort(){}
+ }
+ await assert.rejects(recognizeLocalAudio(ctx,{duration:1} as AudioBuffer,new AbortController().signal,Fake as any,()=>retries++),/recognition_empty/);
+ assert.equal(attempts,2);assert.equal(retries,1);
+});
+test('R03 permission errors never release interim text to the operator',async()=>{
+ const track={kind:'audio',readyState:'live',stop(){}};
+ const source={buffer:null,onended:null as null|(()=>void),connect(){},disconnect(){},start(){queueMicrotask(()=>source.onended?.())},stop(){}};
+ const ctx={createBufferSource:()=>source,createMediaStreamDestination:()=>({stream:{getAudioTracks:()=>[track],getTracks:()=>[track]},disconnect(){}})} as unknown as AudioContext;
+ let partial=0;
+ class Fake{
+  static available=async()=> 'available';
+  processLocally=false;lang='';continuous=false;interimResults=false;
+  onstart:any;onend:any;onerror:any;onresult:any;
+  start(){this.onstart()}
+  stop(){this.onresult({resultIndex:0,results:[{isFinal:false,0:{transcript:'rascunho'}}]});this.onerror({error:'not-allowed'})}
+  abort(){}
+ }
+ await assert.rejects(recognizeLocalAudio(ctx,{duration:1} as AudioBuffer,new AbortController().signal,Fake as any,undefined,()=>partial++),/recognition_permission/);
+ assert.equal(partial,0);
+});
