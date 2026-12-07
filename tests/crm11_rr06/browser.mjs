@@ -123,6 +123,25 @@ try{
  await button('Trocar contato S1').click();
  await wait('S1.3 troca de contexto limpa formulário real',async()=>assert.equal(await select.count(),0));
 
+ // R04: writer success closes only submitted form before readback, while lock remains.
+ await page.goto('http://127.0.0.1:4179/tests/crm11_rr06/?r4=1');
+ await button('Registrar resultado').click();await search.fill('032');await select.click();await page.getByRole('option',{name:/032.*Reposição solicitada/}).click();
+ await button('Confirmar resultado').click();
+ await page.waitForFunction(()=>document.querySelector('[data-testid=phase]')?.textContent==='reading');
+ await wait('S3 R04 leitura pendente sem formulário contraditório',async()=>{assert.equal(await page.getByTestId('mode').textContent(),'closed');assert.equal(await select.count(),0);assert.equal(await button('Registrar resultado').isDisabled(),true);assert.equal(await page.getByTestId('count').textContent(),'1')});
+ await button('Conferir leitura simulada').click();
+ await page.waitForFunction(()=>document.querySelector('[data-testid=phase]')?.textContent==='confirmed');
+ await button('Adiar').click();
+ await wait('S3 R04 recibo anterior não oculta novo formulário',async()=>assert.equal(await page.getByTestId('mode').textContent(),'snooze'));
+ await button('Amanhã').click();
+ await page.waitForFunction(()=>document.querySelector('[data-testid=phase]')?.textContent==='reading');
+ await wait('S3 R04 adiamento fecha antes da releitura',async()=>{assert.equal(await page.getByTestId('mode').textContent(),'closed');assert.equal(await button('Adiar').isDisabled(),true);assert.equal(await page.getByTestId('count').textContent(),'2')});
+ await button('Conferir leitura simulada').click();
+ await page.waitForFunction(()=>document.querySelector('[data-testid=phase]')?.textContent==='confirmed');
+ await button('Simular falha').click();await button('Registrar resultado').click();await search.fill('032');await select.click();await page.getByRole('option',{name:/032.*Reposição solicitada/}).click();
+ await button('Confirmar resultado').click();
+ await page.waitForFunction(()=>document.querySelector('[data-testid=phase]')?.textContent==='uncertain');
+ await wait('S3 R04 efeito incerto mantém seleção e bloqueia repetição',async()=>{assert.equal(await page.getByTestId('mode').textContent(),'outcome');assert.match(await select.textContent(),/032/);assert.equal(await button('Confirmar resultado').isDisabled(),true);assert.equal(await page.getByTestId('count').textContent(),'3')});
  assert.deepEqual(outside,[],'no external request');assert.deepEqual(errors,[],'no browser exception');
  console.log('RR06 isolated browser: all checks passed; no production network');
 }finally{await browser?.close();await server.close();await rm(envDir,{recursive:true,force:true})}
