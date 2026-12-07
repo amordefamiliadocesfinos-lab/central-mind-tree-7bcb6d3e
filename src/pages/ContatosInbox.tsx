@@ -45,7 +45,7 @@ import { isExplicitCrmAttendanceLink } from '@/lib/crm/crmContactNavigation';
 import { applyAttendanceOutcome, applyCanonicalAttendanceResult, snoozeAttendance, ATTENDANCE_STATE_LABELS } from '@/lib/crm/attendance';
 import { formatCrmResultNextActionDate, type CrmResultSelectionOrigin } from '@/lib/crm/resultRegistrationPresentation';
 import type { CrmResultCode } from '@/lib/crm/canonical/types';
-import { compareCrmPriority, getCrmPriority, isWaitingCustomerState, type CrmPriorityInput } from '@/lib/crm/priority';
+import { compareCrmPriority, getCrmPriority, getCrmOutOfQueueReview, isWaitingCustomerState, type CrmPriorityInput } from '@/lib/crm/priority';
 import { getCrmInboxAttendanceTone, getCrmInboxBadgeToneClass, getCrmInboxPriorityRailClass, getCrmInboxPriorityTone, getCrmInboxStageTone } from '@/lib/crm/inboxVisualHierarchy';
 import { getCrmInboxFilterClass } from '@/lib/crm/inboxFilterVisualHierarchy';
 import { readCrmInboxFilterSession, writeCrmInboxFilterSession } from '@/lib/crm/inboxFilterSession';
@@ -399,6 +399,19 @@ export default function ContatosInbox() {
     () => new Set(assignments.filter((assignment) => assignment.tag_id === outOfQueueTag?.id).map((assignment) => assignment.contact_id)),
     [assignments, outOfQueueTag?.id],
   );
+  const exclusionDates = useMemo(() => {
+    const dates = new Map<string, string>();
+    for (const assignment of assignments) {
+      if (assignment.tag_id !== outOfQueueTag?.id || !Number.isFinite(Date.parse(assignment.created_at))) continue;
+      const previous = dates.get(assignment.contact_id);
+      if (!previous || Date.parse(assignment.created_at) > Date.parse(previous)) dates.set(assignment.contact_id, assignment.created_at);
+    }
+    return dates;
+  }, [assignments, outOfQueueTag?.id]);
+  const reviewExcluded = (item: InboxItem, now = new Date()) => getCrmOutOfQueueReview({
+    ...toCrmPriorityInput(item), official_task_present: item.official_task_present,
+    commercial_opt_out: item.commercial_opt_out,
+  }, exclusionDates.get(item.id), now);
   const showingOutOfQueue = Boolean(outOfQueueTag && tagFilter === outOfQueueTag.id);
 
   // Carrega a ficha do lead para a barra lateral (somente quando visível).
@@ -904,7 +917,11 @@ export default function ContatosInbox() {
         if (assignmentFilter === 'assigned' && !i.assigned_to) return false;
         return true;
       }
-      if (isOutOfQueue) return false;
+      // R03: a etiqueta continua excluindo da sessão de atendimento. A lista
+      // permite busca explícita e sinaliza fato posterior para decisão humana.
+      const excludedReview = isOutOfQueue ? reviewExcluded(i, now) : null;
+      if (isOutOfQueue && q && !matchesSearch) return false;
+      if (isOutOfQueue && !(q && matchesSearch) && !excludedReview) return false;
       if (taggedContactIds && !taggedContactIds.has(i.id)) return false;
       if (stageFilter !== 'all' && i.funnel_status !== stageFilter) return false;
       if (assignmentFilter === 'unassigned' && i.assigned_to) return false;
@@ -933,14 +950,14 @@ export default function ContatosInbox() {
       // Buscando por nome/estágio, o lead sempre aparece: os chips de
       // prioridade organizam a fila, mas não podem esconder um lead existente.
       if (searching) return true;
-      if (inboxFilter === 'priority') return priority.operational;
+      if (inboxFilter === 'priority') return priority.operational || Boolean(excludedReview);
       if (inboxFilter === 'needs_reply') return priority.reason === 'needs_reply';
       if (inboxFilter === 'today') return ['return_today', 'next_action_today', 'reactivation_today'].includes(priority.reason);
       if (inboxFilter === 'overdue') return ['return_overdue', 'next_action_overdue', 'reactivation_overdue'].includes(priority.reason);
       return priority.reason === 'cooling';
 
     });
-  }, [items, search, inboxFilter, taggedContactIds, stageFilter, assignmentFilter, waitingCustomerOnly, conversationScope, outOfQueueContactIds, showingOutOfQueue]);
+  }, [items, search, inboxFilter, taggedContactIds, stageFilter, assignmentFilter, waitingCustomerOnly, conversationScope, outOfQueueContactIds, showingOutOfQueue, exclusionDates]);
 
   // A prioridade é somente uma camada de apresentação: os filtros continuam
   // definindo quem entra na fila e a regra pura explica a ordem resultante.
@@ -959,12 +976,8 @@ export default function ContatosInbox() {
   const scopedDocumentEvidence = documentEvidence?.contactId===selected?.id && documentEvidence?.conversationId===selected?.conversation_id ? documentEvidence : null;
   useEffect(() => { setDocumentEvidence(current => current && current.contactId===selected?.id && current.conversationId===selected?.conversation_id ? current : null); }, [selected?.id, selected?.conversation_id]);
   const selectedIsOutOfQueue = Boolean(selected && outOfQueueContactIds.has(selected.id));
-  // F2-A: a mesma projeção F1-A da fila, sem writer, ação ou nova prioridade.
-  const selectedOrientation = selected
-    ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)))
-    : null;
+  const selectedExcludedReview = selectedIsOutOfQueue && selected ? reviewExcluded(selected) : null;
   const continuityEvidence=selected?{conversationId:selected.conversation_id||null,lastMessageAt:selected.last_message_at,resultCode:selected.last_result_code,resultAt:selected.last_result_at,lastInboundAt:selected.last_inbound_at,stage:selected.funnel_status,status:selected.status,needsReply:selected.needs_reply,returnAt:selected.return_at,blocked:selectedIsOutOfQueue||selected.commercial_opt_out||Boolean(selected.handoff_required)||writeBlocked||conversationScope!=='commercial'}:null;
-  const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null; unavailable?: boolean } | null>(null);
   const socialReviewKey = selected?.conversation_id ?? null;
   const socialReviewEligible = Boolean(selected && shouldReadCrmContextReview({ needsReply: selected.needs_reply, lastInboundAt: selected.last_inbound_at, lastOutboundAt: selected.last_outbound_at, lastMessageAt: selected.last_message_at }));
@@ -985,6 +998,30 @@ export default function ContatosInbox() {
       });
     return () => { current = false; };
   }, [socialReviewKey, socialReviewStamp, socialReviewEligible, selected?.needs_reply]);
+  // R02: sinais do contexto atual orientam a leitura, sem mudar P0–P4.
+  const currentSocialReview = socialReviewEligible && lastSocialReview?.key === socialReviewStamp ? lastSocialReview : null;
+  const selectedPreviewReview = selected ? getCrmQueuePreviewReviewHint({
+    preview: selected.last_summary, needsReply: selected.needs_reply,
+    lastInboundAt: selected.last_inbound_at, lastOutboundAt: selected.last_outbound_at,
+    lastMessageAt: selected.last_message_at,
+  }) : null;
+  // A leitura integral atual prevalece sobre uma prévia truncada.
+  const contextualHint = currentSocialReview
+    ? currentSocialReview.hint ?? (currentSocialReview.unavailable ? 'Leitura contextual indisponível. Confira o histórico; a prioridade e as obrigações permanecem.' : null)
+    : selectedPreviewReview;
+  const canReviewNoNewFact = Boolean(selected
+    && getCrmPriority(toCrmPriorityInput(selected)).reason === 'pending_result'
+    && selected.last_result_at && isWaitingCustomerState(selected.attendance_state)
+    && !selected.needs_reply && selected.last_inbound_at && selected.last_outbound_at
+    && Date.parse(selected.last_outbound_at) >= Date.parse(selected.last_inbound_at)
+    && (!selected.next_action_date || Date.parse(selected.next_action_date) > Date.now()));
+  const selectedOrientation = selected
+    ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)), {
+      reviewRequired: Boolean(contextualHint),
+      canReviewNoNewFact,
+    })
+    : null;
+  const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   // F4-A: consulta pontual pelo ID EXPLÍCITO do último Resultado. Não se
   // procura Pedido por nome, por data ou por simples histórico do contato.
   const [handoffLookup, setHandoffLookup] = useState<{
@@ -1471,7 +1508,7 @@ export default function ContatosInbox() {
     </div>
   );
 
-  const registerOutcome = async (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin): Promise<boolean> => {
+  const registerOutcome = async (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin, onPersisted?: () => void): Promise<boolean> => {
     if (!selected) return false;
     // CRM-COR-04: trava de integridade — o formulário precisa pertencer ao atendimento atual.
     const currentContextKey = `${selected.id}|${selected.conversation_id ?? ''}`;
@@ -1490,6 +1527,7 @@ export default function ContatosInbox() {
     try {
       const result = await applyCanonicalAttendanceResult({ contactId: selected.id, conversationId: selected.conversation_id, resultCode, scheduledFor, selectionOrigin });
       persisted = true;
+      if (selectedContextRef.current === operationContextKey && pending.sessionScope === receiptScopeRef.current) onPersisted?.();
       const receipt: CrmWriteReceipt = { ...pending, label: result.label, dueAt: result.nextActionDate, actionTitle: result.nextActionLabel, resultCode, recordedAt: result.recordedAt, status: 'reading' };
       putWriteReceipt(operationContextKey, receipt);
       // A gravação pertence ao contato capturado acima. Depois dela, só efeitos
@@ -1613,7 +1651,7 @@ export default function ContatosInbox() {
     }
   };
 
-  const snoozeSelected = async (when: number | string): Promise<boolean> => {
+  const snoozeSelected = async (when: number | string, onPersisted?: () => void): Promise<boolean> => {
     if (!selected) return false;
     const key = `${selected.id}|${selected.conversation_id ?? ''}`;
     const previous = writeReceiptsRef.current[key];
@@ -1626,6 +1664,7 @@ export default function ContatosInbox() {
     try {
       const dueAt = await snoozeAttendance({ contactId: selected.id, conversationId: selected.conversation_id, when });
       persisted = true;
+      if (selectedContextRef.current === key && pending.sessionScope === receiptScopeRef.current) onPersisted?.();
       const receipt: CrmWriteReceipt = { ...pending, dueAt, status: 'reading' };
       putWriteReceipt(key, receipt);
       if (selectedContextRef.current !== key) return true;
@@ -1891,6 +1930,7 @@ export default function ContatosInbox() {
                   lastOutboundAt: item.last_outbound_at,
                   lastMessageAt: item.last_message_at,
                 });
+                const excludedReview = outOfQueueContactIds.has(item.id) ? reviewExcluded(item) : null;
                 const isSelected = selectedId === item.id;
                 return (
                 <button
@@ -1919,6 +1959,9 @@ export default function ContatosInbox() {
                         {previewReview}
                       </p>
                     )}
+                    {excludedReview && <p className="mt-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                      {excludedReview === 'new_inbound' ? 'Nova mensagem após retirada da fila' : 'Compromisso atingiu o prazo após retirada da fila'} · conferir
+                    </p>}
                     {/* Primeiro: identidade comercial/canal; depois: demanda operacional e janela Meta. */}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1">
                       <Badge variant="outline" className={cn('h-5 px-1.5 text-[10px] font-semibold', getCrmInboxBadgeToneClass(getCrmInboxStageTone(item.funnel_status)))}>
@@ -2046,6 +2089,9 @@ export default function ContatosInbox() {
                   )}
                 </div>
 
+                {selectedExcludedReview && <p role="status" className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                  {selectedExcludedReview === 'new_inbound' ? 'Nova mensagem após retirada da fila.' : 'Compromisso atingiu o prazo após retirada da fila.'} A etiqueta foi preservada. Confira a necessidade e use Voltar para fila se for o caso.
+                </p>}
                 <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-2 lg:gap-y-1.5">
                   <div className="grid min-w-0 grid-cols-2 gap-1 sm:flex sm:flex-wrap sm:items-center" role="group" aria-label="Comandos essenciais do atendimento">
                     {selected.status === 'resolved' ? (
@@ -2175,10 +2221,9 @@ export default function ContatosInbox() {
                       <span className="font-semibold">Próximo passo: </span>{selectedOrientation.explanation}
                     </p>
                   )}
-                  {socialReviewEligible
-                    && lastSocialReview?.key === socialReviewStamp && (lastSocialReview.hint || lastSocialReview.unavailable) && (
+                  {contextualHint && (
                     <div className="mt-1 flex flex-wrap items-center gap-2 rounded border border-amber-300/60 px-2 py-1 text-[11px]">
-                      <span className="flex-1 text-foreground/80">{lastSocialReview.hint ?? 'Leitura contextual indisponível. Confira o histórico; a prioridade e as obrigações permanecem.'}</span>
+                      <span className="flex-1 text-foreground/80">{contextualHint}</span>
                       <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => { if (activeActionMode) { revealPendingAction(); return; } setDetailTab('historico'); }}>
                         Conferir histórico
                       </Button>
@@ -2390,13 +2435,7 @@ export default function ContatosInbox() {
                         </div>
                       </div>
                     )}
-                    {getCrmPriority(toCrmPriorityInput(selected)).reason === 'pending_result'
-                      && Boolean(selected.last_result_at)
-                      && isWaitingCustomerState(selected.attendance_state)
-                      && !selected.needs_reply
-                      && Boolean(selected.last_inbound_at && selected.last_outbound_at
-                        && Date.parse(selected.last_outbound_at) >= Date.parse(selected.last_inbound_at))
-                      && (!selected.next_action_date || Date.parse(selected.next_action_date) > Date.now()) && (
+                    {canReviewNoNewFact && (
                         <Button variant="outline" size="sm" className="h-7 text-xs self-start"
                           disabled={attendanceBusy} onClick={() => void acknowledgeNoNewFact()}
                           title="O operador confirma que respondeu à mensagem e não houve fato comercial novo. Não registra Resultado.">

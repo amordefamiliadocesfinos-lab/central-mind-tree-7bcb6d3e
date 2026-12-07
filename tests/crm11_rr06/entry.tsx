@@ -8,8 +8,9 @@ import { getPostSaleDeliveryReview, evaluatePostSaleApproach } from '../../src/l
 import { recentCommercialReferences } from '../../src/lib/crm/recentCommercialReference';
 import { getCrmSocialContextReviewHint, getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint } from '../../src/lib/crm/socialEventReview';
 import { createInboxReadQueue } from '../../src/lib/crm/inboxReadQueue';
+import { getCrmInboxOrientation, getCrmOrientationShortcut } from '../../src/lib/crm/inboxOrientation';
 import { projectCrmOperationalState } from '../../src/lib/crm/operationalProjection';
-import { getCrmPriority } from '../../src/lib/crm/priority';
+import { getCrmPriority, getCrmOutOfQueueReview } from '../../src/lib/crm/priority';
 import { withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment, normalizeReplyResponse } from '../../src/lib/crm/aiReplySuggestion';
 import type { CrmAiContext } from '../../src/lib/crm/aiContext';
 import { getMetaWindowPresentation, hasMetaWindowEvidenceMismatch, isMetaCustomerServiceWindowOpen } from '../../src/lib/crm/whatsappOperational';
@@ -112,6 +113,15 @@ async function verifyPure() {
  const conv={id:'conv-a',status:'open',needs_reply:false,return_at:null,last_inbound_at:e.lastInboundAt,last_message_at:e.lastMessageAt};
  const fact={interaction_date:e.resultAt,event_metadata:{result_code:e.resultCode}};
  check(crmContinuityFactsMatch(e,conv,fact)&&!crmContinuityFactsMatch(e,{...conv,needs_reply:true},fact)&&!crmContinuityFactsMatch(e,conv,null),'S2 fatos oficiais conferidos antes da confirmação');
+ const reviewProjection=projectCrmOperationalState({contactId:'review',conversationId:'conv-review',status:'open',needs_reply:true,attendance_state:'em_atendimento'});
+ const reviewOrientation=getCrmInboxOrientation(reviewProjection,{reviewRequired:true});
+ check(reviewOrientation.priorityLevel==='P0'&&reviewOrientation.mode==='verify'&&getCrmOrientationShortcut(reviewOrientation)?.target==='history','S3 R02 orientação contextual sem reclassificação');
+ check(getCrmOrientationShortcut(getCrmInboxOrientation(reviewProjection))?.target==='reply','S3 R02 demanda legítima mantém resposta');
+ const boundary='2026-12-07T12:00:00Z', currentTime=new Date('2026-12-07T15:00:00Z');
+ const inbound={status:'open',needs_reply:true,last_inbound_at:'2026-12-07T14:00:00Z'};
+ check(getCrmOutOfQueueReview(inbound,boundary,currentTime)==='new_inbound'&&getCrmOutOfQueueReview(inbound,'2026-12-07T14:00:00Z',currentTime)===null,'S3 R03 fato posterior e nova exclusão');
+ check(getCrmOutOfQueueReview({...inbound,commercial_opt_out:true},boundary,currentTime)===null,'S3 R03 opt-out');
+ check(getCrmOutOfQueueReview({status:'resolved',official_task_present:true,next_action_date:'2026-12-07T14:00:00Z'},boundary,currentTime)==='due_commitment','S3 R03 obrigação oficial devida');
  return checked;
 }
 function Lab(){
@@ -198,4 +208,28 @@ function ReviewLab(){
  </main>
 }
 
-createRoot(document.getElementById('root')!).render(location.search.includes('s1=1')?<ReviewLab/>:<Lab/>);
+// R04: componente real, escritor e releitura controlados e exclusivamente sintéticos.
+function ReceiptLab(){
+ const [mode,setMode]=useState<'outcome'|'snooze'|null>(null);
+ const [phase,setPhase]=useState('idle');
+ const [busy,setBusy]=useState(false);
+ const [fail,setFail]=useState(false);
+ const [calls,setCalls]=useState(0);
+ const release=useRef<(()=>void)|null>(null);
+ const run=async(onPersisted?:()=>void)=>{
+   setCalls(n=>n+1);setBusy(true);
+   if(fail){setPhase('uncertain');setBusy(false);return false;}
+   onPersisted?.();setPhase('reading');
+   await new Promise<void>(resolve=>{release.current=resolve});
+   release.current=null;setPhase('confirmed');setBusy(false);return true;
+ };
+ return <main>
+ <button onClick={()=>setFail(true)}>Simular falha</button>
+ <button onClick={()=>release.current?.()}>Conferir leitura simulada</button>
+ <output data-testid="phase">{phase}</output><output data-testid="mode">{mode??'closed'}</output><output data-testid="count">{calls}</output>
+ <AttendanceActionBar contextKey="receipt|conv" busy={busy} writeBlocked={phase==='reading'||phase==='uncertain'} onModeChange={setMode}
+ onOutcome={async(_code,_date,_key,_origin,onPersisted)=>run(onPersisted)}
+ onSnooze={async(_when,onPersisted)=>run(onPersisted)}/>
+ </main>;
+}
+createRoot(document.getElementById('root')!).render(location.search.includes('r4=1')?<ReceiptLab/>:location.search.includes('s1=1')?<ReviewLab/>:<Lab/>);

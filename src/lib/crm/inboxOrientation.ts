@@ -104,9 +104,14 @@ export interface CrmInboxOrientation {
   /** Responsabilidade do último Resultado; não afirma responsável da próxima ação. */
   lastResultResponsibility: CrmOperationalProjection['resultResponsibility'];
   undatedObligationNeedsReview: boolean;
+  /** S3 R02: sinal contextual exige leitura, não reclassifica a prioridade. */
+  contextualReviewRequired?: boolean;
 }
 
-export function getCrmInboxOrientation(projection: CrmOperationalProjection): CrmInboxOrientation {
+export function getCrmInboxOrientation(
+  projection: CrmOperationalProjection,
+  context: { reviewRequired?: boolean; canReviewNoNewFact?: boolean } = {},
+): CrmInboxOrientation {
   const copy = CRM_INBOX_ORIENTATION_COPY[projection.priority.reason];
   const actionTitle = projection.obligation?.title?.trim() || null;
   const overdueAction = ['next_action_overdue', 'next_action_today', 'return_overdue', 'return_today'].includes(projection.priority.reason);
@@ -140,12 +145,20 @@ export function getCrmInboxOrientation(projection: CrmOperationalProjection): Cr
   // Uma obrigação sem data não reclassifica P0–P4. Mas impede que a orientação
   // de espera seja interpretada como ausência de trabalho já registrado.
   const mode = copy.mode === 'waiting' && undatedObligationNeedsReview ? 'verify' : copy.mode;
+  const contextualReviewRequired = projection.priority.reason === 'needs_reply' && context.reviewRequired === true;
+  const noNewFactAvailable = projection.priority.reason === 'pending_result' && context.canReviewNoNewFact === true && !outboundAfterDue;
   return {
     contactId: projection.contactId,
     conversationId: projection.conversationId,
-    mode,
-    title,
-    explanation,
+    mode: contextualReviewRequired ? 'verify' : mode,
+    title: contextualReviewRequired ? 'Conferir se precisa responder' : title,
+    explanation: contextualReviewRequired
+      ? 'Confira a conversa e as obrigações. Se houver demanda, responda; se não houver necessidade de atendimento, use Concluir. Não envie mensagem nem adie apenas para retirar da fila. A prioridade continua até sua decisão.'
+      : noNewFactAvailable
+        ? 'Confira o desfecho. Se a mensagem já foi respondida e não trouxe fato comercial novo, use Sem fato novo — retirar da prioridade. Se houve fato novo, registre o Resultado real. Preserve as obrigações existentes.'
+        : projection.priority.reason === 'normal'
+          ? 'Confira as obrigações registradas. Se não houver necessidade de atendimento, use Concluir; não adie apenas para retirar da fila.'
+          : explanation,
     priorityLabel: projection.priority.label,
     priorityLevel: projection.priority.level,
     priorityReason: projection.priority.reason,
@@ -153,6 +166,7 @@ export function getCrmInboxOrientation(projection: CrmOperationalProjection): Cr
     handoffUnverified: projection.handoffRequired === true && !projection.handoffVerified,
     lastResultResponsibility: projection.resultResponsibility,
     undatedObligationNeedsReview,
+    contextualReviewRequired,
   };
 }
 
@@ -187,9 +201,11 @@ const ORIENTATION_TARGETS: Record<CrmPriorityReason, CrmOrientationTarget> = {
 
 export function getCrmOrientationShortcut(orientation: CrmInboxOrientation): CrmOrientationShortcut | null {
   // Uma obrigação sem prazo requer leitura humana mesmo quando P4.
-  const target = orientation.undatedObligationNeedsReview && ORIENTATION_TARGETS[orientation.priorityReason] === 'none'
+  const target = orientation.priorityReason === 'needs_reply' && orientation.contextualReviewRequired
     ? 'history'
-    : ORIENTATION_TARGETS[orientation.priorityReason];
+    : orientation.undatedObligationNeedsReview && ORIENTATION_TARGETS[orientation.priorityReason] === 'none'
+      ? 'history'
+      : ORIENTATION_TARGETS[orientation.priorityReason];
   if (target === 'none') return null;
   return {
     target,

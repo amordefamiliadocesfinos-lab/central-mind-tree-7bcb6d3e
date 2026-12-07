@@ -260,3 +260,28 @@ export function compareCrmPriority(a: CrmPriorityInput, b: CrmPriorityInput, now
   if (priorityA.level === 'P3') return priorityB.sortAt - priorityA.sortAt;
   return priorityA.sortAt - priorityB.sortAt;
 }
+
+/** R03: a etiqueta continua deliberada; apenas fatos posteriores pedem revisão.
+ * Não muda a prioridade canônica, não remove etiqueta e não autoriza envio. */
+export function getCrmOutOfQueueReview(
+  input: CrmPriorityInput & { official_task_present?: boolean; commercial_opt_out?: boolean },
+  excludedAt: string | null | undefined,
+  now = new Date(),
+): 'new_inbound' | 'due_commitment' | null {
+  const boundary = asTime(excludedAt);
+  if (boundary === null || boundary > now.getTime() || input.commercial_opt_out) return null;
+  const inbound = asTime(input.last_inbound_at);
+  const outbound = asTime(input.last_outbound_at);
+  if (input.needs_reply && inbound !== null && inbound > boundary
+    && inbound <= now.getTime() && (outbound === null || inbound > outbound)) return 'new_inbound';
+  const priority = getCrmPriority(input, now);
+  const due = (value?: string | null) => {
+    const at = asTime(value);
+    return at !== null && at > boundary && at <= now.getTime();
+  };
+  if (['return_overdue', 'return_today'].includes(priority.reason) && due(input.return_at)) return 'due_commitment';
+  // Uma tarefa oficial devida não desaparece atrás de um motivo P0 anterior à etiqueta.
+  if (input.official_task_present && due(input.next_action_date)) return 'due_commitment';
+  if (['reactivation_overdue', 'reactivation_today'].includes(priority.reason) && due(input.reactivation_at)) return 'due_commitment';
+  return null;
+}

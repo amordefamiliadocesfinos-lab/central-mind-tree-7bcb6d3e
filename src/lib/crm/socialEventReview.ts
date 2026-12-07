@@ -136,7 +136,7 @@ export function getCrmQueuePreviewReviewHint(input: {
   const normalized = preview.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
   if (/^\[(?:figurinha|sticker|reacao|reaction)\]$/.test(normalized)
     || /^(?:[\p{Extended_Pictographic}\uFE0F\u200D\p{Emoji_Modifier}\s])+$/u.test(preview)
-    || /^(?:obrigad[oa](?: pela atencao)?|tchau|ate mais|ate logo|boa noite|bom dia|ok|valeu)[.! ]*$/.test(normalized)) {
+    || /^(?:obrigad[oa](?: pela atencao)?|tchau|ate mais|ate logo|ok|ta bom|esta bom|valeu)[.! ]*$/.test(normalized)) {
     return 'Possível interação social — conferir mensagens anteriores antes de decidir.';
   }
   return contextualTextHint(preview, true);
