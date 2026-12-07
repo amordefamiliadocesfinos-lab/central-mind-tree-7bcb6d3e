@@ -23,10 +23,11 @@ export function CrmAudioReview({scope,onEvidence,active,mode='audio',getVideoTim
  const [frames,setFrames]=useState<CrmVideoFrameEvidence[]>([]),[frameTime,setFrameTime]=useState('0');
  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[text,setText]=useState(''),[automatic,setAutomatic]=useState(''),[checked,setChecked]=useState(false),[notice,setNotice]=useState(''),[languageNeeded,setLanguageNeeded]=useState(false),[elapsed,setElapsed]=useState<number|null>(null);
  const [progress,setProgress]=useState('');
+ const [provisional,setProvisional]=useState(false);
  const hasEvidence=!!text.trim()||frames.length>0;
  const pending=useRef<AbortController|null>(null),reference=useRef<AudioReference|null>(null),callback=useRef(onEvidence);
  callback.current=onEvidence;
- const clear=()=>{pending.current?.abort();pending.current=null;reference.current=null;setBusy(false);setProgress('');setText('');setAutomatic('');setChecked(false);setNotice('');setElapsed(null);setLanguageNeeded(false);setFrames([]);setFrameTime('0')};
+ const clear=()=>{pending.current?.abort();pending.current=null;reference.current=null;setBusy(false);setProgress('');setProvisional(false);setText('');setAutomatic('');setChecked(false);setNotice('');setElapsed(null);setLanguageNeeded(false);setFrames([]);setFrameTime('0')};
  // No per-message auth listener until the operator opens or analyzes this audio.
  useEffect(()=>()=>{pending.current?.abort();reference.current=null},[scope.contactId,scope.conversationId,scope.messageId]);
  const engaged=open||busy;
@@ -57,7 +58,7 @@ export function CrmAudioReview({scope,onEvidence,active,mode='audio',getVideoTim
    if(operation==='open'){setOpen(true);return}
    if(operation==='confirm'){
     advance('confirm','Confirmando evidência…');
-    const origin=automatic?(text.trim()===automatic.trim()?'local_recognition':'local_reviewed'):'operator_transcription';
+    const origin=automatic?(!provisional&&text.trim()===automatic.trim()?'local_recognition':'local_reviewed'):'operator_transcription';
     const evidence=isVideo?projectVideoEvidence(scope,text,origin,frames):projectAudioEvidence(scope,text,origin);
     if(!checked||!evidence)throw new Error('review');
     callback.current(scope,evidence);setNotice(isVideo?'Evidências do vídeo disponíveis no Assistente CRM.':'Transcrição conferida disponível no Assistente CRM.');return;
@@ -95,15 +96,16 @@ export function CrmAudioReview({scope,onEvidence,active,mode='audio',getVideoTim
    if(!current())return;
    if(!sameAudioReference(verified,before))throw new Error('scope');
    advance('recognition','Transcrevendo a fala localmente…');
-   const transcript=await recognizeLocalAudio(ctx!,decoded,ctl.signal,undefined,()=>{if(current())advance('retry','Repetindo o reconhecimento local uma vez…')});
+   let draftProvisional=false;
+   const transcript=await recognizeLocalAudio(ctx!,decoded,ctl.signal,undefined,()=>{if(current())advance('retry','Repetindo o reconhecimento local uma vez…')},()=>{draftProvisional=true});
    if(!current())return;
    const after=await resolveAudio(scope,ctl.signal,mode);
    if(!current())return;
    if(!sameAudioReference(verified,after))throw new Error('scope');
-   setAutomatic(transcript);setText(transcript);setElapsed((performance.now()-started)/1000);setNotice('Confira o texto ouvindo o áudio original.');
+   setAutomatic(transcript);setText(transcript);setProvisional(draftProvisional);setElapsed((performance.now()-started)/1000);setNotice(draftProvisional?'O navegador retornou um rascunho parcial. Confira e complete todo o conteúdo ouvindo o original antes de encaminhar.':'Confira o texto ouvindo o áudio original.');
   }catch(error){
    if(!current())return;
-   if(error instanceof Error&&error.message==='scope'){reference.current=null;setOpen(false);setText('');setAutomatic('');setFrames([]);setChecked(false);callback.current(scope,null);setNotice('Acesso à mídia não confirmado.')}
+   if(error instanceof Error&&error.message==='scope'){reference.current=null;setOpen(false);setText('');setAutomatic('');setProvisional(false);setFrames([]);setChecked(false);callback.current(scope,null);setNotice('Acesso à mídia não confirmado.')}
    else setNotice(audioReviewErrorMessage(stage,error));
   }finally{if(ctx)await ctx.close().catch(()=>{});if(current()){pending.current=null;setBusy(false);setProgress('')}}
  };
@@ -127,6 +129,7 @@ export function CrmAudioReview({scope,onEvidence,active,mode='audio',getVideoTim
    {(progress||notice)&&<p role="status" aria-live="polite" className="rounded border bg-muted/50 p-2 font-medium">{progress||notice}</p>}
    {isVideo&&<div className="space-y-2 rounded border p-2"><p className="font-medium">Texto de quadro do vídeo</p><p className="text-muted-foreground">Selecione um instante no vídeo original (0 a 120 s). Até três quadros; arquivo até 20 MiB.</p><div className="flex flex-wrap items-end gap-2"><label>Instante (segundos)<input type="number" min="0" max={CRM_VIDEO_MAX_SECONDS} step="0.1" value={frameTime} disabled={busy} onChange={e=>setFrameTime(e.target.value)} className="block w-24 rounded border bg-background px-2 py-1"/></label>{getVideoTime&&<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={()=>{const time=getVideoTime();if(time===null||!Number.isFinite(time)||time<0||time>CRM_VIDEO_MAX_SECONDS){setNotice('Posicione o vídeo entre 0 e 120 segundos e tente novamente.');return}setFrameTime(String(Math.floor(time*1000)/1000));setNotice('Posição do vídeo selecionada.')}}>Usar posição do vídeo</Button>}<Button type="button" size="sm" variant="outline" disabled={busy||frames.length>=CRM_VIDEO_MAX_FRAMES||!frameTime.trim()||!Number.isFinite(Number(frameTime))||Number(frameTime)<0||Number(frameTime)>CRM_VIDEO_MAX_SECONDS} onClick={()=>void run('frame')}>Ler texto do quadro</Button></div>{frames.map(frame=><div key={frame.seconds} className="border-t pt-1"><p className="font-medium">{formatVideoTime(frame.seconds)} · OCR {frame.confidence}/100</p><p className="whitespace-pre-wrap break-words">{frame.text}</p><button type="button" className="underline" disabled={busy} onClick={()=>{setFrames(previous=>previous.filter(f=>f.seconds!==frame.seconds));setChecked(false);callback.current(scope,null)}}>Remover quadro</button></div>)}</div>}
    {elapsed!==null&&<p>Tempo desta operação: {elapsed.toLocaleString('pt-BR',{maximumFractionDigits:1})} s.</p>}
+   {provisional&&<p className="font-medium text-amber-700 dark:text-amber-300">Rascunho parcial: complete e confira com o original.</p>}
    <label className="block font-medium">Transcrição para conferência
     <Textarea className="mt-1 min-h-24" maxLength={CRM_AUDIO_MAX_TEXT} value={text} disabled={busy} placeholder="Ouça o original e confira ou registre o que foi efetivamente falado." onChange={e=>{setText(e.target.value);setChecked(false);callback.current(scope,null)}}/>
    </label>

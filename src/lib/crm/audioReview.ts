@@ -93,6 +93,9 @@ export function audioReviewErrorMessage(stage:AudioReviewStage,error:unknown):st
   recognition_no_speech:'O reconhecimento local não identificou fala suficiente.',
   recognition_early_end:'O reconhecimento local encerrou antes do fim do áudio.',
   recognition_incomplete:'O reconhecimento terminou sem uma transcrição completa.',
+  recognition_empty:'O motor local concluiu a reprodução, mas não retornou nenhum texto, mesmo após nova tentativa. Confira outro áudio ou registre manualmente.',
+  recognition_stop:'O motor local não conseguiu finalizar a sessão de reconhecimento.',
+  recognition_text_limit:'O texto reconhecido excedeu o limite da revisão.',
   recognition_permission:'O navegador bloqueou o reconhecimento local. Confira as permissões do site.',
   recognition_capture:'O navegador não conseguiu iniciar a faixa de áudio local.',
   recognition_language:'O idioma português não está disponível para reconhecimento local.',
@@ -107,43 +110,71 @@ export function prioritizeLatestAudioReview(projectUrl:string,conversationId:str
  const last=messages[messages.length-1];
  return !loading&&channel==='whatsapp'&&!!conversationId&&(!knownConversationId||knownConversationId===conversationId)&&!!last&&last.conversation_id===conversationId&&!!audioAttachmentReference(projectUrl,last)?last.id:null;
 }
-/** Retry once only for an early termination or no-speech, using a fresh isolated track.
- * Permission, decoding, duration, and transport failures never trigger another recognizer. */
-export async function recognizeLocalAudio(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C=localSpeechConstructor(),onRetry?:()=>void):Promise<string>{
- try{return await recognizeLocalAudioOnce(context,buffer,signal,C)}
+/** Local recognition preserves provisional browser output only as a draft.
+ * Retry once on empty/early/no-speech/finalization failures, never on permission.
+ * No microphone, remote fallback, or invented text. */
+type LocalRecognitionDraft={text:string;provisional:boolean};
+export async function recognizeLocalAudio(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C=localSpeechConstructor(),onRetry?:()=>void,onProvisional?:()=>void):Promise<string>{
+ let result:LocalRecognitionDraft;
+ try{result=await recognizeLocalAudioOnce(context,buffer,signal,C)}
  catch(error){
-  if(signal.aborted||!(error instanceof Error)||!['recognition_early_end','recognition_no_speech'].includes(error.message))throw error;
+  if(signal.aborted||!(error instanceof Error)||!['recognition_early_end','recognition_no_speech','recognition_empty','recognition_stop'].includes(error.message))throw error;
   onRetry?.();
-  return recognizeLocalAudioOnce(context,buffer,signal,C);
+  result=await recognizeLocalAudioOnce(context,buffer,signal,C);
  }
+ if(result.provisional)onProvisional?.();
+ return result.text;
 }
-async function recognizeLocalAudioOnce(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C:LocalSpeechConstructor|null):Promise<string>{
+async function recognizeLocalAudioOnce(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C:LocalSpeechConstructor|null):Promise<LocalRecognitionDraft>{
  if(!C||signal.aborted||await localAudioAvailability(C)!=='available')throw new Error('local_unavailable');
- if(signal.aborted||!Number.isFinite(buffer.duration)||buffer.duration<=0||buffer.duration>CRM_AUDIO_MAX_SECONDS)throw new Error('audio_limit');
+ if(signal.aborted)throw new Error('cancelled');
+ if(!Number.isFinite(buffer.duration)||buffer.duration<=0||buffer.duration>CRM_AUDIO_MAX_SECONDS)throw new Error('audio_limit');
  const recognition=new C();
  if(!('processLocally' in recognition))throw new Error('local_unavailable');
  recognition.processLocally=true;
  if(recognition.processLocally!==true)throw new Error('local_unavailable');
- recognition.lang=CRM_AUDIO_LANGUAGE;recognition.continuous=true;recognition.interimResults=false;
+ recognition.lang=CRM_AUDIO_LANGUAGE;recognition.continuous=true;recognition.interimResults=true;
  const source=context.createBufferSource(),destination=context.createMediaStreamDestination();
+ // Prefer a mono recognition stream; Web Audio downmixes the original.
+ // Older implementations that refuse the channel setting retain their native stream.
+ try{destination.channelCount=1}catch{}
  source.buffer=buffer;source.connect(destination);
  const track=destination.stream.getAudioTracks()[0];
  if(!track||track.kind!=='audio'||track.readyState!=='live'){source.disconnect();destination.disconnect();destination.stream.getTracks().forEach(t=>t.stop());throw new Error('local_unavailable')}
- return new Promise<string>((resolve,reject)=>{
-  let settled=false,started=false,played=false;const parts=new Map<number,string>();
+ return new Promise<LocalRecognitionDraft>((resolve,reject)=>{
+  let settled=false,started=false,played=false;
+  let flushTimer:ReturnType<typeof setTimeout>|undefined;
+  const parts=new Map<number,{text:string;final:boolean}>();
   const timer=setTimeout(()=>finish(new Error('local_timeout')),Math.ceil(buffer.duration*1000)+25000);
   const abort=()=>finish(new Error('cancelled'));
   function finish(error?:Error){
-   if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',abort);
+   if(settled)return;settled=true;clearTimeout(timer);if(flushTimer!==undefined)clearTimeout(flushTimer);signal.removeEventListener('abort',abort);
    recognition.onstart=null;recognition.onend=null;recognition.onerror=null;recognition.onresult=null;source.onended=null;
    try{recognition.abort()}catch{}try{source.stop()}catch{}source.disconnect();destination.disconnect();destination.stream.getTracks().forEach(t=>t.stop());
-   const text=[...parts.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]).join('\n').trim();
-   if(error||!played||!text||text.length>CRM_AUDIO_MAX_TEXT)reject(error??new Error('recognition_incomplete'));else resolve(text);
+   const ordered=[...parts.entries()].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+   const text=ordered.map(x=>x.text).join('\n').trim();
+   // A browser may terminate during finalization with useful provisional text.
+   // Only allow this after the entire source has played; require human review.
+   const finalizationFailure=error?.message==='recognition_stop'||error?.message==='recognition_no_speech';
+   if(!played||error&&!finalizationFailure){reject(error??new Error('recognition_early_end'));return}
+   if(!text){reject(error??new Error('recognition_empty'));return}
+   if(text.length>CRM_AUDIO_MAX_TEXT){reject(new Error('recognition_text_limit'));return}
+   resolve({text,provisional:!!error||ordered.some(x=>!x.final)});
   }
   signal.addEventListener('abort',abort,{once:true});
   recognition.onstart=()=>{if(settled||started)return;started=true;try{source.start()}catch{finish(new Error('audio_unavailable'))}};
-  source.onended=()=>{if(settled)return;played=true;try{recognition.stop()}catch{finish(new Error('recognition_incomplete'))}};
-  recognition.onresult=e=>{if(settled)return;for(let i=e.resultIndex;i<e.results.length;i++){const result=e.results[i];if(result.isFinal&&result[0]?.transcript)parts.set(i,result[0].transcript.trim())}};
+  // Keep the isolated track alive briefly after the final sample so the
+  // recognizer can flush its last phrase before stop() requests final output.
+  source.onended=()=>{if(settled||played)return;played=true;flushTimer=setTimeout(()=>{if(!settled){try{recognition.stop()}catch{finish(new Error('recognition_stop'))}}},650)};
+  recognition.onresult=e=>{
+   if(settled)return;
+   // Results are cumulative; discard superseded interim entries, retain finals.
+   for(const [i,p] of parts)if(!p.final&&i>=e.resultIndex)parts.delete(i);
+   for(let i=e.resultIndex;i<e.results.length;i++){
+    const result=e.results[i],text=result[0]?.transcript?.trim();
+    if(text&&!parts.get(i)?.final)parts.set(i,{text,final:result.isFinal});
+   }
+  };
   recognition.onerror=(event)=>{
    const code=(event as {error?:unknown}|null)?.error;
    const mapped=code==='no-speech'?'recognition_no_speech':code==='not-allowed'||code==='service-not-allowed'?'recognition_permission':code==='audio-capture'?'recognition_capture':code==='language-not-supported'?'recognition_language':'recognition_failed';
