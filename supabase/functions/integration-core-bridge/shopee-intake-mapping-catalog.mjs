@@ -56,16 +56,16 @@ export async function readShopeeScopedMappingCatalog(core, channelAccountId, mar
         .in('mapping_id',chunk).order('id',{ascending:true}),
         MAX_COMPONENTS,'intake_mapping_component_read_failed')));
     for(const result of results){
-    if(result.error)return result;
-    componentTotal+=result.rows.length;
-    if(componentTotal>MAX_COMPONENTS)return {error:'intake_mapping_component_read_failed'};
-    for(const row of result.rows){
-      const id=String(row?.mapping_id ?? '');
-      if(!mappingById.has(id))return {error:'intake_mapping_component_read_failed'};
-      const list=componentsByMapping.get(id)??[];
-      list.push(row);
-      componentsByMapping.set(id,list);
-    }
+      if(result.error)return result;
+      componentTotal+=result.rows.length;
+      if(componentTotal>MAX_COMPONENTS)return {error:'intake_mapping_component_read_failed'};
+      for(const row of result.rows){
+        const id=String(row?.mapping_id ?? '');
+        if(!mappingById.has(id))return {error:'intake_mapping_component_read_failed'};
+        const list=componentsByMapping.get(id)??[];
+        list.push(row);
+        componentsByMapping.set(id,list);
+      }
     }
   }
   return {mappings:[...mappingById.values()].map(m=>({...m,
