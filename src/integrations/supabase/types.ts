@@ -16871,6 +16871,15 @@ export type Database = {
         Args: { p_id: string; p_reason: string }
         Returns: Json
       }
+      finance_agent_dispatch_v1: {
+        Args: {
+          p_action: string
+          p_actor: string
+          p_idempotency_key?: string
+          p_payload: Json
+        }
+        Returns: Json
+      }
       finish_shopee_cycle: {
         Args: {
           p_candidate_order_sn: string
