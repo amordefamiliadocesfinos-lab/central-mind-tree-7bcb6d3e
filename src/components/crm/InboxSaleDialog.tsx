@@ -1,3 +1,4 @@
+import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -87,7 +88,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const [negotiatedTotal, setNegotiatedTotal] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [marketplaceAccount, setMarketplaceAccount] = useState('');
-  const [accounts, setAccounts] = useState<Array<{ id: string; name: string }>>([]);
+  const [accounts, setAccounts] = useState<CommercialAccount[]>([]);
   const [variants, setVariants] = useState<Array<{ id: string; product_id: string; variant_name: string; sku: string; price_override: number | null; unit: string | null }>>([]);
   const [glucodrySealedSacks, setGlucodrySealedSacks] = useState<number | null>(null);
   const [chocolateSealedSacks, setChocolateSealedSacks] = useState<Record<string,number> | null>(null);
@@ -135,7 +136,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   useEffect(() => {
     if (!open) return;
-    supabase.from('financial_accounts').select('id,name').eq('is_active', true).order('name')
+    supabase.from('financial_accounts').select('id,name,type').eq('is_active', true).order('name')
       .then(({ data }) => setAccounts(data || []));
     (supabase as any).from('product_variants').select('id,product_id,variant_name,sku,price_override,unit').eq('is_active', true).order('variant_name')
       .then(({ data }: any) => setVariants((data || []).filter((variant: { product_id: string; id: string }) =>
@@ -270,9 +271,9 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
     if (missingVariant?.product) return toast.error(`Selecione a variante física de ${missingVariant.product.name}.`);
     const pricedItems = validItems.map((item) => ({ item, price: parseBrazilianCurrencyInput(item._unit_price_text ?? String(item.unit_price ?? '')) }));
     if (pricedItems.some(({ price }) => !price)) return toast.error('Informe um valor unitário válido para cada item.');
-    if (paymentStatus === 'pago' && !accountId) return toast.error('Selecione a conta que recebeu o pagamento.');
+    if (paymentStatus === 'pago' && !commercialCashAccounts(accounts).some(a => a.id === accountId)) return toast.error('Selecione a conta que recebeu o pagamento.');
     if (registerLogisticsCost && logisticsCost <= 0) return toast.error('Informe o custo real do frete.');
-    if (registerLogisticsCost && logisticsCostStatus === 'pago' && !logisticsCostAccountId) {
+    if (registerLogisticsCost && logisticsCostStatus === 'pago' && !commercialCashAccounts(accounts).some(a => a.id === logisticsCostAccountId)) {
       return toast.error('Selecione a conta que pagou o frete.');
     }
     saveInFlightRef.current = true;
@@ -284,7 +285,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
         channel, order_type: orderType, delivery_date: dueDate || null,
         financial_due_date: financialDueDate, notes: notes || null,
         discount_amount: discount, shipping_amount: shipping, payment_status: paymentStatus,
-        payment_method: paymentMethod || null, financial_account_id: accountId || null,
+        payment_method: paymentMethod || null, financial_account_id: paymentStatus === 'pago' ? accountId : null,
         payment_date: paymentStatus === 'pago' ? paymentDate : null,
         marketplace_account: marketplaceAccount || null,
         operational_destination: operationalDestination,
@@ -583,10 +584,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
               </div>
               <div className="grid grid-cols-2 gap-3">
                 {logisticsCostStatus === 'pago' && <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Conta que pagou</Label>
+                  <Label className="text-[11px] text-muted-foreground">Conta bancária ou caixa que pagou</Label>
                   <Select value={logisticsCostAccountId} onValueChange={setLogisticsCostAccountId}>
                     <SelectTrigger className="h-9"><SelectValue placeholder="Selecione" /></SelectTrigger>
-                    <SelectContent>{accounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}</SelectContent>
+                    <SelectContent>{commercialCashAccounts(accounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>}
                 <div className="space-y-1">
@@ -626,10 +627,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           </div>
 
           {paymentStatus === 'pago' && <div className="space-y-1">
-            <Label className="text-[11px] text-muted-foreground">Conta que recebeu</Label>
+            <Label className="text-[11px] text-muted-foreground">Conta bancária ou caixa que recebeu</Label>
             <Select value={accountId} onValueChange={setAccountId}>
               <SelectTrigger className="h-9"><SelectValue placeholder="Selecione a conta" /></SelectTrigger>
-              <SelectContent>{accounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}</SelectContent>
+              <SelectContent>{commercialCashAccounts(accounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}</SelectContent>
             </Select>
           </div>}
 
