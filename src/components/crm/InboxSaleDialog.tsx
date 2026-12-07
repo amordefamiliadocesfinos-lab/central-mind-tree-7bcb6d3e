@@ -385,8 +385,9 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
         <div className="space-y-5 pb-4">
           {documentReference && (
             <details className="rounded-xl border bg-muted/20 p-3 text-xs" open>
-              <summary className="cursor-pointer font-semibold">{documentReference.kind} conferido nesta conversa · referência para a venda</summary>
+              <summary className="cursor-pointer font-semibold">{documentReference.operatorPurpose??documentReference.kind} conferido nesta conversa · referência para a venda</summary>
               <p className="mt-2 text-muted-foreground">Somente leitura da sessão. Confira no documento original; não preenche itens, preços, pagamento ou estoque automaticamente.{documentReference.partial ? ' Leitura parcial.' : ''}{documentReference.origin === 'historical_reference' ? ' Referência histórica; autenticidade não verificada.' : ''}</p>
+              {documentReference.operatorPurpose && <p>Finalidade indicada pelo operador: {documentReference.operatorPurpose}. Tipo automático: {documentReference.kind}.</p>}
               {documentReference.referenceOnly && <p className="mt-2 font-medium">Texto reconhecido sem campos estruturados. Consulte o original ou analise novamente abaixo, sem sair da venda.</p>}
               {conversationId && <CrmPrivateDocumentPilot key={documentReference.messageId} contactId={contactId} conversationId={conversationId} messageId={documentReference.messageId} entryPoint="conversation" historical={documentReference.origin==='historical_reference'} />}
               {documentReference.items.length > 0 && <div className="mt-2 space-y-1">

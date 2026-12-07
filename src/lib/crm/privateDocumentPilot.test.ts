@@ -208,3 +208,13 @@ test('S3 R06 reviewed image with no structured fields retains only scoped commer
  const ref=getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId);assert.ok(ref);assert.equal(ref.messageId,scope.messageId);assert.equal(ref.referenceOnly,true);assert.equal(ref.items.length,0);assert.equal(getCrmSaleDocumentReference(e,uid(9),scope.conversationId),null);
  for(const bad of [{...raw,documentKind:'Tipo não identificado'},{...raw,documentKind:'Comprovante de pagamento'},{...raw,imageQuality:{status:'uncertain',confidence:59}},{...raw,imageQuality:{status:'text_without_fields',confidence:90,paymentSummary:'ambiguous_or_incomplete'}}])assert.equal(projectCrmDocumentEvidence(scope,bad),null);
 });
+
+
+test('R06 real quote-list shape: operator purpose preserves unknown type and only scoped reference',()=>{
+ const raw={authority:'consultivo_nao_homologado',documentKind:'Tipo não identificado',hints:[],documentItems:[],textPages:[{text:'Descrição UN Quantidade\nCAA KRAFT C/ VISOR UN 17,00\nTR GANACHE PR 259 uN 17,00'}],imageQuality:{status:'text_without_fields',confidence:90}};
+ assert.equal(projectCrmDocumentEvidence(scope,raw),null);
+ const e=projectCrmDocumentEvidence(scope,{...raw,operatorPurpose:'Lista para cotação'},'historical_reference');assert.ok(e);assert.equal(e.kind,'Tipo não identificado');assert.equal(e.operatorPurpose,'Lista para cotação');assert.equal(e.referenceOnly,true);assert.equal(e.fields.length,0);assert.equal(e.items?.length,0);assert.ok(!JSON.stringify(e).includes('CAA KRAFT'));
+ const ref=getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId);assert.ok(ref);assert.equal(ref.operatorPurpose,'Lista para cotação');assert.equal(ref.kind,'Tipo não identificado');assert.equal(getCrmSaleDocumentReference(e,uid(9),scope.conversationId),null);assert.equal(getCrmSaleDocumentReference(e,scope.contactId,uid(9)),null);
+ for(const bad of [{...raw,documentKind:'Comprovante de pagamento'},{...raw,documentKind:'Possíveis tipos: Pedido / Orçamento'},{...raw,imageQuality:{status:'uncertain',confidence:59}},{...raw,imageQuality:{status:'text_without_fields',confidence:90,paymentSummary:'ambiguous_or_incomplete'}}])assert.equal(projectCrmDocumentEvidence(scope,{...bad,operatorPurpose:'Lista para cotação'}),null);
+ const markup=renderToStaticMarkup(createElement(CrmAssistantCard,{analyzing:false,analysis:null,error:false,documentEvidence:e,onUseReply:()=>{},onDismiss:()=>{},onRetry:()=>{}}));assert.ok(markup.includes('Lista para cotação'));assert.ok(markup.includes('Tipo não identificado'));
+});

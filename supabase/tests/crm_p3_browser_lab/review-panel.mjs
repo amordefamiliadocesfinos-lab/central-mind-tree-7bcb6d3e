@@ -99,22 +99,36 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   }
   if(r.itemsPartial) findings.append(element('p','Leitura de itens parcial ou ambígua. Confira o documento original.'));
   const reviewed=element('input');reviewed.type='checkbox';reviewed.id='ocr-reviewed';const reviewLabel=element('label');reviewLabel.append(reviewed,document.createTextNode(' Conferi o resultado (somente nesta sessão).'));findings.append(reviewLabel);
-  const referenceOnly=!r.hints.length&&!r.documentItems?.length&&['Pedido','Orçamento'].includes(r.documentKind)&&r.imageQuality?.status==='text_without_fields'&&Number.isFinite(r.imageQuality.confidence)&&r.imageQuality.confidence>=60&&r.imageQuality.confidence<=100&&!r.imageQuality.paymentSummary;
-   if(typeof onEvidenceChange==='function'&&(r.hints.length||r.documentItems?.length||referenceOnly)){
-   const use=element('button',referenceOnly?'Levar referência ao Assistente CRM':'Usar informações no Assistente CRM');use.type='button';use.disabled=true;
+  const eligibleReference=!r.hints.length&&!r.documentItems?.length&&r.imageQuality?.status==='text_without_fields'&&Number.isFinite(r.imageQuality.confidence)&&r.imageQuality.confidence>=60&&r.imageQuality.confidence<=100&&!r.imageQuality.paymentSummary;
+  const referenceOnly=eligibleReference&&['Pedido','Orçamento'].includes(r.documentKind);
+  const manualReference=eligibleReference&&r.documentKind==='Tipo não identificado';
+  const purpose=element('select');
+  if(manualReference&&typeof onEvidenceChange==='function'){
+   const purposeLabel=element('label','Finalidade indicada pelo operador');
+   purpose.setAttribute('aria-label','Finalidade indicada pelo operador');
+   const empty=element('option','Selecione a finalidade');empty.value='';
+   const quote=element('option','Lista para cotação');quote.value='Lista para cotação';purpose.append(empty,quote);
+   purposeLabel.append(purpose);findings.append(purposeLabel,element('p','A finalidade não altera o tipo automático nem confirma pedido ou orçamento emitido.'));
+  }
+   if(typeof onEvidenceChange==='function'&&(r.hints.length||r.documentItems?.length||referenceOnly||manualReference)){
+   const use=element('button',(referenceOnly||manualReference)?'Levar referência ao Assistente CRM':'Usar informações no Assistente CRM');use.type='button';use.disabled=true;
    Object.assign(use.style,{width:'100%',padding:'10px',minHeight:'40px',borderRadius:'8px',background:'#2563eb',color:'#fff',fontWeight:'600'});
-   const update=()=>{use.disabled=!reviewed.checked;use.style.opacity=use.disabled?'0.6':'1'};
-   reviewed.addEventListener('change',update);update();
+   let submitting=false,handedOff=false;
+   const ready=()=>reviewed.checked&&(!manualReference||purpose.value==='Lista para cotação');
+   const update=()=>{use.disabled=submitting||!ready();use.style.opacity=use.disabled?'0.6':'1'};
+   const changed=()=>{if(handedOff){onEvidenceChange(null);handedOff=false;}update()};
+   reviewed.addEventListener('change',changed);purpose.addEventListener('change',changed);update();
    use.addEventListener('click',async()=>{
-    if(!reviewed.checked||result!==r||context!==ctx||destroyed)return;
-    const id=version;use.disabled=true;
+    if(!ready()||submitting||result!==r||context!==ctx||destroyed)return;
+    const id=version;submitting=true;update();
     try{
      const response=await request('/lab/ocr/authorize',ctx,AbortSignal.timeout(8000));
      if(id!==version||result!==r||context!==ctx||destroyed||!findings.contains(use))return;
      if(response.status!==204){clear('Autorização indisponível. Resultado removido.');return}
-     onEvidenceChange(r);status.textContent=referenceOnly?'Referência disponível no Assistente; nenhum campo estruturado.':'Informações disponíveis no Assistente CRM nesta sessão.';
+     if(!ready())return;
+     onEvidenceChange(manualReference?{...r,operatorPurpose:'Lista para cotação'}:r);handedOff=true;status.textContent=(referenceOnly||manualReference)?'Referência disponível no Assistente; nenhum campo estruturado.':'Informações disponíveis no Assistente CRM nesta sessão.';
     }catch{if(id===version)clear('Autorização indisponível. Resultado removido.')}
-    finally{if(id===version)update()}
+    finally{if(id===version){submitting=false;update()}}
    });
    findings.append(use);
   }
