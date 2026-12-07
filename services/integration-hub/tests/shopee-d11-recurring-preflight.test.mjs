@@ -23,7 +23,7 @@ function fixture(intakeCommitEnabled=false){
  if(intakeCommitEnabled){f.batch.mappings[0].external_item_id='23298665306';f.batch.mappings[0].external_model_id='0';}
  f.run=createD11RecurringPreflight({enabled:true,intakeCommitEnabled,now:()=>f.time,
   adapters:{readScope:async()=>{f.calls.push('scope');return f.scope},
-   readIntake:async p=>{f.calls.push('classify');assert.equal(p.observationId,I);
+   readIntake:async p=>{f.calls.push('classify');assert.equal(p.observationId,I);assert.equal(p.remainingMs,38000);
     return {status:'intake_batch',canonical_state:f.canonicalState,channel_account_id:A,order_sn:S,observation_id:I,raw_id:R,batch:f.batch}},
    commitIntake:async(p,projection)=>{f.calls.push('commit');assert.equal(p.observationId,I);
     assert.equal(projection.channel_account_id,A);assert.equal(projection.order_number,S);

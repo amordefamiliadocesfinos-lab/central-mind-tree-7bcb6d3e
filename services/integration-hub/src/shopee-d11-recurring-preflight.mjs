@@ -42,7 +42,8 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
    const pinned={...scope,observationId:observed.observationId};
    let delivered=false, verified=false, orderId=null, prepared=null, newOrder=false;
    if(intakeCommitEnabled===true){
-    prepared=await adapters.readIntake(pinned);
+    // Reserve the existing 5s write/verify and 5s finish allowances.
+    prepared=await adapters.readIntake({...pinned,remainingMs:deadline-now()-10000});
     if(!within()||prepared?.status!=='intake_batch'||prepared.channel_account_id!==accountId||prepared.order_sn!==s.orderSn
      ||prepared.observation_id!==observed.observationId||prepared.raw_id!==observed.rawId
      ||!['existing','absent'].includes(prepared.canonical_state)||prepared.batch?.channel_account_id!==accountId
