@@ -55,7 +55,7 @@ export function MonetaryIntegrityPanel() {
     Promise.all([
       readAll<IntegrityEntry>('financial_entries','id,type,description,order_id,purchase_order_id,value:value::text,value_paid:value_paid::text,lifecycle_status,is_conciliated,import_source',controller.signal),
       readAll<IntegrityMovement>('financial_movements','id,entry_id,account_id,value:value::text,movement_date,notes',controller.signal),
-      readAll<IntegrityAccount>('financial_accounts','id,name,initial_balance:initial_balance::text,current_balance:current_balance::text',controller.signal),
+      readAll<IntegrityAccount>('financial_accounts','id,name,initial_balance:initial_balance::text,current_balance:current_balance::text,balance_opening_date',controller.signal),
       readAll<IntegrityOrder>('orders','id,order_number,total_value:total_value::text,status,deleted_at',controller.signal),
       readAll<IntegrityPurchase>('purchase_orders','id,internal_purchase_number',controller.signal),
     ]).then(([entries,movements,accounts,orders,purchases]) => {
