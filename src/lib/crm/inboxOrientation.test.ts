@@ -235,4 +235,55 @@ assert(alreadyClassified.priorityReason !== 'pending_result'
   && !alreadyClassified.explanation.includes('não comprova o cumprimento'),
   'Resultado posterior ao envio não deve receber orientação de Resultado pendente.');
 
+// S3 R02 — evidências de uso real, com fixtures sintéticas.
+const replyProjection = projectCrmOperationalState({
+  contactId: 'review-fixture', conversationId: 'review-conversation',
+  status: 'open', attendance_state: 'em_atendimento', needs_reply: true,
+  last_inbound_at: '2026-10-13T14:00:00Z',
+  last_message_at: '2026-10-13T14:00:00Z',
+  official_task_present: true, next_action_title: 'Conferir pedido',
+  next_action_date: '2026-10-14T12:00:00Z',
+}, now);
+const contextualReview = getCrmInboxOrientation(replyProjection, { reviewRequired: true });
+assert(contextualReview.mode === 'verify' && contextualReview.priorityReason === 'needs_reply'
+  && contextualReview.priorityLevel === 'P0' && contextualReview.obligation === replyProjection.obligation
+  && contextualReview.explanation.includes('use Concluir')
+  && getCrmOrientationShortcut(contextualReview)?.target === 'history',
+  'Possível spam/social: orientar conferência, sem reclassificar nem apagar obrigação.');
+const reviewPreparation = prepareCrmSupervisedAction(contextualReview, getCrmOrientationShortcut(contextualReview),
+  { contactId: 'review-fixture', conversationId: 'review-conversation', busy: false });
+assert(reviewPreparation.status === 'ready' && !reviewPreparation.analyzeReply && reviewPreparation.target === 'history',
+  'Revisão contextual não dispara Assistente nem prepara resposta automaticamente.');
+assert(prepareCrmSupervisedAction(contextualReview, { target: 'reply', label: 'Preparar resposta' },
+  { contactId: 'review-fixture', conversationId: 'review-conversation', busy: false }).status === 'blocked',
+  'Atalho antigo não deve preparar resposta após sinal contextual.');
+assert(prepareCrmSupervisedAction(contextualReview, getCrmOrientationShortcut(contextualReview),
+  { contactId: 'outro', conversationId: 'review-conversation', busy: false }).status === 'blocked',
+  'Troca de contexto não reaproveita revisão.');
+const realDemand = getCrmInboxOrientation(replyProjection);
+assert(realDemand.mode === 'action' && getCrmOrientationShortcut(realDemand)?.target === 'reply',
+  'Demanda legítima sem sinal contextual mantém preparação de resposta.');
+const noNewFact = getCrmInboxOrientation(projectCrmOperationalState({
+  contactId: 'no-new-fact', status: 'open', attendance_state: 'aguardando_cliente', needs_reply: false,
+  last_result_at: '2026-10-12T11:00:00Z', last_inbound_at: '2026-10-13T14:00:00Z',
+  last_outbound_at: '2026-10-13T14:02:00Z',
+}, now), { canReviewNoNewFact: true });
+assert(noNewFact.priorityReason === 'pending_result' && noNewFact.explanation.includes('Sem fato novo')
+  && getCrmOrientationShortcut(noNewFact)?.target === 'result',
+  'Revisão elegível oferece alternativa sem eliminar Resultado legítimo.');
+const dueReview = getCrmInboxOrientation(projectCrmOperationalState({
+  contactId: 'due-review', status: 'open', attendance_state: 'aguardando_cliente', needs_reply: false,
+  official_task_present: true, next_action_title: 'Realizar pós-venda',
+  next_action_date: '2026-10-12T12:00:00Z', last_outbound_at: '2026-10-13T13:00:00Z',
+  last_result_at: '2026-10-11T11:00:00Z',
+}, now), { reviewRequired: true, canReviewNoNewFact: true });
+assert(dueReview.title === 'Conferir execução e registrar Resultado'
+  && !dueReview.explanation.includes('Sem fato novo') && getCrmOrientationShortcut(dueReview)?.target === 'result',
+  'Sinal contextual não oculta obrigação vencida executada sem Resultado.');
+const normalReview = getCrmInboxOrientation(projectCrmOperationalState({
+  contactId: 'normal-review', status: 'open', attendance_state: 'em_atendimento', needs_reply: false,
+}, now));
+assert(normalReview.priorityReason === 'normal' && normalReview.explanation.includes('use Concluir'),
+  'Fila normal orienta conclusão legítima sem adiamento artificial.');
+
 console.log('inboxOrientation.test: OK');
