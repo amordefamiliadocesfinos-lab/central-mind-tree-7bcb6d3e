@@ -199,3 +199,10 @@ jobs:
         run: |
           createdb -h localhost -U postgres fin_commercial_cash_disposable
           psql -X -h localhost -U postgres -d fin_commercial_cash_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_commercial_cash_account_disposable.sql
+
+      - name: Historical opening settlement (isolated fixture)
+        env:
+          PGPASSWORD: localtest
+        run: |
+          createdb -h localhost -U postgres fin_historical_opening_disposable
+          psql -X -h localhost -U postgres -d fin_historical_opening_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_historical_opening_disposable.sql
