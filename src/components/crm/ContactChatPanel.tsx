@@ -20,7 +20,7 @@ import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, canReviewPrivateConversationAttachm
 import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentReview';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { CrmAudioReview } from './CrmAudioReview';
-import { audioAttachmentReference, sameAudioScope, type CrmAudioEvidence } from '@/lib/crm/audioReview';
+import { audioAttachmentReference, sameAudioScope, prioritizeLatestAudioReview, type CrmAudioEvidence } from '@/lib/crm/audioReview';
 import { mediaModality, updateMediaEvidence, visibleMediaEvidence, retainAvailableMediaEvidence, type CrmMediaEvidenceSlots } from '@/lib/crm/multimodalEvidence';
 import { buildReviewedMediaGuidance } from '@/lib/crm/reviewedMediaGuidance';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
@@ -180,6 +180,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     ? isInstagramCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow)
     : isMetaCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow));
   const windowPresentation = getMetaWindowPresentation(conversationMeta?.last_inbound_at, clockNow);
+  const latestReviewableAudio=prioritizeLatestAudioReview(import.meta.env.VITE_SUPABASE_URL,conversationId,knownConversationId,conversationMeta?.channel,loading,messages);
   const reviewedGuidance=useMemo(()=>buildReviewedMediaGuidance({contactId,conversationId,knownConversationId,messages,document:documentEvidence,audio:audioEvidence,video:videoEvidence,loading,canPrepareReply:!commercialOptOut&&!outboundBlocked&&!metaWindowClosed&&conversationMeta?.channel==='whatsapp'&&isCustomerReply}),[contactId,conversationId,knownConversationId,messages,documentEvidence,audioEvidence,videoEvidence,loading,commercialOptOut,outboundBlocked,metaWindowClosed,conversationMeta?.channel,isCustomerReply]);
   const windowEvidenceMismatch = Boolean(!isInstagramConversation && knownConversationId && conversationId === knownConversationId && conversationMeta && hasMetaWindowEvidenceMismatch(knownLastInboundAt, conversationMeta.last_inbound_at));
 
@@ -763,6 +764,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           documentMessages={messages}
           onDismissDocumentEvidence={onDismissDocumentEvidence}
           reviewedGuidance={reviewedGuidance}
+          audioReviewPriority={latestReviewableAudio?(audioEvidence?.messageId===latestReviewableAudio?'reviewed':'pending'):undefined}
           onPrepareReviewedReply={()=>{if(!reviewedGuidance.draft||loading||commercialOptOut||outboundBlocked||metaWindowClosed||!isCustomerReply||!prepareSuggestedDraft(reviewedGuidance.draft,contextEpoch))return;composerRef.current?.focus();toast.success('Rascunho local baseado na mídia — revise antes de enviar');}}
           analysis={analyzedAt===contextEpoch?analysis:null}
           error={analysisError}
@@ -775,6 +777,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             onUseSuggestedResult(code,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>setReview(v=>decideCrmSuggestion(v,'result','prepared'))}));
           }:undefined}
           onUseReply={reply=>{
+            if(latestReviewableAudio)return;
             if(!reviewIsCurrent()||review.reply!=='pending'||!prepareSuggestedDraft(reply,contextEpoch))return;
             setReview(v=>decideCrmSuggestion(v,'reply','prepared'));composerRef.current?.focus();
             toast.success('Resposta no campo de mensagem — revise e envie');
