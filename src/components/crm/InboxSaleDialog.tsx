@@ -30,6 +30,7 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
 import { OFFICIAL_WHATSAPP_PRODUCT_NAMES, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
+import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { resolveDirectSalePriceAdvice } from '@/lib/operations/commercialPricing';
 
 interface SaleItem {
@@ -51,6 +52,7 @@ interface InboxSaleDialogProps {
   contactHandle?: string | null;
   onCreated?: () => void;
   onSaleCreated?: () => void;
+  documentEvidence?: CrmDocumentAssistantEvidence | null;
 }
 
 const CHANNELS: Array<[string, string]> = [
@@ -61,7 +63,8 @@ const CHANNELS: Array<[string, string]> = [
   ['social', 'Redes Sociais'],
 ];
 
-export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId, contactName, contactHandle, onCreated, onSaleCreated }: InboxSaleDialogProps) {
+export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId, contactName, contactHandle, onCreated, onSaleCreated, documentEvidence }: InboxSaleDialogProps) {
+  const documentReference = open ? getCrmSaleDocumentReference(documentEvidence, contactId, conversationId) : null;
   const { products } = useProductsList();
   const commercialPresentations = useCommercialPresentations();
   const inventory = useAppStore((state) => state.inventory);
@@ -378,6 +381,23 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-6">
         <div className="space-y-5 pb-4">
+          {documentReference && (
+            <details className="rounded-xl border bg-muted/20 p-3 text-xs" open>
+              <summary className="cursor-pointer font-semibold">{documentReference.kind} conferido nesta conversa · referência para a venda</summary>
+              <p className="mt-2 text-muted-foreground">Somente leitura da sessão. Confira no documento original; não preenche itens, preços, pagamento ou estoque automaticamente.{documentReference.partial ? ' Leitura parcial.' : ''}{documentReference.origin === 'historical_reference' ? ' Referência histórica; autenticidade não verificada.' : ''}</p>
+              {documentReference.items.length > 0 && <div className="mt-2 space-y-1">
+                <p className="font-medium">Itens identificados no PDF</p>
+                {documentReference.items.map((item,index)=><p key={index} className="break-words">{item.product} · {item.quantity} {item.unit ?? '(unidade não indicada)'} · valor unitário declarado {item.unitPrice} · página {item.page}, linha {item.row}</p>)}
+              </div>}
+              {documentReference.sections.map(section=><div key={section.id} className="mt-2 space-y-1">
+                <p className="font-medium">{section.title}{section.id==='unlinked' ? ' — sem associação entre campos' : ''}</p>
+                {section.fields.map(field=><div key={field.label}>
+                  {field.distinctLiteralValues && <p className="text-amber-700 dark:text-amber-300">Valores distintos: confira o original.</p>}
+                  {field.occurrences.map((value,index)=><p key={index} className="break-words">{field.label}: {value.value} · pág. {value.page}, linha {value.line} ({value.source==='ocr'?'OCR':'PDF'})</p>)}
+                </div>)}
+              </div>)}
+            </details>
+          )}
           <section className="space-y-3 rounded-xl border bg-muted/20 p-3 sm:p-4">
           <h3 className="text-sm font-semibold">Contexto da venda</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
