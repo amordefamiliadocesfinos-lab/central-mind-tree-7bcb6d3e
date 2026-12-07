@@ -99,8 +99,9 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   }
   if(r.itemsPartial) findings.append(element('p','Leitura de itens parcial ou ambígua. Confira o documento original.'));
   const reviewed=element('input');reviewed.type='checkbox';reviewed.id='ocr-reviewed';const reviewLabel=element('label');reviewLabel.append(reviewed,document.createTextNode(' Conferi o resultado (somente nesta sessão).'));findings.append(reviewLabel);
-  if(typeof onEvidenceChange==='function'&&(r.hints.length||r.documentItems?.length)){
-   const use=element('button','Usar informações no Assistente CRM');use.type='button';use.disabled=true;
+  const referenceOnly=!r.hints.length&&!r.documentItems?.length&&['Pedido','Orçamento'].includes(r.documentKind)&&r.imageQuality?.status==='text_without_fields'&&Number.isFinite(r.imageQuality.confidence)&&r.imageQuality.confidence>=60&&r.imageQuality.confidence<=100&&!r.imageQuality.paymentSummary;
+   if(typeof onEvidenceChange==='function'&&(r.hints.length||r.documentItems?.length||referenceOnly)){
+   const use=element('button',referenceOnly?'Levar referência ao Assistente CRM':'Usar informações no Assistente CRM');use.type='button';use.disabled=true;
    Object.assign(use.style,{width:'100%',padding:'10px',minHeight:'40px',borderRadius:'8px',background:'#2563eb',color:'#fff',fontWeight:'600'});
    const update=()=>{use.disabled=!reviewed.checked;use.style.opacity=use.disabled?'0.6':'1'};
    reviewed.addEventListener('change',update);update();
@@ -111,7 +112,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
      const response=await request('/lab/ocr/authorize',ctx,AbortSignal.timeout(8000));
      if(id!==version||result!==r||context!==ctx||destroyed||!findings.contains(use))return;
      if(response.status!==204){clear('Autorização indisponível. Resultado removido.');return}
-     onEvidenceChange(r);status.textContent='Informações disponíveis no Assistente CRM nesta sessão.';
+     onEvidenceChange(r);status.textContent=referenceOnly?'Referência disponível no Assistente; nenhum campo estruturado.':'Informações disponíveis no Assistente CRM nesta sessão.';
     }catch{if(id===version)clear('Autorização indisponível. Resultado removido.')}
     finally{if(id===version)update()}
    });
