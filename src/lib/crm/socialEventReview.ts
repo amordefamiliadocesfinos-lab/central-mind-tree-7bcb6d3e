@@ -75,6 +75,16 @@ export function getCrmSocialContextReviewHint(
     const hint = contextualTextHint(message.content);
     if (hint) return hint + ' A leitura do trecho recente não conclui o atendimento.';
   }
+  // R05: a leitura integral não deve perder a confirmação curta sinalizada
+  // na prévia. Uma pergunta anterior ainda pendente prevalece sobre o "ok".
+  const shortAcknowledgement = (message: CrmLastMessage) => message.message_type === 'text'
+    && /^(?:obrigad[oa](?: pela atencao)?|tchau|ate mais|ate logo|ok|ta bom|esta bom|valeu)[.! ]*$/.test(normalizeReviewText(message.content ?? ''));
+  if (shortAcknowledgement(latestFirst[0])) {
+    const earlierDemand = pendingInbound.slice(1).some(message => !isSocial(message.message_type) && !shortAcknowledgement(message));
+    return earlierDemand
+      ? 'Confirmação curta após outra entrada ainda não respondida. Confira a solicitação anterior antes de decidir; preserve a prioridade.'
+      : 'Possível interação social — confirmação curta. Confira o histórico e as obrigações oficiais antes de decidir se há fato novo.';
+  }
   if (!isSocial(inboundType)) return null;
   // A ausência de texto não autoriza concluir que a conversa inteira é social:
   // limite de consulta e anexos desconhecidos exigem conferência do histórico.
