@@ -147,6 +147,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   const [commercialOptOut, setCommercialOptOut] = useState(() => knownCommercialOptOut ?? false);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const sendInFlight = useRef(false);
   const [analyzing, setAnalyzing] = useState(false);
   // F4.5 — uma única análise por vez; invalidada sempre que o contexto muda.
   const [analysis, setAnalysis] = useState<CrmAssistantAnalysis | null>(null);
@@ -415,13 +416,13 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   }, [contactId, conversationMeta?.last_inbound_at, messages.length]);
 
   // B3: orientação visual não impeditiva, sem envio nem tarefa.
-  const recentIdenticalReply = isRecentIdenticalCrmOutbound(text, messages);
+  const recentIdenticalReply = !sending && isRecentIdenticalCrmOutbound(text, messages);
   // R02: use only the current loaded conversation; never display an old contact's context.
   const commercialReferences = !loading && conversationId && (!knownConversationId || knownConversationId === conversationId)
     ? recentCommercialReferences(messages, conversationId, text) : [];
 
   const handleSend = async () => {
-    if (!conversationId || (!text.trim() && !attachment)) return;
+    if (sendInFlight.current || !conversationId || (!text.trim() && !attachment)) return;
     if (aiDraftStamp && !isEpochCurrent(aiDraftStamp)) {
       toast.error('A conversa mudou depois desta sugestão. Atualize a sugestão ou confirme que deseja manter seu texto.');
       return;
@@ -440,8 +441,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       toast.error('O envio de anexos pelo Instagram ainda não está disponível nesta V1.');
       return;
     }
+    sendInFlight.current = true;
+    draftRef.current = { ...draftRef.current, sending: true };
     setSending(true);
     const content = text.trim();
+    let accepted = false;
     try {
       let mediaPayload: Record<string, string> = {};
       if (attachment) {
@@ -467,6 +471,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
         body: { conversation_id: conversationId, message: content, ...mediaPayload },
       });
       const response = data as {
+        ok?: boolean;
         error?: string;
         automatic_follow_up_scheduled?: boolean | null;
         preserved_existing_obligation?: boolean;
@@ -478,6 +483,16 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
         toast.error(errMsg);
         return;
       }
+      if (response?.ok !== true) {
+        toast.warning('Envio não confirmado. Confira o histórico antes de reenviar.');
+        return;
+      }
+      accepted = true;
+      // R04: o texto submetido não é mais rascunho após aceite do provedor.
+      // A atualização de contexto/follow-up pode continuar sem exibir falso alerta.
+      setText('');
+      setAttachment(null);
+      setAiDraftStamp(null);
       // Só registra na memória mensagens manuais minimamente descritivas.
       // Campanhas não passam por este painel e confirmações curtas não poluem
       // o contexto interpretativo.
@@ -511,9 +526,6 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       } catch (followUpError) {
         console.warn('Mensagem enviada, mas o ciclo de follow-up não foi atualizado:', followUpError);
       }
-      setText('');
-      setAttachment(null);
-      setAiDraftStamp(null);
       // C1-B: o Edge Function já confirmou a execução. A Inbox precisa
       // recarregar o estado independentemente do follow-up automático.
       try {
@@ -532,8 +544,10 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
         toast.success('Mensagem enviada.');
       }
     } catch {
-      toast.error('Não foi possível enviar a mensagem pelo WhatsApp');
+      if (accepted) toast.warning('Mensagem aceita pelo provedor; atualização do atendimento pendente. Confira o histórico.');
+      else toast.error('Envio não confirmado. Confira o histórico antes de reenviar.');
     } finally {
+      sendInFlight.current = false;
       setSending(false);
     }
   };
@@ -872,7 +886,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             )}
           </div>
         )}
-        {aiDraftStale && (
+        {aiDraftStale && !sending && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
             <span><strong>Sugestão da IA desatualizada.</strong> A conversa mudou depois que este texto foi preparado.</span>
             <div className="flex gap-1.5">
@@ -938,7 +952,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             {attachment.type.startsWith('audio/') ? <Mic className="h-3.5 w-3.5" /> : attachment.type.startsWith('video/') ? <Video className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
             <span className="min-w-0 flex-1 truncate">{attachment.name}</span>
             <span className="text-[10px] text-muted-foreground">{(attachment.size / 1024 / 1024).toFixed(1)} MB</span>
-            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setAttachment(null)} aria-label="Remover anexo"><X className="h-3 w-3" /></Button>
+            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setAttachment(null)} disabled={sending} aria-label="Remover anexo"><X className="h-3 w-3" /></Button>
           </div>
         )}
         {commercialReferences.length > 0 && (
@@ -978,7 +992,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             rows={1}
             className="resize-none min-h-[36px] max-h-28 py-2"
             style={{ fontSize: `${fontSize}px` }}
-            disabled={outboundBlocked}
+            disabled={outboundBlocked || sending}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
