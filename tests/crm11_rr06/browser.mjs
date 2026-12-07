@@ -132,7 +132,8 @@ try{
  await button('Conferir leitura simulada').click();
  await page.waitForFunction(()=>document.querySelector('[data-testid=phase]')?.textContent==='confirmed');
  await button('Adiar').click();
- await wait('S3 R04 recibo anterior não oculta novo formulário',async()=>assert.equal(await page.getByTestId('mode').textContent(),'snooze'));
+ await page.waitForFunction(()=>document.querySelector('[data-testid=mode]')?.textContent==='snooze');
+ await wait('S3 R04 recibo anterior não oculta novo formulário',async()=>{assert.equal(await page.getByTestId('mode').textContent(),'snooze');assert.equal(await button('Amanhã').isVisible(),true)});
  await button('Amanhã').click();
  await page.waitForFunction(()=>document.querySelector('[data-testid=phase]')?.textContent==='reading');
  await wait('S3 R04 adiamento fecha antes da releitura',async()=>{assert.equal(await page.getByTestId('mode').textContent(),'closed');assert.equal(await button('Adiar').isDisabled(),true);assert.equal(await page.getByTestId('count').textContent(),'2')});
