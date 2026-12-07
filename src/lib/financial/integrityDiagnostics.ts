@@ -7,7 +7,7 @@ export interface IntegrityEntry {
   purchase_order_id?: string | null;
 }
 export interface IntegrityMovement { id: string; entry_id: string; account_id: string | null; value: string; movement_date?: string | null; notes?: string | null }
-export interface IntegrityAccount { id: string; name: string; initial_balance: string; current_balance: string }
+export interface IntegrityAccount { id: string; name: string; initial_balance: string; current_balance: string; balance_opening_date?: string | null }
 export interface IntegrityPurchase { id:string; internal_purchase_number:string|null }
 export interface IntegrityOrder { id: string; order_number: string | null; total_value: string | null; status?: string | null; deleted_at?: string | null }
 
@@ -66,7 +66,11 @@ export function analyzeFinancialIntegrity(entries: IntegrityEntry[], movements: 
       continue;
     }
     const signed = e.type === 'receber' ? v : sub(zero, v);
-    accountSums.set(m.account_id, add(accountSums.get(m.account_id) || zero, signed));
+    // Historical facts remain in obligation totals, but an opening snapshot already includes earlier cash movements.
+    const cutoff=accountMap.get(m.account_id)?.balance_opening_date;
+    if (!cutoff || !m.movement_date || m.movement_date >= cutoff) {
+      accountSums.set(m.account_id, add(accountSums.get(m.account_id) || zero, signed));
+    }
   }
   const entryFindings = entries.map(e => {
     const due = decimal(e.value), paid = decimal(e.value_paid), sum = sums.get(e.id) || zero;

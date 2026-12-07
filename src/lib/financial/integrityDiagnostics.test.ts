@@ -66,3 +66,14 @@ test('P05 subcent evidence preserves exact residual and requires documentary rev
  const r=analyzeFinancialIntegrity([entry('e','372.000000000000024','372')],[movement('m','e','372')],[account('372')],[]);
  const out=prepareIntegrityEvidence(r.entryFindings[0],'fixture');assert.match(out.text,/0\.000000000000024/);assert.match(out.text,/não arredondar o histórico/);
 });
+
+
+test('historical settlement preserves opening cash but fully reconciles the obligation',()=>{
+ const a={...account('1383.60'),initial_balance:'109.11',balance_opening_date:'2026-12-03'};
+ const r=analyzeFinancialIntegrity([entry('historical','337.53','337.53',null,'pagar'),entry('current','1274.49','1274.49')],[{...movement('h','historical','337.53'),movement_date:'2026-11-12'},{...movement('c','current','1274.49'),movement_date:'2026-12-07'}],[a],[]);
+ assert.equal(r.entryFindings.length,0);assert.equal(r.accountFindings[0].hasDifference,false);assert.equal(r.accountFindings[0].expected,'1383.60');
+ const legacy=analyzeFinancialIntegrity([entry('h','337.53','337.53',null,'pagar')],[{...movement('h','h','337.53'),movement_date:'2026-11-12'}],[{...account('-337.53'),balance_opening_date:null}],[]);
+ assert.equal(legacy.accountFindings[0].hasDifference,false);
+ const boundary=analyzeFinancialIntegrity([entry('b','5','5',null,'pagar')],[{...movement('b','b','5'),movement_date:'2026-12-03'}],[{...account('104.11'),initial_balance:'109.11',balance_opening_date:'2026-12-03'}],[]);
+ assert.equal(boundary.accountFindings[0].hasDifference,false);
+});
