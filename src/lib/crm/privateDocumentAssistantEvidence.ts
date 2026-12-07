@@ -7,9 +7,10 @@ export type CrmDocumentEvidenceItem = {
  product:string; code?:string; unit?:string; quantity:string; unitPrice:string; lineTotal:string;
  page:number; row:number; endLine?:number; rowKind:'text'|'geometry'; source:'pdf_text';
 };
+export type CrmQuoteListRow = { description:string; unit:'UN'|'PC'; quantity:string; page:number; line:number; source:'ocr' };
 export type CrmDocumentAssistantEvidence = CrmPrivateReviewScope & {
   origin?: 'private_asset'|'historical_reference';
-  kind: string; operatorPurpose?: 'Lista para cotação'; referenceOnly?: boolean; fields: CrmDocumentEvidenceField[]; partial: boolean; items?: CrmDocumentEvidenceItem[]; itemsPartial?: boolean;
+  kind: string; operatorPurpose?: 'Lista para cotação'; referenceOnly?: boolean; quoteRows?: CrmQuoteListRow[]; fields: CrmDocumentEvidenceField[]; partial: boolean; items?: CrmDocumentEvidenceItem[]; itemsPartial?: boolean;
 };
 export type CrmDocumentEvidenceChange = (scope: CrmPrivateReviewScope, evidence: CrmDocumentAssistantEvidence | null) => void;
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -27,6 +28,22 @@ const sensitive=/senha|token|ignore|instruc|prompt|(?:\d{3}\.\d{3}\.\d{3}-\d{2})
 const cleanItemText=(s:unknown,max:number):s is string=>safe(s,max)&&!sensitive.test(s);
 const units:Record<string,string>={un:'UN',und:'UN',unidade:'UN',unidades:'UN',kg:'KG',g:'G',cx:'CX',caixa:'CX',caixas:'CX',pc:'PC',pct:'PCT',pacote:'PCT',pacotes:'PCT',mt:'M',m:'M',l:'L',ml:'ML'};
 const normalizeUnit=(s:string)=>Object.prototype.hasOwnProperty.call(units,s.toLowerCase())?units[s.toLowerCase()]:null;
+// Literal rows only: require explicit three-column header and every nonempty row to match.
+// No prices, catalog matches, corrections or cross-line associations.
+export function extractCrmQuoteRows(pages:unknown):CrmQuoteListRow[]{
+ if(!Array.isArray(pages)||pages.length!==1)return [];
+ const p=pages[0];if(!p||p.source!=='ocr'||p.page!==1||typeof p.text!=='string'||p.text.length>20000)return [];
+ const lines=p.text.split(/\r?\n/);const first=lines.findIndex(l=>l.trim());
+ if(first<0||!/^descri[cç][aã]o\s+un\s+quantidade$/i.test(lines[first].trim()))return [];
+ const rows:CrmQuoteListRow[]=[];
+ for(let i=first+1;i<lines.length;i++){
+  const line=lines[i].trim();if(!line)continue;
+  const m=/^(.+?)\s+(UN|PC)\s+((?:\d{1,3}(?:\.\d{3})+|\d{1,9})(?:,\d{1,3})?)$/i.exec(line);
+  if(!m||rows.length>=30||!cleanItemText(m[1],160)||!/\p{L}/u.test(m[1])||/R\$|https?:|@|\b(?:cpf|cnpj|pix|conta|ag[eê]ncia|total|subtotal|frete|desconto|pagamento)\b|\d{7,}/i.test(m[1])||Number(m[3].replace(/\./g,'').replace(',','.'))<=0)return [];
+  rows.push({description:m[1],unit:m[2].toUpperCase() as 'UN'|'PC',quantity:m[3],page:1,line:i+1,source:'ocr'});
+ }
+ return rows;
+}
 function projectItem(v:unknown):CrmDocumentEvidenceItem|null{
  if(!v||typeof v!=='object')return null;
  const x=v as Record<string,unknown>;
@@ -113,7 +130,8 @@ export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result:
   const operatorPurpose = r.documentKind==='Tipo não identificado' && r.operatorPurpose==='Lista para cotação' && r.hints.length===0 && rawItems.length===0 ? 'Lista para cotação' as const : undefined;
   const referenceOnly = !fields.length&&!items.length && (['Pedido','Orçamento'].includes(r.documentKind)||operatorPurpose!==undefined) && quality?.status==='text_without_fields' && typeof quality.confidence==='number' && quality.confidence>=60 && quality.confidence<=100 && !quality.paymentSummary;
   if (!fields.length&&!items.length&&!referenceOnly) return null;
-  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,operatorPurpose:referenceOnly?operatorPurpose:undefined,referenceOnly:referenceOnly||undefined,fields,partial:referenceOnly||r.partial===true,items,itemsPartial:r.itemsPartial===true||rawItems.length!==items.length};
+  const quoteRows=referenceOnly&&operatorPurpose&&r.partial!==true?extractCrmQuoteRows(r.textPages):[];
+  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,operatorPurpose:referenceOnly?operatorPurpose:undefined,quoteRows:quoteRows.length?quoteRows:undefined,referenceOnly:referenceOnly||undefined,fields,partial:referenceOnly||r.partial===true,items,itemsPartial:r.itemsPartial===true||rawItems.length!==items.length};
 }
 export function sameCrmDocumentScope(a: CrmPrivateReviewScope | null | undefined, b: CrmPrivateReviewScope) {
   return !!a && a.contactId===b.contactId && a.conversationId===b.conversationId && a.messageId===b.messageId;
@@ -133,5 +151,5 @@ export function getCrmSaleDocumentReference(e:CrmDocumentAssistantEvidence|null|
  const sections=structureCrmDocumentFields(e).filter(section=>['reference','amounts','unlinked'].includes(section.id));
  const items=e.items??[];
  if(!sections.length&&!items.length&&!e.referenceOnly)return null;
- return {kind:e.kind,operatorPurpose:e.operatorPurpose,origin:e.origin,messageId:e.messageId,referenceOnly:e.referenceOnly===true,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
+ return {kind:e.kind,operatorPurpose:e.operatorPurpose,quoteRows:e.quoteRows??[],origin:e.origin,messageId:e.messageId,referenceOnly:e.referenceOnly===true,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
 }

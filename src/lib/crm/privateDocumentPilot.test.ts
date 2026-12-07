@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server.browser';
 import { CrmAssistantCard } from '../../components/crm/CrmAssistantCard';
 import test from 'node:test';
 import { historicalAttachmentReference, createHistoricalDocumentTransport, verifyHistoricalScope } from './historicalDocumentReview';
-import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext, structureCrmDocumentFields, getCrmSaleDocumentReference } from './privateDocumentAssistantEvidence';
+import { extractCrmQuoteRows, projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext, structureCrmDocumentFields, getCrmSaleDocumentReference } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
 import {canReviewPrivateConversationAttachment,createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -217,4 +217,14 @@ test('R06 real quote-list shape: operator purpose preserves unknown type and onl
  const ref=getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId);assert.ok(ref);assert.equal(ref.operatorPurpose,'Lista para cotação');assert.equal(ref.kind,'Tipo não identificado');assert.equal(getCrmSaleDocumentReference(e,uid(9),scope.conversationId),null);assert.equal(getCrmSaleDocumentReference(e,scope.contactId,uid(9)),null);
  for(const bad of [{...raw,documentKind:'Comprovante de pagamento'},{...raw,documentKind:'Possíveis tipos: Pedido / Orçamento'},{...raw,imageQuality:{status:'uncertain',confidence:59}},{...raw,imageQuality:{status:'text_without_fields',confidence:90,paymentSummary:'ambiguous_or_incomplete'}}])assert.equal(projectCrmDocumentEvidence(scope,{...bad,operatorPurpose:'Lista para cotação'}),null);
  const markup=renderToStaticMarkup(createElement(CrmAssistantCard,{analyzing:false,analysis:null,error:false,documentEvidence:e,onUseReply:()=>{},onDismiss:()=>{},onRetry:()=>{}}));assert.ok(markup.includes('Lista para cotação'));assert.ok(markup.includes('Tipo não identificado'));
+});
+
+
+test('R06 quote list literal seven rows, no price or catalog mapping',()=>{
+ const text='Descrição UN Quantidade\nCAA KRAFT C/ VISOR UN 17,00\nPC DE CHOCOLATE BRANCO 50g PC 17,00\nBARRA CHOCOLATE TRADICIONAL 50g PC 17,00\nBB CROCANTE 12g PC 17,00\nTR GANACHE PR 259 uN 17,00\nMINI CHOCOTONE TRADICIONAL 100g uN 17,00\nBARRA DE CHOCOLATE FELIZ NATAL 25g PC 17,00\n';
+ const pages=[{page:1,source:'ocr',text}];const rows=extractCrmQuoteRows(pages);assert.equal(rows.length,7);assert.deepEqual(rows.map(r=>r.quantity),Array(7).fill('17,00'));assert.deepEqual(rows.map(r=>r.unit),['UN','PC','PC','PC','UN','UN','PC']);assert.equal(rows[4].description,'TR GANACHE PR 259');assert.equal(rows[4].line,6);assert.equal(rows[0].description,'CAA KRAFT C/ VISOR');assert.ok(rows.every(r=>!('unitPrice' in r)&&!('productId' in r)));
+ const raw={authority:'consultivo_nao_homologado',documentKind:'Tipo não identificado',operatorPurpose:'Lista para cotação',hints:[],documentItems:[],textPages:pages,imageQuality:{status:'text_without_fields',confidence:90}};
+ const e=projectCrmDocumentEvidence(scope,raw);assert.ok(e);assert.equal(e.quoteRows?.length,7);assert.equal(e.items?.length,0);assert.equal(getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId)?.quoteRows.length,7);assert.equal(getCrmSaleDocumentReference(e,uid(9),scope.conversationId),null);assert.equal(projectCrmDocumentEvidence(scope,{...raw,operatorPurpose:undefined}),null);assert.equal(projectCrmDocumentEvidence(scope,{...raw,partial:true})?.quoteRows,undefined);
+ for(const bad of [text.replace('Descrição UN Quantidade','Produtos'),text+'TOTAL 119,00',text.replace('UN 17,00','UN R$ 17,00'),text.replace('CAA KRAFT C/ VISOR','CPF 12345678900'),text.replace('UN 17,00','UN\n17,00')])assert.deepEqual(extractCrmQuoteRows([{page:1,source:'ocr',text:bad}]),[]);
+ const markup=renderToStaticMarkup(createElement(CrmAssistantCard,{analyzing:false,analysis:null,error:false,documentEvidence:e,onUseReply:()=>{},onDismiss:()=>{},onRetry:()=>{}}));assert.ok(markup.includes('7 linhas reconhecidas para cotação'));assert.ok(markup.includes('TR GANACHE PR 259'));
 });
