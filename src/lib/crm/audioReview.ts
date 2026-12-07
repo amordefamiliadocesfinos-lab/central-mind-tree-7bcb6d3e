@@ -84,7 +84,40 @@ export async function prepareLocalAudioLanguage(C=localSpeechConstructor()){
 }
 /** Local browser recognition only; no remote or microphone fallback. Audio is
  * played exclusively into an isolated MediaStreamDestination, not speakers. */
-export async function recognizeLocalAudio(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C=localSpeechConstructor()):Promise<string>{
+export type AudioReviewStage='access'|'device'|'language'|'download'|'decode'|'recognition'|'retry'|'frame'|'confirm';
+export function audioReviewErrorMessage(stage:AudioReviewStage,error:unknown):string{
+ const code=error instanceof Error?error.message:'';
+ const known:Record<string,string>={
+  audio_limit:'O arquivo ou a duração excede o limite da análise automática.',
+  local_timeout:'O reconhecimento local excedeu o tempo limite.',
+  recognition_no_speech:'O reconhecimento local não identificou fala suficiente.',
+  recognition_early_end:'O reconhecimento local encerrou antes do fim do áudio.',
+  recognition_incomplete:'O reconhecimento terminou sem uma transcrição completa.',
+  recognition_permission:'O navegador bloqueou o reconhecimento local. Confira as permissões do site.',
+  recognition_capture:'O navegador não conseguiu iniciar a faixa de áudio local.',
+  recognition_language:'O idioma português não está disponível para reconhecimento local.',
+  recognition_failed:'O navegador informou uma falha no reconhecimento local.',
+  local_unavailable:'O reconhecimento local não pôde ser iniciado neste navegador.',
+  audio_unavailable:'Não foi possível ler ou reproduzir o arquivo de áudio para análise.',
+ };
+ const fallback:Record<AudioReviewStage,string>={access:'Não foi possível conferir o acesso à mídia.',device:'Não foi possível iniciar o processamento de áudio no navegador.',language:'Não foi possível verificar o idioma local.',download:'Não foi possível ler o arquivo original para análise.',decode:'O navegador não conseguiu decodificar o arquivo para transcrição.',recognition:'Falha no reconhecimento local da fala.',retry:'A segunda tentativa de reconhecimento local falhou.',frame:'Não foi possível ler o quadro selecionado.',confirm:'Não foi possível confirmar a evidência revisada.'};
+ return (Object.prototype.hasOwnProperty.call(known,code)?known[code]:fallback[stage])+' Ouça o original; a revisão manual permanece disponível quando o acesso está confirmado.';
+}
+export function prioritizeLatestAudioReview(projectUrl:string,conversationId:string|null,knownConversationId:string|null|undefined,channel:string|undefined,loading:boolean,messages:readonly (AudioAttachment & {id:string;conversation_id:string})[]){
+ const last=messages[messages.length-1];
+ return !loading&&channel==='whatsapp'&&!!conversationId&&(!knownConversationId||knownConversationId===conversationId)&&!!last&&last.conversation_id===conversationId&&!!audioAttachmentReference(projectUrl,last)?last.id:null;
+}
+/** Retry once only for an early termination or no-speech, using a fresh isolated track.
+ * Permission, decoding, duration, and transport failures never trigger another recognizer. */
+export async function recognizeLocalAudio(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C=localSpeechConstructor(),onRetry?:()=>void):Promise<string>{
+ try{return await recognizeLocalAudioOnce(context,buffer,signal,C)}
+ catch(error){
+  if(signal.aborted||!(error instanceof Error)||!['recognition_early_end','recognition_no_speech'].includes(error.message))throw error;
+  onRetry?.();
+  return recognizeLocalAudioOnce(context,buffer,signal,C);
+ }
+}
+async function recognizeLocalAudioOnce(context:AudioContext,buffer:AudioBuffer,signal:AbortSignal,C:LocalSpeechConstructor|null):Promise<string>{
  if(!C||signal.aborted||await localAudioAvailability(C)!=='available')throw new Error('local_unavailable');
  if(signal.aborted||!Number.isFinite(buffer.duration)||buffer.duration<=0||buffer.duration>CRM_AUDIO_MAX_SECONDS)throw new Error('audio_limit');
  const recognition=new C();
@@ -111,9 +144,13 @@ export async function recognizeLocalAudio(context:AudioContext,buffer:AudioBuffe
   recognition.onstart=()=>{if(settled||started)return;started=true;try{source.start()}catch{finish(new Error('audio_unavailable'))}};
   source.onended=()=>{if(settled)return;played=true;try{recognition.stop()}catch{finish(new Error('recognition_incomplete'))}};
   recognition.onresult=e=>{if(settled)return;for(let i=e.resultIndex;i<e.results.length;i++){const result=e.results[i];if(result.isFinal&&result[0]?.transcript)parts.set(i,result[0].transcript.trim())}};
-  recognition.onerror=()=>finish(new Error('recognition_failed'));
-  recognition.onend=()=>finish();
+  recognition.onerror=(event)=>{
+   const code=(event as {error?:unknown}|null)?.error;
+   const mapped=code==='no-speech'?'recognition_no_speech':code==='not-allowed'||code==='service-not-allowed'?'recognition_permission':code==='audio-capture'?'recognition_capture':code==='language-not-supported'?'recognition_language':'recognition_failed';
+   finish(new Error(mapped));
+  };
+  recognition.onend=()=>finish(played?undefined:new Error('recognition_early_end'));
   if(signal.aborted){abort();return}
-  try{recognition.start(track)}catch{finish(new Error('local_unavailable'))}
+  try{recognition.start(track)}catch(error){finish(new Error(error instanceof Error&&error.name==='NotAllowedError'?'recognition_permission':'local_unavailable'))}
  });
 }

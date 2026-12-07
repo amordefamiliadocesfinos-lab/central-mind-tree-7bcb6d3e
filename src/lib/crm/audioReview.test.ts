@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {audioAttachmentReference,projectAudioEvidence,sameAudioScope,sameAudioReference,verifyHistoricalScope,localAudioAvailability,recognizeLocalAudio,readAudioBytes,CRM_AUDIO_MAX_BYTES} from './audioReview';
+import {audioAttachmentReference,projectAudioEvidence,sameAudioScope,sameAudioReference,verifyHistoricalScope,localAudioAvailability,recognizeLocalAudio,readAudioBytes,CRM_AUDIO_MAX_BYTES,audioReviewErrorMessage,prioritizeLatestAudioReview} from './audioReview';
 const project='https://example.supabase.co';
 const row={sender:'customer',message_type:'audio',media_mime_type:'audio/ogg; codecs=opus',media_url:project+'/storage/v1/object/public/media/whatsapp/a.ogg'};
 const scope={contactId:'10000000-0000-4000-8000-000000000001',conversationId:'10000000-0000-4000-8000-000000000002',messageId:'10000000-0000-4000-8000-000000000003'};
@@ -56,4 +56,36 @@ test('MM02 exact authenticated scope and revocation',async()=>{
  assert.equal(await verifyHistoricalScope(scope,signal,{...ports,readMessage:async()=>null}),null);
  assert.equal(await verifyHistoricalScope(scope,signal,{...ports,getSessionActor:async()=>scope.messageId}),null);
  const ctl=new AbortController();ctl.abort();assert.equal(await verifyHistoricalScope(scope,ctl.signal,ports),null);
+});
+
+test('R02 error diagnostics are specific and never expose raw browser messages',()=>{
+ assert.match(audioReviewErrorMessage('recognition',Error('recognition_permission')),/permissões/);
+ assert.match(audioReviewErrorMessage('decode',Error('private URL or token')),/decodificar/);
+ assert.doesNotMatch(audioReviewErrorMessage('decode',Error('private URL or token')),/private|token/);
+ assert.match(audioReviewErrorMessage('recognition',Error('recognition_no_speech')),/fala suficiente/);
+});
+test('R02 retry fresh track once after premature end, never on permission failure',async()=>{
+ let attempts=0,stopped=0,retries=0;
+ const tracks:object[]=[];
+ const ctx={createBufferSource:()=>{const source={buffer:null,onended:null as null|(()=>void),connect(){},disconnect(){},start(){queueMicrotask(()=>source.onended?.())},stop(){}};return source},createMediaStreamDestination:()=>{const track={kind:'audio',readyState:'live',stop(){stopped++}};tracks.push(track);return {stream:{getAudioTracks:()=>[track],getTracks:()=>[track]},disconnect(){}}}} as unknown as AudioContext;
+ class Fake{
+  static available=async()=> 'available';
+  processLocally=false;lang='';continuous=false;interimResults=true;
+  onstart:any;onend:any;onerror:any;onresult:any;
+  start(t:unknown){attempts++;assert.equal(t,tracks[attempts-1]);if(attempts===1){this.onend();return}this.onstart()}
+  stop(){this.onresult({resultIndex:0,results:[{isFinal:true,0:{transcript:'Teste de fala'}}]});this.onend()}
+  abort(){}
+ }
+ assert.equal(await recognizeLocalAudio(ctx,{duration:1} as AudioBuffer,new AbortController().signal,Fake as any,()=>retries++),'Teste de fala');
+ assert.equal(attempts,2);assert.equal(retries,1);assert.equal(stopped,2);
+ class Denied extends Fake{start(){attempts++;this.onerror({error:'not-allowed'})}}
+ await assert.rejects(recognizeLocalAudio(ctx,{duration:1} as AudioBuffer,new AbortController().signal,Denied as any,()=>retries++),/recognition_permission/);
+ assert.equal(attempts,3);assert.equal(retries,1);assert.equal(stopped,3);
+});
+test('R02 prioritizes only the latest eligible inbound audio of the exact loaded attendance',()=>{
+ const m={...row,id:'a',conversation_id:'v'};
+ const check=(messages:typeof m[],channel='whatsapp',loading=false,known='v')=>prioritizeLatestAudioReview(project,'v',known,channel,loading,messages);
+ assert.equal(check([m]),'a');assert.equal(check([m,{...m,id:'b',sender:'agent'}]),null);
+ assert.equal(check([m],'instagram'),null);assert.equal(check([m],'whatsapp',true),null);assert.equal(check([m],'whatsapp',false,'other'),null);
+ assert.equal(check([{...m,media_url:'https://outside.test/a.ogg'}]),null);
 });

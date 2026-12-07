@@ -40,6 +40,7 @@ interface CrmAssistantCardProps {
   documentMessages?: CrmDocumentContextMessage[];
   onDismissDocumentEvidence?: () => void;
   reviewedGuidance?:ReviewedMediaGuidance;
+  audioReviewPriority?:'pending'|'reviewed';
   onPrepareReviewedReply?:()=>void;
   analysis: CrmAssistantAnalysis | null;
   error: boolean;
@@ -55,7 +56,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, reviewedGuidance, onPrepareReviewedReply, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, reviewedGuidance, audioReviewPriority, onPrepareReviewedReply, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -72,7 +73,9 @@ export function CrmAssistantCard({
   const currency = (cents:number) => (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
   const result = analysis?.result ?? null;
   const nextAction = analysis?.nextAction ?? null;
-  const reply = analysis?.reply ?? null;
+  // The external model does not receive the reviewed audio. Do not offer its
+  // generic reply in place of the available local review of the latest audio.
+  const reply = audioReviewPriority ? null : analysis?.reply ?? null;
   const replyPresentation = analysis?.replyPresentation ?? null;
   const postSale = analysis?.postSale ?? null;
   const postSaleReview = analysis?.postSaleReview ?? null;
@@ -148,6 +151,7 @@ export function CrmAssistantCard({
           <p className="text-muted-foreground">Análise local consultiva. Não confirma venda, pagamento ou cadastro, não altera a sugestão canônica da conversa e não envia dados a IA externa.</p>
         </section>
       )}
+      {audioReviewPriority&&<p role="status" className="rounded border border-sky-200 bg-background p-2 text-xs">{audioReviewPriority==='pending'?'A última mensagem é um áudio disponível para análise. Use Analisar áudio e Transcrever localmente na conversa antes de preparar uma resposta.':'Áudio conferido. Utilize a orientação local abaixo; a IA externa não recebeu a transcrição.'}</p>}
       {!!reviewedGuidance?.guidance.length&&<section aria-label="Orientação comercial multimodal" className="space-y-2 rounded-md border bg-background p-2 text-xs">
         <div><p className="font-semibold">Orientação comercial a partir dos anexos</p><p className="text-muted-foreground">Regras locais sobre evidências conferidas. Não é uma decisão canônica nem uma análise da IA externa.</p></div>
         {reviewedGuidance.guidance.map(g=><div key={g.category} className="space-y-1 border-t pt-2"><p className="font-medium">{g.title}</p><p>{g.instruction}</p><details><summary className="cursor-pointer text-muted-foreground">Ver trechos e fontes ({g.sources.length})</summary>{g.sources.map((s,i)=><div key={i} className="border-l pl-2 mt-1"><p className="whitespace-pre-wrap break-words">{s.excerpt}</p><p className="text-muted-foreground">{s.modality} · {s.location}</p><p className="text-muted-foreground break-all">Mensagem: {s.messageId}</p></div>)}</details></div>)}
