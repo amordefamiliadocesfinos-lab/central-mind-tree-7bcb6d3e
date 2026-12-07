@@ -228,3 +228,12 @@ test('R06 quote list literal seven rows, no price or catalog mapping',()=>{
  for(const bad of [text.replace('Descrição UN Quantidade','Produtos'),text+'TOTAL 119,00',text.replace('UN 17,00','UN R$ 17,00'),text.replace('CAA KRAFT C/ VISOR','CPF 12345678900'),text.replace('UN 17,00','UN\n17,00')])assert.deepEqual(extractCrmQuoteRows([{page:1,source:'ocr',text:bad}]),[]);
  const markup=renderToStaticMarkup(createElement(CrmAssistantCard,{analyzing:false,analysis:null,error:false,documentEvidence:e,onUseReply:()=>{},onDismiss:()=>{},onRetry:()=>{}}));assert.ok(markup.includes('7 linhas reconhecidas para cotação'));assert.ok(markup.includes('TR GANACHE PR 259'));
 });
+
+
+test('R06 quote-list source restrictions and reference fallback',()=>{
+ const text='Descrição UN Quantidade\nTR GANACHE PR 259 uN 17,00\n';
+ assert.deepEqual(extractCrmQuoteRows([{page:1,source:'pdf_text',text}]),[]);
+ assert.deepEqual(extractCrmQuoteRows([{page:1,source:'ocr',text},{page:2,source:'ocr',text}]),[]);
+ const raw={authority:'consultivo_nao_homologado',documentKind:'Tipo não identificado',operatorPurpose:'Lista para cotação',hints:[],documentItems:[],textPages:[{page:1,source:'ocr',text:text+'linha ambígua'}],imageQuality:{status:'text_without_fields',confidence:90}};
+ const e=projectCrmDocumentEvidence(scope,raw);assert.ok(e);assert.equal(e.referenceOnly,true);assert.equal(e.quoteRows,undefined);assert.equal(getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId)?.quoteRows.length,0);
+});
