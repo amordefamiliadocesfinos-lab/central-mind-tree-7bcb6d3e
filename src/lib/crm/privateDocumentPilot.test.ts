@@ -200,3 +200,11 @@ test('S3 R06 sale reference is scoped, read-only and preserves loose OCR fields'
  assert.equal(getCrmSaleDocumentReference({...e,kind:'Comprovante de pagamento'},scope.contactId,scope.conversationId),null);
  assert.equal(JSON.stringify(e),original);
 });
+
+
+test('S3 R06 reviewed image with no structured fields retains only scoped commercial reference',()=>{
+ const raw={authority:'consultivo_nao_homologado',documentKind:'Orçamento',hints:[],textPages:[{text:'private raw text'}],imageQuality:{status:'text_without_fields',confidence:90}};
+ const e=projectCrmDocumentEvidence(scope,raw,'historical_reference');assert.ok(e);assert.equal(e.referenceOnly,true);assert.equal(e.partial,true);assert.equal(e.fields.length,0);assert.ok(!JSON.stringify(e).includes('private raw text'));
+ const ref=getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId);assert.ok(ref);assert.equal(ref.messageId,scope.messageId);assert.equal(ref.referenceOnly,true);assert.equal(ref.items.length,0);assert.equal(getCrmSaleDocumentReference(e,uid(9),scope.conversationId),null);
+ for(const bad of [{...raw,documentKind:'Tipo não identificado'},{...raw,documentKind:'Comprovante de pagamento'},{...raw,imageQuality:{status:'uncertain',confidence:59}},{...raw,imageQuality:{status:'text_without_fields',confidence:90,paymentSummary:'ambiguous_or_incomplete'}}])assert.equal(projectCrmDocumentEvidence(scope,bad),null);
+});

@@ -9,7 +9,7 @@ export type CrmDocumentEvidenceItem = {
 };
 export type CrmDocumentAssistantEvidence = CrmPrivateReviewScope & {
   origin?: 'private_asset'|'historical_reference';
-  kind: string; fields: CrmDocumentEvidenceField[]; partial: boolean; items?: CrmDocumentEvidenceItem[]; itemsPartial?: boolean;
+  kind: string; referenceOnly?: boolean; fields: CrmDocumentEvidenceField[]; partial: boolean; items?: CrmDocumentEvidenceItem[]; itemsPartial?: boolean;
 };
 export type CrmDocumentEvidenceChange = (scope: CrmPrivateReviewScope, evidence: CrmDocumentAssistantEvidence | null) => void;
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -109,8 +109,10 @@ export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result:
   }
   const rawItems=Array.isArray(r.documentItems)?r.documentItems:[];
   const items=rawItems.slice(0,30).map(projectItem).filter((x):x is CrmDocumentEvidenceItem=>x!==null);
-  if (!fields.length&&!items.length) return null;
-  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,fields,partial:r.partial===true,items,itemsPartial:r.itemsPartial===true||rawItems.length!==items.length};
+  const quality = r.imageQuality as {status?:unknown;confidence?:unknown;paymentSummary?:unknown}|undefined;
+  const referenceOnly = !fields.length&&!items.length && ['Pedido','Orçamento'].includes(r.documentKind) && quality?.status==='text_without_fields' && typeof quality.confidence==='number' && quality.confidence>=60 && quality.confidence<=100 && !quality.paymentSummary;
+  if (!fields.length&&!items.length&&!referenceOnly) return null;
+  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,referenceOnly:referenceOnly||undefined,fields,partial:referenceOnly||r.partial===true,items,itemsPartial:r.itemsPartial===true||rawItems.length!==items.length};
 }
 export function sameCrmDocumentScope(a: CrmPrivateReviewScope | null | undefined, b: CrmPrivateReviewScope) {
   return !!a && a.contactId===b.contactId && a.conversationId===b.conversationId && a.messageId===b.messageId;
@@ -128,6 +130,6 @@ export function getCrmSaleDocumentReference(e:CrmDocumentAssistantEvidence|null|
  if(!e||!conversationId||e.contactId!==contactId||e.conversationId!==conversationId||!['Pedido','Orçamento'].includes(e.kind))return null;
  const sections=structureCrmDocumentFields(e).filter(section=>['reference','amounts','unlinked'].includes(section.id));
  const items=e.items??[];
- if(!sections.length&&!items.length)return null;
- return {kind:e.kind,origin:e.origin,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
+ if(!sections.length&&!items.length&&!e.referenceOnly)return null;
+ return {kind:e.kind,origin:e.origin,messageId:e.messageId,referenceOnly:e.referenceOnly===true,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
 }

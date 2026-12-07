@@ -31,6 +31,7 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
 import { OFFICIAL_WHATSAPP_PRODUCT_NAMES, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
+import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { resolveDirectSalePriceAdvice } from '@/lib/operations/commercialPricing';
 
@@ -386,6 +387,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             <details className="rounded-xl border bg-muted/20 p-3 text-xs" open>
               <summary className="cursor-pointer font-semibold">{documentReference.kind} conferido nesta conversa · referência para a venda</summary>
               <p className="mt-2 text-muted-foreground">Somente leitura da sessão. Confira no documento original; não preenche itens, preços, pagamento ou estoque automaticamente.{documentReference.partial ? ' Leitura parcial.' : ''}{documentReference.origin === 'historical_reference' ? ' Referência histórica; autenticidade não verificada.' : ''}</p>
+              {documentReference.referenceOnly && <p className="mt-2 font-medium">Texto reconhecido sem campos estruturados. Consulte o original ou analise novamente abaixo, sem sair da venda.</p>}
+              {conversationId && <CrmPrivateDocumentPilot key={documentReference.messageId} contactId={contactId} conversationId={conversationId} messageId={documentReference.messageId} entryPoint="conversation" historical={documentReference.origin==='historical_reference'} />}
               {documentReference.items.length > 0 && <div className="mt-2 space-y-1">
                 <p className="font-medium">Itens identificados no PDF</p>
                 {documentReference.items.map((item,index)=><p key={index} className="break-words">{item.product} · {item.quantity} {item.unit ?? '(unidade não indicada)'} · valor unitário declarado {item.unitPrice} · página {item.page}, linha {item.row}</p>)}
