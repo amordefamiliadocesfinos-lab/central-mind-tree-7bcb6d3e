@@ -6,9 +6,9 @@ const scopeData=s=>({channel_account_id:s.accountId,lease_id:s.leaseId,revision:
 export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false,
  getEnv=k=>process.env[k],u03=createU03EngineAdapter({enabled:enabled===true&&getEnv('SHOPEE_U03_HUB_ENABLED')==='true',call})}={}){
  const universal=enabled===true&&getEnv('SHOPEE_U03_HUB_ENABLED')==='true';
- async function invoke(action,data){
+ async function invoke(action,data,timeoutMs=5000){
   if(enabled!==true)return null;
-  const r=await call({action,data,timeoutMs:5000});
+  const r=await call({action,data,timeoutMs});
   return r?.ok===true?r.payload:null;
  }
  return {
@@ -23,7 +23,11 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
    channel_account_id:p.p_account,lease_id:p.p_lease,revision:p.p_revision,
    shop_id:p.p_shop,order_sn:p.p_order,payload_hash:p.p_hash,payload:p.p_payload,
    official_request_id:p.p_request,request_started_at:p.p_started,response_received_at:p.p_received}),
-  readIntake:p=>invoke('shopee.d11.intake.read',{...scopeData(p),observation_id:p.observationId}),
+  readIntake:p=>{
+   const timeoutMs=p.remainingMs===undefined?5000:Math.min(15000,Math.floor(p.remainingMs));
+   if(!Number.isFinite(timeoutMs)||timeoutMs<1)return null;
+   return invoke('shopee.d11.intake.read',{...scopeData(p),observation_id:p.observationId},timeoutMs);
+  },
   commitIntake:(p,projection)=>invoke('shopee.d11.intake.commit',{...scopeData(p),observation_id:p.observationId,projection}),
   readReconciliation:p=>invoke('shopee.d11.reconcile.read',{...scopeData(p),observation_id:p.observationId}),
   verifyReconciliation:(p,projection)=>invoke('shopee.d11.reconcile.verify',{
