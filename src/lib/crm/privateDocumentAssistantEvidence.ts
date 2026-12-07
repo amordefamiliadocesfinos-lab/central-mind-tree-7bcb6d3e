@@ -9,7 +9,7 @@ export type CrmDocumentEvidenceItem = {
 };
 export type CrmDocumentAssistantEvidence = CrmPrivateReviewScope & {
   origin?: 'private_asset'|'historical_reference';
-  kind: string; referenceOnly?: boolean; fields: CrmDocumentEvidenceField[]; partial: boolean; items?: CrmDocumentEvidenceItem[]; itemsPartial?: boolean;
+  kind: string; operatorPurpose?: 'Lista para cotação'; referenceOnly?: boolean; fields: CrmDocumentEvidenceField[]; partial: boolean; items?: CrmDocumentEvidenceItem[]; itemsPartial?: boolean;
 };
 export type CrmDocumentEvidenceChange = (scope: CrmPrivateReviewScope, evidence: CrmDocumentAssistantEvidence | null) => void;
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -110,14 +110,16 @@ export function projectCrmDocumentEvidence(scope: CrmPrivateReviewScope, result:
   const rawItems=Array.isArray(r.documentItems)?r.documentItems:[];
   const items=rawItems.slice(0,30).map(projectItem).filter((x):x is CrmDocumentEvidenceItem=>x!==null);
   const quality = r.imageQuality as {status?:unknown;confidence?:unknown;paymentSummary?:unknown}|undefined;
-  const referenceOnly = !fields.length&&!items.length && ['Pedido','Orçamento'].includes(r.documentKind) && quality?.status==='text_without_fields' && typeof quality.confidence==='number' && quality.confidence>=60 && quality.confidence<=100 && !quality.paymentSummary;
+  const operatorPurpose = r.documentKind==='Tipo não identificado' && r.operatorPurpose==='Lista para cotação' && r.hints.length===0 && rawItems.length===0 ? 'Lista para cotação' as const : undefined;
+  const referenceOnly = !fields.length&&!items.length && (['Pedido','Orçamento'].includes(r.documentKind)||operatorPurpose!==undefined) && quality?.status==='text_without_fields' && typeof quality.confidence==='number' && quality.confidence>=60 && quality.confidence<=100 && !quality.paymentSummary;
   if (!fields.length&&!items.length&&!referenceOnly) return null;
-  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,referenceOnly:referenceOnly||undefined,fields,partial:referenceOnly||r.partial===true,items,itemsPartial:r.itemsPartial===true||rawItems.length!==items.length};
+  return {contactId:scope.contactId,conversationId:scope.conversationId,messageId:scope.messageId,origin,kind:r.documentKind,operatorPurpose:referenceOnly?operatorPurpose:undefined,referenceOnly:referenceOnly||undefined,fields,partial:referenceOnly||r.partial===true,items,itemsPartial:r.itemsPartial===true||rawItems.length!==items.length};
 }
 export function sameCrmDocumentScope(a: CrmPrivateReviewScope | null | undefined, b: CrmPrivateReviewScope) {
   return !!a && a.contactId===b.contactId && a.conversationId===b.conversationId && a.messageId===b.messageId;
 }
 export function describeCrmDocumentNextStep(e: CrmDocumentAssistantEvidence) {
+  if(e.operatorPurpose==='Lista para cotação') return 'Consultar a lista original e conferir descrições e quantidades para preparar a cotação. Não representa orçamento emitido nem pedido confirmado.';
   if(e.kind==='Comprovante de pagamento') return 'Conferir valor, recebedor e data com o pedido e a movimentação financeira oficial. O documento não confirma quitação.';
   if(e.kind==='Orçamento') return 'Conferir itens, quantidades, valores e condições com o fornecedor ou cliente antes de decidir.';
   if(e.kind==='Pedido') return 'Conferir itens, quantidades, preços e disponibilidade com o pedido oficial antes de registrar.';
@@ -127,9 +129,9 @@ export function describeCrmDocumentNextStep(e: CrmDocumentAssistantEvidence) {
 /** R06: referência consultiva no formulário de venda, sem preencher pedido.
  * Campos OCR avulsos continuam avulsos; não associar por posição. */
 export function getCrmSaleDocumentReference(e:CrmDocumentAssistantEvidence|null|undefined,contactId:string,conversationId:string|null|undefined){
- if(!e||!conversationId||e.contactId!==contactId||e.conversationId!==conversationId||!['Pedido','Orçamento'].includes(e.kind))return null;
+ if(!e||!conversationId||e.contactId!==contactId||e.conversationId!==conversationId||(!['Pedido','Orçamento'].includes(e.kind)&&!(e.kind==='Tipo não identificado'&&e.referenceOnly&&e.operatorPurpose==='Lista para cotação'&&!e.fields.length&&!e.items?.length)))return null;
  const sections=structureCrmDocumentFields(e).filter(section=>['reference','amounts','unlinked'].includes(section.id));
  const items=e.items??[];
  if(!sections.length&&!items.length&&!e.referenceOnly)return null;
- return {kind:e.kind,origin:e.origin,messageId:e.messageId,referenceOnly:e.referenceOnly===true,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
+ return {kind:e.kind,operatorPurpose:e.operatorPurpose,origin:e.origin,messageId:e.messageId,referenceOnly:e.referenceOnly===true,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
 }

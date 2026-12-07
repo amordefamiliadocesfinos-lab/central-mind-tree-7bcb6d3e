@@ -115,7 +115,7 @@ export function CrmAssistantCard({
         </section>)}
       {documentEvidence && (
         <section aria-label="Evidência documental" className="space-y-2 rounded-md border border-sky-200 bg-background p-2 text-xs dark:border-sky-900">
-          <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p></div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
+          <div className="flex items-start justify-between gap-2"><div><p className="font-semibold">Evidência documental conferida</p><p>{documentEvidence.kind}</p>{documentEvidence.operatorPurpose&&<p>Finalidade indicada pelo operador: {documentEvidence.operatorPurpose}</p>}</div><button type="button" className="underline text-muted-foreground" onClick={onDismissDocumentEvidence}>Remover</button></div>
           <p className="text-muted-foreground">{documentEvidence.origin==='historical_reference'?'Referência histórica da mensagem · autenticidade não verificada':'Fonte documental privada'} · somente nesta sessão · não é declaração do cliente.</p>
           {documentEvidence.referenceOnly && <p role="status">Texto reconhecido sem campos estruturados. A referência permite consultar o documento no formulário de venda; nenhum item foi identificado.</p>}
           {documentEvidence.partial && <p role="status">Leitura parcial. Confira o original.</p>}
