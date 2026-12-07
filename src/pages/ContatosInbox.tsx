@@ -242,6 +242,7 @@ export default function ContatosInbox() {
   const [contextTab, setContextTab] = useState<'assistant' | 'lead' | 'action'>('lead');
   const [continuityReviewRequest,setContinuityReviewRequest]=useState(0);
   const [documentEvidence, setDocumentEvidence] = useState<CrmDocumentAssistantEvidence | null>(null);
+  useLayoutEffect(() => { setDocumentEvidence(null); }, [receiptScope]);
   const [assistantPortalTarget, setAssistantPortalTarget] = useState<HTMLDivElement | null>(null);
   const [actionPortalTarget, setActionPortalTarget] = useState<HTMLDivElement | null>(null);
   const [activeActionMode, setActiveActionMode] = useState<'outcome' | 'snooze' | null>(null);
