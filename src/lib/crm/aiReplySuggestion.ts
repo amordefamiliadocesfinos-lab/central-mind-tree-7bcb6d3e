@@ -427,6 +427,33 @@ async function suggestCrmReplyCore(
       } catch { /* Manter o bloqueio original. */ }
     }
   }
+  // R05: catálogo estável não equivale a estoque. Recuperar apenas a FAQ
+  // exata quando o cliente pede sabores de trufa e disponibilidade atual.
+  if (unsupportedLiveData?.kind === 'current_stock') {
+    const pending: string[] = [];
+    for (let i = context.messages.length - 1; i >= 0; i--) {
+      const m = context.messages[i];
+      if (m.direction !== 'inbound') break;
+      pending.unshift(m.content);
+    }
+    const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    if (/\btrufas?\b/.test(question) && /\bsabores?\b/.test(question)
+      && !/\b(pix|pagamento|frete|prazo|desconto|precos?|valores?|quanto custa|quanto sai)\b/.test(question)) {
+      try {
+        const platform = context.conversation?.platformId ?? null;
+        const rows = await (options?.knowledgeFetcher ?? defaultCrmKnowledgeFetcher)(platform);
+        const matches = rows.filter(row => row.platformId === null || row.platformId === platform)
+          .filter(row => row.question.trim() === 'Quais sabores de trufa vocês trabalham?');
+        const answer = matches.length === 1 ? matches[0].answer.trim() : '';
+        if (answer && !/R\$|\b(?:estoque|dispon[ií]ve(?:l|is)|pronta entrega|hoje|agora)\b/i.test(answer)
+          && !hasUnverifiedPaymentCredentials(answer)) {
+          const reply = answer + ' Esses são os sabores do catálogo; preciso conferir quais estão disponíveis no momento.';
+          return { reply, message: reply, reason: 'Sabores da FAQ oficial ativa; disponibilidade atual não confirmada.',
+            rationale: 'Catálogo estável, sem afirmação de estoque.', tone: 'objetivo', intent: 'answer', length: 'medium' };
+        }
+      } catch { /* Sem fonte única, manter abstenção original. */ }
+    }
+  }
   if (unsupportedLiveData) {
     const reason = `${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
     return {
