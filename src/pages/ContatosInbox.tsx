@@ -2512,6 +2512,7 @@ export default function ContatosInbox() {
           conversationId={selected.conversation_id ?? null}
           contactName={selected.name}
           contactHandle={selected.whatsapp || selected.phone}
+          documentEvidence={receiptScope ? scopedDocumentEvidence : null}
           onCreated={load}
           onSaleCreated={() => {
             setOperationalHandoff(null);
