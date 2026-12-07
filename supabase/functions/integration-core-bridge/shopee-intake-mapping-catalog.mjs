@@ -24,14 +24,16 @@ async function allPages(makeQuery, max, errorCode) {
 export async function readShopeeScopedMappingCatalog(core, channelAccountId, marketplaceAccount) {
   if (!channelAccountId || !marketplaceAccount) return {error:'intake_mapping_read_failed'};
   const select='id,marketplace,marketplace_account,external_item_key,external_item_id,external_model_id,product_id,variant_id,physical_multiplier,channel_account_id';
-  const scoped=await allPages(() => core.from('marketplace_product_mappings').select(select)
+  const [scoped,legacy]=await Promise.all([
+    allPages(() => core.from('marketplace_product_mappings').select(select)
     .eq('marketplace','shopee').eq('channel_account_id',channelAccountId)
-    .order('id',{ascending:true}),MAX_MAPPINGS,'intake_mapping_read_failed');
-  if (scoped.error)return scoped;
-  const legacy=await allPages(() => core.from('marketplace_product_mappings').select(select)
+    .order('id',{ascending:true}),MAX_MAPPINGS,'intake_mapping_read_failed'),
+    allPages(() => core.from('marketplace_product_mappings').select(select)
     .eq('marketplace','shopee').is('channel_account_id',null)
     .eq('marketplace_account',marketplaceAccount)
-    .order('id',{ascending:true}),MAX_MAPPINGS,'intake_mapping_read_failed');
+    .order('id',{ascending:true}),MAX_MAPPINGS,'intake_mapping_read_failed'),
+  ]);
+  if (scoped.error)return scoped;
   if (legacy.error)return legacy;
   const mappingById=new Map();
   for(const m of [...scoped.rows,...legacy.rows]){
@@ -42,21 +44,28 @@ export async function readShopeeScopedMappingCatalog(core, channelAccountId, mar
   const componentsByMapping=new Map();
   let componentTotal=0;
   const ids=[...mappingById.keys()];
-  for(let offset=0;offset<ids.length;offset+=COMPONENT_BATCH){
-    const chunk=ids.slice(offset,offset+COMPONENT_BATCH);
-    const result=await allPages(()=>core.from('marketplace_product_mapping_items')
-      .select('id,mapping_id,product_id,variant_id,physical_multiplier,position')
-      .in('mapping_id',chunk).order('id',{ascending:true}),
-      MAX_COMPONENTS,'intake_mapping_component_read_failed');
-    if(result.error)return result;
-    componentTotal+=result.rows.length;
-    if(componentTotal>MAX_COMPONENTS)return {error:'intake_mapping_component_read_failed'};
-    for(const row of result.rows){
-      const id=String(row?.mapping_id ?? '');
-      if(!mappingById.has(id))return {error:'intake_mapping_component_read_failed'};
-      const list=componentsByMapping.get(id)??[];
-      list.push(row);
-      componentsByMapping.set(id,list);
+  // Independent component batches: bounded concurrency preserves pagination,
+  // deterministic assembly and the existing fail-closed limits.
+  const chunks=[];
+  for(let offset=0;offset<ids.length;offset+=COMPONENT_BATCH)
+    chunks.push(ids.slice(offset,offset+COMPONENT_BATCH));
+  for(let offset=0;offset<chunks.length;offset+=4){
+    const results=await Promise.all(chunks.slice(offset,offset+4).map(chunk=>
+      allPages(()=>core.from('marketplace_product_mapping_items')
+        .select('id,mapping_id,product_id,variant_id,physical_multiplier,position')
+        .in('mapping_id',chunk).order('id',{ascending:true}),
+        MAX_COMPONENTS,'intake_mapping_component_read_failed')));
+    for(const result of results){
+      if(result.error)return result;
+      componentTotal+=result.rows.length;
+      if(componentTotal>MAX_COMPONENTS)return {error:'intake_mapping_component_read_failed'};
+      for(const row of result.rows){
+        const id=String(row?.mapping_id ?? '');
+        if(!mappingById.has(id))return {error:'intake_mapping_component_read_failed'};
+        const list=componentsByMapping.get(id)??[];
+        list.push(row);
+        componentsByMapping.set(id,list);
+      }
     }
   }
   return {mappings:[...mappingById.values()].map(m=>({...m,
