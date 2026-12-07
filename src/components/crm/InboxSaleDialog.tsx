@@ -33,7 +33,7 @@ import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
 import { OFFICIAL_WHATSAPP_PRODUCT_NAMES, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
-import { matchesSaleProduct } from '@/lib/crm/saleProductSearch';
+import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
 import { resolveDirectSalePriceAdvice } from '@/lib/operations/commercialPricing';
 
 interface SaleItem {
@@ -113,7 +113,18 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && matchesSaleProduct(product,variants,productSearch)),[products,variants,productSearch,onlyFinishedProducts]);
-  const searchQuoteLine = (description:string) => {setProductSearch(description);setOnlyFinishedProducts(false);searchInputRef.current?.focus();};
+  const [quoteSelection,setQuoteSelection]=useState<{messageId:string;line:number}|null>(null);
+  const selectedQuoteRow=documentReference?.messageId===quoteSelection?.messageId?documentReference?.quoteRows.find(row=>row.line===quoteSelection?.line):undefined;
+  useEffect(()=>{setQuoteSelection(null)},[contactId,conversationId,open,documentReference?.messageId]);
+  const searchQuoteLine = (row: {description:string;line:number}) => {if(!documentReference)return;setQuoteSelection({messageId:documentReference.messageId,line:row.line});setProductSearch(row.description);setOnlyFinishedProducts(false);searchInputRef.current?.focus();};
+  const approximateMatches=useMemo(()=>productSearch.trim()&&searchMatches.length===0?approximateSaleCandidates(products.filter(p=>!onlyFinishedProducts||p.category==='Doces'),variants,productSearch):[],[products,variants,productSearch,onlyFinishedProducts,searchMatches]);
+  const quoteQuantityFor=(item:SaleItem)=>{
+    if(!selectedQuoteRow||!item.product_id)return null;
+    const product=products.find(p=>p.id===item.product_id);
+    const variant=variants.find(v=>v.id===item.variant_id&&v.product_id===item.product_id);
+    if(!product||(product.variation_mode==='variacoes_fisicas'&&!variant))return null;
+    return reusableQuoteQuantity(selectedQuoteRow,variant?.unit||product.unit,item.commercial_presentation);
+  };
   const visibleProducts = useMemo(() => {
     return products.filter(product => searchMatches.some(match=>match.id===product.id)||items.some(item=>item.product_id===product.id));
   },[products,searchMatches,items]);
@@ -387,7 +398,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
               <summary className="cursor-pointer font-semibold">{documentReference.operatorPurpose??documentReference.kind} conferido nesta conversa · referência para a venda</summary>
               <p className="mt-2 text-muted-foreground">Somente leitura da sessão. Confira no documento original; não preenche itens, preços, pagamento ou estoque automaticamente.{documentReference.partial ? ' Leitura parcial.' : ''}{documentReference.origin === 'historical_reference' ? ' Referência histórica; autenticidade não verificada.' : ''}</p>
               {documentReference.operatorPurpose && <p>Finalidade indicada pelo operador: {documentReference.operatorPurpose}. Tipo automático: {documentReference.kind}.</p>}
-              {documentReference.quoteRows.length>0 && <section aria-label="Lista OCR para cotação" className="mt-2 space-y-1"><p className="font-medium">{documentReference.quoteRows.length} linhas reconhecidas para cotação</p><p>Confira o original. Nenhuma correspondência com o catálogo ou preço foi inferida.</p>{documentReference.quoteRows.map(row=><div key={row.line} className="flex flex-wrap items-center gap-2 border-t py-1"><p className="flex-1 break-words">{row.description} · {row.unit} · {row.quantity} · pág. {row.page}, linha {row.line} (OCR)</p><Button type="button" size="sm" variant="outline" onClick={()=>searchQuoteLine(row.description)}>Buscar no catálogo</Button></div>)}</section>}
+              {documentReference.quoteRows.length>0 && <section aria-label="Lista OCR para cotação" className="mt-2 space-y-1"><p className="font-medium">{documentReference.quoteRows.length} linhas reconhecidas para cotação</p><p>Confira o original. Nenhuma correspondência com o catálogo ou preço foi inferida.</p>{documentReference.quoteRows.map(row=><div key={row.line} className="flex flex-wrap items-center gap-2 border-t py-1"><p className="flex-1 break-words">{row.description} · {row.unit} · {row.quantity} · pág. {row.page}, linha {row.line} (OCR)</p><Button type="button" size="sm" variant="outline" onClick={()=>searchQuoteLine(row)}>Buscar no catálogo</Button></div>)}</section>}
               {documentReference.referenceOnly && !documentReference.quoteRows.length && <p className="mt-2 font-medium">Texto reconhecido sem campos estruturados. Consulte o original ou analise novamente abaixo, sem sair da venda.</p>}
               {conversationId && <CrmPrivateDocumentPilot key={documentReference.messageId} contactId={contactId} conversationId={conversationId} messageId={documentReference.messageId} entryPoint="conversation" historical={documentReference.origin==='historical_reference'} />}
               {documentReference.items.length > 0 && <div className="mt-2 space-y-1">
@@ -451,6 +462,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </label>
           </div>
           {productSearch.trim() && <div role="status" className="text-xs space-y-1">{productsLoading?'Consultando produtos…':`${searchMatches.length} produto(s) encontrado(s) no filtro atual.`}{!productsLoading&&searchMatches.length===0&&<p>Sem correspondência nesta busca. Edite os termos ou confira o filtro; não significa ausência definitiva no catálogo.</p>}{searchMatches.slice(0,8).map(p=><p key={p.id}>{p.name} · {p.sku} · {p.unit}</p>)}</div>}
+          {selectedQuoteRow&&<div className="rounded border p-2 text-xs"><p>Solicitado: {selectedQuoteRow.description} · {selectedQuoteRow.quantity} {selectedQuoteRow.unit}</p><Button type="button" variant="ghost" size="sm" onClick={()=>setQuoteSelection(null)}>Limpar referência de quantidade</Button></div>}
+          {approximateMatches.length>0&&<div className="space-y-1 text-xs"><p>Possíveis correspondências — confira o original, não são equivalências confirmadas.</p>{approximateMatches.map(({product:p})=><div key={p.id} className="flex flex-wrap items-center gap-2"><span>{p.name} · {p.sku} · {p.unit}</span><Button type="button" size="sm" variant="outline" onClick={()=>setProductSearch(p.sku||p.name)}>Consultar candidato</Button></div>)}</div>}
           <div className="space-y-1">
             <Label className="text-[11px] text-muted-foreground">Total negociado</Label>
             <Input type="number" min="0" step="0.01" className="h-9" value={negotiatedTotal} placeholder="Opcional — calcula o desconto" onChange={e => {
@@ -507,6 +520,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                   type="number" inputMode="decimal" className="h-8 text-xs" value={item.commercial_quantity}
                   onChange={(e) => updateItem(index, { commercial_quantity: Number(e.target.value) })}
                 />
+                {selectedQuoteRow&&item.product_id&&<div className="text-xs">{quoteQuantityFor(item)!==null?<Button type="button" size="sm" variant="outline" onClick={()=>{const q=quoteQuantityFor(item);if(q!==null){updateItem(index,{commercial_quantity:q,quantity:q});setQuoteSelection(null);}}}>Usar {selectedQuoteRow.quantity} {selectedQuoteRow.unit} nesta linha</Button>:<p>Confira variante e unidade comercial; quantidade da lista não reaproveitável diretamente.</p>}</div>}
                 <CurrencyInput
                   className="h-8 w-full min-w-0 text-right text-xs tabular-nums"
                   aria-label="Valor unitário"

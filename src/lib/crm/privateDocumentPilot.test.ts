@@ -1,4 +1,4 @@
-import { matchesSaleProduct } from './saleProductSearch';
+import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from './saleProductSearch';
 import { createElement } from 'react';
 // Browser SSR entry avoids Node's CommonJS stream dependency in the ESM test bundle.
 import { renderToStaticMarkup } from 'react-dom/server.browser';
@@ -245,3 +245,18 @@ test('R06 quote-list source restrictions and reference fallback',()=>{
  for(const q of ['ALF-060-M','ALF-060-BRANCO','60g alfajor','chocolate branco','100800060'])assert.equal(matchesSaleProduct(p,variants,q),true,q);
  for(const q of ['chocotone','ganache','branco amargo','barra 50g'])assert.equal(matchesSaleProduct(p,variants,q),false,q);
  });
+
+test('CRM quote quantity only reuses compatible direct integer pieces',()=>{
+ const row={unit:'PC',quantity:'17,00'};
+ assert.equal(reusableQuoteQuantity(row,'un',null),17);
+ assert.equal(reusableQuoteQuantity(row,'un',{commercial_unit_label:'bandeja',conversion_factor:18}),null);
+ assert.equal(reusableQuoteQuantity(row,'g',null),null);
+ assert.equal(reusableQuoteQuantity({...row,quantity:'17,50'},'un',null),null);
+ assert.equal(reusableQuoteQuantity(row,'un',{commercial_unit_label:'un',conversion_factor:1,composition_mode:'composite'}),null);
+});
+test('CRM approximate suggestions preserve numeric tokens and require corroborating exact words',()=>{
+ const p={id:'p',name:'BARRA CHOCOLATE TRADICIONAL 50G',sku:'B50'};
+ assert.equal(approximateSaleCandidates([p],[],'BARRA CHOCOLATE TRADICIONL 50g')[0]?.product.id,'p');
+ assert.equal(approximateSaleCandidates([p],[],'BARRA CHOCOLATE TRADICIONL 25g').length,0);
+ assert.equal(approximateSaleCandidates([p],[],'CHOCOTONE CHOCOLATE 50g').length,0);
+});
