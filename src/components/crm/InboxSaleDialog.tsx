@@ -33,6 +33,7 @@ import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
 import { OFFICIAL_WHATSAPP_PRODUCT_NAMES, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
+import { matchesSaleProduct } from '@/lib/crm/saleProductSearch';
 import { resolveDirectSalePriceAdvice } from '@/lib/operations/commercialPricing';
 
 interface SaleItem {
@@ -67,7 +68,7 @@ const CHANNELS: Array<[string, string]> = [
 
 export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId, contactName, contactHandle, onCreated, onSaleCreated, documentEvidence }: InboxSaleDialogProps) {
   const documentReference = open ? getCrmSaleDocumentReference(documentEvidence, contactId, conversationId) : null;
-  const { products } = useProductsList();
+  const { products, loading:productsLoading } = useProductsList();
   const commercialPresentations = useCommercialPresentations();
   const inventory = useAppStore((state) => state.inventory);
   useInventorySync();
@@ -110,14 +111,12 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const saveInFlightRef = useRef(false);
   const saleRequestKeyRef = useRef<string | null>(null);
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && matchesSaleProduct(product,variants,productSearch)),[products,variants,productSearch,onlyFinishedProducts]);
+  const searchQuoteLine = (description:string) => {setProductSearch(description);setOnlyFinishedProducts(false);searchInputRef.current?.focus();};
   const visibleProducts = useMemo(() => {
-    const term = productSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    return products.filter(product => {
-      const searchable = (product.name + ' ' + (product.sku ?? '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-      const isSelected = items.some(item => item.product_id === product.id);
-      return (isSelected || !onlyFinishedProducts || product.category === 'Doces') && (!term || searchable.includes(term) || isSelected);
-    });
-  }, [products, productSearch, onlyFinishedProducts, items]);
+    return products.filter(product => searchMatches.some(match=>match.id===product.id)||items.some(item=>item.product_id===product.id));
+  },[products,searchMatches,items]);
   const subtotal = useMemo(() => items.reduce((acc, item) => acc + getOrderItemLineTotal(item), 0), [items]);
   const total = Math.max(0, subtotal - discount + shipping);
   const getOfficialPriceAdvice = (item: SaleItem): { amount: number; totalQuantity: number; unitLabel: string } | null => {
@@ -388,7 +387,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
               <summary className="cursor-pointer font-semibold">{documentReference.operatorPurpose??documentReference.kind} conferido nesta conversa · referência para a venda</summary>
               <p className="mt-2 text-muted-foreground">Somente leitura da sessão. Confira no documento original; não preenche itens, preços, pagamento ou estoque automaticamente.{documentReference.partial ? ' Leitura parcial.' : ''}{documentReference.origin === 'historical_reference' ? ' Referência histórica; autenticidade não verificada.' : ''}</p>
               {documentReference.operatorPurpose && <p>Finalidade indicada pelo operador: {documentReference.operatorPurpose}. Tipo automático: {documentReference.kind}.</p>}
-              {documentReference.quoteRows.length>0 && <section aria-label="Lista OCR para cotação" className="mt-2 space-y-1"><p className="font-medium">{documentReference.quoteRows.length} linhas reconhecidas para cotação</p><p>Confira o original. Nenhuma correspondência com o catálogo ou preço foi inferida.</p>{documentReference.quoteRows.map(row=><p key={row.line} className="break-words">{row.description} · {row.unit} · {row.quantity} · pág. {row.page}, linha {row.line} (OCR)</p>)}</section>}
+              {documentReference.quoteRows.length>0 && <section aria-label="Lista OCR para cotação" className="mt-2 space-y-1"><p className="font-medium">{documentReference.quoteRows.length} linhas reconhecidas para cotação</p><p>Confira o original. Nenhuma correspondência com o catálogo ou preço foi inferida.</p>{documentReference.quoteRows.map(row=><div key={row.line} className="flex flex-wrap items-center gap-2 border-t py-1"><p className="flex-1 break-words">{row.description} · {row.unit} · {row.quantity} · pág. {row.page}, linha {row.line} (OCR)</p><Button type="button" size="sm" variant="outline" onClick={()=>searchQuoteLine(row.description)}>Buscar no catálogo</Button></div>)}</section>}
               {documentReference.referenceOnly && !documentReference.quoteRows.length && <p className="mt-2 font-medium">Texto reconhecido sem campos estruturados. Consulte o original ou analise novamente abaixo, sem sair da venda.</p>}
               {conversationId && <CrmPrivateDocumentPilot key={documentReference.messageId} contactId={contactId} conversationId={conversationId} messageId={documentReference.messageId} entryPoint="conversation" historical={documentReference.origin==='historical_reference'} />}
               {documentReference.items.length > 0 && <div className="mt-2 space-y-1">
@@ -445,12 +444,13 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Input aria-label="Buscar produto para venda" className="h-8 min-w-[180px] flex-1 text-xs" placeholder="Buscar produto ou SKU..." value={productSearch} onChange={e => setProductSearch(e.target.value)} />
+            <Input ref={searchInputRef} aria-label="Buscar produto para venda" className="h-8 min-w-[180px] flex-1 text-xs" placeholder="Buscar produto, variante ou SKU..." value={productSearch} onChange={e => setProductSearch(e.target.value)} />
             <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
               <input type="checkbox" checked={onlyFinishedProducts} onChange={e => setOnlyFinishedProducts(e.target.checked)} />
               Somente doces
             </label>
           </div>
+          {productSearch.trim() && <div role="status" className="text-xs space-y-1">{productsLoading?'Consultando produtos…':`${searchMatches.length} produto(s) encontrado(s) no filtro atual.`}{!productsLoading&&searchMatches.length===0&&<p>Sem correspondência nesta busca. Edite os termos ou confira o filtro; não significa ausência definitiva no catálogo.</p>}{searchMatches.slice(0,8).map(p=><p key={p.id}>{p.name} · {p.sku} · {p.unit}</p>)}</div>}
           <div className="space-y-1">
             <Label className="text-[11px] text-muted-foreground">Total negociado</Label>
             <Input type="number" min="0" step="0.01" className="h-9" value={negotiatedTotal} placeholder="Opcional — calcula o desconto" onChange={e => {

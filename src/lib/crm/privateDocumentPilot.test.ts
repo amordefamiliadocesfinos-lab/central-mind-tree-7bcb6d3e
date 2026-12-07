@@ -1,3 +1,4 @@
+import { matchesSaleProduct } from './saleProductSearch';
 import { createElement } from 'react';
 // Browser SSR entry avoids Node's CommonJS stream dependency in the ESM test bundle.
 import { renderToStaticMarkup } from 'react-dom/server.browser';
@@ -237,3 +238,10 @@ test('R06 quote-list source restrictions and reference fallback',()=>{
  const raw={authority:'consultivo_nao_homologado',documentKind:'Tipo não identificado',operatorPurpose:'Lista para cotação',hints:[],documentItems:[],textPages:[{page:1,source:'ocr',text:text+'linha ambígua'}],imageQuality:{status:'text_without_fields',confidence:90}};
  const e=projectCrmDocumentEvidence(scope,raw);assert.ok(e);assert.equal(e.referenceOnly,true);assert.equal(e.quoteRows,undefined);assert.equal(getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId)?.quoteRows.length,0);
 });
+
+ test('CRM sale search finds master and variant SKU, independent terms, never combines different variants',()=>{
+ const p={id:'p',name:'ALFAJOR ARTESANAL 60G DOCE DE LEITE',sku:'ALF-060-M'};
+ const variants=[{product_id:'p',variant_name:'Chocolate Branco',sku:'ALF-060-BRANCO'},{product_id:'p',variant_name:'Meio Amargo',sku:'100800060'},{product_id:'other',variant_name:'Ganache',sku:'OTHER'}];
+ for(const q of ['ALF-060-M','ALF-060-BRANCO','60g alfajor','chocolate branco','100800060'])assert.equal(matchesSaleProduct(p,variants,q),true,q);
+ for(const q of ['chocotone','ganache','branco amargo','barra 50g'])assert.equal(matchesSaleProduct(p,variants,q),false,q);
+ });
