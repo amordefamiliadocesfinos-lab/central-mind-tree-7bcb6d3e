@@ -441,10 +441,22 @@ async function suggestCrmReplyCore(
       && !/\b(pix|pagamento|frete|prazo|desconto|precos?|valores?|quanto custa|quanto sai)\b/.test(question)) {
       try {
         const platform = context.conversation?.platformId ?? null;
-        const rows = await (options?.knowledgeFetcher ?? defaultCrmKnowledgeFetcher)(platform);
-        const matches = rows.filter(row => row.platformId === null || row.platformId === platform)
-          .filter(row => row.question.trim() === 'Quais sabores de trufa vocês trabalham?');
-        const answer = matches.length === 1 ? matches[0].answer.trim() : '';
+        const faq = 'Quais sabores de trufa vocês trabalham?';
+        let answers: string[];
+        if (options?.knowledgeFetcher) {
+          answers = (await options.knowledgeFetcher(platform))
+            .filter(row => (row.platformId === null || row.platformId === platform) && row.question.trim() === faq)
+            .map(row => row.answer);
+        } else {
+          // Consulta exata: não depender do limite de 40 FAQs genéricas.
+          let query = supabase.from('digital_knowledge_base').select('answer')
+            .eq('is_active', true).eq('question', faq).limit(2);
+          query = platform ? query.or(`platform_id.is.null,platform_id.eq.${platform}`) : query.is('platform_id', null);
+          const {data,error} = await query;
+          if (error) throw error;
+          answers = (data ?? []).map(row => row.answer);
+        }
+        const answer = answers.length === 1 ? answers[0]?.trim() ?? '' : '';
         if (answer && !/R\$|\b(?:estoque|dispon[ií]ve(?:l|is)|pronta entrega|hoje|agora)\b/i.test(answer)
           && !hasUnverifiedPaymentCredentials(answer)) {
           const reply = answer + ' Esses são os sabores do catálogo; preciso conferir quais estão disponíveis no momento.';
