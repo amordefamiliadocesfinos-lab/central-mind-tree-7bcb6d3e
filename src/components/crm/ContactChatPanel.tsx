@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { normalizeCrmStage } from '@/lib/crm/model';
 import { completeCrmReactivationIfDue } from '@/lib/crm/reactivation';
 import { suggestCrmResultFromContext } from '@/lib/crm/aiResultSuggestion';
-import { buildCrmAiContext, isCrmAiPerformanceLoggingEnabled } from '@/lib/crm/aiContext';
+import { buildCrmAiContext, isCrmAiPerformanceLoggingEnabled, normalizeCrmAiMessageContent } from '@/lib/crm/aiContext';
 import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
 import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
@@ -180,7 +180,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     ? isInstagramCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow)
     : isMetaCustomerServiceWindowOpen(conversationMeta?.last_inbound_at, clockNow));
   const windowPresentation = getMetaWindowPresentation(conversationMeta?.last_inbound_at, clockNow);
-  const latestReviewableAudio=prioritizeLatestAudioReview(import.meta.env.VITE_SUPABASE_URL,conversationId,knownConversationId,conversationMeta?.channel,loading,messages);
+  const latestReviewableAudio=normalizeCrmAiMessageContent(messages[messages.length-1]).contentAvailability==='audio_untranscribed'?prioritizeLatestAudioReview(import.meta.env.VITE_SUPABASE_URL,conversationId,knownConversationId,conversationMeta?.channel,loading,messages):null;
   const reviewedGuidance=useMemo(()=>buildReviewedMediaGuidance({contactId,conversationId,knownConversationId,messages,document:documentEvidence,audio:audioEvidence,video:videoEvidence,loading,canPrepareReply:!commercialOptOut&&!outboundBlocked&&!metaWindowClosed&&conversationMeta?.channel==='whatsapp'&&isCustomerReply}),[contactId,conversationId,knownConversationId,messages,documentEvidence,audioEvidence,videoEvidence,loading,commercialOptOut,outboundBlocked,metaWindowClosed,conversationMeta?.channel,isCustomerReply]);
   const windowEvidenceMismatch = Boolean(!isInstagramConversation && knownConversationId && conversationId === knownConversationId && conversationMeta && hasMetaWindowEvidenceMismatch(knownLastInboundAt, conversationMeta.last_inbound_at));
 
