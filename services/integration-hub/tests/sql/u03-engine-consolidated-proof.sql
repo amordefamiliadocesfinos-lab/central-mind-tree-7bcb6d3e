@@ -150,7 +150,7 @@ END $$;
 RESET ROLE;
 -- R1.09: exercise exact incremental migration inside disposable transaction.
 \ir ../../../../drizzle/migrations/0034_sho_f12_r109_terminal_discovery.sql
-DO $
+DO $$
 DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; b uuid:='f81cb160-badf-4382-863e-b8fd78bdfe7a';
  l uuid; x jsonb; w text; t bigint; h jsonb:='{}'; sn text; st text; ph text; n bigint;
 BEGIN
@@ -186,11 +186,11 @@ BEGIN
  ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=b AND order_sn='R109SHIPPED')='pending';
  ASSERT (SELECT count(*) FROM public.orders)=n;
  ASSERT public.finish_shopee_d11_discovery(a,l,1,repeat('a',64),h)->>'status' IS DISTINCT FROM 'finished';
-END $;
+END $$;
 \echo SHO_F12_R109_TERMINAL_DISCOVERY_PASS
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
 SET LOCAL ROLE authenticated;
-DO $ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; r jsonb; q uuid:=gen_random_uuid(); cfg jsonb; BEGIN
+DO $$ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; r jsonb; q uuid:=gen_random_uuid(); cfg jsonb; BEGIN
  r:=public.read_shopee_engine_admin_accounts();
  IF (SELECT count(*) FROM jsonb_array_elements(r->'accounts') x WHERE x->>'policy_permanent'='true' AND x->'expires_at'='null'::jsonb AND x->>'name' IN ('SHOPEE ADÃO','SHOPEE VIVIANE','SHOPEE CELIVIO','SHOPEE PRISCILA'))<>4 THEN RAISE EXCEPTION 'permanent admin projection mismatch %',r; END IF;
  cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',false,'label',false,'refresh',false),'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-60,'expires_at','infinity','fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff','shipping_evidence_ref','SHO-D11/fixture','document_type','NORMAL_AIR_WAYBILL');
