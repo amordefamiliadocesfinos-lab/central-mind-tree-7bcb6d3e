@@ -66,8 +66,8 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
 
   if (Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) throw new Error('Informe o custo logístico em centavos.');
   if (input.status === 'pago') {
-    const {data: account,error} = await supabase.from('financial_accounts').select('id').eq('id',input.accountId!).eq('is_active',true).maybeSingle();
-    if(error || !account) throw new Error('Selecione uma conta financeira ativa.');
+    const {data: account,error} = await supabase.from('financial_accounts').select('id').eq('id',input.accountId!).eq('is_active',true).in('type',['banco','caixa']).maybeSingle();
+    if(error || !account) throw new Error('Selecione uma conta bancária ou caixa ativo. Compra de frete no cartão deve ser registrada como despesa de cartão, sem baixa de caixa.');
   }
   const categoryId = await ensureLogisticsCategory();
   const today = new Date().toISOString().slice(0, 10);

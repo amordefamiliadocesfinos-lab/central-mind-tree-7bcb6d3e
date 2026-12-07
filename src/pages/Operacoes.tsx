@@ -1,3 +1,4 @@
+import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useContacts } from '@/hooks/useContacts';
@@ -370,7 +371,7 @@ export default function Operacoes() {
     price_override: number | null;
     unit: string | null;
   }>>([]);
-  const [financialAccounts, setFinancialAccounts] = useState<Array<{ id: string; name: string }>>([]);
+  const [financialAccounts, setFinancialAccounts] = useState<CommercialAccount[]>([]);
   const [glucodrySealedSacks, setGlucodrySealedSacks] = useState<number | null>(null);
   const [chocolateSealedSacks, setChocolateSealedSacks] = useState<Record<string,number> | null>(null);
   const [amendoimSealedSacks, setAmendoimSealedSacks] = useState<number | null>(null);
@@ -407,7 +408,7 @@ export default function Operacoes() {
   }, [showSaleDialog]);
 
   useEffect(() => {
-    supabase.from('financial_accounts').select('id,name').eq('is_active', true).order('name')
+    supabase.from('financial_accounts').select('id,name,type').eq('is_active', true).order('name')
       .then(({ data }) => setFinancialAccounts(data || []));
   }, []);
 
@@ -522,6 +523,10 @@ export default function Operacoes() {
   };
 
   const handleCreateOrder = async () => {
+    if ((newSale.payment_status === 'pago' || newSale.financial_account_id) && !commercialCashAccounts(financialAccounts).some(a => a.id === newSale.financial_account_id)) {
+      toast.error('Selecione uma conta bancária ou caixa válida para o recebimento.');
+      return;
+    }
     if (missingSaleVariantProduct) {
       toast.error(`Selecione a variante física de ${missingSaleVariantProduct.name}.`);
       return;
@@ -550,7 +555,7 @@ export default function Operacoes() {
       toast.error('Informe o custo real do frete.');
       return;
     }
-    if (register_logistics_cost && logistics_cost_status === 'pago' && !logistics_cost_account_id) {
+    if (register_logistics_cost && logistics_cost_status === 'pago' && !commercialCashAccounts(financialAccounts).some(a => a.id === logistics_cost_account_id)) {
       toast.error('Selecione a conta que pagou o frete.');
       return;
     }
@@ -991,10 +996,10 @@ export default function Operacoes() {
                       </Select>
                     </div>
                     <div>
-                      <Label>{newSale.payment_status === 'pago' ? 'Conta que recebeu' : 'Conta prevista'}</Label>
+                      <Label>{newSale.payment_status === 'pago' ? 'Conta bancária ou caixa que recebeu' : 'Conta prevista para receber'}</Label>
                       <Select value={newSale.financial_account_id} onValueChange={v => setNewSale({ ...newSale, financial_account_id: v })}>
                         <SelectTrigger className="h-12"><SelectValue placeholder="Selecione" /></SelectTrigger>
-                        <SelectContent>{financialAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}</SelectContent>
+                        <SelectContent>{commercialCashAccounts(financialAccounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}</SelectContent>
                       </Select>
                     </div>
                   </div>
@@ -1234,14 +1239,14 @@ export default function Operacoes() {
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                               {newSale.logistics_cost_status === 'pago' && (
                                 <div>
-                                  <Label>Conta que pagou</Label>
+                                  <Label>Conta bancária ou caixa que pagou</Label>
                                   <Select
                                     value={newSale.logistics_cost_account_id}
                                     onValueChange={value => setNewSale({ ...newSale, logistics_cost_account_id: value })}
                                   >
                                     <SelectTrigger className="h-10"><SelectValue placeholder="Selecione" /></SelectTrigger>
                                     <SelectContent>
-                                      {financialAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}
+                                      {commercialCashAccounts(financialAccounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}
                                     </SelectContent>
                                   </Select>
                                 </div>
