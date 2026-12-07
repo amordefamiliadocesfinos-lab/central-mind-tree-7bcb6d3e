@@ -1,4 +1,4 @@
-import { getCrmSocialEventReviewHint, getCrmSocialContextReviewHint, getCrmQueuePreviewReviewHint } from './socialEventReview';
+import { getCrmSocialEventReviewHint, getCrmSocialContextReviewHint, getCrmQueuePreviewReviewHint, getCrmSelectedContextReviewHint } from './socialEventReview';
 
 function check(value: unknown, message: string) {
   if (!value) throw new Error('CRM F3 evento social: ' + message);
