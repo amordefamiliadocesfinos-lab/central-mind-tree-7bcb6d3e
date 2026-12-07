@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server.browser';
 import { CrmAssistantCard } from '../../components/crm/CrmAssistantCard';
 import test from 'node:test';
 import { historicalAttachmentReference, createHistoricalDocumentTransport, verifyHistoricalScope } from './historicalDocumentReview';
-import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext, structureCrmDocumentFields } from './privateDocumentAssistantEvidence';
+import { projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext, structureCrmDocumentFields, getCrmSaleDocumentReference } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
 import {canReviewPrivateConversationAttachment,createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -177,4 +177,26 @@ test('IMG03.2 actual assistant rendering differentiates loose fields and PDF ite
  for(const s of ['Evidência documental conferida','Campos avulsos de itens','não associam produto, quantidade e preço','Há valores textuais distintos','Página 1, linha 5','Página 1, linha 6','Embalagem A','linhas 10–12 · Texto PDF','Há totais declarados distintos','somente nesta sessão','não envia dados a IA externa'])assert.ok(markup.includes(s),s);
  assert.equal(summarizeCrmDocumentItems(e).differenceCents,null);
  console.log('CRM_IMG032_ASSISTANT_STRUCTURE_RENDER_PASS');
+});
+
+test('S3 R06 sale reference is scoped, read-only and preserves loose OCR fields',()=>{
+ const e=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Orçamento',partial:true,hints:[
+ {label:'Produto',value:'Trufas',page:1,line:2,source:'ocr'},
+ {label:'Quantidade declarada',value:'30',page:1,line:3,source:'ocr'},
+ {label:'Cliente',value:'Cliente sintético',page:1,line:4,source:'ocr'},
+ {label:'Valor total',value:'30,00',page:1,line:5,source:'ocr'},
+ {label:'Valor total',value:'31,00',page:1,line:6,source:'ocr'}
+ ]},'historical_reference');
+ assert.ok(e);
+ const original=JSON.stringify(e);
+ const ref=getCrmSaleDocumentReference(e,scope.contactId,scope.conversationId);
+ assert.ok(ref);assert.equal(ref.partial,true);assert.equal(ref.origin,'historical_reference');assert.equal(ref.items.length,0);
+ assert.deepEqual(ref.sections.map(x=>x.id),['amounts','unlinked']);
+ assert.equal(ref.sections[0].fields[0].distinctLiteralValues,true);
+ assert.ok(!JSON.stringify(ref).includes('Cliente sintético'));
+ assert.equal(getCrmSaleDocumentReference(e,uid(9),scope.conversationId),null);
+ assert.equal(getCrmSaleDocumentReference(e,scope.contactId,uid(9)),null);
+ assert.equal(getCrmSaleDocumentReference(e,scope.contactId,null),null);
+ assert.equal(getCrmSaleDocumentReference({...e,kind:'Comprovante de pagamento'},scope.contactId,scope.conversationId),null);
+ assert.equal(JSON.stringify(e),original);
 });

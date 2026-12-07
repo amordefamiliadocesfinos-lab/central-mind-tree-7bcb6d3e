@@ -121,3 +121,13 @@ export function describeCrmDocumentNextStep(e: CrmDocumentAssistantEvidence) {
   if(e.kind==='Pedido') return 'Conferir itens, quantidades, preços e disponibilidade com o pedido oficial antes de registrar.';
   return 'Conferir as informações documentais com a conversa e o cadastro, sem presumir titularidade ou fato comercial.';
 }
+
+/** R06: referência consultiva no formulário de venda, sem preencher pedido.
+ * Campos OCR avulsos continuam avulsos; não associar por posição. */
+export function getCrmSaleDocumentReference(e:CrmDocumentAssistantEvidence|null|undefined,contactId:string,conversationId:string|null|undefined){
+ if(!e||!conversationId||e.contactId!==contactId||e.conversationId!==conversationId||!['Pedido','Orçamento'].includes(e.kind))return null;
+ const sections=structureCrmDocumentFields(e).filter(section=>['reference','amounts','unlinked'].includes(section.id));
+ const items=e.items??[];
+ if(!sections.length&&!items.length)return null;
+ return {kind:e.kind,origin:e.origin,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
+}
