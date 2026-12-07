@@ -75,3 +75,8 @@ check(hint('Ok')?.includes('Possível interação social'), 'R02: confirmação 
 check(hint('ta bom')?.includes('Possível interação social') && hint('Tá bom!')?.includes('Possível interação social'), 'R02: confirmação com ou sem acento pede revisão');
 check(hint('Tá bom, quero 120 trufas') === null, 'R02: confirmação seguida de demanda comercial não é sinal social isolado');
 check(hint('Bom dia') === null && hint('Boa noite') === null && hint('Boa tarde') === null, 'R02: saudação inicial não é encerramento presumido');
+
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Tá bom!'}])?.includes('confirmação curta'), 'R05: leitura integral mantém confirmação curta');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Ok'},{direction:'inbound',message_type:'text',content:'Quero 120 trufas'}])?.includes('solicitação anterior'), 'R05: confirmação não apaga demanda pendente');
+check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Ok, quero 120 trufas'}])===null, 'R05: demanda na própria mensagem não é confirmação isolada');
+check(getCrmSelectedContextReviewHint([{direction:'inbound',message_type:'text',content:'Ok'}],false)===null, 'R05: não cria obrigação de resposta');
