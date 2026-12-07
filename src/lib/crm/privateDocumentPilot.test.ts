@@ -260,3 +260,9 @@ test('CRM approximate suggestions preserve numeric tokens and require corroborat
  assert.equal(approximateSaleCandidates([p],[],'BARRA CHOCOLATE TRADICIONL 25g').length,0);
  assert.equal(approximateSaleCandidates([p],[],'CHOCOTONE CHOCOLATE 50g').length,0);
 });
+
+ test('CRM quantity reuse refuses missing unit and non-unit presentation',()=>{
+ assert.equal(reusableQuoteQuantity({unit:'UN',quantity:'17,00'},null,null),null);
+ assert.equal(reusableQuoteQuantity({unit:'UN',quantity:'17,00'},'un',{commercial_unit_label:'kit',conversion_factor:1}),null);
+ assert.equal(reusableQuoteQuantity({unit:'UN',quantity:'0,00'},'un',null),null);
+ });
