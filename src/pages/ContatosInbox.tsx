@@ -920,6 +920,7 @@ export default function ContatosInbox() {
       // R03: a etiqueta continua excluindo da sessão de atendimento. A lista
       // permite busca explícita e sinaliza fato posterior para decisão humana.
       const excludedReview = isOutOfQueue ? reviewExcluded(i, now) : null;
+      if (isOutOfQueue && q && !matchesSearch) return false;
       if (isOutOfQueue && !(q && matchesSearch) && !excludedReview) return false;
       if (taggedContactIds && !taggedContactIds.has(i.id)) return false;
       if (stageFilter !== 'all' && i.funnel_status !== stageFilter) return false;
@@ -1507,7 +1508,7 @@ export default function ContatosInbox() {
     </div>
   );
 
-  const registerOutcome = async (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin): Promise<boolean> => {
+  const registerOutcome = async (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin, onPersisted?: () => void): Promise<boolean> => {
     if (!selected) return false;
     // CRM-COR-04: trava de integridade — o formulário precisa pertencer ao atendimento atual.
     const currentContextKey = `${selected.id}|${selected.conversation_id ?? ''}`;
@@ -1526,6 +1527,7 @@ export default function ContatosInbox() {
     try {
       const result = await applyCanonicalAttendanceResult({ contactId: selected.id, conversationId: selected.conversation_id, resultCode, scheduledFor, selectionOrigin });
       persisted = true;
+      if (selectedContextRef.current === operationContextKey && pending.sessionScope === receiptScopeRef.current) onPersisted?.();
       const receipt: CrmWriteReceipt = { ...pending, label: result.label, dueAt: result.nextActionDate, actionTitle: result.nextActionLabel, resultCode, recordedAt: result.recordedAt, status: 'reading' };
       putWriteReceipt(operationContextKey, receipt);
       // A gravação pertence ao contato capturado acima. Depois dela, só efeitos
@@ -1649,7 +1651,7 @@ export default function ContatosInbox() {
     }
   };
 
-  const snoozeSelected = async (when: number | string): Promise<boolean> => {
+  const snoozeSelected = async (when: number | string, onPersisted?: () => void): Promise<boolean> => {
     if (!selected) return false;
     const key = `${selected.id}|${selected.conversation_id ?? ''}`;
     const previous = writeReceiptsRef.current[key];
@@ -1662,6 +1664,7 @@ export default function ContatosInbox() {
     try {
       const dueAt = await snoozeAttendance({ contactId: selected.id, conversationId: selected.conversation_id, when });
       persisted = true;
+      if (selectedContextRef.current === key && pending.sessionScope === receiptScopeRef.current) onPersisted?.();
       const receipt: CrmWriteReceipt = { ...pending, dueAt, status: 'reading' };
       putWriteReceipt(key, receipt);
       if (selectedContextRef.current !== key) return true;
