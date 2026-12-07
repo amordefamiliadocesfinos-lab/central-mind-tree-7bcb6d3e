@@ -1,4 +1,4 @@
-import { getCrmPriority, type CrmPriorityInput } from './priority';
+import { getCrmPriority, getCrmOutOfQueueReview, type CrmPriorityInput } from './priority';
 import { getOfficialCrmTaskDueAt } from './officialTask';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -210,3 +210,21 @@ const existingTaskStillDue = getCrmPriority({
 assert(existingTaskStillDue.operational,
   'a revisão sem fato novo não conclui nem oculta tarefa oficial vencida');
 
+
+ // R03: etiqueta preservada; somente novo fato comprovado pede revisão.
+const excludedAt = '2026-08-27T19:00:00Z';
+const excludedInbound = { status:'open', needs_reply:true, last_inbound_at:'2026-08-27T20:00:00Z', last_outbound_at:'2026-08-27T18:00:00Z' };
+assert(getCrmOutOfQueueReview(excludedInbound, excludedAt, now)==='new_inbound','R03 inbound posterior');
+assert(getCrmOutOfQueueReview(excludedInbound,'2026-08-27T20:00:00Z',now)===null,'R03 mesma mensagem não reaparece após nova retirada');
+assert(getCrmOutOfQueueReview({...excludedInbound,last_outbound_at:'2026-08-27T20:01:00Z'},excludedAt,now)===null,'R03 resposta posterior não reabre');
+assert(getCrmOutOfQueueReview({...excludedInbound,commercial_opt_out:true},excludedAt,now)===null,'R03 opt-out preservado');
+assert(getCrmOutOfQueueReview(excludedInbound,null,now)===null,'R03 data de retirada desconhecida');
+assert(getCrmOutOfQueueReview({...excludedInbound,last_inbound_at:'2026-08-28T20:00:00Z'},excludedAt,now)===null,'R03 data futura inválida');
+const excludedTask = { status:'resolved', official_task_present:true, next_action_date:'2026-08-27T20:00:00Z' };
+assert(getCrmOutOfQueueReview(excludedTask,excludedAt,now)==='due_commitment','R03 tarefa oficial devida após retirada');
+assert(getCrmOutOfQueueReview({...excludedTask,official_task_present:false},excludedAt,now)===null,'R03 intenção sem tarefa não reabre');
+assert(getCrmOutOfQueueReview({...excludedTask,next_action_date:'2026-08-27T20:30:00Z'},excludedAt,now)===null,'R03 compromisso futuro não antecipa');
+assert(getCrmOutOfQueueReview(excludedTask,'2026-08-27T20:05:00Z',now)===null,'R03 compromisso já conhecido na retirada não reaparece');
+assert(getCrmOutOfQueueReview({status:'open',return_at:'2026-08-27T20:00:00Z'},excludedAt,now)==='due_commitment','R03 retorno de fato devido');
+assert(getCrmOutOfQueueReview({status:'resolved',reactivation_at:'2026-08-27T20:00:00Z'},excludedAt,now)==='due_commitment','R03 reativação devida');
+assert(getCrmOutOfQueueReview({...excludedTask,last_outbound_at:'2026-08-27T20:01:00Z'},excludedAt,now)==='due_commitment','R03 envio não conclui tarefa');
