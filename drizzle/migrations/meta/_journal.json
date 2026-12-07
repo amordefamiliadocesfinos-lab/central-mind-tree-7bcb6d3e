@@ -232,6 +232,13 @@
       "when": 1796673600000,
       "tag": "0032_fin_commercial_cash_account_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796675303614,
+      "tag": "0033_fin_op02_apply_pending_0032_verified",
+      "breakpoints": true
     }
   ]
 }
