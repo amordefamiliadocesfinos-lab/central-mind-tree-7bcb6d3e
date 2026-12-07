@@ -69,3 +69,9 @@ check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',co
 check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Preciso falar de um assunto pessoal'}])?.includes('Possível assunto pessoal'), 'RR03: explicit personal context only');
 check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Bom dia'}]) === null, 'RR03: no fabricated signal from ordinary text');
 check(getCrmSocialContextReviewHint([{direction:'outbound',message_type:'text',content:longOffer}]) === null, 'RR03: own outbound not classified');
+
+ // S3 R02: confirmação curta observada na operação, sem confundir saudação com encerramento.
+check(hint('Ok')?.includes('Possível interação social'), 'R02: confirmação curta pede revisão');
+check(hint('ta bom')?.includes('Possível interação social') && hint('Tá bom!')?.includes('Possível interação social'), 'R02: confirmação com ou sem acento pede revisão');
+check(hint('Tá bom, quero 120 trufas') === null, 'R02: confirmação seguida de demanda comercial não é sinal social isolado');
+check(hint('Bom dia') === null && hint('Boa noite') === null && hint('Boa tarde') === null, 'R02: saudação inicial não é encerramento presumido');
