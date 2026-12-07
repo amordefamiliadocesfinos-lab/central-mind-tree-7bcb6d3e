@@ -455,6 +455,10 @@ async function run() {
   assert((await suggestCrmReplyFromContext(context({},[inbound('Quais sabores de trufa e preço? Tem pronta entrega?')]),stockOptions)).reply===null,'R05 não omitir outra necessidade dinâmica');
   assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null,'R05 decisão operacional preservada');
 
+  assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,knowledgeFetcher:async()=>[{...flavorFaq,platformId:'other-channel'}]})).reply===null,'R05 FAQ de outro canal não serve');
+  assert((await suggestCrmReplyFromContext(context({},[inbound('Quais sabores de trufa?'),outbound('Catálogo enviado.'),inbound('Tem pronta entrega?')]),stockOptions)).reply===null,'R05 não recuperar pergunta já respondida');
+  assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,knowledgeFetcher:async()=>{throw Error('fonte indisponível')}})).reply===null,'R05 falha da fonte mantém abstenção');
+
   // M. Normalização nunca envia mensagem nem inventa texto.
   const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
   assert(empty.reply === null, 'H/I: resposta vazia vira null; nada é enviado automaticamente.');
