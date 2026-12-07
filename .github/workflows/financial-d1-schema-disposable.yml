@@ -36,6 +36,8 @@ on:
       - 'supabase/tests/fin_op02_card_reviewed_residual_disposable.sql'
       - 'supabase/tests/fin_g3_owner_policy_disposable.sql'
       - 'drizzle/migrations/0027_fin_g3_owner_policy.sql'
+      - 'drizzle/migrations/0032_fin_commercial_cash_account_guard.sql'
+      - 'supabase/tests/fin_commercial_cash_account_disposable.sql'
       - 'docs/architecture/proposals/FIN_E3_OPERATIONS_SESSION_CANDIDATE_NAO_APLICAR.sql'
       - 'supabase/tests/fin_e3_operation_claims_concurrency_disposable.sh'
       - 'supabase/tests/fin_e3_core_trigger_contract_disposable.sql'
@@ -190,3 +192,10 @@ jobs:
         env:
           PGPASSWORD: localtest
         run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_gr01_staged_cut_disposable.sql
+
+      - name: Commercial account type guard (isolated fixture)
+        env:
+          PGPASSWORD: localtest
+        run: |
+          createdb -h localhost -U postgres fin_commercial_cash_disposable
+          psql -X -h localhost -U postgres -d fin_commercial_cash_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_commercial_cash_account_disposable.sql
