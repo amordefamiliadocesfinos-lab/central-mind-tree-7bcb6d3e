@@ -24,6 +24,7 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
    shop_id:p.p_shop,order_sn:p.p_order,payload_hash:p.p_hash,payload:p.p_payload,
    official_request_id:p.p_request,request_started_at:p.p_started,response_received_at:p.p_received}),
   readIntake:p=>{
+   if(p.remainingMs!==undefined&&!Number.isFinite(p.remainingMs))return null;
    const timeoutMs=p.remainingMs===undefined?5000:Math.min(15000,Math.floor(p.remainingMs));
    if(!Number.isFinite(timeoutMs)||timeoutMs<1)return null;
    return invoke('shopee.d11.intake.read',{...scopeData(p),observation_id:p.observationId},timeoutMs);
