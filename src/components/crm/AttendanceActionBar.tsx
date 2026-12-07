@@ -16,8 +16,8 @@ interface Props {
   writeBlocked?: boolean;
   /** CRM-COR-01/04: identidade do atendimento (contato+conversa) dono deste formulário. */
   contextKey: string;
-  onOutcome: (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin) => Promise<boolean>;
-  onSnooze: (when: number | string) => Promise<boolean>;
+  onOutcome: (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin, onPersisted?: () => void) => Promise<boolean>;
+  onSnooze: (when: number | string, onPersisted?: () => void) => Promise<boolean>;
   /** Abertura ou pré-seleção explícita, de uso único e vinculada à conversa. */
   openModeRequest?: CrmAttendanceOpenRequest | null;
   onOpenModeRequestHandled?: (id: number) => void;
@@ -118,6 +118,18 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
     return () => cancelAnimationFrame(frame);
   }, [mode, reviewRequest, formPortalTarget, contextKey]);
 
+  // R04: o escritor já retornou sucesso; a releitura pode continuar.
+  // Fechar o formulário submetido e sincronizar o pai antes do recibo.
+  const closePersistedForm = (submittedContextKey: string) => {
+    if (currentContextKeyRef.current !== submittedContextKey) return;
+    setMode(null);
+    onModeChange?.(null);
+    setResultCode('');
+    setResultSearch('');
+    setSelectionOrigin('manual');setSuggestionReview(undefined);
+    setDate(''); setTime('');
+  };
+
   const submitResult = async () => {
     if (!resultCode || (needsReturnDate && !date) || busy || writeBlocked || resultWriteInFlight.current || (suggestionReview&&!suggestionReview.isCurrent())) return;
     resultWriteInFlight.current = true;
@@ -126,13 +138,14 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
     try {
       // O fluxo canônico devolve sucesso real. Falha de persistência mantém
       // formulário, Resultado e data para permitir corrigir/tentar de novo.
-      const confirmed = await onOutcome(resultCode, getCrmResultScheduledFor(resultCode, date, time), submittedContextKey, selectionOrigin);
-      if (!confirmed || currentContextKeyRef.current !== submittedContextKey) return;
-      setMode(null);
-      setResultCode('');
-      setResultSearch('');
-      setSelectionOrigin('manual');setSuggestionReview(undefined);
-      setDate(''); setTime('');
+      let closed = false;
+      const onPersisted = () => {
+        if (closed) return;
+        closed = true;
+        closePersistedForm(submittedContextKey);
+      };
+      const confirmed = await onOutcome(resultCode, getCrmResultScheduledFor(resultCode, date, time), submittedContextKey, selectionOrigin, onPersisted);
+      if (confirmed) onPersisted();
     } finally {
       resultWriteInFlight.current = false;
       setSubmittingResult(false);
@@ -145,9 +158,13 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
     setSubmittingResult(true);
     const submittedContextKey = contextKey;
     try {
-      if (await onSnooze(when) && currentContextKeyRef.current === submittedContextKey) {
-        setMode(null); setDate(''); setTime('');
-      }
+      let closed = false;
+      const onPersisted = () => {
+        if (closed) return;
+        closed = true;
+        closePersistedForm(submittedContextKey);
+      };
+      if (await onSnooze(when, onPersisted)) onPersisted();
     } finally { resultWriteInFlight.current = false; setSubmittingResult(false); }
   };
 
