@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarClock, CheckCircle2, ChevronDown, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,8 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
   const [submittingResult, setSubmittingResult] = useState(false);
   const resultWriteInFlight = useRef(false);
   const handledOpenRequestRef = useRef<{ id: number; contextKey: string } | null>(null);
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const currentContextKeyRef = useRef(contextKey);
   currentContextKeyRef.current = contextKey;
   const selectedResult = CRM_CANONICAL_RESULTS.find(result => result.code === resultCode);
@@ -121,7 +123,7 @@ export function AttendanceActionBar({ busy = false, writeBlocked = false, contex
   // R04: o escritor já retornou sucesso; a releitura pode continuar.
   // Fechar o formulário submetido e sincronizar o pai antes do recibo.
   const closePersistedForm = (submittedContextKey: string) => {
-    if (currentContextKeyRef.current !== submittedContextKey) return;
+    if (!mountedRef.current || currentContextKeyRef.current !== submittedContextKey) return;
     setMode(null);
     onModeChange?.(null);
     setResultCode('');
