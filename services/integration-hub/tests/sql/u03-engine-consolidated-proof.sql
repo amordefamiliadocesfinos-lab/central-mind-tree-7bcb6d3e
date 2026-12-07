@@ -148,6 +148,46 @@ DO $$ DECLARE a uuid; x jsonb; l uuid; seen uuid[]:='{}'; i integer; BEGIN
  END LOOP;
 END $$;
 RESET ROLE;
+-- R1.09: exercise exact incremental migration inside disposable transaction.
+\ir ../../../../drizzle/migrations/0034_sho_f12_r109_terminal_discovery.sql
+DO $$
+DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; b uuid:='f81cb160-badf-4382-863e-b8fd78bdfe7a';
+ l uuid; x jsonb; w text; t bigint; h jsonb:='{}'; sn text; st text; ph text; n bigint;
+BEGIN
+ INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state) VALUES
+ (a,'R109SHIPPED','pending'),(a,'R109DELIVERED','pending'),(a,'R109COMPLETED','pending'),
+ (a,'R109READY','pending'),(a,'R109BLOCKED','blocked'),(b,'R109SHIPPED','pending');
+ x:=public.acquire_shopee_engine_preflight(a);
+ ASSERT x->>'status'='acquired',x::text;
+ l:=(x->>'lease_id')::uuid;
+ SELECT 'update_time:'||time_from||'-'||time_to||':cursor:'||coalesce(cursor,'root') INTO w
+ FROM public.shopee_cycle_state WHERE channel_account_id=a;
+ SELECT (public.admit_shopee_cycle_policy(a,'discover')->>'history_cutoff')::bigint+1 INTO t;
+ SELECT count(*) INTO n FROM public.orders;
+ INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
+ VALUES(a,'shopee_open_platform','live','order_list','/api/v2/order/get_order_list',w,repeat('a',64),clock_timestamp(),
+ '{"response":{"more":false,"order_list":[{"order_sn":"R109SHIPPED"},{"order_sn":"R109DELIVERED"},{"order_sn":"R109COMPLETED"},{"order_sn":"R109READY"},{"order_sn":"R109BLOCKED"}]}}');
+ FOR sn,st,ph IN SELECT * FROM (VALUES
+ ('R109SHIPPED','SHIPPED',repeat('b',64)),('R109DELIVERED','TO_CONFIRM_RECEIVE',repeat('c',64)),
+ ('R109COMPLETED','COMPLETED',repeat('d',64)),('R109READY','READY_TO_SHIP',repeat('e',64)),
+ ('R109BLOCKED','SHIPPED',repeat('f',64))) v LOOP
+ INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
+ VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,clock_timestamp(),
+ jsonb_build_object('response',jsonb_build_object('order_list',jsonb_build_array(jsonb_build_object('order_sn',sn,'order_status',st,'create_time',t)))));
+ h:=h||jsonb_build_object(sn,ph);
+ END LOOP;
+ ASSERT public.finish_shopee_d11_discovery(a,l,1,repeat('a',64),h-'R109SHIPPED')->>'status'='discovery_detail_refused';
+ ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn='R109SHIPPED')='pending';
+ x:=public.finish_shopee_d11_discovery(a,l,1,repeat('a',64),h);
+ ASSERT x->>'status'='finished',x::text;
+ ASSERT (SELECT count(*) FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn IN ('R109SHIPPED','R109DELIVERED','R109COMPLETED') AND state='complete' AND last_code='external_order_terminal')=3;
+ ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn='R109READY')='pending';
+ ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn='R109BLOCKED')='blocked';
+ ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=b AND order_sn='R109SHIPPED')='pending';
+ ASSERT (SELECT count(*) FROM public.orders)=n;
+ ASSERT public.finish_shopee_d11_discovery(a,l,1,repeat('a',64),h)->>'status' IS DISTINCT FROM 'finished';
+END $$;
+\echo SHO_F12_R109_TERMINAL_DISCOVERY_PASS
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; r jsonb; q uuid:=gen_random_uuid(); cfg jsonb; BEGIN

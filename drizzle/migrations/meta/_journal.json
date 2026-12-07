@@ -239,6 +239,13 @@
       "when": 1796675303614,
       "tag": "0033_fin_op02_apply_pending_0032_verified",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796679000000,
+      "tag": "0034_sho_f12_r109_terminal_discovery",
+      "breakpoints": true
     }
   ]
 }
