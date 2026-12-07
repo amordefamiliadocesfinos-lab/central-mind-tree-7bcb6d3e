@@ -959,12 +959,7 @@ export default function ContatosInbox() {
   const scopedDocumentEvidence = documentEvidence?.contactId===selected?.id && documentEvidence?.conversationId===selected?.conversation_id ? documentEvidence : null;
   useEffect(() => { setDocumentEvidence(current => current && current.contactId===selected?.id && current.conversationId===selected?.conversation_id ? current : null); }, [selected?.id, selected?.conversation_id]);
   const selectedIsOutOfQueue = Boolean(selected && outOfQueueContactIds.has(selected.id));
-  // F2-A: a mesma projeção F1-A da fila, sem writer, ação ou nova prioridade.
-  const selectedOrientation = selected
-    ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)))
-    : null;
   const continuityEvidence=selected?{conversationId:selected.conversation_id||null,lastMessageAt:selected.last_message_at,resultCode:selected.last_result_code,resultAt:selected.last_result_at,lastInboundAt:selected.last_inbound_at,stage:selected.funnel_status,status:selected.status,needsReply:selected.needs_reply,returnAt:selected.return_at,blocked:selectedIsOutOfQueue||selected.commercial_opt_out||Boolean(selected.handoff_required)||writeBlocked||conversationScope!=='commercial'}:null;
-  const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null; unavailable?: boolean } | null>(null);
   const socialReviewKey = selected?.conversation_id ?? null;
   const socialReviewEligible = Boolean(selected && shouldReadCrmContextReview({ needsReply: selected.needs_reply, lastInboundAt: selected.last_inbound_at, lastOutboundAt: selected.last_outbound_at, lastMessageAt: selected.last_message_at }));
@@ -985,6 +980,26 @@ export default function ContatosInbox() {
       });
     return () => { current = false; };
   }, [socialReviewKey, socialReviewStamp, socialReviewEligible, selected?.needs_reply]);
+  // R02: sinais do contexto atual orientam a leitura, sem mudar P0–P4.
+  const currentSocialReview = socialReviewEligible && lastSocialReview?.key === socialReviewStamp ? lastSocialReview : null;
+  const selectedPreviewReview = selected ? getCrmQueuePreviewReviewHint({
+    preview: selected.last_summary, needsReply: selected.needs_reply,
+    lastInboundAt: selected.last_inbound_at, lastOutboundAt: selected.last_outbound_at,
+    lastMessageAt: selected.last_message_at,
+  }) : null;
+  const canReviewNoNewFact = Boolean(selected
+    && getCrmPriority(toCrmPriorityInput(selected)).reason === 'pending_result'
+    && selected.last_result_at && isWaitingCustomerState(selected.attendance_state)
+    && !selected.needs_reply && selected.last_inbound_at && selected.last_outbound_at
+    && Date.parse(selected.last_outbound_at) >= Date.parse(selected.last_inbound_at)
+    && (!selected.next_action_date || Date.parse(selected.next_action_date) > Date.now()));
+  const selectedOrientation = selected
+    ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)), {
+      reviewRequired: Boolean(currentSocialReview?.hint || currentSocialReview?.unavailable || selectedPreviewReview),
+      canReviewNoNewFact,
+    })
+    : null;
+  const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   // F4-A: consulta pontual pelo ID EXPLÍCITO do último Resultado. Não se
   // procura Pedido por nome, por data ou por simples histórico do contato.
   const [handoffLookup, setHandoffLookup] = useState<{
@@ -2175,10 +2190,9 @@ export default function ContatosInbox() {
                       <span className="font-semibold">Próximo passo: </span>{selectedOrientation.explanation}
                     </p>
                   )}
-                  {socialReviewEligible
-                    && lastSocialReview?.key === socialReviewStamp && (lastSocialReview.hint || lastSocialReview.unavailable) && (
+                  {(currentSocialReview?.hint || currentSocialReview?.unavailable || selectedPreviewReview) && (
                     <div className="mt-1 flex flex-wrap items-center gap-2 rounded border border-amber-300/60 px-2 py-1 text-[11px]">
-                      <span className="flex-1 text-foreground/80">{lastSocialReview.hint ?? 'Leitura contextual indisponível. Confira o histórico; a prioridade e as obrigações permanecem.'}</span>
+                      <span className="flex-1 text-foreground/80">{currentSocialReview?.hint ?? (currentSocialReview?.unavailable ? 'Leitura contextual indisponível. Confira o histórico; a prioridade e as obrigações permanecem.' : selectedPreviewReview)}</span>
                       <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => { if (activeActionMode) { revealPendingAction(); return; } setDetailTab('historico'); }}>
                         Conferir histórico
                       </Button>
@@ -2390,13 +2404,7 @@ export default function ContatosInbox() {
                         </div>
                       </div>
                     )}
-                    {getCrmPriority(toCrmPriorityInput(selected)).reason === 'pending_result'
-                      && Boolean(selected.last_result_at)
-                      && isWaitingCustomerState(selected.attendance_state)
-                      && !selected.needs_reply
-                      && Boolean(selected.last_inbound_at && selected.last_outbound_at
-                        && Date.parse(selected.last_outbound_at) >= Date.parse(selected.last_inbound_at))
-                      && (!selected.next_action_date || Date.parse(selected.next_action_date) > Date.now()) && (
+                    {canReviewNoNewFact && (
                         <Button variant="outline" size="sm" className="h-7 text-xs self-start"
                           disabled={attendanceBusy} onClick={() => void acknowledgeNoNewFact()}
                           title="O operador confirma que respondeu à mensagem e não houve fato comercial novo. Não registra Resultado.">
