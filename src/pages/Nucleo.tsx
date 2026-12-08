@@ -40,6 +40,7 @@ import NucleoOperationalCommands from "@/components/nucleo/NucleoOperationalComm
 import NucleoIndexSourceTraceability from "@/components/nucleo/NucleoIndexSourceTraceability";
 import NucleoDevelopmentCenter from "@/components/nucleo/NucleoDevelopmentCenter";
 import NucleoCoordinationCenter from "@/components/nucleo/NucleoCoordinationCenter";
+import NucleoGeneralKnowledge from "@/components/nucleo/NucleoGeneralKnowledge";
 
 // ---------- Types ----------
 
@@ -4195,6 +4196,7 @@ export default function Nucleo() {
             <Button type="button" size="sm" variant={coordinationMode?"default":"outline"} aria-pressed={coordinationMode}
               className={cn("min-h-11 rounded-full px-4",coordinationMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
               onClick={()=>{setManagerMode(false);setDevelopmentMode(true);setCoordinationMode(true);}}>Coordenação</Button>
+            <a href="#nucleo-conhecimento-geral" className="inline-flex min-h-11 items-center rounded-full border bg-white px-4 text-sm font-medium text-[#174ea6]">Conhecimento e Diretrizes Gerais</a>
             {!developmentMode && <Button type="button" size="sm" variant="outline"
               className="min-h-11 rounded-full border-[#d5dce7] bg-white px-4 text-[#174ea6] hover:bg-[#e8f0fe]"
               disabled={backupInProgress} onClick={handleExportLegacy}
@@ -4205,6 +4207,7 @@ export default function Nucleo() {
           </nav>
         </div>
       </header>
+      <NucleoGeneralKnowledge />
 
       <main className={cn("mx-auto grid max-w-[1580px] grid-cols-1 gap-4 px-3 py-3 sm:px-5 lg:gap-5", !developmentMode && "lg:grid-cols-[252px_minmax(0,1fr)]")}>
         {/* Navegação lateral de áreas, como na referência; sem criar segunda Biblioteca. */}
