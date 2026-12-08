@@ -50,8 +50,9 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
   if(r.imageQuality){
    const q=r.imageQuality,quality=element('section');quality.setAttribute('aria-label','Qualidade da leitura da imagem');
    Object.assign(quality.style,{padding:'8px',border:'1px solid #94a3b866',borderRadius:'6px'});
-   const labels={no_text:'OCR não encontrou texto reconhecível.',uncertain:'Leitura incerta — sugestões estruturadas não liberadas.',text_without_fields:'Texto reconhecido, sem campos estruturados identificados.',review_fields:'Campos reconhecidos — confira cada informação com o original.'};
-   quality.append(element('h3','Qualidade da leitura'),element('p',labels[q.status]||'Qualidade não determinada.'),element('p','Confiança média do motor: '+(q.confidence===null?'não informada':q.confidence.toFixed(1)+' / 100')+' — não representa certeza de cada campo.'));
+   const qualityMessage=element('p');
+    const labels={no_text:'OCR não encontrou texto reconhecível.',uncertain:'Leitura incerta — sugestões estruturadas não liberadas.',text_without_fields:'Texto reconhecido. Nenhum campo convencional identificado; listas para cotação podem ser aproveitadas após indicar a finalidade.',review_fields:'Campos reconhecidos — confira cada informação com o original.'};
+   qualityMessage.textContent=labels[q.status]||'Qualidade não determinada.';quality.append(element('h3','Qualidade da leitura'),qualityMessage,element('p','Confiança média do motor: '+(q.confidence===null?'não informada':q.confidence.toFixed(1)+' / 100')+' — não representa certeza de cada campo.'));
    const diagnostic=element('details');diagnostic.append(element('summary','Características da imagem'),element('p','Dimensões: '+q.width+' × '+q.height+' pixels. Formato '+(q.width===q.height?'quadrado':q.width>q.height?'horizontal':'vertical')+'; rotação do texto não determinada.'),element('p','Variação tonal amostrada: '+(q.sampledToneRange===null?'não medida':q.sampledToneRange+' / 255')+' — não comprova legibilidade.'));
    if(q.status==='uncertain')diagnostic.append(element('p','Limiar provisório de triagem: 60 / 100. Confiança ausente ou abaixo do limiar impede encaminhar sugestões.'));
    if(q.paymentSummary==='ambiguous_or_incomplete')quality.append(element('p','Resumo de pagamento: valor ou data ausente, inválido ou ambíguo. Nenhuma sugestão de pagamento liberada.'));
@@ -109,7 +110,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    purpose.setAttribute('aria-label','Finalidade indicada pelo operador');
    const empty=element('option','Selecione a finalidade');empty.value='';
    const quote=element('option','Lista para cotação');quote.value='Lista para cotação';purpose.append(empty,quote);
-   purposeLabel.append(purpose);findings.append(purposeLabel,element('p','A finalidade não altera o tipo automático nem confirma pedido ou orçamento emitido.'));
+   purposeLabel.append(purpose);const quoteNotice=element('p','');quoteNotice.setAttribute('role','status');findings.append(purposeLabel,element('p','A finalidade não altera o tipo automático nem confirma pedido ou orçamento emitido.'),quoteNotice);purpose.addEventListener('change',()=>{const count=purpose.value==='Lista para cotação'&&typeof config.quoteRowCount==='function'?config.quoteRowCount({...r,operatorPurpose:'Lista para cotação'}):0;quoteNotice.textContent=purpose.value!=='Lista para cotação'?'':count>0?`${count} linhas reconhecidas para cotação. Confira o original antes de encaminhar.`:'Nenhuma linha comercial estruturada disponível; a referência pode ser encaminhada para consulta.';});
   }
    if(typeof onEvidenceChange==='function'&&(r.hints.length||r.documentItems?.length||referenceOnly||manualReference)){
    const use=element('button',(referenceOnly||manualReference)?'Levar referência ao Assistente CRM':'Usar informações no Assistente CRM');use.type='button';use.disabled=true;

@@ -266,3 +266,9 @@ test('CRM approximate suggestions preserve numeric tokens and require corroborat
  assert.equal(reusableQuoteQuantity({unit:'UN',quantity:'17,00'},'un',{commercial_unit_label:'kit',conversion_factor:1}),null);
  assert.equal(reusableQuoteQuantity({unit:'UN',quantity:'0,00'},'un',null),null);
  });
+
+ test('R07 quote preview and handoff share the same projection, invalid rows yield no count',()=>{
+ const raw={authority:'consultivo_nao_homologado',documentKind:'Tipo não identificado',operatorPurpose:'Lista para cotação',hints:[],documentItems:[],imageQuality:{status:'text_without_fields',confidence:90},textPages:[{page:1,source:'ocr',text:'Descrição UN Quantidade\\nALFAJOR 60g UN 17,00'.replace('\\n','\n')}]};
+ assert.equal(projectCrmDocumentEvidence(scope,raw)?.quoteRows?.length,1);
+ assert.equal(projectCrmDocumentEvidence(scope,{...raw,partial:true})?.quoteRows?.length??0,0);
+ });

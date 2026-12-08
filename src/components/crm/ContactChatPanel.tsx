@@ -82,6 +82,7 @@ interface ContactChatPanelProps {
   onOutboundConfirmed?: () => void | Promise<void>;
   /** D-01: indica texto/anexo não enviado ou envio em andamento para proteger transições da Inbox. */
   onDraftStateChange?: (hasPendingDraft: boolean) => void;
+  onSendingStateChange?: (sending: boolean) => void;
   /** F4.2: pré-seleciona o Resultado sugerido no fluxo canônico de "Registrar resultado". */
   onUseSuggestedResult?: (resultCode: string, review: {isCurrent:()=>boolean;onAccepted:()=>void}) => void;
   suggestionProjectionStamp?: string;
@@ -105,7 +106,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onUseSuggestedResult, suggestionProjectionStamp, onSuggestionEpochChanged, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onSendingStateChange, onUseSuggestedResult, suggestionProjectionStamp, onSuggestionEpochChanged, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -442,6 +443,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       return;
     }
     sendInFlight.current = true;
+    onSendingStateChange?.(true);
     draftRef.current = { ...draftRef.current, sending: true };
     setSending(true);
     const content = text.trim();
@@ -549,6 +551,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     } finally {
       sendInFlight.current = false;
       setSending(false);
+      onSendingStateChange?.(false);
     }
   };
 

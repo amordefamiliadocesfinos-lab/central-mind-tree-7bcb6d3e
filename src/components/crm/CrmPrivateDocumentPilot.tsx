@@ -67,7 +67,7 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
       mounted.current=mount(host,ctx,api,evidenceCallback.current ? (result:unknown)=>{
         const evidence=result===null?null:projectCrmDocumentEvidence(ctx,result,historical?'historical_reference':'private_asset');
         evidenceCallback.current?.({contactId,conversationId,messageId},evidence);
-      }:undefined,imageHint);
+      }:undefined,imageHint,(result:unknown)=>projectCrmDocumentEvidence(ctx,result,historical?'historical_reference':'private_asset')?.quoteRows?.length??0);
     }).catch(()=>{if(!ctl.signal.aborted)setError(true)});
     return ()=>{ctl.abort();mounted.current?.destroy();mounted.current=null;host.replaceChildren()};
   },[available,contextVersion,contactId,conversationId,messageId,historical,imageHint]);
