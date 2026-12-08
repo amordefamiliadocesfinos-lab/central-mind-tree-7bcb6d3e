@@ -52,6 +52,9 @@ export interface CrmAiCatalogItem {
 export interface CrmAiContactSummary {
   id: string;
   name: string | null;
+  /** Classificação do cadastro, não a intenção desta conversa. */
+  relationshipType?: string | null;
+  contactType?: string | null;
   stage: string | null;
   origin: string | null;
   optOut: boolean;
@@ -243,7 +246,7 @@ export interface CrmAiContextSources {
 export const defaultCrmAiContextSources: CrmAiContextSources = {
   async loadContact(contactId) {
     const { data } = await db.from('contacts')
-      .select('id, name, funnel_status, origem_lead, temperatura_lead, commercial_opt_out, paid_orders_count, lifetime_value, ultimo_contato, next_action_text, next_action_date')
+      .select('id, name, type, contact_type, funnel_status, origem_lead, temperatura_lead, commercial_opt_out, paid_orders_count, lifetime_value, ultimo_contato, next_action_text, next_action_date')
       .eq('id', contactId).maybeSingle();
     return data ?? null;
   },
@@ -551,6 +554,8 @@ export async function buildCrmAiContext(
     contact: {
       id: contact.id,
       name: contact.name ?? null,
+      relationshipType: contact.type ?? null,
+      contactType: contact.contact_type ?? null,
       stage: contact.funnel_status ?? null,
       origin: contact.origem_lead ?? null,
       optOut: Boolean(contact.commercial_opt_out),
