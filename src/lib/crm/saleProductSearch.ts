@@ -7,3 +7,42 @@ export function matchesSaleProduct(product:Product,variants:Variant[],query:stri
  const identities=[master,...variants.filter(v=>v.product_id===product.id).map(v=>master+' '+normalizeSaleSearch(v.variant_name+' '+v.sku))];
  return identities.some(identity=>tokens.every(token=>identity.includes(token)));
 }
+
+/** Suggestions only: never select a product or silently correct OCR. */
+export function approximateSaleCandidates<T extends Product>(products:T[],variants:Variant[],query:string){
+ const words=(v:string):string[]=>normalizeSaleSearch(v).match(/[a-z0-9]+/g)??[];
+ const ignored=new Set(['de','do','da','com','para','un','pc','c','pr']);
+ const tokens=words(query).filter(t=>!ignored.has(t));
+ const meaningful=tokens.filter(t=>/^[a-z]{4,}$/.test(t));
+ if(meaningful.length<2)return [];
+ const numbers=tokens.filter(t=>/\d/.test(t));
+ const editOne=(a:string,b:string)=>{
+  if(a===b)return true;
+  if(a.length<5||b.length<4||Math.abs(a.length-b.length)>1)return false;
+  let i=0,j=0,d=0;
+  while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue;}if(++d>1)return false;if(a.length>=b.length)i++;if(b.length>=a.length)j++;}
+  return d+(a.length-i)+(b.length-j)<=1;
+ };
+ return products.flatMap(p=>{
+  if(matchesSaleProduct(p,variants,query))return [];
+  const identities=[p.name,...variants.filter(v=>v.product_id===p.id).map(v=>p.name+' '+v.variant_name)];
+  const score=Math.max(...identities.map(identity=>{
+   const w=words(identity);
+   if(numbers.some(n=>!w.includes(n)))return 0;
+   const exact=meaningful.filter(t=>w.includes(t)).length;
+   if(exact<2)return 0;
+   const matched=meaningful.filter(t=>w.some(v=>editOne(t,v))).length;
+   return matched===meaningful.length?matched:0;
+  }));
+  return score>0?[{product:p,score}]:[];
+ }).sort((a,b)=>b.score-a.score||a.product.name.localeCompare(b.product.name)).slice(0,5);
+}
+/** Direct pieces only; packages and nonintegral quantities require manual choice. */
+export function reusableQuoteQuantity(row:{unit:string;quantity:string},physicalUnit:string|null|undefined,presentation:{commercial_unit_label:string;conversion_factor:number;composition_mode?:string}|null){
+ const piece=(u:string)=>['un','und','unidade','unidades','pc','pç','peca','pecas'].includes(normalizeSaleSearch(u));
+ if(!piece(row.unit)||!physicalUnit||!piece(physicalUnit))return null;
+ if(presentation&&(presentation.composition_mode==='composite'||Number(presentation.conversion_factor)!==1||!piece(presentation.commercial_unit_label)))return null;
+ if(!/^(?:\d{1,3}(?:\.\d{3})+|\d{1,9})(?:,\d{1,3})?$/.test(row.quantity))return null;
+ const quantity=Number(row.quantity.replace(/\./g,'').replace(',','.'));
+ return Number.isSafeInteger(quantity)&&quantity>0?quantity:null;
+}
