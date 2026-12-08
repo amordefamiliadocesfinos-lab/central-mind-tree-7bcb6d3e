@@ -169,6 +169,9 @@ export default function ContatosInbox() {
   // Proteção B-03: impedir troca de contato com uma seção cadastral em edição.
   const editingProfileRef = useRef(false);
   const chatDraftRef = useRef(false);
+  const [chatSending,setChatSending]=useState(false);
+  const chatSendingRef=useRef(false);
+  const onChatSendingStateChange=useCallback((sending:boolean)=>{chatSendingRef.current=sending;setChatSending(sending)},[]);
   const onChatDraftStateChange = useCallback((hasDraft: boolean) => {
     chatDraftRef.current = hasDraft;
   }, []);
@@ -313,7 +316,7 @@ export default function ContatosInbox() {
   const guardContactSwitch = useCallback((targetId: string | null, fromActiveOperation = false): boolean => {
     const reason = getCrmInboxContactSwitchBlockReason({
       editingProfile: editingProfileRef.current,
-      pendingChatDraftOrSend: chatDraftRef.current,
+      pendingChatDraftOrSend: chatDraftRef.current || chatSendingRef.current,
       attendanceWriting: attendanceWriteGateRef.current.locked() || attendanceBusy || saleDecisionBusy,
       actionFormOpen: activeActionMode !== null,
       saleFlowOpen: saleOpen || saleDecisionOpen || concludeIntent !== null,
@@ -336,7 +339,7 @@ export default function ContatosInbox() {
   useEffect(() => {
     const blockReason = () => getCrmInboxNavigationBlockReason({
       editingProfile: editingProfileRef.current,
-      pendingChatDraftOrSend: chatDraftRef.current,
+      pendingChatDraftOrSend: chatDraftRef.current || chatSendingRef.current,
       attendanceWriting: attendanceWriteGateRef.current.locked() || attendanceBusy || saleDecisionBusy,
       actionFormOpen: activeActionMode !== null,
       saleFlowOpen: saleOpen || saleDecisionOpen || concludeIntent !== null,
@@ -1204,7 +1207,7 @@ export default function ContatosInbox() {
       guardedSelectContact(item.id, fromActiveOperation);
       return;
     }
-    guardedSelectContact(item.id, fromActiveOperation);
+    if (!guardedSelectContact(item.id, fromActiveOperation)) return;
     const priority = getCrmPriority(toCrmPriorityInput(item), new Date());
     if (item.status === 'resolved' && [
       'reactivation_overdue',
@@ -1914,6 +1917,7 @@ export default function ContatosInbox() {
             : 'md:grid-cols-[minmax(240px,26%)_minmax(0,1fr)]')}>
         {/* Lista */}
         <div className={cn('min-h-0 overflow-y-auto md:border md:rounded-l-lg md:bg-card', (selected || mobileStartVisible) && 'hidden md:block')}>
+          {chatSending && <p role="status" className="sticky top-0 z-10 border-b bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Confirmando envio e atualizando atendimento. A conversa atual permanece ativa até concluir.</p>}
           {loading ? (
             <div className="p-6 text-center text-sm text-muted-foreground">Carregando...</div>
           ) : prioritized.length === 0 ? (
@@ -1937,9 +1941,10 @@ export default function ContatosInbox() {
                 <button
                   key={item.id}
                   onClick={() => void openConversation(item)}
+                  disabled={chatSending && !isSelected}
                   aria-current={isSelected ? 'true' : undefined}
                   className={cn(
-                    'flex w-full items-start gap-2.5 border-l-[3px] px-2.5 py-2.5 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 dark:hover:bg-slate-800/60',
+                    'disabled:cursor-wait disabled:opacity-70 flex w-full items-start gap-2.5 border-l-[3px] px-2.5 py-2.5 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 dark:hover:bg-slate-800/60',
                     getCrmInboxPriorityRailClass(priorityTone),
                     isSelected && 'bg-sky-50 ring-1 ring-inset ring-sky-300 dark:bg-sky-950/40 dark:ring-sky-700',
                   )}
@@ -2362,6 +2367,7 @@ export default function ContatosInbox() {
                     onMessageSent={() => setSendConfirmation(true)}
                     onOutboundConfirmed={() => load().then(() => undefined)}
                     onDraftStateChange={onChatDraftStateChange}
+                    onSendingStateChange={onChatSendingStateChange}
                     onUseSuggestedResult={(code,review) => {
                       if(!review.isCurrent())return;
                       if (activeActionMode) { revealPendingAction(); return; }
