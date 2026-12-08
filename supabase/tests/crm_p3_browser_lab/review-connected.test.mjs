@@ -152,6 +152,9 @@ try{
  await page.waitForFunction(()=>window.readDocumentEvidence()?.authority==='consultivo_nao_homologado');
  assert.ok((await page.evaluate(()=>window.readDocumentEvidence())).hints.some(h=>h.label==='Produto'));
  console.log('CRM_ID03_REVIEWED_DOCUMENT_HANDOFF_PASS');
+ await page.getByRole('button',{name:'Fechar resultado'}).click();await empty();
+ assert.ok((await page.evaluate(()=>window.readDocumentEvidence()))?.hints.some(h=>h.label==='Produto'),'closing visual result preserves reviewed handoff');
+ console.log('CRM_R06_CLOSE_RESULT_RETAINS_HANDOFF_PASS');
  revoke();await waitText('Autorização indisponível');await empty();assert.equal(await page.evaluate(()=>window.readDocumentEvidence()),null);restore();
  await open(conf,ctx,a);delayRead=true;readStarted=false;await begin();for(let i=0;i<50&&!readStarted;i++)await new Promise(r=>setTimeout(r,100));assert.ok(readStarted);assert.equal(await page.getByText(/Tempo decorrido:/).isVisible(),true);await page.getByRole('button',{name:'Cancelar análise'}).click();await waitText('cancelada');await page.waitForTimeout(1200);await empty();assert.equal(await page.getByText(/Tempo decorrido:/).count(),0);
  await open(conf,ctx,a);readStarted=false;await begin();for(let i=0;i<50&&!readStarted;i++)await new Promise(r=>setTimeout(r,100));assert.ok(readStarted);await page.evaluate(x=>window.switchReview(x),{...ctx,contactId:other});await waitText('Atendimento alterado');await page.waitForTimeout(1200);await empty();delayRead=false;

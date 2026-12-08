@@ -5,6 +5,7 @@ const uuid=v=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 function element(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 export function mountDocumentReview(root,config,initialContext,accessToken,pilotTransport,onEvidenceChange){
  let context,active=null,version=0,poll,result=null,preview=null,destroyed=false,timings=null,readTimings=null,preparationTimings=null,ocrStartup=null,ocrStartupDetails=null,authorizationTimings=null,progressTick;
+ let handedOff=false,resultClosed=false;
  const pilot=config?.pilotOnly===true&&typeof pilotTransport?.request==='function';
  const enabled=(config?.labOnly===true||pilot)&&config?.enabled===true;
  const section=element('section');Object.assign(section.style,{display:'grid',minWidth:'0',maxWidth:'100%',gap:'8px',padding:'10px',border:'1px solid #94a3b866',borderRadius:'10px',fontSize:'13px',lineHeight:'1.5'});section.setAttribute('aria-label','Interpretação documental OCR');
@@ -21,9 +22,9 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  const findings=element('div');Object.assign(findings.style,{display:'grid',minWidth:'0',gap:'8px',overflowWrap:'anywhere'});findings.setAttribute('aria-label','Informações reconhecidas');
  section.append(title,notice,label,view,start,cancel,close,status,elapsed,findings);root.replaceChildren(section);
  function discardPreview(){if(preview){preview.page.close();preview.raster.close();preview=null}}
- function clear(message){if(result)onEvidenceChange?.(null);version++;active?.abort();active=null;clearInterval(poll);poll=undefined;clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';result=null;timings=null;readTimings=null,preparationTimings=null,ocrStartup=null,ocrStartupDetails=null,authorizationTimings=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
+ function clear(message){if(result)onEvidenceChange?.(null);handedOff=false;resultClosed=false;version++;active?.abort();active=null;clearInterval(poll);poll=undefined;clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';result=null;timings=null;readTimings=null,preparationTimings=null,ocrStartup=null,ocrStartupDetails=null,authorizationTimings=null;discardPreview();confirm.checked=false;findings.replaceChildren();status.textContent=message;refresh()}
  function usable(){return enabled&&!destroyed&&context&&[context.assetId,context.contactId,context.conversationId,context.messageId].every(uuid)}
- function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;view.disabled=start.disabled;view.style.opacity=view.disabled?'0.65':'1';cancel.disabled=!active;close.disabled=(!result&&!preview)||!!active;cancel.hidden=!active;close.hidden=(!result&&!preview)||!!active;cancel.style.display=active?'block':'none';close.style.display=(result||preview)&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
+ function refresh(){confirm.disabled=!usable()||!!active;start.disabled=!usable()||!confirm.checked||!!active;view.disabled=start.disabled;view.style.opacity=view.disabled?'0.65':'1';cancel.disabled=!active;close.disabled=(!result&&!preview)||resultClosed||!!active;cancel.hidden=!active;close.hidden=(!result&&!preview)||resultClosed||!!active;cancel.style.display=active?'block':'none';close.style.display=(result||preview)&&!resultClosed&&!active?'block':'none';start.textContent=active?'Analisando…':'Analisar documento';start.style.background=start.disabled?'#64748b':'#2563eb';start.style.color='#fff';start.style.opacity=start.disabled?'0.65':'1';start.style.cursor=start.disabled?'not-allowed':'pointer';}
  function setContext(next){clear(context?'Atendimento alterado. Confirme a finalidade novamente.':'Marque a confirmação para iniciar a análise.');context=next?Object.freeze({...next}):null;refresh()}
  async function request(path,ctx,signal,observeRead){
   if(!usable()||context!==ctx||signal?.aborted)throw Error('context changed');
@@ -113,7 +114,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
    if(typeof onEvidenceChange==='function'&&(r.hints.length||r.documentItems?.length||referenceOnly||manualReference)){
    const use=element('button',(referenceOnly||manualReference)?'Levar referência ao Assistente CRM':'Usar informações no Assistente CRM');use.type='button';use.disabled=true;
    Object.assign(use.style,{width:'100%',padding:'10px',minHeight:'40px',borderRadius:'8px',background:'#2563eb',color:'#fff',fontWeight:'600'});
-   let submitting=false,handedOff=false;
+   let submitting=false;
    const ready=()=>reviewed.checked&&(!manualReference||purpose.value==='Lista para cotação');
    const update=()=>{use.disabled=submitting||!ready();use.style.opacity=use.disabled?'0.6':'1'};
    const changed=()=>{if(handedOff){onEvidenceChange(null);handedOff=false;}update()};
@@ -126,7 +127,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
      if(id!==version||result!==r||context!==ctx||destroyed||!findings.contains(use))return;
      if(response.status!==204){clear('Autorização indisponível. Resultado removido.');return}
      if(!ready())return;
-     onEvidenceChange(manualReference?{...r,operatorPurpose:'Lista para cotação'}:r);handedOff=true;status.textContent=(referenceOnly||manualReference)?'Referência disponível no Assistente; nenhum campo estruturado.':'Informações disponíveis no Assistente CRM nesta sessão.';
+     onEvidenceChange(manualReference?{...r,operatorPurpose:'Lista para cotação'}:r);handedOff=true;status.textContent=(referenceOnly||manualReference)?'Referência encaminhada ao Assistente. Confira lá as linhas consultivas disponíveis.':'Informações disponíveis no Assistente CRM nesta sessão.';
     }catch{if(id===version)clear('Autorização indisponível. Resultado removido.')}
     finally{if(id===version){submitting=false;update()}}
    });
@@ -136,7 +137,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  confirm.addEventListener('change',()=>{status.textContent=confirm.checked?'Documento pronto para análise. Clique no botão azul.':'Marque a confirmação para iniciar a análise.';refresh()});
  view.addEventListener('click',async()=>{
   if(!usable()||!confirm.checked||active)return;
-  clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;discardPreview();findings.replaceChildren();
+  clearInterval(poll);if(result)onEvidenceChange?.(null);handedOff=false;resultClosed=false;result=null;discardPreview();findings.replaceChildren();
   const ctx=context,id=++version,ctl=new AbortController();active=ctl;
   const timer=setTimeout(()=>ctl.abort(),30000);let file,raster,page;
   const current=()=>id===version&&context===ctx&&!ctl.signal.aborted&&!destroyed;
@@ -168,7 +169,7 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
  });
  start.addEventListener('click',async()=>{
   if(!usable()||!confirm.checked||active)return;
-  clearInterval(poll);if(result)onEvidenceChange?.(null);result=null;discardPreview();findings.replaceChildren();
+  clearInterval(poll);if(result)onEvidenceChange?.(null);handedOff=false;resultClosed=false;result=null;discardPreview();findings.replaceChildren();
   const startedAt=performance.now(),ctx=context,id=++version,ctl=new AbortController();active=ctl;status.textContent='Autorizando leitura do documento…';refresh();
   let stage='autorização';timings=null;readTimings=null,preparationTimings=null,ocrStartup=null,ocrStartupDetails=null,authorizationTimings=null;const measures={},readMeasures={},preparationMeasures={},ocrMeasures={},authorizationMeasures=[];let warm,warmOcr=null,warmSignal,ocrStartupMs=null,actualMime=null;
   // Per-operation worker: no image bytes are passed until the existing contract authorizes and validates them.
@@ -194,21 +195,22 @@ export function mountDocumentReview(root,config,initialContext,accessToken,pilot
      const response=await request('/lab/ocr/authorize',ctx,AbortSignal.timeout(8000));
      if(id!==version)return;
      if(response.status===204){
-      if(transientSince){transientSince=0;render(r,ctx);status.textContent='Análise concluída — acesso confirmado novamente.'}
+      if(transientSince){transientSince=0;if(!resultClosed)render(r,ctx);status.textContent=resultClosed?'Acesso confirmado; encaminhe novamente se necessário.':'Análise concluída — acesso confirmado novamente.'}
      }else if(response.status>=500||response.status===429){throw Error('temporarily unavailable')}
      else clear('Autorização indisponível. Resultado removido.');
     }catch{
      if(id!==version)return;
      if(transientSince){clear('Autorização indisponível. Resultado removido.');return}
-     transientSince=Date.now();onEvidenceChange?.(null);findings.replaceChildren();status.textContent='Conexão temporariamente indisponível. Resultado oculto até reconfirmar acesso.';
+     transientSince=Date.now();handedOff=false;onEvidenceChange?.(null);findings.replaceChildren();status.textContent='Conexão temporariamente indisponível. Resultado oculto até reconfirmar acesso.';
     }finally{checking=false}
    },10000);
   }catch{if(id===version)clear('Análise indisponível na etapa de '+stage+'. Confirme novamente para tentar. Nenhum dado foi salvo.')}
   finally{warm?.dispose();disposeOcr();if(id===version){clearInterval(progressTick);progressTick=undefined;elapsed.hidden=true;elapsed.textContent='';active=null;refresh()}}
  });
  cancel.addEventListener('click',()=>clear('Análise cancelada. Resultado removido.'));
- close.addEventListener('click',()=>clear('Resultado removido.'));
+ function hide(){if(!handedOff)clear('Visualização fechada.');}
+ close.addEventListener('click',()=>{if(!handedOff){clear('Resultado removido.');return}resultClosed=true;discardPreview();findings.replaceChildren();status.textContent='Visualização fechada. Referência encaminhada permanece na sessão.';refresh()});
  setContext(initialContext);
  if(!enabled)status.textContent='OCR desativado.';
- return {setContext,destroy(){destroyed=true;clear('');root.replaceChildren()}};
+ return {setContext,hide,destroy(){destroyed=true;clear('');root.replaceChildren()}};
 }
