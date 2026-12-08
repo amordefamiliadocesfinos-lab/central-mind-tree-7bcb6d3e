@@ -152,5 +152,50 @@ export const generalKnowledge = [
     "scope": "Dados / UX",
     "summary": "Preservar comparabilidade, unidade, identidade e proveniência. Tarefa antes do formulário; detalhe sob demanda. Não generalizar conclusão nem orientar intervenção clínica.",
     "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/docs/health/SAU_MAPA_REFINAMENTO_UX_INTEGRAL_V1_0_2026-11-27.md"
+  },
+  {
+    "id": "ef-method",
+    "category": "Métodos",
+    "title": "Edge Functions sem Builder",
+    "status": "Método comprovado em TESTES MT — produção não aferida",
+    "scope": "Engenharia / Edge Functions",
+    "summary": "GitHub: criar ou editar index.ts, sincronizar; Lovable: conferir deltas, salvar alteração real, comparar commit e validar runtime. Restaurar fonte conhecida e conferir execução. Sem publicação geral nos testes.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/ebb50a2a6f85d188410989e9684327e6c9eb645e/docs/architecture/NUC_EF_METODO_EDGE_FUNCTIONS_V1_0_2026-12-08.md"
+  },
+  {
+    "id": "ef-save",
+    "category": "Avisos gerais",
+    "title": "Save pode implantar outras Edge Functions",
+    "status": "Efeito cruzado observado em TESTES MT",
+    "scope": "Engenharia / Edge Functions",
+    "summary": "Antes de salvar, conferir alterações pendentes em funções e módulos compartilhados, coordenar trabalhos paralelos e validar funções afetadas. Não presumir deploy seletivo nem alcance universal.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/ebb50a2a6f85d188410989e9684327e6c9eb645e/docs/architecture/NUC_EF_METODO_EDGE_FUNCTIONS_V1_0_2026-12-08.md"
+  },
+  {
+    "id": "ef-sync",
+    "category": "Aprendizados",
+    "title": "Sincronização GitHub não é deploy de Edge Function",
+    "status": "Comprovado em TESTES MT",
+    "scope": "Engenharia / Edge Functions",
+    "summary": "Código sincronizado chegou ao editor, mas runtime anterior permaneceu. Função nova ficou NOT_FOUND até Save real; conferir marcador de execução, não só commit ou HTTP 200.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/ebb50a2a6f85d188410989e9684327e6c9eb645e/docs/architecture/NUC_EF_METODO_EDGE_FUNCTIONS_V1_0_2026-12-08.md"
+  },
+  {
+    "id": "ef-editor",
+    "category": "Problemas superados",
+    "title": "Editor mostra código anterior após sincronização",
+    "status": "Solução observada em TESTES MT",
+    "scope": "Engenharia / Edge Functions",
+    "summary": "Histórico Git atualizado precedeu atualização do arquivo na interface. Reabrir Código e pesquisar novamente; comparar conteúdo inteiro antes de salvar.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/ebb50a2a6f85d188410989e9684327e6c9eb645e/docs/architecture/NUC_EF_METODO_EDGE_FUNCTIONS_V1_0_2026-12-08.md"
+  },
+  {
+    "id": "ef-propagation",
+    "category": "Problemas superados",
+    "title": "NOT_FOUND temporário após Save",
+    "status": "Solução observada em TESTES MT",
+    "scope": "Engenharia / Edge Functions",
+    "summary": "Após implantação, NOT_FOUND desapareceu com propagação sem novo Save. Conferir deployment e consultar endpoint antes de repetir; não presumir que todo NOT_FOUND seja propagação.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/ebb50a2a6f85d188410989e9684327e6c9eb645e/docs/architecture/NUC_EF_METODO_EDGE_FUNCTIONS_V1_0_2026-12-08.md"
   }
 ] as const;
