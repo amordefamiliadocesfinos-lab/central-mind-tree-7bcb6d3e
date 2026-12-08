@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { crmContactReadBatches, crmConversationSearchLabel } from '@/lib/crm/inboxConversationSearch';
 import { createInboxReadQueue } from '@/lib/crm/inboxReadQueue';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -466,8 +467,9 @@ export default function ContatosInbox() {
           const like = `%${term}%`;
           contactQuery = contactQuery.or(`name.ilike.${like},fantasy_name.ilike.${like},phone.ilike.${like},whatsapp.ilike.${like},email.ilike.${like},document.ilike.${like}`);
         }
-        const { data: matches } = await contactQuery.abortSignal(signal);
+        const { data: matches,error: contactReadError } = await contactQuery.abortSignal(signal);
         if (signal.aborted) return null;
+        if(contactReadError)throw contactReadError;
         scopedContacts = matches || [];
         scopedContactIds = scopedContacts.map((m) => m.id as string);
       }
@@ -479,7 +481,7 @@ export default function ContatosInbox() {
         .from('service_conversations')
         .select(CONVERSATION_FIELDS)
         .not('contact_id', 'is', null)
-        .order('last_message_at', { ascending: false });
+        .order('last_message_at', { ascending: false, nullsFirst:false });
       // "Fora da fila" é uma lista deliberada e precisa localizar também
       // conversas antigas; neste escopo pequeno o filtro direto por contato é seguro.
       if (showingOutOfQueue && scopedContactIds?.length) {
@@ -495,10 +497,23 @@ export default function ContatosInbox() {
       return [];
     }
 
-    // O filtro pode conter centenas de contatos. Em vez de enviar todos os
-    // UUIDs em um único `in` (que excede o limite da URL), filtramos localmente
-    // as conversas recém-carregadas e preservamos os contatos sem conversa.
-    const { data: conversations, error } = await conversationQuery(scopedContactIds ? Math.max(loadLimit, 1000) : loadLimit);
+    // Busca por identidade: consultar todas as conversas dos contatos encontrados,
+    // não uma janela global de mensagens recentes. Paginação por lote evita URL longa.
+    const readScopedConversations=async(ids:string[])=>{
+      const rows:NonNullable<Awaited<ReturnType<typeof conversationQuery>>['data']>=[];
+      for(const batch of crmContactReadBatches(ids)){
+        for(let offset=0;;offset+=500){
+          const result=await supabase.from('service_conversations').select(CONVERSATION_FIELDS).in('contact_id',batch)
+            .order('last_message_at',{ascending:false,nullsFirst:false}).order('id',{ascending:true}).range(offset,offset+499).abortSignal(signal);
+          if(signal.aborted)return {data:rows,error:null};
+          if(result.error)return {data:null,error:result.error};
+          rows.push(...(result.data??[]));if((result.data??[]).length<500)break;
+        }
+      }
+      rows.sort((a,b)=>(b.last_message_at??'').localeCompare(a.last_message_at??'')||a.id.localeCompare(b.id));
+      return {data:rows,error:null};
+    };
+    const { data: conversations, error } = scopedContactIds ? await readScopedConversations(scopedContactIds) : await conversationQuery();
 
 
     if (signal.aborted) return null;
@@ -551,12 +566,13 @@ export default function ContatosInbox() {
       ...officialTaskContactIds,
       ...reactivationByContact.keys(),
     ]));
-    const { data: contacts } = ids.length
-      ? await supabase
-          .from('contacts')
-          .select(CONTACT_FIELDS)
-          .in('id', ids).abortSignal(signal)
-      : { data: [] as any[] };
+    const contacts: any[]=[];
+    for(const batch of crmContactReadBatches(ids)){
+      const result=await supabase.from('contacts').select(CONTACT_FIELDS).in('id',batch).abortSignal(signal);
+      if(signal.aborted)return null;
+      if(result.error)throw result.error;
+      contacts.push(...(result.data??[]));
+    }
     if (signal.aborted) return null;
     const contactsById = new Map((contacts || []).map((contact) => [contact.id, contact]));
     const officialNextActionByContact = new Map<string, string>();
@@ -969,8 +985,8 @@ export default function ContatosInbox() {
     const now = new Date();
     return [...filtered]
       .map((item) => ({ item, priority: projectCrmOperationalState(toCrmOperationalSource(item), now).priority }))
-      .sort((a, b) => compareCrmPriority(toCrmPriorityInput(a.item), toCrmPriorityInput(b.item), now));
-  }, [filtered]);
+      .sort((a, b) => (search.trim()?Number(Boolean(b.item.conversation_id))-Number(Boolean(a.item.conversation_id)):0)||compareCrmPriority(toCrmPriorityInput(a.item), toCrmPriorityInput(b.item), now));
+  }, [filtered,search]);
 
 
   const selected = items.find((i) => i.id === selectedId) || null;
@@ -1184,6 +1200,9 @@ export default function ContatosInbox() {
     // Contato sem conversa: cria o atendimento na hora para não existir cadastro
     // "invisível" na caixa de entrada.
     if (!item.conversation_id) {
+      const {data:existing,error:lookupError}=await supabase.from('service_conversations').select('id,channel,last_message_at,last_message_preview,last_inbound_at,last_outbound_at').eq('contact_id',item.id).order('last_message_at',{ascending:false,nullsFirst:false}).limit(1).maybeSingle();
+      if(lookupError){toast.error('Não foi possível conferir o histórico. Tente novamente.');return;}
+      if(existing){if(!guardedSelectContact(item.id,fromActiveOperation))return;setItems(current=>current.map(row=>row.id===item.id?{...row,conversation_id:existing.id,channel:existing.channel,last_date:existing.last_message_at,last_message_at:existing.last_message_at,last_summary:existing.last_message_preview,last_inbound_at:existing.last_inbound_at,last_outbound_at:existing.last_outbound_at}:row));return;}
       const { data: created, error } = await supabase
         .from('service_conversations')
         .insert({
@@ -1960,6 +1979,7 @@ export default function ContatosInbox() {
                     <p className="mt-0.5 line-clamp-1 text-[11px] leading-4 text-slate-600 dark:text-slate-300" title={item.last_summary || 'Sem interações'}>
                       {item.last_summary || 'Sem interações'}
                     </p>
+                    {search.trim()&&<p className="mt-1 text-[11px] font-medium text-muted-foreground">{crmConversationSearchLabel(item)}</p>}
                     {previewReview && (
                       <p className="mt-0.5 text-[10px] leading-4 font-medium text-amber-800 dark:text-amber-300" title="Sinal baseado apenas na prévia. A prioridade e as obrigações continuam inalteradas.">
                         {previewReview}
