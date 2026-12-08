@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { FileText, Loader2, Send, MessageCircle, AArrowDown, AArrowUp, Paperclip, X, Mic, Video, BrainCircuit, ExternalLink } from 'lucide-react';
+import { FileText, Loader2, Send, MessageCircle, AArrowDown, AArrowUp, Paperclip, X, Mic, Video, BrainCircuit, ExternalLink, BookOpen } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
@@ -19,6 +19,7 @@ import { recentCommercialReferences } from '@/lib/crm/recentCommercialReference'
 import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, canReviewPrivateConversationAttachment } from '@/lib/crm/privateDocumentPilot';
 import { historicalAttachmentReference } from '@/lib/crm/historicalDocumentReview';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
+import { CrmCommercialPortfolio } from './CrmCommercialPortfolio';
 import { CrmAudioReview } from './CrmAudioReview';
 import { audioAttachmentReference, sameAudioScope, prioritizeLatestAudioReview, type CrmAudioEvidence } from '@/lib/crm/audioReview';
 import { mediaModality, updateMediaEvidence, visibleMediaEvidence, retainAvailableMediaEvidence, type CrmMediaEvidenceSlots } from '@/lib/crm/multimodalEvidence';
@@ -163,6 +164,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
 
   const [text, setText] = useState('');
   const [attachment, setAttachment] = useState<File | null>(null);
+  const [portfolioScope,setPortfolioScope]=useState<string|null>(null);
   useEffect(() => {
     onDraftStateChange?.(Boolean(text.trim() || attachment || sending));
   }, [text, attachment, sending, onDraftStateChange]);
@@ -243,6 +245,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     dismissAnalysis();
     setText('');
     setAttachment(null);
+    setPortfolioScope(null);
     setFollowUpCycle(null);
     setAiDraftStamp(null);
     setAnalyzing(false);
@@ -975,9 +978,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             Uma mensagem igual foi enviada por este atendimento nas últimas 24h. Confira antes de reenviar; o envio continua disponível.
           </p>
         )}
+        {portfolioScope===JSON.stringify([contactId,conversationId])&&conversationId&&<CrmCommercialPortfolio key={portfolioScope} open={true} onClose={()=>setPortfolioScope(null)} canAttach={!loading&&!sending&&!attachment&&!outboundBlocked&&!metaWindowClosed&&conversationMeta?.channel==='whatsapp'} onAttach={file=>{if(!mountedRef.current||loading||sendInFlight.current||draftRef.current.attachment||outboundBlocked||metaWindowClosed||conversationMeta?.channel!=='whatsapp'||(knownConversationId&&knownConversationId!==conversationId))return false;draftRef.current={...draftRef.current,attachment:true};setAttachment(file);toast.success('Portfólio anexado ao rascunho. Revise a mensagem e envie.');return true}}/>}
         <div className="flex items-end gap-1">
           <input ref={fileInputRef} type="file" className="hidden" accept="image/*,audio/*,video/*,application/pdf,.doc,.docx,.xls,.xlsx,.txt" onChange={(event) => setAttachment(event.target.files?.[0] || null)} />
           {!isInstagramConversation && <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" onClick={() => fileInputRef.current?.click()} disabled={sending || !conversationId || outboundBlocked || metaWindowClosed} title="Anexar imagem, áudio, vídeo ou documento"><Paperclip className="h-4 w-4" /></Button>}
+          {conversationMeta?.channel==='whatsapp'&&<Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0" aria-label="Portfólio comercial" title="Preparar portfólio comercial" disabled={loading||sending||!!attachment||!conversationId||outboundBlocked||metaWindowClosed} onClick={()=>setPortfolioScope(JSON.stringify([contactId,conversationId]))}><BookOpen className="h-4 w-4"/></Button>}
           {whatsappUrl && (
             <Button size="icon" variant="ghost" className="h-8 w-8 shrink-0" asChild title="Abrir este contato no WhatsApp">
               <a href={whatsappUrl} target="_blank" rel="noreferrer"><ExternalLink className="h-4 w-4" /></a>

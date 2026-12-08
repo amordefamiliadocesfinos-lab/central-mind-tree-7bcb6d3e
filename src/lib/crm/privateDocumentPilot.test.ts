@@ -1,3 +1,4 @@
+import {buildPortfolio,portfolioImageUrl} from './commercialPortfolio';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from './saleProductSearch';
 import { createElement } from 'react';
 // Browser SSR entry avoids Node's CommonJS stream dependency in the ESM test bundle.
@@ -271,4 +272,14 @@ test('CRM approximate suggestions preserve numeric tokens and require corroborat
  const raw={authority:'consultivo_nao_homologado',documentKind:'Tipo não identificado',operatorPurpose:'Lista para cotação',hints:[],documentItems:[],imageQuality:{status:'text_without_fields',confidence:90},textPages:[{page:1,source:'ocr',text:'Descrição UN Quantidade\\nALFAJOR 60g UN 17,00'.replace('\\n','\n')}]};
  assert.equal(projectCrmDocumentEvidence(scope,raw)?.quoteRows?.length,1);
  assert.equal(projectCrmDocumentEvidence(scope,{...raw,partial:true})?.quoteRows?.length??0,0);
+ });
+
+ test('R05 uses only current direct commercial products with official images and active variants',()=>{
+ const project='https://fixture.supabase.co';const image=project+'/storage/v1/object/public/media/products/a.png';const table={version:1,channel:'whatsapp_direto',unit:'unit',valid_from:'2026-11-04',valid_until:null,approved_on:'2026-11-04',prices:Array.from({length:6},(_,i)=>({level:'L'+i,min_qty:i+1,max_qty:i===5?null:i+1,price_brl:2}))};
+ const base={id:'p',sku:'SKU',name:'Trufa',category:'Doces',is_active:true,deleted_at:null,is_manufactured:true,is_intermediate:false,cover_image_url:image,attributes:{crm_direct_whatsapp_price_table:table},variation_mode:'variacoes_fisicas'};
+ const variants=[{id:'v',product_id:'p',variant_name:'Morango',is_active:true},{id:'x',product_id:'p',variant_name:'Inativo',is_active:false}];
+ assert.deepEqual(buildPortfolio([base,{...base,id:'other',attributes:{}},{...base,id:'third',cover_image_url:'https://example.com/a.png'}],variants,project,'2026-12-08'),[{id:'p',name:'Trufa',image,variants:['Morango']}]);
+ assert.equal(buildPortfolio([{...base,attributes:{crm_direct_whatsapp_price_table:{...table,valid_until:'2026-12-07'}}}],variants,project,'2026-12-08').length,0);
+ assert.equal(buildPortfolio([base],[],project,'2026-12-08').length,0);
+ assert.equal(portfolioImageUrl(project+'/storage/v1/object/sign/media/a.png',project),null);
  });
