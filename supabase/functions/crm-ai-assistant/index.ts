@@ -1,3 +1,4 @@
+import { formatCrmRelationshipContext, RELATIONSHIP_INTERPRETATION_RULE } from '../_shared/crm/relationship-context.ts';
 import { requiresLiveStockForReply } from '../_shared/crm/reply-live-stock.ts';
 import { hasUnverifiedFinancialIdentifier, requiresOfficialPixKnowledge } from '../_shared/crm/reply-financial-guard.ts';
 
@@ -72,6 +73,7 @@ async function requestReplyModel(
 const SYSTEM_PROMPT = `Você é um analista de CRM brasileiro. Sua única tarefa é sugerir qual RESULTADO CANÔNICO representa o atendimento atual.
 
 Regras OBRIGATÓRIAS:
+- ${RELATIONSHIP_INTERPRETATION_RULE}
 - Escolha SOMENTE um código presente no catálogo enviado. Nunca invente código, etapa, próxima ação ou status.
 - Se a conversa ainda NÃO tem informação suficiente para registrar um Resultado com segurança, responda suggested_result_code = null.
 - Exemplo claro de null: o operador acabou de enviar uma mensagem e o cliente ainda não respondeu. NÃO sugira "Sem resposta" nesse caso.
@@ -98,6 +100,7 @@ function compactContext(ctx: any) {
     : [];
   return [
     "--- FATOS CANÔNICOS ATUAIS (SOBERANOS) ---",
+    formatCrmRelationshipContext(ctx),
     `Etapa comercial: ${ctx?.contact?.stage ?? "—"}`,
     `Temperatura: ${ctx?.contact?.temperature ?? "—"} | Origem: ${ctx?.contact?.origin ?? "—"} | Opt-out: ${ctx?.contact?.optOut ? "sim" : "não"}`,
     `Estado do atendimento: ${ctx?.conversation?.state ?? "—"} | aguardando resposta nossa: ${ctx?.conversation?.needsReply ? "sim" : "não"}`,
@@ -113,7 +116,7 @@ function compactContext(ctx: any) {
     `Preferências: ${JSON.stringify(compactList(memory.preferences))} | Interesses: ${JSON.stringify(compactList(memory.interests))} | Padrão de compra: ${JSON.stringify(memory.purchase_pattern ?? {})}`,
     "",
     `--- CONTEXTO RECENTE (${messages.length} mensagens, ordem cronológica) ---`,
-    ...messages.map((m: any) => `[${m.createdAt}] ${m.direction === "inbound" ? "CLIENTE" : m.direction === "outbound" ? "OPERADOR" : "?"}: ${String(m.content ?? "").slice(0, 500)}`),
+    ...messages.map((m: any) => `[${m.createdAt}] ${m.direction === "inbound" ? "INTERLOCUTOR" : m.direction === "outbound" ? "OPERADOR" : "?"}: ${String(m.content ?? "").slice(0, 500)}`),
     "",
     `--- Eventos recentes (${history.length}) ---`,
     ...history.map((h: any) => `[${h.at}] ${h.eventType ?? "-"}: ${String(h.description ?? "").slice(0, 280)}`),
@@ -183,6 +186,7 @@ function parseAiJson(content: string): any {
 const NEXT_ACTION_SYSTEM_PROMPT = `Você é um analista de CRM brasileiro. A Próxima Ação já foi decidida por um motor determinístico canônico.
 
 Regras OBRIGATÓRIAS:
+- ${RELATIONSHIP_INTERPRETATION_RULE}
 - Você NUNCA escolhe uma próxima ação. chosen_next_action_code é SEMPRE null, em qualquer situação.
 - NUNCA invente uma próxima ação. Nunca escreva texto livre no lugar de um código CRM-PA-xxx.
 - Se o motor já indicou uma próxima ação, apenas explique em uma frase curta por que ela faz sentido.
@@ -240,11 +244,12 @@ function handleNextActionMode(body: any, apiKey: string) {
 
 // FRENTE 4.4 — modo "reply": resposta sugerida contextual. Somente leitura:
 // a função NUNCA envia mensagem (não chama whatsapp-send) e não grava nada.
-const REPLY_SYSTEM_PROMPT = `Você é um atendente comercial brasileiro experiente escrevendo por WhatsApp em nome da empresa.
+const REPLY_SYSTEM_PROMPT = `Você é um atendente brasileiro experiente escrevendo por WhatsApp em nome da empresa.
 
-Sua tarefa: sugerir a PRÓXIMA MENSAGEM que o operador enviaria ao cliente, coerente com o Resultado do atendimento e com a Próxima Ação recomendada.
+Sua tarefa: sugerir a PRÓXIMA MENSAGEM que o operador enviaria ao interlocutor, coerente com o Resultado do atendimento e com a Próxima Ação recomendada.
 
 Regras OBRIGATÓRIAS:
+- ${RELATIONSHIP_INTERPRETATION_RULE}
 - Retorne suggested_reply = null quando NÃO houver motivo real para responder agora. Exemplos: o operador acabou de enviar mensagem e o cliente não respondeu; estamos aguardando o cliente; conversa encerrada sem ação atual; contexto insuficiente. Nunca escreva mensagem só para preencher espaço.
 - Coerência: interesse demonstrado → avançar a conversa, nunca encerrar. Proposta em análise → respeitar o tempo do cliente, sem pressão indevida. Pagamento confirmado → reconhecer e orientar o próximo passo. Não deseja contato → NUNCA gerar nova abordagem promocional (retorne null).
 - Quando a decisão indicar intenção de objeção + responsabilidade do operador + ação requerida, NÃO encerre por padrão com "aguardamos seu retorno". Antes, tente UM próximo movimento legítimo para entender ou tratar a barreira (por exemplo: orçamento viável, quantidade menor, forma de pagamento, necessidade ou condição já conhecida no contexto).
@@ -356,7 +361,7 @@ async function handleReplyMode(body: any, apiKey: string) {
     '',
     `Resultado do atendimento (sugerido/selecionado): ${body?.result?.code ?? "—"} — ${body?.result?.label ?? "—"}`,
     `Próxima Ação recomendada: ${body?.nextAction?.code ?? "nenhuma ação imediata"} — ${body?.nextAction?.label ?? "—"}`,
-    `Última mensagem é do cliente: ${lastIsInbound ? "sim" : "não"}`,
+    `Última mensagem é do interlocutor: ${lastIsInbound ? "sim" : "não"}`,
     `Opt-out comercial: ${optOut ? "sim" : "não"}`,
     "",
     "--- CONHECIMENTO RELEVANTE (FATOS ESTÁVEIS; NUNCA SUBSTITUI FATOS CANÔNICOS) ---",
@@ -405,20 +410,21 @@ async function handleReplyMode(body: any, apiKey: string) {
   return json({ suggested_reply: reply, reason, tone, model_used: routed.modelUsed, escalation_reasons: escalationReasons });
 }
 
-/** Contexto de fala: exclui tags, objeções, fatos persistentes e notas internas. */
+/** Contexto de fala: somente etiquetas de relacionamento permitidas; exclui notas e demais tags internas. */
 function compactCommunicationContext(ctx: any) {
   const messages = Array.isArray(ctx?.messages) ? ctx.messages.slice(-8) : [];
   const memory = ctx?.liveContext?.memory ?? {};
   const tasks = Array.isArray(ctx?.tasks) ? ctx.tasks.slice(0, 3) : [];
   const officialTask = tasks.find((task: any) => task?.source === 'crm_next_action');
   return [
-    `Cliente: ${ctx?.contact?.name ?? '—'} | Etapa: ${ctx?.contact?.stage ?? '—'}`,
+    `Interlocutor: ${ctx?.contact?.name ?? '—'} | Etapa: ${ctx?.contact?.stage ?? '—'}`,
+    formatCrmRelationshipContext(ctx),
     `Estado do atendimento: ${ctx?.conversation?.state ?? '—'} | aguarda nossa resposta: ${ctx?.conversation?.needsReply ? 'sim' : 'não'} | return_at: ${ctx?.conversation?.returnAt ?? '—'}`,
     `Último Resultado: ${ctx?.lastResult ? `${ctx.lastResult.code} — ${ctx.lastResult.label}` : 'nenhum'} | Próxima ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? '—'}` : 'nenhuma'}`,
     `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? '—'}` : 'nenhuma'} | Opt-out: ${ctx?.contact?.optOut ? 'sim' : 'não'}`,
     `Preferências/interesses relevantes: ${JSON.stringify({ preferences: (memory.preferences ?? []).slice(0, 6), interests: (memory.interests ?? []).slice(0, 6), purchase_pattern: memory.purchase_pattern ?? {} })}`,
     '--- MENSAGENS RECENTES ---',
-    ...messages.map((m: any) => `[${m.createdAt}] ${m.direction === 'inbound' ? 'CLIENTE' : 'OPERADOR'}: ${String(m.content ?? '').slice(0, 500)}`),
+    ...messages.map((m: any) => `[${m.createdAt}] ${m.direction === 'inbound' ? 'INTERLOCUTOR' : 'OPERADOR'}: ${String(m.content ?? '').slice(0, 500)}`),
   ].join('\n');
 }
 

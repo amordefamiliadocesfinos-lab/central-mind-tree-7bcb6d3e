@@ -34,6 +34,20 @@ async function run() {
   assert(full.catalogs.results.length === 33 && full.catalogs.nextActions.length === 19, 'catálogos canônicos devem ser serializados sem duplicação.');
   assert(full.tags.join() === 'VIP', 'tags devem ser incluídas.');
 
+  // L01.1: classificação oficial viaja nos três modos sem inferir intenção.
+  const supplier = await buildCrmAiContext('c1', 'conv1', sources({
+    loadContact: async () => ({ ...baseContact, type: 'fornecedor', contact_type: null }),
+    loadTags: async () => [{ tag: { name: 'Fornecedor' } }],
+  }));
+  for (const mode of ['result', 'next_action', 'reply'] as const) {
+    const compiled = buildCrmAiRequestContext(supplier, mode);
+    assert(compiled.contact.relationshipType === 'fornecedor' && compiled.contact.contactType === null, 'L01.1: natureza oficial em todos os modos');
+    assert(compiled.tags.includes('Fornecedor'), 'L01.1: etiqueta permanece disponível');
+  }
+  assert(full.contact.relationshipType === null, 'L01.1: cadastro sem tipo não vira cliente por inferência');
+  const reseller = await buildCrmAiContext('c1', 'conv1', sources({loadContact: async () => ({ ...baseContact, type: 'cliente', contact_type: 'revendedor' })}));
+  assert(buildCrmAiRequestContext(reseller, 'reply').contact.contactType === 'revendedor', 'L01.1: subtipo oficial preservado');
+
   // B. contato sem compras
   const noPurchase = await buildCrmAiContext('c1', null, sources({
     loadContact: async () => ({ ...baseContact, paid_orders_count: 0, lifetime_value: null }),
