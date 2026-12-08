@@ -98,5 +98,59 @@ export const generalKnowledge = [
     "scope": "Todos",
     "summary": "Não criar novos controles ou etapas sem risco material demonstrado; preservar segurança e resultado funcional. O incidente G3 ainda não foi auditado na fonte original.",
     "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/docs/architecture/NUCLEO_RESULTADO_ESPERADO_V1_0_FROZEN_2026-11-28.md"
+  },
+  {
+    "id": "ass",
+    "category": "Aprendizados",
+    "title": "Separar sugestão, aprovação e execução",
+    "status": "Lição documental — FM-10 ASS V1 (rascunho)",
+    "scope": "IA / automação",
+    "summary": "Aprovação não comprova execução; risco calculado não autoriza ação. Conferir resultado e log.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/src/hooks/useAICEO.ts"
+  },
+  {
+    "id": "cap",
+    "category": "Aprendizados",
+    "title": "Compreender antes de transformar ideia em tarefa",
+    "status": "Lição documental — FM-10 CAP V1 (rascunho)",
+    "scope": "Todos",
+    "summary": "Preservar simplicidade; distinguir sugestão de execução e conferir vínculo antes de repetir.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/docs/architecture/knowledge-recovery/2026-10-03/PCL-MST-ESTADO-CAPTURA-CENTRAL-V1.0.txt"
+  },
+  {
+    "id": "fin",
+    "category": "Aprendizados",
+    "title": "Obrigação não equivale a caixa",
+    "status": "Lição documental — FM-10 FIN V1 (rascunho)",
+    "scope": "Financeiro / integrações",
+    "summary": "Separar competência, vencimento, liquidação e movimento; status marketplace não prova recebimento.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/docs/architecture/knowledge-recovery/2026-10-03/PCL-MST-ESTADO-FINANCEIRO-V1.0.txt"
+  },
+  {
+    "id": "ope",
+    "category": "Aprendizados",
+    "title": "Planejamento não comprova fato físico",
+    "status": "Lição documental — FM-10 OPE V1 (rascunho)",
+    "scope": "Operações / integrações",
+    "summary": "Preservar unidade, variante, origem e histórico; MRP antecipa, fatos físicos confirmam. Não inferir estoque de embalagem.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/docs/operacoes/ET1_EMBALAGEM_TRUFA_P100_EA_CONTRATO_TESTES.md"
+  },
+  {
+    "id": "rot",
+    "category": "Aprendizados",
+    "title": "Tempo planejado não comprova produtividade",
+    "status": "Lição documental — FM-10 ROT V1 (rascunho)",
+    "scope": "Rotina / gestão",
+    "summary": "Distinguir recorrência, projeto, próxima ação e conclusão; revisar resultado antes de repetir.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/docs/architecture/knowledge-recovery/2026-10-03/PCL-MST-ESTADO-ROTINA-V1.0.txt"
+  },
+  {
+    "id": "sau",
+    "category": "Aprendizados",
+    "title": "Ausência de evidência não define experiência",
+    "status": "Lição documental — FM-10 SAU V2 (rascunho)",
+    "scope": "Dados / UX",
+    "summary": "Preservar comparabilidade, unidade, identidade e proveniência. Tarefa antes do formulário; detalhe sob demanda. Não generalizar conclusão nem orientar intervenção clínica.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/main/docs/health/SAU_MAPA_REFINAMENTO_UX_INTEGRAL_V1_0_2026-11-27.md"
   }
 ] as const;
