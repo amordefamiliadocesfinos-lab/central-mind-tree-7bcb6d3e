@@ -1,3 +1,4 @@
+import {crmContactReadBatches,crmConversationSearchLabel} from './inboxConversationSearch';
 import {buildPortfolio,portfolioImageUrl} from './commercialPortfolio';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from './saleProductSearch';
 import { createElement } from 'react';
@@ -283,3 +284,5 @@ test('CRM approximate suggestions preserve numeric tokens and require corroborat
  assert.equal(buildPortfolio([base],[],project,'2026-12-08').length,0);
  assert.equal(portfolioImageUrl(project+'/storage/v1/object/sign/media/a.png',project),null);
  });
+
+ test('R10 scopes contact reads without dropping old contacts or implying a conversation exists',()=>{const ids=Array.from({length:121},(_,i)=>String(i));assert.deepEqual(crmContactReadBatches([...ids,'1']).flat(),ids);assert.deepEqual(crmContactReadBatches(ids).map(a=>a.length),[50,50,21]);const row={conversation_id:'',last_inbound_at:null,last_outbound_at:null,last_summary:null,channel:null,platform_name:null};assert.equal(crmConversationSearchLabel(row),'Cadastro sem conversa localizada');assert.equal(crmConversationSearchLabel({...row,conversation_id:'c',channel:'whatsapp',last_inbound_at:'2026-12-08'}),'whatsapp · Histórico disponível')});

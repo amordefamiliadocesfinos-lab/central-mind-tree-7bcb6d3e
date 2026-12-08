@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {supabase} from '@/integrations/supabase/client';
@@ -33,6 +33,7 @@ async function renderPortfolio(items:PortfolioItem[]):Promise<File>{
  return new File([blob],'Amor-de-Familia-Portfolio.jpg',{type:'image/jpeg'});
 }
 export function CrmCommercialPortfolio({open,onClose,onAttach,canAttach}:{open:boolean;onClose:()=>void;onAttach:(file:File)=>boolean;canAttach:boolean}){
+ const generationRef=useRef(0);
  const [items,setItems]=useState<PortfolioItem[]>([]),[selected,setSelected]=useState<string[]>([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState('');
  useEffect(()=>{if(!open)return;const abort=new AbortController();setLoading(true);setError('');setItems([]);setSelected([]);setFile(null);
  void (async()=>{try{
@@ -46,13 +47,14 @@ export function CrmCommercialPortfolio({open,onClose,onAttach,canAttach}:{open:b
  const portfolio=buildPortfolio(products,variants.filter(v=>isSaleVariantAllowed(v.product_id,v.id)),import.meta.env.VITE_SUPABASE_URL,today);
  if(!abort.signal.aborted){setItems(portfolio);setSelected(portfolio.map(p=>p.id))}
  }catch{if(!abort.signal.aborted)setError('Não foi possível consultar o catálogo oficial. Feche e tente novamente.')}finally{if(!abort.signal.aborted)setLoading(false)}})();
- return()=>abort.abort();
+ return()=>{abort.abort();generationRef.current++};
  },[open]);
  useEffect(()=>{if(!file){setPreview('');return}const url=URL.createObjectURL(file);setPreview(url);return()=>URL.revokeObjectURL(url)},[file]);
- async function prepare(){setBusy(true);setError('');setFile(null);try{setFile(await renderPortfolio(items.filter(i=>selected.includes(i.id))))}catch{setError('Não foi possível gerar o material com todas as imagens oficiais. Confira a conexão ou selecione menos produtos.')}finally{setBusy(false)}}
- return <Dialog open={open} onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Portfólio Amor de Família</DialogTitle><DialogDescription>Catálogo oficial de venda direta. Confira as imagens e o conteúdo antes de anexar; a disponibilidade deve ser consultada.</DialogDescription></DialogHeader>
+ async function prepare(){const generation=++generationRef.current;setBusy(true);setError('');try{const next=await renderPortfolio(items.filter(i=>selected.includes(i.id)));if(generation===generationRef.current)setFile(next)}catch{if(generation===generationRef.current)setError('Não foi possível gerar o material. A prévia anterior, se existente, foi preservada.')}finally{if(generation===generationRef.current)setBusy(false)}}
+ return <Dialog open={open} onOpenChange={v=>{if(!v&&!busy)onClose()}}><DialogContent onInteractOutside={e=>e.preventDefault()} onEscapeKeyDown={e=>{if(busy||file)e.preventDefault()}} className="max-w-2xl max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Portfólio Amor de Família</DialogTitle><DialogDescription>Catálogo oficial de venda direta. Confira as imagens e o conteúdo antes de anexar; a disponibilidade deve ser consultada.</DialogDescription></DialogHeader>
  {loading?<p role="status">Consultando catálogo…</p>:<><div className="space-y-2">{items.map(item=><label key={item.id} className="flex gap-3 rounded-md border p-2 items-start"><input type="checkbox" checked={selected.includes(item.id)} disabled={busy} onChange={e=>{setSelected(old=>e.target.checked?[...old,item.id]:old.filter(x=>x!==item.id));setFile(null)}}/><img src={item.image} alt={item.name} className="w-16 h-16 object-contain"/><div className="min-w-0"><p className="font-medium text-sm">{item.name}</p><p className="text-xs text-muted-foreground">{item.variants.join(', ')}</p></div></label>)}</div>{!items.length&&<p>Nenhum produto elegível encontrado.</p>}<Button type="button" onClick={()=>void prepare()} disabled={busy||!selected.length}>{busy?'Preparando…':'Gerar prévia do portfólio'}</Button></>}
  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
  {preview&&file&&<section className="space-y-2"><p className="text-sm font-medium">Confira o material completo antes de anexar.</p><img src={preview} alt="Prévia do portfólio comercial" className="w-full rounded border"/><Button type="button" disabled={!canAttach||busy} onClick={()=>{if(onAttach(file))onClose()}}>Conferi o material — anexar ao rascunho</Button>{!canAttach&&<p className="text-xs">Aguarde o envio ou remova o anexo existente antes de preparar outro.</p>}</section>}
+ <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancelar preparação</Button>
  </DialogContent></Dialog>;
 }

@@ -60,11 +60,14 @@ test('rejected read and explicit null preserve caller failure contract',async()=
   assert.equal(failures,1);q.stop();
 });
 
-test('Inbox read scope uses abort for all six query paths; writers keep fresh load contract',()=>{
+test('Inbox read scope uses abort for all seven query paths; writers keep fresh load contract',()=>{
   const s=readFileSync(new URL('../../src/pages/ContatosInbox.tsx',import.meta.url),'utf8');
   const from=s.indexOf('const readInbox = useCallback('),to=s.indexOf('const inboxQueueRef',from);
   const raw=s.slice(from,to);
-  assert.equal((raw.match(/\.abortSignal\(signal\)/g)||[]).length,6);
+  assert.equal((raw.match(/\.abortSignal\(signal\)/g)||[]).length,7);
+  assert.match(raw,/\.in\('contact_id',batch\)[\s\S]*?\.range\(offset,offset\+499\)\.abortSignal\(signal\)/);
+  assert.match(raw,/scopedContactIds \? await readScopedConversations\(scopedContactIds\) : await conversationQuery\(\)/);
+  assert.match(raw,/if\(signal.aborted\)return \{data:rows,error:null\}/);
   assert.match(raw,/if \(signal.aborted\) return null;\s*setItems\(merged\)/);
   assert.match(raw,/activeUserId, isLinked\]/);
   assert.match(s,/useLayoutEffect\(\(\) => \{\s*const queue = createInboxReadQueue/);
