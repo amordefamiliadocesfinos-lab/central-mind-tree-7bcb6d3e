@@ -9,8 +9,8 @@ export function matchesSaleProduct(product:Product,variants:Variant[],query:stri
 }
 
 /** Suggestions only: never select a product or silently correct OCR. */
-export function approximateSaleCandidates(products:Product[],variants:Variant[],query:string){
- const words=(v:string)=>normalizeSaleSearch(v).match(/[a-z0-9]+/g)??[];
+export function approximateSaleCandidates<T extends Product>(products:T[],variants:Variant[],query:string){
+ const words=(v:string):string[]=>normalizeSaleSearch(v).match(/[a-z0-9]+/g)??[];
  const ignored=new Set(['de','do','da','com','para','un','pc','c','pr']);
  const tokens=words(query).filter(t=>!ignored.has(t));
  const meaningful=tokens.filter(t=>/^[a-z]{4,}$/.test(t));
