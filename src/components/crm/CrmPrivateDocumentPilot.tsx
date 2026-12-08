@@ -6,7 +6,7 @@ import { CRM_PRIVATE_DOCUMENT_PILOT_ENABLED, createCrmPrivateReviewTransport, ty
 import { createHistoricalDocumentTransport, verifyHistoricalScope } from '@/lib/crm/historicalDocumentReview';
 import { projectCrmDocumentEvidence, type CrmDocumentEvidenceChange } from '@/lib/crm/privateDocumentAssistantEvidence';
 
-type MountedReview = { destroy:()=>void };
+type MountedReview = { destroy:()=>void; hide:()=>void };
 
 // Integration point only. No assets, endpoint calls, or UI when hard-off.
 // Production activation requires a separate P4 decision and server authorization.
@@ -56,7 +56,7 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
     return ()=>{ctl.abort();subscription.unsubscribe();mounted.current?.destroy();mounted.current=null;context.current=null;transport.current=null};
   },[contactId,conversationId,messageId,inConversation,attempt,historical]);
   useEffect(()=>{
-    if(!CRM_PRIVATE_DOCUMENT_PILOT_ENABLED||!open||!root.current||!context.current||!transport.current)return;
+    if(!CRM_PRIVATE_DOCUMENT_PILOT_ENABLED||!available||!root.current||!context.current||!transport.current)return;
     const ctl=new AbortController(),host=root.current,ctx=context.current,api=transport.current;
     setError(false);
     // Fixed same-origin package path. Never import an address from an attachment.
@@ -70,7 +70,7 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
       }:undefined,imageHint);
     }).catch(()=>{if(!ctl.signal.aborted)setError(true)});
     return ()=>{ctl.abort();mounted.current?.destroy();mounted.current=null;host.replaceChildren()};
-  },[open,contextVersion,contactId,conversationId,messageId,historical,imageHint]);
+  },[available,contextVersion,contactId,conversationId,messageId,historical,imageHint]);
   if(!CRM_PRIVATE_DOCUMENT_PILOT_ENABLED)return null;
   if(!available){
     if(!inConversation)return null;
@@ -82,8 +82,8 @@ export function CrmPrivateDocumentPilot({contactId,conversationId,messageId,onDo
   }
   return <div className="mt-2 space-y-2 whitespace-normal">
     {inConversation&&<p className="text-xs font-medium text-foreground">{historical?'Referência histórica localizada · não é arquivo privado':'Documento privado localizado'}</p>}
-    <Button type="button" size="sm" variant="outline" onClick={()=>setOpen(v=>!v)}>{open?(historical?'Fechar análise histórica':'Fechar análise privada'):inConversation?'Analisar documento':'Analisar documento privado'}</Button>
-    {open&&<div ref={root} className="space-y-2"/>}
+    <Button type="button" size="sm" variant="outline" onClick={()=>{if(open)mounted.current?.hide();setOpen(!open)}}>{open?(historical?'Fechar análise histórica':'Fechar análise privada'):inConversation?'Analisar documento':'Analisar documento privado'}</Button>
+    <div ref={root} hidden={!open} className="space-y-2"/>
     {error&&<p role="alert">Análise indisponível. Nenhum dado foi salvo.</p>}
   </div>;
 }
