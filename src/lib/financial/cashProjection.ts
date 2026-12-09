@@ -21,7 +21,7 @@ export function projectCash(accounts:PositionAccount[],entries:ProjectionEntry[]
   if(![30,60,90].includes(horizon))throw Error('Horizonte inválido.');
   const end=addDays(today,horizon);
   const active=accounts.filter(a=>a.is_active);
-  const raw=[...active.map(a=>decimal(a.current_balance)),...entries.flatMap(e=>[decimal(e.value),decimal(e.value_paid)])];
+  const raw=[...active.map(a=>decimal(a.current_balance)),...entries.flatMap(e=>[decimal(e.value),decimal(e.value_paid),decimal(e.value_supplier_credit??0)])];
   const scale=Math.max(2,...raw.map(v=>(v.split('.')[1]||'').length));
   const factor=10n**BigInt(scale);
   const units=(value:number|string)=>{
@@ -47,7 +47,7 @@ export function projectCash(accounts:PositionAccount[],entries:ProjectionEntry[]
   for(const e of entries){
     if(ids.has(e.id))throw Error('Obrigação duplicada.');ids.add(e.id);
     if(!['pagar','receber'].includes(e.type))throw Error('Tipo de obrigação inválido.');
-    const v=units(e.value),p=units(e.value_paid);
+    const v=units(e.value),p=units(e.value_paid)+units(e.value_supplier_credit??0);
     if(v<0n||p<0n)throw Error('Obrigação inválida.');
     const remaining=v-p;
     if(remaining<=0n)continue;

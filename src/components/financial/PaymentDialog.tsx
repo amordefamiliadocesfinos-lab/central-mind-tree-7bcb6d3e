@@ -1,3 +1,4 @@
+import {settledPrincipal} from '@/lib/financial/supplierCredit';
 import { useState, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,7 @@ interface PaymentDialogProps {
 }
 
 export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, partial = false, onAdvanced }: PaymentDialogProps) {
-  const cents=remainingCents(entry.value,entry.value_paid);
+  const cents=remainingCents(entry.value,settledPrincipal(entry));
   const remaining=cents===null?null:cents/100;
   const submitting=useRef(false);
   const [needsReview,setNeedsReview]=useState(false);
@@ -39,7 +40,7 @@ export function PaymentDialog({ open, onOpenChange, entry, accounts, onConfirm, 
     if (submitting.current || needsReview || !validAccount || !paymentDate || remaining===null) return;
     setError('');
     let numValue:number;
-    try{numValue=validateManualPayment(value,entry.value,entry.value_paid).amount;}catch(err){setError(err instanceof Error?err.message:'Valor inválido.');return;}
+    try{numValue=validateManualPayment(value,entry.value,settledPrincipal(entry)).amount;}catch(err){setError(err instanceof Error?err.message:'Valor inválido.');return;}
     submitting.current=true;
     setLoading(true);
     try {

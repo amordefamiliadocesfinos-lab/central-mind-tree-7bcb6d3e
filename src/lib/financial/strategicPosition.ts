@@ -1,6 +1,6 @@
 // Current registered position, not bank-confirmed or historical balance.
 export type PositionAccount={id:string;name?:string;type:string;current_balance:number|string;is_active:boolean};
-export type PositionEntry={id:string;type:string;value:number|string;value_paid:number|string;due_date:string;account_id?:string|null};
+export type PositionEntry={id:string;type:string;value:number|string;value_paid:number|string;value_supplier_credit?:number|string|null;due_date:string;account_id?:string|null};
 type Bucket='overdue'|'today'|'future';
 type Direction='pagar'|'receber';
 type OpenDetail={id:string;type:Direction;bucket:Bucket;dueDate:string;accountKey:string;remaining:number;exactRemaining:string};
@@ -12,7 +12,7 @@ export function strategicPosition(accounts:PositionAccount[],entries:PositionEnt
   if(!/^-?\d+(\.\d+)?$/.test(s))throw Error('Valor inválido.');
   return s;
  };
- const raw=[...active.map(a=>decimal(a.current_balance)),...entries.flatMap(e=>[decimal(e.value),decimal(e.value_paid)])];
+ const raw=[...active.map(a=>decimal(a.current_balance)),...entries.flatMap(e=>[decimal(e.value),decimal(e.value_paid),decimal(e.value_supplier_credit??0)])];
  const scale=raw.reduce((n,s)=>Math.max(n,(s.split('.')[1]||'').length),2),factor=10n**BigInt(scale);
  const units=(v:number|string)=>{
   const s=decimal(v),negative=s.startsWith('-'),[w,f='']=(negative?s.slice(1):s).split('.');
@@ -38,7 +38,7 @@ export function strategicPosition(accounts:PositionAccount[],entries:PositionEnt
  for(const e of entries){
   if(!e.id||ids.has(e.id))throw Error('Obrigação duplicada ou inválida.');ids.add(e.id);
   if((e.type!=='pagar'&&e.type!=='receber')||!/^\d{4}-\d{2}-\d{2}$/.test(e.due_date))throw Error('Obrigação inválida.');
-  const v=units(e.value),p=units(e.value_paid);if(v<0n||p<0n)throw Error('Obrigação inválida.');
+  const v=units(e.value),p=units(e.value_paid)+units(e.value_supplier_credit??0);if(v<0n||p<0n)throw Error('Obrigação inválida.');
   const r=v-p;if(r<=0n)continue;
   const key:Bucket=e.due_date<today?'overdue':e.due_date===today?'today':'future';
   const group=buckets[e.type][key];group.count++;group.value+=r;

@@ -1,3 +1,5 @@
+import {SupplierCreditDialog} from './SupplierCreditDialog';
+import {remainingPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
@@ -105,6 +107,7 @@ export function MobileFinancialView({
   const [needsReview,setNeedsReview]=useState(false);
   const [editing, setEditing] = useState<FinancialEntry | null>(null);
   const purchaseProtected = Boolean(editing?.purchase_order_id);
+  const [creditEntry,setCreditEntry]=useState<FinancialEntry|null>(null);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | null>(null);
   const [advancedEntry,setAdvancedEntry]=useState<FinancialEntry|null>(null);
   const [linkedContact,setLinkedContact]=useState<{id:string;name:string}|undefined>();
@@ -225,11 +228,11 @@ export function MobileFinancialView({
       if (e.type === 'receber') {
         entradas += e.value;
         recebido += e.value_paid;
-        receberAberto += Math.max(0, e.value-e.value_paid);
+        receberAberto += remainingPrincipal(e);
       } else {
         saidas += e.value;
         pago += e.value_paid;
-        pagarAberto += Math.max(0, e.value-e.value_paid);
+        pagarAberto += remainingPrincipal(e);
       }
     }
     return {
@@ -433,6 +436,7 @@ export function MobileFinancialView({
                   onEdit={() => openEdit(entry)}
                   onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
                   onPay={() => setPaymentEntry(entry)}
+                  onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
                 />
               ))
             )}
@@ -585,6 +589,7 @@ export function MobileFinancialView({
         </SheetContent>
       </Sheet>
 
+      {creditEntry&&<SupplierCreditDialog entry={creditEntry} onClose={()=>setCreditEntry(null)} onApplied={()=>onRefreshEntries?.()}/>}
       {/* Payment dialog */}
       {paymentEntry && (
         <PaymentDialog
@@ -712,16 +717,17 @@ function MaisView({ onOpen }: { onOpen: (s: SubSection) => void }) {
 }
 
 function EntryCard({
-  entry, onEdit, onDelete, onPay,
+  entry, onEdit, onDelete, onPay,onCredit,
 }: {
   entry: FinancialEntry;
   onEdit: () => void;
   onDelete: () => void;
   onPay: () => void;
+  onCredit?:()=>void;
 }) {
   const status = getEntryStatus(entry);
   const isReceber = entry.type === 'receber';
-  const remaining = entry.value - entry.value_paid;
+  const remaining = remainingPrincipal(entry);
   return (
     <Card className={cn(
       'p-3 border-l-4 active:bg-muted/30 transition-colors',
@@ -731,7 +737,7 @@ function EntryCard({
         <div className="flex-1 min-w-0" onClick={onEdit}>
           <div className="flex items-center gap-1.5 mb-0.5">
             <Badge className={cn('text-[9px] py-0 h-4 px-1.5', STATUS_COLORS[status])}>
-              {STATUS_LABELS[status]}
+              {supplierCredit(entry)>0?'Liquidada por crédito':STATUS_LABELS[status]}
             </Badge>
             <span className="text-[10px] text-muted-foreground">
               Vence {format(parseISO(entry.due_date), 'dd/MM', { locale: ptBR })}
@@ -748,6 +754,7 @@ function EntryCard({
           )}>
             {isReceber ? '+' : '−'} {formatCurrency(entry.value)}
           </div>
+          {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
           {entry.value_paid > 0 && status !== 'pago' && (
             <div className="text-[10px] text-muted-foreground">
               Pago {formatCurrency(entry.value_paid)} • Resta {formatCurrency(remaining)}
@@ -766,6 +773,7 @@ function EntryCard({
                 <CheckCircle2 className="h-4 w-4 mr-2" /> Registrar pagamento
               </DropdownMenuItem>
             )}
+            {status!=='pago'&&entry.type==='pagar'&&entry.purchase_order_id&&onCredit&&<DropdownMenuItem onClick={onCredit}>Compensar crédito do fornecedor</DropdownMenuItem>}
             {financialOriginLinks(entry).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
             <DropdownMenuItem onClick={onEdit}>
               <Edit className="h-4 w-4 mr-2" /> Editar
