@@ -185,6 +185,14 @@ export function CrmAssistantCard({
         </div>
       )}
 
+      {!analyzing && !error && analysis && replyPresentation?.continuitySummary && (
+        <details className="rounded border bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-medium">Recuperação contextual</summary>
+          <p className="mt-1">{replyPresentation.basis}</p>
+          {replyPresentation.continuitySummary.split(' · ').map((item,index)=><p key={index}>{item}</p>)}
+        </details>
+      )}
+
       {!analyzing && !error && analysis && !hasAnything && (
         <p className="text-muted-foreground">Ainda não há informação suficiente para sugerir um resultado.</p>
       )}

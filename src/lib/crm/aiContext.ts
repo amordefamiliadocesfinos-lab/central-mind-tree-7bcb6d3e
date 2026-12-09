@@ -108,6 +108,19 @@ export interface CrmAiOrder {
   orderDate: string | null;
 }
 
+export interface CrmContinuityRead {
+  status: 'ok' | 'partial' | 'failed' | 'not_attempted';
+  candidates: number | null;
+  verified: number | null;
+  textsRead: number | null;
+  eligible: number | null;
+  failedReads: number;
+  failureStage?: 'identity' | 'conversations' | 'messages' | 'unknown';
+}
+export interface CrmContinuityReadResult {
+  references: CrmContinuityMessage[];
+  read: CrmContinuityRead;
+}
 export interface CrmAiContext {
   generatedAt: string;
   contact: CrmAiContactSummary;
@@ -115,6 +128,7 @@ export interface CrmAiContext {
   messages: CrmAiMessage[];
   /** Referências históricas separadas: não são manifestações novas da conversa ativa. */
   continuity?: CrmContinuityMessage[];
+  continuityRead?: CrmContinuityRead;
   history: CrmAiHistoryEvent[];
   lastResult: CrmAiCatalogItem | null;
   lastResultAt: string | null;
@@ -179,7 +193,7 @@ export function buildCrmAiRequestContext(
   context: CrmAiContext,
   mode: 'result' | 'next_action' | 'reply',
 ): CrmAiRequestContext {
-  const { catalogs, ...shared } = context;
+  const { catalogs, continuityRead: _localContinuityRead, ...shared } = context;
   // Compilador de transporte: mantém autoridade canônica e a janela recente,
   // mas evita reenviar memória histórica extensa ou campos redundantes.
   const compactShared = {
@@ -244,7 +258,7 @@ export interface CrmAiContextSources {
   loadOperationalSignals?(contactId: string): Promise<CrmOperationalSignals>;
   loadConversation(contactId: string, conversationId?: string | null): Promise<any | null>;
   loadMessages(conversationId: string, limit: number): Promise<any[]>;
-  loadContinuity?(active: CrmContinuityConversation, current: CrmAiMessage[], anchor: string): Promise<CrmContinuityMessage[]>;
+  loadContinuity?(active: CrmContinuityConversation, current: CrmAiMessage[], anchor: string): Promise<CrmContinuityMessage[] | CrmContinuityReadResult>;
   loadHistory(contactId: string, limit: number): Promise<any[]>;
   loadTasks(contactId: string, limit: number): Promise<any[]>;
   loadOrders(contactId: string, limit: number): Promise<any[]>;
@@ -280,25 +294,35 @@ export const defaultCrmAiContextSources: CrmAiContextSources = {
     return data ?? [];
   },
   async loadContinuity(active, current, anchor) {
-    if (!active.contact_id || !active.channel) return [];
+    const read: CrmContinuityRead = {status:'ok',candidates:null,verified:null,textsRead:null,eligible:null,failedReads:0};
+    if (!active.contact_id || !active.channel) return {references:[],read:{...read,status:'not_attempted',failureStage:'identity'}};
     const { data: candidates, error } = await db.from('service_conversations')
       .select('id,contact_id,channel,platform_id,contact_handle')
       .eq('contact_id', active.contact_id).eq('channel', active.channel)
       .neq('id', active.id).order('last_message_at', { ascending:false }).limit(12);
-    if (error) throw error;
+    if (error) return {references:[],read:{...read,status:'failed',failedReads:1,failureStage:'conversations'}};
+    read.candidates = (candidates ?? []).length;
     const verified = (candidates ?? []).filter((row: CrmContinuityConversation) => isVerifiedCrmContinuityConversation(active, row)).slice(0, 3);
+    read.verified = verified.length;
     const start = new Date(Date.parse(anchor)-30*86400000).toISOString();
-    const batches = await Promise.all([active, ...verified].map(async (row) => {
+    const batches = await Promise.allSettled([active, ...verified].map(async (row) => {
       const {data,error} = await db.from('service_messages')
         .select('content,direction,sender,created_at,message_type,conversation_id')
         .eq('conversation_id', row.id).eq('message_type','text')
         .gte('created_at',start).lte('created_at',anchor)
         .order('created_at',{ascending:false}).limit(40);
       if (error) throw error;
-      return (data ?? []).filter((m:any)=>m.conversation_id===row.id && isSemanticallyRelevantCrmAiMessage(m) && ['inbound','outbound'].includes(m.direction))
-        .map((m:any)=>({conversationId:row.id,direction:m.direction,content:String(m.content??''),createdAt:m.created_at}));
+      return {count:(data ?? []).length, rows:(data ?? []).filter((m:any)=>m.conversation_id===row.id && isSemanticallyRelevantCrmAiMessage(m) && ['inbound','outbound'].includes(m.direction) && String(m.content??'').trim())
+        .map((m:any)=>({conversationId:row.id,direction:m.direction,content:String(m.content??''),createdAt:m.created_at})) as CrmContinuityMessage[]};
     }));
-    return selectCrmContinuityMessages(batches.flat(),active.id,current,anchor);
+    const successful = batches.flatMap(batch=>batch.status==='fulfilled'?[batch.value]:[]);
+    read.failedReads = batches.length-successful.length;
+    read.status = read.failedReads ? (successful.length?'partial':'failed') : 'ok';
+    if(read.failedReads) read.failureStage='messages';
+    read.textsRead = successful.length ? successful.reduce((sum,batch)=>sum+batch.count,0) : null;
+    const eligible = successful.flatMap(batch=>batch.rows);
+    read.eligible = successful.length ? eligible.length : null;
+    return {references:selectCrmContinuityMessages(eligible,active.id,current,anchor),read};
   },
   async loadHistory(contactId, limit) {
     const { data } = await db.from('contact_history')
@@ -507,9 +531,22 @@ export async function buildCrmAiContext(
     }))
     .reverse();
 
-  const continuity = conversationRow && sources.loadContinuity && messages.length
-    ? await timed('continuity', sources.loadContinuity(conversationRow, messages, messages[messages.length-1].createdAt).catch(() => []))
-    : [];
+  let continuity: CrmContinuityMessage[] = [];
+  let continuityRead: CrmContinuityRead = {status:'not_attempted',candidates:null,verified:null,textsRead:null,eligible:null,failedReads:0};
+  if(conversationRow && sources.loadContinuity && messages.length) {
+    try {
+      const loaded = await timed('continuity', sources.loadContinuity(conversationRow, messages, messages[messages.length-1].createdAt));
+      if(Array.isArray(loaded)) {
+        continuity=loaded;
+        continuityRead={...continuityRead,status:'ok'};
+      } else {
+        continuity=loaded.references;
+        continuityRead=loaded.read;
+      }
+    } catch {
+      continuityRead={...continuityRead,status:'failed',failedReads:1,failureStage:'unknown'};
+    }
+  }
 
   const derived = deriveLastCanonicalResult(operationalSignals?.lastResultEvent
     ? [operationalSignals.lastResultEvent] : (historyRows ?? []));
@@ -599,6 +636,7 @@ export async function buildCrmAiContext(
     conversation,
     messages,
     continuity,
+    continuityRead,
     history,
     lastResult: derived.result,
     lastResultAt: derived.at,
