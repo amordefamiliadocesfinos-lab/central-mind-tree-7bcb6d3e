@@ -23,6 +23,8 @@ interface PurchaseFinancialConditionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onValidated: (installments: PurchaseFinancialInstallment[]) => void;
+  sourceInstallments?: PurchaseFinancialInstallment[];
+  submitting?: boolean;
 }
 
 interface DraftInstallment {
@@ -48,6 +50,8 @@ export function PurchaseFinancialConditionDialog({
   open,
   onOpenChange,
   onValidated,
+  sourceInstallments,
+  submitting = false,
 }: PurchaseFinancialConditionDialogProps) {
   const [preset, setPreset] = useState<PurchaseFinancialConditionPreset>('avista');
   const [paymentMethod, setPaymentMethod] = useState<'other' | 'cartao'>('other');
@@ -65,16 +69,16 @@ export function PurchaseFinancialConditionDialog({
 
   useEffect(() => {
     if (!open || !order) return;
-    setPreset('avista');
+    setPreset(sourceInstallments ? 'personalizado' : 'avista');
     setPaymentMethod('other');
     setCardAccountId('');
     void supabase.from('financial_accounts').select('id,name').eq('type', 'cartao').eq('is_active', true).then(({data, error}) => {
       if (error) { setCardAccounts([]); return; }
       setCardAccounts(data ?? []);
     });
-    setRows(toDraft(buildPurchaseFinancialInstallments('avista', getPurchaseCommercialTotal(order))));
+    setRows(toDraft(sourceInstallments ?? buildPurchaseFinancialInstallments('avista', getPurchaseCommercialTotal(order))));
     setError(null);
-  }, [open, order]);
+  }, [open, order, sourceInstallments]);
 
   useEffect(() => {
     let live = true;
@@ -141,6 +145,7 @@ export function PurchaseFinancialConditionDialog({
   };
 
   const handleValidate = () => {
+    if (submitting) return;
     const installments = rows.map((row, index) => ({
       installment_number: index + 1,
       value: parseMoney(row.value),
@@ -194,7 +199,7 @@ export function PurchaseFinancialConditionDialog({
               Soma das parcelas: {formatCurrency(enteredTotal)}
             </p>
           </div>
-          <Button onClick={handleValidate} disabled={paymentMethod==='cartao' && (checking || checkedKey!==cardKey || !!cardLookupError)}>{checking?'Conferindo cartão…':'Registrar faturamento'}</Button>
+          <Button onClick={handleValidate} disabled={submitting || (paymentMethod==='cartao' && (checking || checkedKey!==cardKey || !!cardLookupError))}>{submitting?'Registrando…':checking?'Conferindo cartão…':'Registrar faturamento'}</Button>
         </div>
       )}
     >
@@ -222,7 +227,7 @@ export function PurchaseFinancialConditionDialog({
             </div>
           )}
         </div>
-        <div className="space-y-2">
+        {!sourceInstallments && <div className="space-y-2">
           <Label>Condição</Label>
           <Select value={preset} onValueChange={value => applyPreset(value as PurchaseFinancialConditionPreset)}>
             <SelectTrigger><SelectValue /></SelectTrigger>
@@ -232,15 +237,15 @@ export function PurchaseFinancialConditionDialog({
               <SelectItem value="personalizado">Personalizado</SelectItem>
             </SelectContent>
           </Select>
-        </div>
+        </div>}
 
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold">Parcelas</h3>
-              <p className="text-xs text-muted-foreground">A soma deve ser igual ao total comercial da compra.</p>
+              <p className="text-xs text-muted-foreground">{sourceInstallments ? 'Valores e quantidade de parcelas da NF-e preservados. Para cartão, informe os vencimentos efetivos das faturas.' : 'A soma deve ser igual ao total comercial da compra.'}</p>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={addInstallment}>
+            <Button type="button" variant="outline" size="sm" onClick={addInstallment} disabled={!!sourceInstallments || submitting}>
               <Plus className="mr-1 h-4 w-4" />Adicionar parcela
             </Button>
           </div>
@@ -255,6 +260,7 @@ export function PurchaseFinancialConditionDialog({
                 <Label>Valor</Label>
                 <Input
                   inputMode="decimal"
+                  disabled={!!sourceInstallments || submitting}
                   value={row.value}
                   onChange={event => updateInstallment(row.id, { value: event.target.value })}
                   placeholder="0,00"
@@ -264,6 +270,7 @@ export function PurchaseFinancialConditionDialog({
                 <Label>Vencimento</Label>
                 <Input
                   type="date"
+                  disabled={submitting || (!!sourceInstallments && paymentMethod!=='cartao')}
                   value={row.due_date}
                   onChange={event => updateInstallment(row.id, { due_date: event.target.value })}
                 />
@@ -272,7 +279,7 @@ export function PurchaseFinancialConditionDialog({
                 type="button"
                 variant="ghost"
                 size="icon"
-                disabled={rows.length === 1}
+                disabled={!!sourceInstallments || submitting || rows.length === 1}
                 onClick={() => removeInstallment(row.id)}
                 aria-label={`Remover parcela ${index + 1}`}
               >
