@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, ExternalLink, FileSearch, FileText, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,6 +22,8 @@ import {
   type PurchaseDocumentType,
 } from '@/lib/purchases/purchaseDocuments';
 import { formatCurrency } from '@/lib/utils';
+import { PurchaseFinancialConditionDialog } from './PurchaseFinancialConditionDialog';
+import type { PurchaseFinancialInstallment } from '@/lib/purchases/purchaseFinancialCondition';
 
 const db = supabase as any;
 
@@ -61,6 +63,9 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
   const [invoiceData, setInvoiceData] = useState<NfeParsedData | null>(null);
   const [invoiceValidation, setInvoiceValidation] = useState<NfePurchaseValidation | null>(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [showFinancialCondition,setShowFinancialCondition]=useState(false);
+  const applyingInvoice=useRef(false);
+  const sourceInstallments=useMemo(()=>invoiceData?.installments.map(i=>({installment_number:i.number,value:i.value,due_date:i.due_date}))??[],[invoiceData]);
 
   const refresh = async () => {
     if (!order) return;
@@ -85,6 +90,7 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
       setInvoiceFile(null);
       setInvoiceData(null);
       setInvoiceValidation(null);
+      setShowFinancialCondition(false);
     }
   }, [open, order?.id]);
 
@@ -116,8 +122,8 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
     }
   };
 
-  const applyInvoice = async () => {
-    if (!order || !invoiceFile || !invoiceData || !invoiceValidation?.can_apply) return;
+  const applyInvoice = async (installments?: PurchaseFinancialInstallment[]) => {
+    if (!order || !invoiceFile || !invoiceData || !invoiceValidation?.can_apply || applyingInvoice.current) return;
     if (order.status === 'rascunho') {
       setError('Confirme primeiro o pedido com o fornecedor. A NF-e representa faturamento, não substitui o fato de o pedido ter sido realizado.');
       return;
@@ -127,6 +133,11 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
       return;
     }
 
+    if(order.billing_status==='pending' && !installments) {
+      setShowFinancialCondition(true);
+      return;
+    }
+    applyingInvoice.current=true;
     setInvoiceBusy(true);
     setError(null);
 
@@ -156,11 +167,7 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
         if (!invoiceData.issue_date) throw new Error('A data de emissão da NF-e não foi identificada.');
         await registerPurchaseInvoiceBilling(
           order.id,
-          invoiceData.installments.map(installment => ({
-            installment_number: installment.number,
-            value: installment.value,
-            due_date: installment.due_date,
-          })),
+          installments!,
           invoiceData.issue_date,
         );
         billingCompleted = true;
@@ -168,6 +175,7 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
 
       await updatePurchaseDocumentExtractionStatus(uploadedDocument.id, 'confirmed');
 
+      setShowFinancialCondition(false);
       setInvoiceFile(null);
       setInvoiceData(null);
       setInvoiceValidation(null);
@@ -188,6 +196,8 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
         ? 'Esta chave de acesso de NF-e já foi importada anteriormente.'
         : message);
     } finally {
+      applyingInvoice.current=false;
+      setShowFinancialCondition(false);
       setInvoiceBusy(false);
     }
   };
@@ -228,6 +238,7 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
   };
 
   return (
+    <>
     <ResponsiveDialog
       open={open}
       onOpenChange={onOpenChange}
@@ -297,7 +308,7 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
                     <div>
                       <p className="font-medium">NF-e confere com o pedido.</p>
                       <p className="text-xs text-muted-foreground">
-                        Aplicar irá anexar a nota e {order.billing_status === 'pending' ? 'criar as contas a pagar com os vencimentos da NF-e' : 'preservar o faturamento já registrado'}.
+                        Aplicar irá anexar a nota e {order.billing_status === 'pending' ? 'conferir a condição financeira e criar ou vincular as parcelas' : 'preservar o faturamento já registrado'}.
                       </p>
                     </div>
                   </div>
@@ -413,5 +424,14 @@ export function PurchaseDocumentsDialog({ order, open, onOpenChange, onImported 
         )}
       </div>
     </ResponsiveDialog>
+    <PurchaseFinancialConditionDialog
+      order={order}
+      open={open && showFinancialCondition}
+      onOpenChange={value=>{if(!invoiceBusy)setShowFinancialCondition(value);}}
+      onValidated={installments=>{void applyInvoice(installments);}}
+      sourceInstallments={sourceInstallments}
+      submitting={invoiceBusy}
+    />
+    </>
   );
 }
