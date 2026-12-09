@@ -1,7 +1,7 @@
 import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
-import { isVerifiedCrmContinuityConversation, selectCrmContinuityMessages } from './contextContinuity';
+import { isVerifiedCrmContinuityConversation, selectCrmContinuityMessages, describeCrmWaitingReferences } from './contextContinuity';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.1 — contexto de IA do CRM: ${message}`);
@@ -86,6 +86,16 @@ async function run() {
   const noise=Array.from({length:20},(_,i)=>({conversationId:'v1',direction:'outbound' as const,content:'mensagem '+i,createdAt:new Date(Date.UTC(2026,11,8,10,i)).toISOString()}));
   const ranked=selectCrmContinuityMessages([olderReceipt,...noise],'v1',[],current[0].createdAt);
   assert(ranked.length===12 && ranked.some(m=>m.content===olderReceipt.content),'Lote A: relato de chegada não deve perder espaço somente por recência');
+  const waitingGuidance = describeCrmWaitingReferences('v1', current, [
+    olderReceipt,
+    {conversationId:'v2',direction:'outbound',content:'200 trufas de 40 g a R$ 1,50 cada',createdAt:'2026-12-07T13:00:00Z'},
+    {conversationId:'v2',direction:'inbound',content:'CEP 12345-678',createdAt:'2026-12-07T14:00:00Z'},
+    {conversationId:'v1',direction:'inbound',content:'recebi FUTURO',createdAt:'2026-12-09T12:00:00Z'},
+  ]);
+  assert(waitingGuidance.includes('olha acabou de chegar') && waitingGuidance.includes('R$ 1,50') && waitingGuidance.includes('200 unidades') && waitingGuidance.includes('12345-678'),'Lote A residual: orientação interna preserva referências relevantes');
+  assert(waitingGuidance.includes('outra conversa verificada') && waitingGuidance.includes('não confirmação atual') && !waitingGuidance.includes('FUTURO'),'Lote A residual: preservar origem, ressalva e corte temporal');
+  assert(describeCrmWaitingReferences('v1',current,[]).includes('200 unidades'),'referência atual também disponível sem memória viva');
+  assert(describeCrmWaitingReferences(null,current,[olderReceipt])==='','sem conversa ativa não expor referência');
   // B. contato sem compras
   const noPurchase = await buildCrmAiContext('c1', null, sources({
     loadContact: async () => ({ ...baseContact, paid_orders_count: 0, lifetime_value: null }),

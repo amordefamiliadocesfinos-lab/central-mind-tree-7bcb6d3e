@@ -67,3 +67,36 @@ export function selectCrmContinuityMessages(rows: CrmContinuityMessage[], active
   }
   return [...selected].sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt));
 }
+
+
+/** Internal operator guidance only. Historical excerpts are not current facts,
+ * commitments, or evidence that the model used them. No cross-thread merging. */
+export function describeCrmWaitingReferences(
+  activeId: string | null | undefined,
+  current: {content:string;createdAt:string;direction:string}[],
+  history: CrmContinuityMessage[],
+): string {
+  if (!activeId || !current.length) return '';
+  const anchor = Date.parse(current[current.length - 1].createdAt);
+  if (!Number.isFinite(anchor)) return '';
+  const rows = [...history, ...current.filter(m=>m.direction==='inbound'||m.direction==='outbound')
+    .map(m=>({...m,conversationId:activeId,direction:m.direction as CrmContinuityMessage['direction']}))]
+    .filter(m=>Number.isFinite(Date.parse(m.createdAt)) && Date.parse(m.createdAt)<=anchor && Date.parse(m.createdAt)>=anchor-30*86400000)
+    .sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+  const selected = new Map<string, CrmContinuityMessage>();
+  const pick = (predicate:(m:CrmContinuityMessage,t:string)=>boolean) => {
+    const m=rows.find(r=>predicate(r,r.content.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()));
+    if(m) selected.set(m.conversationId+'|'+m.direction+'|'+m.createdAt+'|'+m.content,m);
+  };
+  pick((m,t)=>m.direction==='inbound' && /\b(?:chegou|acab(?:ou|aram) de chegar|recebi|recebemos|nao chegou|nao recebi)\b/.test(t));
+  pick((m,t)=>m.direction==='outbound' && /\br\$\s*\d/.test(t) && /\b(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca|unidades?|bandejas?)\b/.test(t));
+  pick((m,t)=>m.direction==='inbound' && commercialReferenceKinds(t).includes('quantidade'));
+  pick((_m,t)=>/\b\d{5}-?\d{3}\b|\bcep\b/.test(t));
+  if(!selected.size)return '';
+  const excerpts=[...selected.values()].map(m=>{
+    const origin=m.conversationId===activeId?'conversa atual':'outra conversa verificada';
+    const role=m.direction==='inbound'?'relato do interlocutor':'mensagem do operador';
+    return origin+', '+role+', '+m.createdAt.slice(0,10)+': “'+m.content.replace(/\s+/g,' ').trim().slice(0,240)+'”';
+  });
+  return ' Referências para conferência interna (histórico, não confirmação atual; verificar se pertencem à mesma negociação): '+excerpts.join('; ')+'.';
+}
