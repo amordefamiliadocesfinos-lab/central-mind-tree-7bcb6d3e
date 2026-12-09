@@ -17,6 +17,7 @@ import { CurrencyInput } from '@/components/ui/currency-input';
 import { formatBrazilianCurrencyInput, parseBrazilianCurrencyInput } from '@/lib/currencyInput';
 import { parseDecimalInput } from '@/lib/decimal';
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
+import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
@@ -1164,7 +1165,7 @@ export default function Operacoes() {
                         />
                       </div>
                       <div>
-                        <Label>Frete</Label>
+                        <Label>Frete cobrado do cliente</Label>
                         <DecimalInput
                           className="h-10"
                           placeholder="0,00"
@@ -1183,7 +1184,7 @@ export default function Operacoes() {
                       </div>
                     </div>
 
-                    {newSale.shipping_amount > 0 && (
+                    {(
                       <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
                         <div className="flex items-center justify-between gap-3">
                           <div>
@@ -1197,14 +1198,14 @@ export default function Operacoes() {
                             onCheckedChange={(checked) => setNewSale(prev => ({
                               ...prev,
                               register_logistics_cost: checked,
-                              logistics_cost_amount: checked && prev.logistics_cost_amount <= 0 ? prev.shipping_amount : prev.logistics_cost_amount,
-                              logistics_cost_text: checked && !prev.logistics_cost_text ? String(prev.shipping_amount || '') : prev.logistics_cost_text,
+                              // O custo efetivo é informado explicitamente, sem copiar o frete cobrado.
                             }))}
                           />
                         </div>
 
                         {newSale.register_logistics_cost && (
                           <div className="space-y-3">
+                            <FreightMarginSummary charged={newSale.shipping_amount} cost={newSale.logistics_cost_amount > 0 ? newSale.logistics_cost_amount : null} />
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                               <div>
                                 <Label>Custo real do frete</Label>
