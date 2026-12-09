@@ -1,5 +1,6 @@
 import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
+import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
 import { isVerifiedCrmContinuityConversation, selectCrmContinuityMessages } from './contextContinuity';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -71,6 +72,16 @@ async function run() {
   }));
   assert(recovered.messages.length===1 && recovered.messages[0].content==='200 unidades','conversa ativa preservada');
   for(const mode of ['result','reply','next_action'] as const) assert(buildCrmAiRequestContext(recovered,mode).continuity?.[0].conversationId==='v2','referência separada em todos modos');
+  const emptyRead={status:'ok' as const,candidates:1,verified:1,textsRead:0,eligible:0,failedReads:0};
+  const emptyContext=await buildCrmAiContext('c1','v1',sources({loadConversation:async()=>active,loadContinuity:async()=>({references:[],read:emptyRead})}));
+  assert(summarizeCrmAssistantReply(emptyContext,null).continuitySummary?.includes('Referências selecionadas: 0'),'zero precisa aparecer mesmo sem resposta');
+  const failedContext=await buildCrmAiContext('c1','v1',sources({loadConversation:async()=>active,loadContinuity:async()=>{throw new Error('simulação');}}));
+  assert(failedContext.messages.length===1 && failedContext.continuityRead?.status==='failed','falha complementar não impede contexto atual');
+  assert(summarizeCrmAssistantReply(failedContext,null).continuitySummary?.includes('Falha na recuperação'),'erro distinto de zero');
+  const partialContext=await buildCrmAiContext('c1','v1',sources({loadConversation:async()=>active,loadContinuity:async()=>({references:evidence,read:{...emptyRead,status:'partial',failedReads:1,failureStage:'messages'}})}));
+  assert(partialContext.continuity?.length===1 && summarizeCrmAssistantReply(partialContext,null).continuitySummary?.includes('Parcial'),'referências sobreviventes preservadas');
+  assert(!('continuityRead' in buildCrmAiRequestContext(partialContext,'reply')),'diagnóstico local não é enviado ao modelo');
+  assert(summarizeCrmAssistantReply(full,null).continuitySummary?.includes('Não aferida'),'fonte sem recuperação não simula sucesso');
   // B. contato sem compras
   const noPurchase = await buildCrmAiContext('c1', null, sources({
     loadContact: async () => ({ ...baseContact, paid_orders_count: 0, lifetime_value: null }),
