@@ -37,6 +37,7 @@ on:
       - 'supabase/tests/fin_g3_owner_policy_disposable.sql'
       - 'drizzle/migrations/0027_fin_g3_owner_policy.sql'
       - 'drizzle/migrations/0039_fin02_card_purchase_link.sql'
+      - 'drizzle/migrations/0040_fin02_complete_linked_installments.sql'
       - 'supabase/tests/fin02_card_purchase_link_disposable.sql'
       - 'drizzle/migrations/0032_fin_commercial_cash_account_guard.sql'
       - 'supabase/tests/fin_commercial_cash_account_disposable.sql'
