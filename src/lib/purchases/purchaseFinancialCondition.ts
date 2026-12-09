@@ -7,6 +7,8 @@ export interface PurchaseFinancialInstallment {
   due_date: string;
   payment_method?: 'cartao';
   account_id?: string;
+  existing_entry_id?: string;
+  distinct_card_purchase?: boolean;
 }
 
 export type PurchaseFinancialConditionPreset = 'avista' | '30dias' | 'personalizado';
@@ -50,7 +52,7 @@ export function normalizePurchaseFinancialInstallments(
       installment_number: index + 1,
       value: roundMoney(Number(installment.value) || 0),
       due_date: installment.due_date,
-      ...(installment.payment_method === 'cartao' ? {payment_method: 'cartao' as const, account_id: installment.account_id} : {}),
+      ...(installment.payment_method === 'cartao' ? {payment_method: 'cartao' as const, account_id: installment.account_id, ...(installment.existing_entry_id ? {existing_entry_id: installment.existing_entry_id} : {}), ...(installment.distinct_card_purchase ? {distinct_card_purchase: true} : {})} : {}),
     }));
 }
 
