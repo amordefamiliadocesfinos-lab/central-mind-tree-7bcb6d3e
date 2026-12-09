@@ -32,6 +32,7 @@ import { assessF24ExecutionSignal } from "../cch/executionEvidence";
 import { HealthWorkoutContextualGuidance } from "./HealthWorkoutContextualGuidance";
 import type { ExerciseCatalogItem } from "../hooks/useHealthCatalogs";
 import { canOfferExtraSeries, preserveF24ExtraChoice } from "../cch/f24ExtraSeriesChoice";
+import {isF24FreeLoadExercise} from "../cch/f24ComparableHistory";
 import type {F24ExerciseHistoryStatus} from "../hooks/useF24WorkoutHistory";
 import type {
   WorkoutExercise,
@@ -246,7 +247,7 @@ export function HealthWorkoutInteractiveTimerF19({
   const { toast } = useToast();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [equipmentLabels,setEquipmentLabels] = useState<Record<string,string>>({});
-  const [equipmentConfirmed,setEquipmentConfirmed] = useState<string[]>([]);
+  const [equipmentConfirmed,setEquipmentConfirmed] = useState<Record<string,string>>({});
   const [load, setLoad] = useState("");
   const [loadUnit, setLoadUnit] = useState("kg");
   const [reps, setReps] = useState("");
@@ -376,6 +377,10 @@ export function HealthWorkoutInteractiveTimerF19({
   const historyStatus = viewedExercise ? historicalReferences.get(viewedExercise.id) : undefined;
   // Only a verified label match from the existing scoped read may expose values.
   // A matching label does not certify the same physical machine.
+  const freeLoad = isF24FreeLoadExercise(viewedExercise ? exerciseCatalogById?.get(viewedExercise.exercise_id)?.equipment : undefined);
+  const preparation = !historyLoading && historyStatus?.reason!=="unavailable" ? historyStatus?.preparation : null;
+  const priorSet = preparation?.sets.at(-1);
+  const previousEquipment = !historyLoading && historyStatus?.reason!=="unavailable" ? historyStatus?.previousEquipment : null;
   const previousReference = !historyLoading && historyStatus?.reason === "comparable"
     ? historyStatus.reference : null;
 
@@ -972,7 +977,7 @@ export function HealthWorkoutInteractiveTimerF19({
             <aside data-testid="cch-history-reference" aria-label="Referência histórica, não é o resultado atual"
               className="rounded-lg bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                <p className="font-medium">Última execução comparável</p>
+                <p className="font-medium">{previousReference?"Última execução comparável":"Último treino deste exercício"}</p>
                 {previousReference ? (
                   <time dateTime={previousReference.occurredAt}>{new Date(previousReference.occurredAt).toLocaleDateString("pt-BR")}</time>
                 ) : null}
@@ -990,30 +995,53 @@ export function HealthWorkoutInteractiveTimerF19({
                   </p>
                   <p className="mt-1 break-words">Mesmo rótulo: {previousReference.equipmentLabel}. Identidade física não confirmada.</p>
                 </>
+              ) : priorSet ? (
+                <><p className="mt-1 font-medium text-foreground tabular-nums">{priorSet.loadValue} {priorSet.loadUnit} · {priorSet.reps} reps · RIR {priorSet.rir??"—"}</p>
+                <p className="mt-1">{new Date(preparation!.occurredAt).toLocaleDateString("pt-BR")} · {freeLoad?"Carga livre: mantenha a mesma forma de registro.":preparation!.equipmentLabel?`Aparelho anterior: ${preparation!.equipmentLabel}. Referência informativa.`:"Aparelho anterior não identificado. Referência informativa."}</p></>
               ) : (
                 <p className="mt-1">{
                   historyStatus?.reason === "equipment_unconfirmed"
-                    ? "Confirme o rótulo do aparelho para comparar."
+                    ? "Sem histórico de carga disponível."
                     : historyStatus?.reason === "unavailable" || !historyStatus
                       ? "Histórico indisponível no momento."
                       : "Sem registro anterior com o mesmo rótulo. Não compare cargas de aparelhos distintos."
                 }</p>
               )}
             </aside>
-            {!timer.activeInterval && viewedSets.length===0 && !equipmentConfirmed.includes(viewedExercise.id) ? (
-              <details className="space-y-2 rounded-lg border px-3 py-1">
-                <summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium">Máquina usada (opcional)</summary>
-                <Label>Identificação do aparelho</Label>
-                <Input placeholder="Ex.: Supino máquina A" value={equipmentLabels[viewedExercise.id]??""}
-                  onChange={event=>setEquipmentLabels(prev=>({...prev,[viewedExercise.id]:event.target.value}))}/>
-                <Button className="min-h-11" variant="outline"
-                  disabled={timer.saving||(equipmentLabels[viewedExercise.id]??"").trim().length<2}
-                  onClick={()=>void run("Máquina registrada para este exercício.",async()=>{
-                    await onConfirmEquipment(viewedExercise.id,equipmentLabels[viewedExercise.id]);
-                    setEquipmentConfirmed(prev=>[...prev,viewedExercise.id]);
-                  })}>Confirmar máquina antes da primeira série</Button>
-                <p className="text-xs text-muted-foreground">O CCH só compara cargas entre execuções que tenham identificação de máquina compatível. Você pode continuar sem informar.</p>
-              </details>
+            {!freeLoad && !timer.activeInterval && viewedSets.length===0 && !sessionPaused && viewingActiveExercise && !historyLoading && historyStatus?.reason!=="unavailable" ? (
+              <div className="rounded-lg border px-2 py-1" data-testid="cch-equipment-preparation">
+                {historyStatus?.equipmentLabel || equipmentConfirmed[viewedExercise.id] ? (
+                  <p className="text-xs text-muted-foreground">Aparelho registrado: {historyStatus?.equipmentLabel ?? equipmentConfirmed[viewedExercise.id]}</p>
+                ) : (
+                  <>
+                    {previousEquipment ? (
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <p className="text-xs text-muted-foreground">Último aparelho identificado: {previousEquipment}</p>
+                        <Button type="button" className="min-h-11" size="sm" variant="outline"
+                          disabled={disabled||timer.loading||!!timer.error}
+                          onClick={()=>void run("Aparelho registrado.",async()=>{
+                            await onConfirmEquipment(viewedExercise.id,previousEquipment);
+                            setEquipmentConfirmed(prev=>({...prev,[viewedExercise.id]:previousEquipment}));
+                          })}>Mesmo aparelho</Button>
+                      </div>
+                    ):null}
+                    <details className="space-y-2">
+                      <summary className="flex min-h-11 cursor-pointer items-center text-xs font-medium">{previousEquipment?"Trocar aparelho":"Identificar aparelho (opcional)"}</summary>
+                      <Label>Nome ou identificação do aparelho</Label>
+                      <Input placeholder="Ex.: Supino máquina A" maxLength={100} value={equipmentLabels[viewedExercise.id]??""}
+                        onChange={event=>setEquipmentLabels(prev=>({...prev,[viewedExercise.id]:event.target.value}))}/>
+                      <Button className="min-h-11" variant="outline"
+                        disabled={disabled||timer.loading||!!timer.error||(equipmentLabels[viewedExercise.id]??"").trim().length<2}
+                        onClick={()=>void run("Aparelho registrado.",async()=>{
+                          const label=equipmentLabels[viewedExercise.id].trim();
+                          await onConfirmEquipment(viewedExercise.id,label);
+                          setEquipmentConfirmed(prev=>({...prev,[viewedExercise.id]:label}));
+                        })}>Registrar aparelho</Button>
+                      <p className="text-xs text-muted-foreground">Opcional. A identificação fica salva para esta execução e pode ser reutilizada nos próximos treinos.</p>
+                    </details>
+                  </>
+                )}
+              </div>
             ) : null}
             {!viewingActiveExercise ? (
               <>
@@ -1449,8 +1477,8 @@ export function HealthWorkoutInteractiveTimerF19({
           (!timer.activeInterval || (activeRest?.status==="running" && resultSaved)) &&
           completedOnActive < maxSets)}
         executionSignal={viewedExercise?assessF24ExecutionSignal(viewedSets,viewedExercise.planned_reps_min,viewedExercise.planned_rir_target):null}
-        unconfirmed={Boolean(viewedExercise && historicalReferences.get(viewedExercise.id)?.reason==="equipment_unconfirmed" &&
-          !equipmentConfirmed.includes(viewedExercise.id))}/>
+        unconfirmed={Boolean(!freeLoad && viewedExercise && historicalReferences.get(viewedExercise.id)?.reason==="equipment_unconfirmed" &&
+          !equipmentConfirmed[viewedExercise.id])}/>
     </div>
   );
 }
