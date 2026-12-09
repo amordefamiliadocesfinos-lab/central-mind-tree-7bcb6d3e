@@ -87,6 +87,8 @@ interface ContactChatPanelProps {
   /** F4.2: pré-seleciona o Resultado sugerido no fluxo canônico de "Registrar resultado". */
   onUseSuggestedResult?: (resultCode: string, review: {isCurrent:()=>boolean;onAccepted:()=>void}) => void;
   suggestionProjectionStamp?: string;
+  /** S4 candidato: claim local de uma preparação consultiva por conversa/mensagem. */
+  claimAutomaticPreparation?: (conversationId: string, inboundId: string) => boolean;
   onSuggestionEpochChanged?: (epoch: CrmSuggestionEpoch|null)=>void;
   /** F5.2.3: abre o agendamento manual oficial após o limite do ciclo. */
   onScheduleManualFollowUp?: () => void;
@@ -107,7 +109,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onSendingStateChange, onUseSuggestedResult, suggestionProjectionStamp, onSuggestionEpochChanged, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onSendingStateChange, onUseSuggestedResult, suggestionProjectionStamp, claimAutomaticPreparation, onSuggestionEpochChanged, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -650,6 +652,26 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       if(analysisRunRef.current===run){analysisRunRef.current=null;if(mountedRef.current)setAnalyzing(false)}
     }
   };
+
+  // S4 Lote A: preparation on the selected, fully loaded conversation only.
+  // The existing epoch and review flow still owns all suggestions. No writes,
+  // automatic draft replacement, background queue or outbound effects.
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (!claimAutomaticPreparation || loading || sending || analyzing || analysisRunRef.current
+      || analyzedAt || analysisError || analysisInvalidated || text.trim() || attachment
+      || focusRequest?.prepareAssistant || !conversationId || knownConversationId !== conversationId
+      || commercialOptOut || knownCommercialOptOut !== false || metaWindowClosed || windowEvidenceMismatch
+      || !conversationMeta || !last || last.conversation_id !== conversationId
+      || last.sender !== 'customer' || last.message_type !== 'text' || !last.content.trim()
+      || !isEpochCurrent(contextEpoch)) return;
+    if (!claimAutomaticPreparation(conversationId, last.id)) return;
+    void handleAnalyze();
+    // Same existing analysis flow; claims prevent repeated attempts on rerender.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claimAutomaticPreparation, loading, sending, analyzing, analyzedAt, analysisError, analysisInvalidated,
+    text, attachment, focusRequest, conversationId, knownConversationId, commercialOptOut,
+    knownCommercialOptOut, metaWindowClosed, windowEvidenceMismatch, conversationMeta, messages, contextEpoch]);
 
   // F3-A: o operador solicitou explicitamente preparar a resposta.
   // Reaproveita o Assistente existente (sob demanda), sem preencher ou enviar
