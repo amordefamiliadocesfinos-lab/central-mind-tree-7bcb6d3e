@@ -18,6 +18,7 @@ import {
   type CrmCommunicationDraft,
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
+import { describeCrmWaitingReferences } from './contextContinuity';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
@@ -323,11 +324,13 @@ async function suggestCrmReplyCore(
   // A decisão operacional é soberana. Esta guarda vem antes de KB, gateway e
   // geração livre para que uma fala nunca contradiga a ausência de ação.
   if (options?.decision && !options.decision.shouldReply) {
+    const reason = (options.decision.reason || 'A decisão operacional indica que não há resposta necessária no momento.')
+      + describeCrmWaitingReferences(context.conversation?.id, context.messages ?? [], context.continuity ?? []);
     return {
       reply: null,
       message: null,
-      reason: options.decision.reason || 'A decisão operacional indica que não há resposta necessária no momento.',
-      rationale: options.decision.reason || 'A decisão operacional indica que não há resposta necessária no momento.',
+      reason,
+      rationale: reason,
       tone: null,
       intent: 'none',
       length: 'short',
