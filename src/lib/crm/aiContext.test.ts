@@ -82,6 +82,10 @@ async function run() {
   assert(partialContext.continuity?.length===1 && summarizeCrmAssistantReply(partialContext,null).continuitySummary?.includes('Parcial'),'referências sobreviventes preservadas');
   assert(!('continuityRead' in buildCrmAiRequestContext(partialContext,'reply')),'diagnóstico local não é enviado ao modelo');
   assert(summarizeCrmAssistantReply(full,null).continuitySummary?.includes('Não aferida'),'fonte sem recuperação não simula sucesso');
+  const olderReceipt={conversationId:'v1',direction:'inbound' as const,content:'olha acabou de chegar',createdAt:'2026-12-07T12:00:00Z'};
+  const noise=Array.from({length:20},(_,i)=>({conversationId:'v1',direction:'outbound' as const,content:'mensagem '+i,createdAt:new Date(Date.UTC(2026,11,8,10,i)).toISOString()}));
+  const ranked=selectCrmContinuityMessages([olderReceipt,...noise],'v1',[],current[0].createdAt);
+  assert(ranked.length===12 && ranked.some(m=>m.content===olderReceipt.content),'Lote A: relato de chegada não deve perder espaço somente por recência');
   // B. contato sem compras
   const noPurchase = await buildCrmAiContext('c1', null, sources({
     loadContact: async () => ({ ...baseContact, paid_orders_count: 0, lifetime_value: null }),

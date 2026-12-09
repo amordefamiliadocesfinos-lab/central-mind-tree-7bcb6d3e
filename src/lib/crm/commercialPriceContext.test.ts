@@ -48,6 +48,10 @@ function run() {
   assert(getOfficialWhatsappTierPrice(rows, 'TRUFA ARTESANAL 30G', 0, today) === null, 'quantidade inválida não permite cotação');
   assert(getOfficialWhatsappTierPrice(rows, 'TRUFA ARTESANAL 30G', 20.5, today) === null, 'quantidade fracionária não permite cotação');
   assert(getOfficialWhatsappTierPrice([], 'TRUFA ARTESANAL 30G', 30, today) === null, 'sem fonte não há preço');
+  assert(getOfficialWhatsappPriceQuote(rows,'Valor de 36 unidades de alfajor',today)?.includes('R$ 35,00 por bandeja'),'não tratar unidades como bandejas');
+  const wholesale=getOfficialWhatsappPriceQuote(rows,'Tabela para revenda de Chocoim e alfajor',today);
+  assert(wholesale?.includes('21–200: R$ 1,30') && wholesale.includes('2–10: R$ 32,00') && wholesale.includes('não mínimo obrigatório'),'faixas de revenda sem inventar mínimo');
+  assert(getOfficialWhatsappPriceQuote(rows,'60 trufas 40 g e alfajor',today)?.includes('Trufa 40g: R$ 1,60'),'não aplicar mesma quantidade a famílias diferentes');
   const wrong = structuredClone(rows);
   wrong[0].attributes!.crm_direct_whatsapp_price_table!.prices[1].min_qty = 23;
   assert(getOfficialWhatsappPriceQuote(wrong, 'Qual o preço da trufa 30g?', today) === null, 'faixas com lacunas bloqueadas');

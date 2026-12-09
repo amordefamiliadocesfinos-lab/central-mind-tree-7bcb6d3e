@@ -115,6 +115,7 @@ jobs:
             src/lib/crm/canonical/operationalResponsibility.test.ts \
             src/lib/crm/officialTask.test.ts \
             src/lib/crm/aiContext.test.ts \
+            src/lib/crm/commercialPriceContext.test.ts \
             src/lib/crm/commercialDirection.test.ts \
             supabase/functions/_shared/crm/relationship-context.test.ts \
             src/lib/crm/crmPaymentSafety.test.ts \
