@@ -50,7 +50,7 @@ export function selectCrmContinuityMessages(rows: CrmContinuityMessage[], active
     return [
       ...commercialReferenceKinds(text),
       ...(/\b\d{5}-?\d{3}\b|\bcep\b/.test(text)?['endereço']:[]),
-      ...(/\b(?:chegou|recebi|recebemos|entregue|nao chegou|nao recebi)\b/.test(text)?['relato de entrega']:[]),
+      ...(/\b(?:chegou|acab(?:ou|aram) de chegar|recebi|recebemos|entregue|nao chegou|nao recebi)\b/.test(text)?['relato de entrega']:[]),
       ...(/\b(?:nota fiscal|nf-e|nfe|orcamento|fornecedor)\b/.test(text)?['documento/fornecimento']:[]),
       ...(/\b(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)\b/.test(text)?['produto']:[]),
     ];
