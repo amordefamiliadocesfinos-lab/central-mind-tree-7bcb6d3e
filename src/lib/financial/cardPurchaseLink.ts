@@ -8,10 +8,13 @@ export type ImportedCardPurchase = {
 };
 const day = (s: string) => Date.parse(s + 'T00:00:00Z') / 86400000;
 export function invoiceDatesNear(a: string,b: string) { return Math.abs(day(a)-day(b)) <= 45; }
-export function importedPurchaseCandidates(entries: readonly ImportedCardPurchase[], accountId: string, amount: number, due: string) {
+export function possibleImportedPurchaseCandidates(entries: readonly ImportedCardPurchase[], accountId: string, amount: number, due: string) {
   return entries.filter(e => e.type === 'pagar' && e.lifecycle_status === 'active' && e.account_id === accountId &&
     e.import_source === 'extrato_cartao' && !!e.import_hash && !e.purchase_order_id && !e.order_id &&
     Math.round(Number(e.value)*100) === Math.round(amount*100) && invoiceDatesNear(e.due_date,due) &&
-    day(e.import_transaction_date ?? e.due_date) <= day(due) &&
-    (e.due_date === due || (Number(e.value_paid) === 0 && !e.payment_date && !e.is_conciliated)));
+    day(e.import_transaction_date ?? e.due_date) <= day(due));
+}
+export function importedPurchaseCandidates(entries: readonly ImportedCardPurchase[], accountId: string, amount: number, due: string) {
+  return possibleImportedPurchaseCandidates(entries,accountId,amount,due)
+    .filter(e => e.due_date === due || (Number(e.value_paid) === 0 && !e.payment_date && !e.is_conciliated));
 }
