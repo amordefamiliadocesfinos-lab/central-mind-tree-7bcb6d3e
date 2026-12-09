@@ -8,6 +8,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  MessageSquare,
   Pause,
   Play,
   Save,
@@ -18,6 +19,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -252,6 +255,9 @@ export function HealthWorkoutInteractiveTimerF19({
   const [reps, setReps] = useState("");
   const [rir, setRir] = useState("");
   const [resultDirty, setResultDirty] = useState(false);
+  const [observation, setObservation] = useState("");
+  const [noteDraft, setNoteDraft] = useState("");
+  const [noteOpen, setNoteOpen] = useState(false);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   const [feedback,setFeedback]=useState("");
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
@@ -487,6 +493,9 @@ export function HealthWorkoutInteractiveTimerF19({
   useEffect(() => {
     if (!activeRest || !restSet) {
       setResultDirty(false);
+      setObservation("");
+      setNoteDraft("");
+      setNoteOpen(false);
       return;
     }
 
@@ -494,6 +503,9 @@ export function HealthWorkoutInteractiveTimerF19({
     setLoadUnit(restSet.load_unit || "kg");
     setReps(restSet.reps == null ? "" : String(restSet.reps));
     setRir(restSet.rir == null ? "" : String(restSet.rir));
+    setObservation(restSet.notes ?? "");
+    setNoteDraft(restSet.notes ?? "");
+    setNoteOpen(false);
     setResultDirty(false);
   }, [
     activeRest?.id,
@@ -588,7 +600,7 @@ export function HealthWorkoutInteractiveTimerF19({
 
 
   const saveRestResult = async () => {
-    if (!activeRest?.workout_set_id) return;
+    if (!activeRest?.workout_set_id || !restSet || restSet.id!==activeRest.workout_set_id) throw new Error("Série indisponível.");
 
     const parsedLoad = numberOrUndefined(load);
 
@@ -597,6 +609,7 @@ export function HealthWorkoutInteractiveTimerF19({
       loadUnit: parsedLoad !== undefined ? loadUnit : undefined,
       reps: numberOrUndefined(reps),
       rir: numberOrUndefined(rir),
+      notes: observation.trim() !== (restSet.notes ?? "").trim() ? observation.trim() || null : undefined,
     });
 
     setResultDirty(false);
@@ -1267,8 +1280,9 @@ export function HealthWorkoutInteractiveTimerF19({
                     </div>
 
                     <div className="sau-save-result space-y-2" data-sau-saved={resultSaved}>
+                      <div className="flex items-center gap-2">
                       <Button
-                        className="min-h-12 w-full"
+                        className="min-h-12 min-w-0 flex-1"
                         variant={resultSaved ? "secondary" : "default"}
                         disabled={
                           timer.saving ||
@@ -1291,6 +1305,16 @@ export function HealthWorkoutInteractiveTimerF19({
                         )}
                         {resultSaved ? "Resultado salvo" : "Salvar resultado"}
                       </Button>
+                      <Dialog open={noteOpen} onOpenChange={open=>{if(open)setNoteDraft(observation);setNoteOpen(open);}}>
+                        <DialogTrigger asChild><Button type="button" variant={observation.trim()?"secondary":"ghost"} size="icon" className="h-11 w-11 shrink-0 relative" disabled={timer.saving||!restSet} aria-label={observation.trim()?"Editar observação da série":"Adicionar observação da série"} title="Observação da série"><MessageSquare className="h-5 w-5"/>{observation.trim()?<span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary"/>:null}</Button></DialogTrigger>
+                        <DialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-xl max-h-[85dvh] overflow-y-auto p-4">
+                          <DialogHeader><DialogTitle>Observação da série {restSet?.set_number}</DialogTitle><DialogDescription>Opcional. Registre dores, desconfortos ou outros detalhes percebidos. O descanso continua.</DialogDescription></DialogHeader>
+                          <Label htmlFor="cch-set-note">Observação</Label><Textarea id="cch-set-note" rows={4} maxLength={1000} value={noteDraft} onChange={e=>setNoteDraft(e.target.value)} placeholder="Ex.: desconforto no ombro direito na última repetição" />
+                          <div className="flex gap-2"><Button type="button" variant="outline" className="min-h-11 flex-1" onClick={()=>setNoteOpen(false)}>Cancelar</Button><Button type="button" className="min-h-11 flex-1" disabled={timer.saving||!restSet||noteDraft.length>1000} onClick={()=>{if(noteDraft!==observation){setObservation(noteDraft);setResultDirty(true);}setNoteOpen(false);}}>Aplicar</Button></div>
+                          <p className="text-xs text-muted-foreground">A observação será gravada ao salvar o resultado da série.</p>
+                        </DialogContent>
+                      </Dialog>
+                      </div>
 
                       <p className="sau-result-explanation text-xs text-muted-foreground">
                         {resultSaved
