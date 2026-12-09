@@ -272,6 +272,7 @@ export default function Financeiro() {
               onUpdateEntry={updateEntry}
               onDeleteEntry={deleteEntry}
               onRegisterPayment={registerPayment}
+              onRefreshEntries={()=>{fetchEntries();fetchAccounts();}}
               onConciliate={conciliateEntry}
               onExport={() => exportToCSV('receber')}
               statusFilter={receberStatus}
@@ -294,6 +295,7 @@ export default function Financeiro() {
               onUpdateEntry={updateEntry}
               onDeleteEntry={deleteEntry}
               onRegisterPayment={registerPayment}
+              onRefreshEntries={()=>{fetchEntries();fetchAccounts();}}
               onConciliate={conciliateEntry}
               onExport={() => exportToCSV('pagar')}
               statusFilter={pagarStatus}

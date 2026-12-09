@@ -33,7 +33,7 @@ export default defineTool({
       if(profileError||!canReadFinancialSummary(profile))return denied();
       const rows=await readFinancialPages<DueSummaryRow>(async(from,to)=>{
         const response=await client.from("financial_entries")
-          .select("id,type,value:value::text,value_paid:value_paid::text,due_date",{count:"exact"})
+          .select("id,type,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,due_date",{count:"exact"})
           .eq("lifecycle_status","active").gte("due_date",from_date).lte("due_date",to_date).order("id").range(from,to);
         return {...response,data:response.data as unknown as DueSummaryRow[]|null};
       });

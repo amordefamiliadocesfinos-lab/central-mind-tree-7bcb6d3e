@@ -1,3 +1,4 @@
+import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
@@ -34,6 +35,7 @@ export interface FinancialEntry {
   description: string;
   value: number;
   value_paid: number;
+  value_supplier_credit?: number;
   due_date: string;
   payment_date?: string;
   category_id?: string;
@@ -109,13 +111,14 @@ export function getEntryStatus(entry: FinancialEntry): EntryStatus {
   // Use parseISO to respect local timezone (avoids UTC shift for YYYY-MM-DD strings)
   const dueDate = startOfDay(parseISO(entry.due_date));
 
-  if (entry.value_paid >= entry.value) {
+  const settled=settledPrincipal(entry);
+  if (settled >= entry.value) {
     return 'pago';
   }
-  if (entry.value_paid > 0 && entry.value_paid < entry.value) {
+  if (settled > 0 && settled < entry.value) {
     return 'parcial';
   }
-  if (isBefore(dueDate, today) && entry.value_paid < entry.value) {
+  if (isBefore(dueDate, today) && settled < entry.value) {
     return 'atrasada';
   }
   return 'em_aberto';
@@ -412,12 +415,12 @@ export function useFinancial() {
     if (!accountId) throw new Error('Selecione a conta financeira da baixa.');
     const { data: current, error: currentError } = await supabase
       .from('financial_entries')
-      .select('value,value_paid,type,contact_id,order_id,lifecycle_status')
+      .select('*')
       .eq('id', entryId)
       .single();
     if (currentError) throw currentError;
     if(current.lifecycle_status!=='active')throw new Error('A obrigação não está ativa.');
-    const payment=validateManualPayment(value,current.value,current.value_paid??0);
+    const payment=validateManualPayment(value,current.value,settledPrincipal(current as unknown as FinancialEntry));
     const {data:account,error:accountError}=await supabase.from('financial_accounts').select('id,is_active').eq('id',accountId).maybeSingle();
     if(accountError)throw accountError;
     if(!account?.is_active)throw new Error('Selecione uma conta financeira ativa.');
@@ -502,8 +505,8 @@ export function useFinancial() {
     const realizedEntries = typeEntries.filter(e => Number(e.value_paid || 0) > 0);
     
     return {
-      total_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').reduce((sum, e) => sum + (e.value - e.value_paid), 0),
-      total_overdue: typeEntries.filter(e => getEntryStatus(e) === 'atrasada').reduce((sum, e) => sum + (e.value - e.value_paid), 0),
+      total_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').reduce((sum, e) => sum + remainingPrincipal(e), 0),
+      total_overdue: typeEntries.filter(e => getEntryStatus(e) === 'atrasada').reduce((sum, e) => sum + remainingPrincipal(e), 0),
       // Resultado realizado inclui somente baixas efetivas, inclusive parciais.
       total_paid: realizedEntries.reduce((sum, e) => sum + Number(e.value_paid || 0), 0),
       count_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').length,
@@ -536,7 +539,7 @@ export function useFinancial() {
       previstoEntradas,
       previstoSaidas,
       abertoEntradas: Math.max(0, previstoEntradas - recebido),
-      abertoSaidas: Math.max(0, previstoSaidas - pago),
+      abertoSaidas: entries.filter(e=>e.type==='pagar').reduce((sum,e)=>sum+remainingPrincipal(e),0),
       totalAccountsBalance: accounts.reduce((sum, a) => sum + a.current_balance, 0),
     };
   }, [getSummary, accounts, entries]);
@@ -547,12 +550,14 @@ export function useFinancial() {
     if(loading||readError)return;
     const dataToExport = type ? entries.filter(e => e.type === type) : entries;
     
-    const headers = ['Descrição', 'Tipo', 'Valor', 'Valor Pago', 'Vencimento', 'Status', 'Categoria', 'Conta'];
+    const headers = ['Descrição', 'Tipo', 'Valor', 'Valor Pago', 'Crédito fornecedor', 'Saldo restante', 'Vencimento', 'Status', 'Categoria', 'Conta'];
     const rows = dataToExport.map(e => [
       e.description,
       e.type === 'pagar' ? 'A Pagar' : 'A Receber',
       e.value.toFixed(2),
       e.value_paid.toFixed(2),
+      supplierCredit(e).toFixed(2),
+      remainingPrincipal(e).toFixed(2),
       format(parseISO(e.due_date), 'dd/MM/yyyy'),
       getEntryStatus(e),
       e.category?.name || '',

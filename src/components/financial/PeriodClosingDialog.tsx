@@ -48,7 +48,7 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
   async function read(){
    const rows:ClosingEntry[]=[];let countExpected:number|null=null;
    for(let offset=0;;offset+=500){
-    const {data,error,count}=await supabase.from('financial_entries').select('id,type,description,notes,value:value::text,value_paid:value_paid::text,due_date,category_id,is_conciliated,payment_date,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)',{count:'exact'}).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
+    const {data,error,count}=await supabase.from('financial_entries').select('id,type,description,notes,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,due_date,category_id,is_conciliated,payment_date,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)',{count:'exact'}).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
     if(error||count===null||!data||(countExpected!==null&&countExpected!==count))throw Error('Consulta de obrigações incompleta ou alterada.');
     countExpected=count;rows.push(...data as unknown as ClosingEntry[]);
     if(rows.length===count)break;
@@ -83,7 +83,7 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
  {findings.slice(page*pageSize,(page+1)*pageSize).map(({entry,issues})=><div key={entry.id} className="rounded border p-3 space-y-2 text-sm">
  <strong className="break-words">{entry.description||'Lançamento sem descrição'}</strong>
  <p>{entry.type==='pagar'?'A pagar':'A receber'} · Vencimento: {entry.due_date.split('-').reverse().join('/')}</p>
- <p>Valor: {formatCurrency(Number(entry.value))} · Pago/recebido: {formatCurrency(Number(entry.value_paid))}</p>
+ <p>Valor: {formatCurrency(Number(entry.value))} · Pago/recebido: {formatCurrency(Number(entry.value_paid))}{Number(entry.value_supplier_credit||0)>0&&<> · Crédito: {formatCurrency(Number(entry.value_supplier_credit))}</>}</p>
  <p>Data de pagamento registrada: {entry.payment_date?.split('-').reverse().join('/')||'Não informada'}</p>
  {issue==='logistics'&&<p className="text-xs">{entry.type==='pagar'&&entry.order_id?'Despesa com pedido vinculado':'Identidade incompleta ou incompatível — revisar origem'} · {entry.is_conciliated?'Com marca de conciliação':'Sem marca de conciliação'}</p>}
  <div className="flex flex-wrap gap-1">{issues.map(key=><span key={key} className="rounded border px-2 py-1 text-xs">{closingIssueLabels[key]}</span>)}</div>

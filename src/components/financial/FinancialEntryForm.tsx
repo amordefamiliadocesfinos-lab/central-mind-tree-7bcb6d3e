@@ -1,3 +1,4 @@
+import {settledPrincipal} from '@/lib/financial/supplierCredit';
 import { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -580,7 +581,7 @@ export function FinancialEntryForm({
               type="button" 
               variant="secondary"
               onClick={(e) => handleSubmit(e as any, true)}
-              disabled={loading || needsReview || Boolean(entry && Number(entry.value_paid) >= Number(entry.value))}
+              disabled={loading || needsReview || Boolean(entry && settledPrincipal(entry) >= Number(entry.value))}
             >
               Salvar e dar baixa
             </Button>

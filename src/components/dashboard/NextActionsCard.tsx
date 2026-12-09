@@ -1,3 +1,4 @@
+import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -37,7 +38,7 @@ export function NextActionsCard() {
 
     const [accountsR, entriesR, ordersR, productionOrdersR, tasksR] = await Promise.all([
       supabase.from('financial_accounts').select('current_balance').eq('is_active', true),
-      supabase.from('financial_entries').select('type, value, value_paid, due_date, payment_date'),
+      supabase.from('financial_entries').select('type, value, value_paid, value_supplier_credit, due_date, payment_date'),
       supabase.from('orders').select('id, operational_status, due_date, created_at, total_value').is('deleted_at', null).gte('created_at', OPERATIONAL_START_DATE),
       supabase.from('production_orders').select('id, status, scheduled_date, created_at').gte('created_at', OPERATIONAL_START_DATE),
       supabase.from('tasks').select('id, status, due_date').is('deleted_at', null),
@@ -48,13 +49,13 @@ export function NextActionsCard() {
 
     const saldo = (accountsR.data || []).reduce((s, a: any) => s + (a.current_balance || 0), 0);
     const entries = entriesR.data || [];
-    const isOpen = (e: any) => !e.payment_date && (e.value - (e.value_paid || 0)) > 0.009;
+    const isOpen = (e: any) => !e.payment_date && remainingPrincipal(e) > 0.009;
     const receberAtrasado = entries
       .filter((e: any) => e.type === 'receber' && isOpen(e) && inPeriod(e.due_date) && e.due_date < today)
-      .reduce((s, e: any) => s + (e.value - (e.value_paid || 0)), 0);
+      .reduce((s, e: any) => s + remainingPrincipal(e), 0);
     const pagarAtrasado = entries
       .filter((e: any) => e.type === 'pagar' && isOpen(e) && inPeriod(e.due_date) && e.due_date < today)
-      .reduce((s, e: any) => s + (e.value - (e.value_paid || 0)), 0);
+      .reduce((s, e: any) => s + remainingPrincipal(e), 0);
 
     const orders = ordersR.data || [];
     const operationalOrders = orders.filter((o: any) => (o.operational_status ?? 'todo') !== 'cancelled');

@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - 'supabase/tests/fin_e1_settlement_transaction_disposable.sql'
+      - 'supabase/tests/fin01_supplier_credit_disposable.sql'
+      - 'supabase/tests/fin01_supplier_credit_migration_disposable.sql'
+      - 'drizzle/migrations/0042_fin01_supplier_credit.sql'
+      - 'docs/architecture/proposals/FIN01_SUPPLIER_CREDIT_CANDIDATE_NAO_APLICAR.sql'
       - 'supabase/tests/fin_e1_settlement_concurrency_disposable.sh'
       - 'supabase/tests/fin_e1_rectification_disposable.sql'
       - '.github/workflows/financial-e1-settlement-disposable.yml'
@@ -53,3 +57,13 @@ jobs:
           echo 'COMMIT;' >> /tmp/fin-rectification-setup.sql
           psql -X -v ON_ERROR_STOP=1 -f /tmp/fin-rectification-setup.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/fin_e1_rectification_disposable.sql
+
+      - name: Verify supplier credit without cash
+        env:
+          PGPASSWORD: localtest
+        run: psql -h localhost -U postgres -d fin_e1_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin01_supplier_credit_disposable.sql
+
+      - name: Verify FIN-01.1 migration and payment protection
+        env:
+          PGPASSWORD: localtest
+        run: psql -h localhost -U postgres -d fin_e1_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin01_supplier_credit_migration_disposable.sql
