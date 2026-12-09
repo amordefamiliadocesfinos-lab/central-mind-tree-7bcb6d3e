@@ -15,6 +15,8 @@ import { getCrmOperationalTaskDueAt, indexCrmOperationalTasks, projectCrmOperati
 
 import { deriveCrmCommercialDirection, type CrmCommercialDirection } from './commercialDirection';
 
+import { isVerifiedCrmContinuityConversation, selectCrmContinuityMessages, type CrmContinuityConversation, type CrmContinuityMessage } from './contextContinuity';
+
 const db = supabase as any;
 
 /** Limites fixos: o contexto é mínimo por definição. */
@@ -111,6 +113,8 @@ export interface CrmAiContext {
   contact: CrmAiContactSummary;
   conversation: CrmAiConversationSummary | null;
   messages: CrmAiMessage[];
+  /** Referências históricas separadas: não são manifestações novas da conversa ativa. */
+  continuity?: CrmContinuityMessage[];
   history: CrmAiHistoryEvent[];
   lastResult: CrmAiCatalogItem | null;
   lastResultAt: string | null;
@@ -181,6 +185,7 @@ export function buildCrmAiRequestContext(
   const compactShared = {
     ...shared,
     commercialDirection: deriveCrmCommercialDirection(context),
+    continuity: (shared.continuity ?? []).slice(-12).map(m => ({ ...m, content: truncateRequestText(m.content, 500) })),
     messages: shared.messages.slice(-REQUEST_LIMITS.messages).map((message) => ({
       ...message,
       content: truncateRequestText(message.content, 500),
@@ -239,6 +244,7 @@ export interface CrmAiContextSources {
   loadOperationalSignals?(contactId: string): Promise<CrmOperationalSignals>;
   loadConversation(contactId: string, conversationId?: string | null): Promise<any | null>;
   loadMessages(conversationId: string, limit: number): Promise<any[]>;
+  loadContinuity?(active: CrmContinuityConversation, current: CrmAiMessage[], anchor: string): Promise<CrmContinuityMessage[]>;
   loadHistory(contactId: string, limit: number): Promise<any[]>;
   loadTasks(contactId: string, limit: number): Promise<any[]>;
   loadOrders(contactId: string, limit: number): Promise<any[]>;
@@ -256,7 +262,7 @@ export const defaultCrmAiContextSources: CrmAiContextSources = {
   },
   async loadConversation(contactId, conversationId) {
     let query = db.from('service_conversations')
-      .select('id, contact_id, platform_id, attendance_state, status, needs_reply, return_at, last_inbound_at, last_outbound_at, last_message_at, updated_at');
+      .select('id, contact_id, channel, contact_handle, platform_id, attendance_state, status, needs_reply, return_at, last_inbound_at, last_outbound_at, last_message_at, updated_at');
     query = conversationId
       ? query.eq('id', conversationId).eq('contact_id', contactId)
       : query.eq('contact_id', contactId).order('last_message_at', { ascending: false }).limit(1);
@@ -272,6 +278,27 @@ export const defaultCrmAiContextSources: CrmAiContextSources = {
       // uma pequena folga para eles não roubarem espaço das mensagens semânticas.
       .limit(Math.max(limit * 3, limit));
     return data ?? [];
+  },
+  async loadContinuity(active, current, anchor) {
+    if (!active.contact_id || !active.channel) return [];
+    const { data: candidates, error } = await db.from('service_conversations')
+      .select('id,contact_id,channel,platform_id,contact_handle')
+      .eq('contact_id', active.contact_id).eq('channel', active.channel)
+      .neq('id', active.id).order('last_message_at', { ascending:false }).limit(12);
+    if (error) throw error;
+    const verified = (candidates ?? []).filter((row: CrmContinuityConversation) => isVerifiedCrmContinuityConversation(active, row)).slice(0, 3);
+    const start = new Date(Date.parse(anchor)-30*86400000).toISOString();
+    const batches = await Promise.all([active, ...verified].map(async (row) => {
+      const {data,error} = await db.from('service_messages')
+        .select('content,direction,sender,created_at,message_type,conversation_id')
+        .eq('conversation_id', row.id).eq('message_type','text')
+        .gte('created_at',start).lte('created_at',anchor)
+        .order('created_at',{ascending:false}).limit(40);
+      if (error) throw error;
+      return (data ?? []).filter((m:any)=>m.conversation_id===row.id && isSemanticallyRelevantCrmAiMessage(m) && ['inbound','outbound'].includes(m.direction))
+        .map((m:any)=>({conversationId:row.id,direction:m.direction,content:String(m.content??''),createdAt:m.created_at}));
+    }));
+    return selectCrmContinuityMessages(batches.flat(),active.id,current,anchor);
   },
   async loadHistory(contactId, limit) {
     const { data } = await db.from('contact_history')
@@ -480,6 +507,10 @@ export async function buildCrmAiContext(
     }))
     .reverse();
 
+  const continuity = conversationRow && sources.loadContinuity && messages.length
+    ? await timed('continuity', sources.loadContinuity(conversationRow, messages, messages[messages.length-1].createdAt).catch(() => []))
+    : [];
+
   const derived = deriveLastCanonicalResult(operationalSignals?.lastResultEvent
     ? [operationalSignals.lastResultEvent] : (historyRows ?? []));
 
@@ -567,6 +598,7 @@ export async function buildCrmAiContext(
     },
     conversation,
     messages,
+    continuity,
     history,
     lastResult: derived.result,
     lastResultAt: derived.at,
