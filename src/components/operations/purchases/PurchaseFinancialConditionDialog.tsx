@@ -16,7 +16,7 @@ import {
   type PurchaseFinancialInstallment,
 } from '@/lib/purchases/purchaseFinancialCondition';
 import { formatCurrency } from '@/lib/utils';
-import { importedPurchaseCandidates, type ImportedCardPurchase } from '@/lib/financial/cardPurchaseLink';
+import { importedPurchaseCandidates, possibleImportedPurchaseCandidates, type ImportedCardPurchase } from '@/lib/financial/cardPurchaseLink';
 
 interface PurchaseFinancialConditionDialogProps {
   order: PurchaseOrder | null;
@@ -108,6 +108,7 @@ export function PurchaseFinancialConditionDialog({
   },[open,paymentMethod,cardAccountId,cardKey,rows]);
 
   const candidatesFor = (row: DraftInstallment) => importedPurchaseCandidates(cardFacts,cardAccountId,parseMoney(row.value),row.due_date);
+  const possibleFor = (row: DraftInstallment) => possibleImportedPurchaseCandidates(cardFacts,cardAccountId,parseMoney(row.value),row.due_date);
 
   const applyPreset = (nextPreset: PurchaseFinancialConditionPreset) => {
     setPreset(nextPreset);
@@ -160,7 +161,7 @@ export function PurchaseFinancialConditionDialog({
       for(const row of rows){
         const candidates=candidatesFor(row);
         const choice=cardChoices[row.id];
-        if(candidates.length && (!choice || choice!=='__distinct__'&&!candidates.some(e=>e.id===choice))){
+        if(possibleFor(row).length && (!choice || choice!=='__distinct__'&&!candidates.some(e=>e.id===choice))){
           setError('Selecione a despesa existente ou confirme uma parcela distinta em cada correspondência.');return;
         }
         if(choice && choice!=='__distinct__')selected.push(choice);
@@ -286,9 +287,10 @@ export function PurchaseFinancialConditionDialog({
             <h3 className="text-sm font-semibold">Conferir compras já importadas do cartão</h3>
             {checking?<p className="text-xs text-muted-foreground">Consultando despesas existentes...</p>:
               cardLookupError?<p role="alert" className="text-sm text-destructive">{cardLookupError} Altere ou selecione novamente o cartão para consultar.</p>:
-              checkedKey===cardKey && (rows.some(row=>candidatesFor(row).length>0)?rows.map((row,index)=>{
+              checkedKey===cardKey && (rows.some(row=>possibleFor(row).length>0)?rows.map((row,index)=>{
                 const candidates=candidatesFor(row);
-                if(!candidates.length)return null;
+                const possible=possibleFor(row);
+                if(!possible.length)return null;
                 return <div key={row.id} className="space-y-1 border-t pt-2">
                   <Label>Parcela {index+1} · {formatCurrency(parseMoney(row.value))} · {row.due_date}</Label>
                   <Select value={cardChoices[row.id]||''} onValueChange={value=>{setCardChoices(prev=>({...prev,[row.id]:value}));setError(null);}}>
@@ -298,6 +300,7 @@ export function PurchaseFinancialConditionDialog({
                       <SelectItem value="__distinct__">Confirmar nova parcela distinta</SelectItem>
                     </SelectContent>
                   </Select>
+                  {possible.filter(e=>!candidates.some(c=>c.id===e.id)).map(e=><p key={e.id} className="text-xs text-amber-700">{e.description} · vence {e.due_date} · pagamento já registrado. Se for esta compra, use o vencimento original para preservar a baixa.</p>)}
                   <p className="text-xs text-muted-foreground">Compare descrição, data e comprovante. Vincular preserva a despesa original e seus pagamentos; não cria outra.</p>
                 </div>;
               }):<p className="text-xs text-muted-foreground">Nenhuma despesa importada candidata encontrada para estas parcelas.</p>)}
