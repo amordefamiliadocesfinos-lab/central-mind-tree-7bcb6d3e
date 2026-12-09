@@ -274,6 +274,13 @@
       "when": 1796776561948,
       "tag": "0038_ops_fin_op03_verify_0037",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796776561949,
+      "tag": "0039_fin02_card_purchase_link",
+      "breakpoints": true
     }
   ]
 }
