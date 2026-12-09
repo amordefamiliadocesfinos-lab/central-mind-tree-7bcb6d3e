@@ -5,6 +5,9 @@ import {
   requiresOfficialPixKnowledge,
 } from "../_shared/crm/reply-financial-guard.ts";
 
+// CRM16 — S3 L01.2: continuidade contextual e referências históricas.
+// Referência: PR #1577.
+
 // CRM16 — S3 L01.1-R1: inteligência comercial bidirecional.
 // Referência: PR #1574.
 
@@ -110,8 +113,13 @@ Responda APENAS com JSON puro: {"suggested_result_code": "CRM-RES-0XX" ou null, 
 function compactContinuity(ctx: any): string {
   const rows = Array.isArray(ctx?.continuity) ? ctx.continuity.slice(-12) : [];
   if (!rows.length) return "";
-  return ["--- REFERÊNCIAS HISTÓRICAS DO MESMO CONTATO (NÃO SÃO TURNOS ATUAIS) ---",
-    ...rows.map((m:any)=> `[${String(m.createdAt??"").slice(0,40)} | conversa ${String(m.conversationId??"").slice(0,64)} | ${m.direction==="inbound"?"INTERLOCUTOR":"OPERADOR"}] ${String(m.content??"").slice(0,500)}`)].join("\n");
+  return [
+    "--- REFERÊNCIAS HISTÓRICAS DO MESMO CONTATO (NÃO SÃO TURNOS ATUAIS) ---",
+    ...rows.map(
+      (m: any) =>
+        `[${String(m.createdAt ?? "").slice(0, 40)} | conversa ${String(m.conversationId ?? "").slice(0, 64)} | ${m.direction === "inbound" ? "INTERLOCUTOR" : "OPERADOR"}] ${String(m.content ?? "").slice(0, 500)}`,
+    ),
+  ].join("\n");
 }
 /** Compilador enxuto: fatos soberanos → tarefa → recente → memória. */
 function compactContext(ctx: any) {
