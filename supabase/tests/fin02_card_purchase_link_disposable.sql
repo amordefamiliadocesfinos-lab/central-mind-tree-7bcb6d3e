@@ -107,13 +107,14 @@ BEGIN
  SELECT count(*) INTO n FROM public.financial_entries;
  SELECT count(*) INTO m FROM public.financial_movements;
  SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ h:=fin_e3_card_private.statement_hash(card,d,38.75,'pagar','Fixture supplier first','FIN02-FIRST');
+ h2:=fin_e3_card_private.statement_hash(card,d,67.23,'pagar','Fixture supplier reverse','FIN02-REVERSE');
  PERFORM set_config('fin_fixture.jwt_role','authenticated',true);PERFORM set_config('fin_fixture.actor',actor::text,true);PERFORM set_config('fin_fixture.session',sess::text,true);
  EXECUTE 'SET LOCAL ROLE authenticated';
  -- Billing first: the selected card survives and the normal importer cannot duplicate it.
  rows:=jsonb_build_array(jsonb_build_object('installment_number',1,'value',38.75,'due_date',due-5,'payment_method','cartao','account_id',card));
  res:=public.register_purchase_billing(pc1,rows); ent1:=(res->'financial_entry_ids'->>0)::uuid;
  IF (public.register_purchase_billing(pc1,rows)->>'already_invoiced')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'billing replay mismatch'; END IF;
- h:=fin_e3_card_private.statement_hash(card,d,38.75,'pagar','Fixture supplier first','FIN02-FIRST');
  ordinary:=jsonb_build_array(jsonb_build_object('mode','new','type','pagar','hash',h,'description','Fixture supplier first','external_id','FIN02-FIRST','movement_date',d,'value',38.75,'category_id',cat));
  BEGIN PERFORM public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',ordinary);RAISE EXCEPTION 'unexpected duplicate import';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'possible existing card purchase requires review' THEN RAISE; END IF;END;
  payload:=jsonb_build_array(jsonb_build_object('mode','link','source_date',d,'amount',38.75,'description','Fixture supplier first','external_id','FIN02-FIRST','hash',h,'category_id',cat,'entry_id',ent1,'due_date',due));
@@ -121,7 +122,6 @@ BEGIN
  res:=public.fin_op02_apply_reviewed_residual_v1(rid);
  IF (res->>'new_count')::int<>0 OR (public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',ordinary)->>'new_count')::int<>0 THEN RAISE EXCEPTION 'linked purchase replay duplicated'; END IF;
  -- OFX first: bill against the original entry, with no new obligation.
- h2:=fin_e3_card_private.statement_hash(card,d,67.23,'pagar','Fixture supplier reverse','FIN02-REVERSE');
  ordinary:=jsonb_build_array(jsonb_build_object('mode','new','type','pagar','hash',h2,'description','Fixture supplier reverse','external_id','FIN02-REVERSE','movement_date',d,'value',67.23,'category_id',cat));
  res:=public.fin_e3_import_card_purchases_v1(card,'fixture.ofx',ordinary);ent2:=(res->'rows'->0->>'entry_id')::uuid;
  rows:=jsonb_build_array(jsonb_build_object('installment_number',1,'value',67.23,'due_date',due,'payment_method','cartao','account_id',card));
