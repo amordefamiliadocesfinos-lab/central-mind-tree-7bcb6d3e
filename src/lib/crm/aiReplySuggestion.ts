@@ -18,7 +18,7 @@ import {
   type CrmCommunicationDraft,
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
-import { lookupOfficialWhatsappPriceQuote } from './commercialPriceContext';
+import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
@@ -386,6 +386,13 @@ async function suggestCrmReplyCore(
     // Não converter uma pergunta de frete, estoque, prazo ou desconto em cotação.
     if (!/\b(frete|estoque|disponibilidade|prazo|desconto|promocao)\b/.test(normalized)) {
       try {
+        // Uma condição já comunicada não deve ser substituída silenciosamente
+        // pela tabela padrão. Preserve a referência para revisão do operador.
+        const prior = [...context.messages.slice(0,-pending.length)].reverse().find(m=>m.direction==='outbound' && /\bR\$\s*\d/i.test(m.content) && /\b(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pé de moça)\b/i.test(m.content));
+        if(prior && /\b(?:mesmo|anterior|combinad[oa]|or[cç]amento|mant[eé]m|mantido|aquele)\b/i.test(question)){
+          const reason='Já existe condição comercial comunicada nesta conversa. Confira se a solicitação se refere à mesma proposta antes de substituir o valor pela tabela vigente. Referência: '+prior.content.slice(0,500);
+          return {reply:null,message:null,reason,rationale:reason,tone:null,intent:'none',length:'short'};
+        }
         const quote = await lookupOfficialWhatsappPriceQuote(question);
         if (quote) {
           let productText = '';
@@ -396,7 +403,8 @@ async function suggestCrmReplyCore(
             if (data?.answer && !/R\$/.test(data.answer)) productText = ' ' + data.answer.trim();
           }
           const reply = 'Olá! ' + quote + '.' + productText
-            + ' Os valores são para atendimento direto pelo WhatsApp, sujeitos à confirmação da disponibilidade. Qual quantidade você pretende comprar?';
+            + ' Os valores são para atendimento direto pelo WhatsApp, sujeitos à confirmação da disponibilidade.'
+            + (requestedQuantity(question)!==null || /\b(?:revenda|atacado|pedido minimo|quantidade minima|tabela)\b/.test(normalized) ? '' : ' Qual quantidade você pretende comprar?');
           return {
             reply, message: reply,
             reason: 'Preço por quantidade consultado na tabela WhatsApp aprovada e vigente nos produtos ativos.',

@@ -1,3 +1,5 @@
+import { commercialReferenceKinds } from './recentCommercialReference';
+
 /** L01.2 — leitura complementar, não consolida conversas nem muda o destinatário. */
 export interface CrmContinuityConversation {
   id: string;
@@ -34,10 +36,34 @@ export function selectCrmContinuityMessages(rows: CrmContinuityMessage[], active
   const cutoff = anchorMs - 30 * 86400000;
   const currentKeys = new Set(current.map(m => m.direction+'|'+m.createdAt+'|'+m.content));
   const seen = new Set<string>();
-  return rows.filter(m => {
+  const eligible = rows.filter(m => {
     const at = Date.parse(m.createdAt), key=m.conversationId+'|'+m.direction+'|'+m.createdAt+'|'+m.content;
     if (!Number.isFinite(at) || at < cutoff || at > anchorMs || !m.content.trim() || seen.has(key)) return false;
     if (m.conversationId === activeId && currentKeys.has(m.direction+'|'+m.createdAt+'|'+m.content)) return false;
     seen.add(key); return true;
-  }).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).slice(0,12).reverse();
+  }).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+  // Preserve a small recent window and diversify older factual references.
+  // Ranking is advisory, never a determination of intent or a verified fact.
+  const selected = new Set(eligible.slice(0,4));
+  const categories = (m:CrmContinuityMessage): string[] => {
+    const text=m.content.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+    return [
+      ...commercialReferenceKinds(text),
+      ...(/\b\d{5}-?\d{3}\b|\bcep\b/.test(text)?['endereço']:[]),
+      ...(/\b(?:chegou|recebi|recebemos|entregue|nao chegou|nao recebi)\b/.test(text)?['relato de entrega']:[]),
+      ...(/\b(?:nota fiscal|nf-e|nfe|orcamento|fornecedor)\b/.test(text)?['documento/fornecimento']:[]),
+      ...(/\b(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)\b/.test(text)?['produto']:[]),
+    ];
+  };
+  for(const category of ['relato de entrega','valor/condição','quantidade','endereço','documento/fornecimento','produto','data/prazo']){
+    if(selected.size>=12)break;
+    if([...selected].some(m=>categories(m).includes(category)))continue;
+    const match=eligible.find(m=>categories(m).includes(category));
+    if(match)selected.add(match);
+  }
+  for(const m of eligible){
+    if(selected.size>=12)break;
+    selected.add(m);
+  }
+  return [...selected].sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt));
 }

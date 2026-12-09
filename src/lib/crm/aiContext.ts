@@ -322,7 +322,7 @@ export const defaultCrmAiContextSources: CrmAiContextSources = {
     read.textsRead = successful.length ? successful.reduce((sum,batch)=>sum+batch.count,0) : null;
     const eligible = successful.flatMap(batch=>batch.rows);
     read.eligible = successful.length ? eligible.length : null;
-    return {references:selectCrmContinuityMessages(eligible,active.id,current,anchor),read};
+    return {references:selectCrmContinuityMessages(eligible,active.id,current.slice(-REQUEST_LIMITS.messages),anchor),read};
   },
   async loadHistory(contactId, limit) {
     const { data } = await db.from('contact_history')

@@ -315,6 +315,7 @@ Regras OBRIGATÓRIAS:
 - A DECISÃO OPERACIONAL é recebida pronta: não escolha nem altere Resultado, Próxima Ação, responsabilidade ou risco. O PERFIL influencia somente tom, tamanho e forma de escrever.
 - Nunca exponha tags, notas internas, objeções, riscos, memória interna ou lógica do CRM na mensagem ao cliente.
 - Evite frases genéricas/robóticas como "fico à disposição", "será um prazer", "estamos à disposição" e urgência artificial.
+- Diferencie tabela oficial, proposta anterior, contraproposta e condição aceita. Preserve valores e quantidades comunicados quando a conversa tratar da mesma negociação; não transforme uma oferta anterior em preço vigente, desconto novo ou pedido confirmado. Faixa de atacado não prova mínimo de compra. Não converta unidades em bandejas sem apresentação confirmada. Aproveite relato de recebimento, endereço e pagamento como declarações, distinguindo-os de atualização cadastral e confirmação operacional. Use a informação relevante sem repetir todo o histórico ao interlocutor.
 - Nunca prometa prazo, preço ou desconto que não esteja no contexto. Nunca invente data de agendamento.
 - O bloco CONHECIMENTO RELEVANTE é apenas apoio para fatos estáveis. Use-o somente se responder diretamente à dúvida e nunca cite FAQ, base, sistema ou fonte interna.
 - Em conflito, fatos canônicos atuais e acontecimentos recentes prevalecem sobre o conhecimento. Nunca use conhecimento estático para afirmar estoque, disponibilidade, preço vigente, desconto, prazo operacional atual, status de pedido, pagamento confirmado, tarefa, Resultado ou Próxima Ação.
@@ -496,6 +497,7 @@ function compactCommunicationContext(ctx: any) {
     `Estado do atendimento: ${ctx?.conversation?.state ?? "—"} | aguarda nossa resposta: ${ctx?.conversation?.needsReply ? "sim" : "não"} | return_at: ${ctx?.conversation?.returnAt ?? "—"}`,
     `Último Resultado: ${ctx?.lastResult ? `${ctx.lastResult.code} — ${ctx.lastResult.label}` : "nenhum"} | Próxima ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? "—"}` : "nenhuma"}`,
     `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? "—"}` : "nenhuma"} | Opt-out: ${ctx?.contact?.optOut ? "sim" : "não"}`,
+    `Memória interpretativa (não comprova fatos): ${String(ctx?.liveContext?.summary??'').slice(0,900)}`,
     `Preferências/interesses relevantes: ${JSON.stringify({ preferences: (memory.preferences ?? []).slice(0, 6), interests: (memory.interests ?? []).slice(0, 6), purchase_pattern: memory.purchase_pattern ?? {} })}`,
     compactContinuity(ctx),
     "--- MENSAGENS RECENTES ---",
