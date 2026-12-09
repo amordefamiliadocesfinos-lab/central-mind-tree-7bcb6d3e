@@ -1,0 +1,32 @@
+name: NUC-MIG M06.1 — Drizzle descartável
+on:
+  pull_request:
+    paths:
+      - 'scripts/nucleo-m06-native-drizzle-disposable.test.ts'
+      - '.github/workflows/nucleo-m06-native-drizzle.yml'
+permissions:
+  contents: read
+jobs:
+  native-drizzle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: m06_disposable
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d m06_disposable"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.6
+      - name: Execute native Drizzle in disposable database only
+        run: deno run --allow-net=127.0.0.1:5432 --allow-read --allow-write --allow-env scripts/nucleo-m06-native-drizzle-disposable.test.ts
