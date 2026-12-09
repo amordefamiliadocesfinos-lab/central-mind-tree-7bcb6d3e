@@ -23,6 +23,8 @@ import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {moneyCents as exactMoneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,groupCardPayments,type CardEntry,type CardPaymentGroup,type CardPaymentMovement,type CardNearbyEntry} from '@/lib/financial/cardStatementReview';
 
+import {OwnerCardBatchCandidate} from './OwnerCardBatchCandidate';
+
 export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'ignorada' | 'erro';
 
 type StatementCandidate={id:string;entryId:string;mode:'entry'|'movement';description:string;date:string;value:string;accountId:string|null;eligible:boolean;reason:string};
@@ -913,6 +915,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   };
 
   const selectedCardPurchases=(cardDraft?.candidates||[]).filter(r=>cardChoices[r.hash]?.selected);
+  const ownerCandidateRows=selectedCardPurchases.map(r=>({mode:'new',type:'pagar',hash:r.hash,description:r.description,external_id:r.externalId,movement_date:r.date,value:(r.cents/100).toFixed(2),category_id:cardChoices[r.hash].categoryId}));
   const canImportCard=cardReady&&!reviewRequired&&!importing&&selectedCardPurchases.length>0&&selectedCardPurchases.every(r=>activeCategories.some(c=>c.id===cardChoices[r.hash]?.categoryId&&['pagar','ambos'].includes(c.type)));
   const handleCardImport=async()=>{
     if(!canImportCard||submitting.current||readingRef.current||!file)return;
@@ -1163,6 +1166,11 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                     <SelectTrigger className="w-48"><SelectValue placeholder="Escolha a categoria"/></SelectTrigger><SelectContent>{activeCategories.filter(c=>['pagar','ambos'].includes(c.type)).map(c=><SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>)}
+                {!cardReady&&file&&ownerCandidateRows.length>0&&ownerCandidateRows.every(r=>activeCategories.some(c=>c.id===r.category_id&&['pagar','ambos'].includes(c.type)))&&
+                  <OwnerCardBatchCandidate key={JSON.stringify([accountId,file.name,ownerCandidateRows])} accountId={accountId} accountName={accounts.find(a=>a.id===accountId)?.name||accountId} fileName={file.name} rows={ownerCandidateRows}
+                    disabled={importing||reviewRequired} onBusyChange={busy=>{submitting.current=busy;setImporting(busy);}}
+                    onImported={()=>{submitting.current=false;setImporting(false);toast({title:'Compras registradas',description:'Obrigações em aberto, sem movimentação de caixa.'});onImported?.();handleClose();}}
+                    onUncertain={()=>{setReviewRequired(true);onImported?.();}}/>}
                 {!cardReady&&<div className="rounded border p-3 space-y-2">
                   <p role="status" className="text-sm font-medium">Autorização temporária necessária</p>
                   <p className="text-xs text-muted-foreground">A solicitação é vinculada à sua sessão e a este cartão. Ela não libera acesso nem grava compras. A aprovação é realizada pelo canal protegido do proprietário.</p>
