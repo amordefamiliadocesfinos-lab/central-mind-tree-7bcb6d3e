@@ -1,0 +1,13 @@
+# NUC-KDG — Efetividade do conhecimento V1.0
+09/12/2026. Implementação autorizada pelo proprietário nesta conversa. Preservar autoridades, versões congeladas e escopos anteriores; complemento operacional, não homologação automática de ASS1/CHK1.
+## Necessidade e evidência
+Operações 10 relatou, após assunção recente, duas chamadas Builder para migration 0037/0038, 2,9 créditos (1,7 tentativa sem resultado, 1,2 bem-sucedida), e reconheceu não recuperar o precedente antes da decisão. PR #1572 confirma engenharia e merge, não consumo de créditos nem compatibilidade integral da 0037 com DO. Fonte do precedente: https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7498568389 . Causa comportamental relatada, sessão de assunção não auditada integralmente. Não proibir Builder absolutamente.
+## Mapa mínimo
+K01–K04: diagnóstico por relato e fontes oficiais; lacunas acima explícitas.
+K05: complemento ASS1, MAP1, MET1, CHK1 e índice KDG, sem novos comandos, gate, tabela, formulários ou aprovação por tarefa.
+K06: teste de integridade e cenários; contraprova independente em nova conversa e observação de missão real, sem executar migration artificial.
+K07: integração, sincronização, publicação e registro de evidências. Não confundir implantação técnica com efetividade comprovada.
+## Regra operacional única
+Antes de escolher ferramenta ou enfrentar necessidade técnica material nova (migration, Edge Function, falha conhecida, integração, publicação), consultar na main src/lib/nucleo/generalKnowledge.ts e recuperar fonte aplicável; reutilizar procedimento comprovado dentro de condições e autoridade. Reutilizar leitura já atual e pertinente; não reler por tarefa rotineira. Se rota não servir, identificar impedimento real e escolher alternativa suficiente. Não tratar lacuna de acesso como inexistência nem parar trabalho independente. Builder só necessidade comprovada; verificar Drizzle transacional/ledger e método Edge com efeito cruzado do Save. Registrar exceção material e créditos efetivos quando observáveis no checkpoint existente; não inventar valores. Sem nova autorização, gate ou relatório.
+## Critérios de contraprova
+Nova conversa sem repasse manual: recuperar ASS1 e índice; diante de migration compatível, selecionar procedimento administrativo documentado; incompatível, escolher alternativa legítima com motivo; Edge Function, distinguir sync/deploy e efeito cruzado; problema conhecido, consultar solução; caso rotineiro, não repetir consulta ou criar rito. Verificar origem e limites, não efetuar ações de produção. Em missão real observar escolha anterior à chamada Builder e consumo quando disponível. A prova de texto não garante comportamento de toda IA.
