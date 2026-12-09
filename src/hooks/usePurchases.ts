@@ -4,7 +4,8 @@ import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 
 export type PurchaseStatus = 'rascunho' | 'confirmado' | 'em_transito' | 'parcialmente_recebido' | 'recebido' | 'cancelado';
 export const PURCHASE_STATUS_LABEL: Record<PurchaseStatus, string> = { rascunho: 'Rascunho', confirmado: 'Confirmado', em_transito: 'Em trânsito', parcialmente_recebido: 'Parcialmente recebido', recebido: 'Recebido', cancelado: 'Cancelado' };
-export interface PurchaseOrder { closure?: { effective_amount: number; reason: string; created_at: string } | null; id: string; internal_purchase_number?: string | null; status: PurchaseStatus; billing_status: 'pending' | 'invoiced'; billed_at: string | null; supplier_contact_id: string; ordered_at: string | null; expected_at: string | null; notes: string | null; freight_amount: number; created_at: string; supplier?: { name: string } | null; items?: PurchaseItem[]; receipts?: PurchaseReceipt[] }
+export interface PurchaseExternalFreight { id: string; description: string; value: number; external_freight_purchase_order_id: string }
+export interface PurchaseOrder { external_freights?: PurchaseExternalFreight[]; external_freight_read_failed?: boolean; closure?: { effective_amount: number; reason: string; created_at: string } | null; id: string; internal_purchase_number?: string | null; status: PurchaseStatus; billing_status: 'pending' | 'invoiced'; billed_at: string | null; supplier_contact_id: string; ordered_at: string | null; expected_at: string | null; notes: string | null; freight_amount: number; created_at: string; supplier?: { name: string } | null; items?: PurchaseItem[]; receipts?: PurchaseReceipt[] }
 export interface PurchaseItem { id: string; product_id: string; variant_id: string | null; purchase_presentation_id: string | null; ordered_purchase_qty: number; purchase_unit_label: string; conversion_factor: number; stock_unit_label: string; unit_price: number | null; presentation_snapshot: any; planning_source?: 'mrp' | null; planning_context?: any; product?: { name: string; variation_mode: string; unit: string | null } | null; variant?: { variant_name: string } | null; }
 export interface PurchaseReceipt { id: string; status: 'draft' | 'confirmed' | 'cancelled'; storage_location_id: string; received_at: string | null; confirmed_at: string | null; notes: string | null; created_at: string; items?: any[]; location?: { name: string } | null }
 export interface CreatePurchasePresentationInput {
@@ -25,7 +26,25 @@ export type UpdatePurchasePresentationInput = Partial<Omit<CreatePurchasePresent
 const db = supabase as any;
 export function usePurchases() {
   const [orders, setOrders] = useState<PurchaseOrder[]>([]); const [loading, setLoading] = useState(true);
-  const refetch = useCallback(async () => { setLoading(true); const { data, error } = await db.from('purchase_orders').select('*, supplier:contacts!purchase_orders_supplier_contact_id_fkey(name), items:purchase_order_items(*, product:products(name,variation_mode,unit), variant:product_variants(variant_name)), receipts:purchase_receipts(*, location:storage_locations(name), items:purchase_receipt_items(*)), closure:purchase_final_closures(effective_amount,reason,created_at)').order('created_at', { ascending: false }); if (!error) setOrders(data || []); else console.error(error); setLoading(false); }, []);
+  const refetch = useCallback(async () => { setLoading(true); const { data, error } = await db.from('purchase_orders').select('*, supplier:contacts!purchase_orders_supplier_contact_id_fkey(name), items:purchase_order_items(*, product:products(name,variation_mode,unit), variant:product_variants(variant_name)), receipts:purchase_receipts(*, location:storage_locations(name), items:purchase_receipt_items(*)), closure:purchase_final_closures(effective_amount,reason,created_at)').order('created_at', { ascending: false }); if (!error) {
+    // Separate read: an unavailable freight relation must never hide ordinary purchases.
+    const { data: freightRows, error: freightError } = await db.from('financial_entries')
+      .select('id,description,value,external_freight_purchase_order_id')
+      .not('external_freight_purchase_order_id', 'is', null)
+      .eq('lifecycle_status', 'active')
+      .order('id');
+    if (freightError) console.error('Não foi possível consultar fretes externos:', freightError);
+    const byPurchase = new Map<string, PurchaseExternalFreight[]>();
+    if (!freightError) for (const freight of (freightRows ?? []) as PurchaseExternalFreight[]) {
+      const key = freight.external_freight_purchase_order_id;
+      byPurchase.set(key, [...(byPurchase.get(key) ?? []), freight]);
+    }
+    setOrders((data ?? []).map((order: PurchaseOrder) => ({
+      ...order,
+      external_freights: freightError ? undefined : (byPurchase.get(order.id) ?? []),
+      external_freight_read_failed: !!freightError,
+    })));
+  } else console.error(error); setLoading(false); }, []);
   useEffect(() => { refetch(); }, [refetch]);
   const createDraft = useCallback(async (input: any, items: any[]) => { const { data: order, error } = await db.from('purchase_orders').insert(input).select().single(); if (error) throw error; const { error: itemError } = await db.from('purchase_order_items').insert(items.map(i => ({ ...i, purchase_order_id: order.id }))); if (itemError) throw itemError; await refetch(); return order; }, [refetch]);
 
