@@ -20,7 +20,7 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
     loadMessages: async () => [{ content: 'oi', sender: 'contact', direction: 'inbound', created_at: '2026-08-30T10:00:00.000Z' }],
     loadHistory: async () => [{ event_type: 'contact', event_code: 'CRM-EVT', description: 'Resultado: Pagamento informado', interaction_date: '2026-08-30T10:05:00.000Z', event_metadata: { result_code: 'CRM-RES-019', next_action_code: 'CRM-PA-013' } }],
     loadTasks: async () => [{ id: 't1', title: 'Conferir pagamento', due_date: '2026-09-01T12:00:00.000Z', source: 'crm_next_action', status: 'pendente' }],
-    loadOrders: async () => [{ id: 'o1', order_number: '100', status: 'concluido', payment_status: 'pago', total_value: 150, order_date: '2026-08-01' }],
+    loadOrders: async () => [{ id: 'o1', order_number: '100', status: 'concluido', payment_status: 'pago', total_value: 150, order_date: '2026-08-01', operational_status: 'preparing', delivery_date: '2026-12-07', logistics_mode: null }],
     loadTags: async () => [{ tag: { name: 'VIP' } }],
     loadCampaign: async () => null,
     ...overrides,
@@ -35,6 +35,10 @@ async function run() {
   assert(full.nextAction?.code === 'CRM-PA-013' && full.nextAction.dueAt === '2026-09-01T12:00:00.000Z', 'Próxima Ação oficial deve vir da fonte canônica com prazo da tarefa oficial.');
   assert(full.catalogs.results.length === 33 && full.catalogs.nextActions.length === 19, 'catálogos canônicos devem ser serializados sem duplicação.');
   assert(full.tags.join() === 'VIP', 'tags devem ser incluídas.');
+  for(const mode of ['result','next_action','reply'] as const){
+    const order=buildCrmAiRequestContext(full,mode).purchases.lastOrders[0];
+    assert(order.operationalStatus==='preparing' && order.paymentStatus==='pago' && order.deliveryDate==='2026-12-07' && order.logisticsMode===null,'L02: fatos operacionais separados e disponíveis sem inferir entrega');
+  }
 
   // L01.1: classificação oficial viaja nos três modos sem inferir intenção.
   const supplier = await buildCrmAiContext('c1', 'conv1', sources({

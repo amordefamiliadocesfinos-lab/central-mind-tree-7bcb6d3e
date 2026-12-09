@@ -106,6 +106,9 @@ export interface CrmAiOrder {
   paymentStatus: string | null;
   totalValue: number | null;
   orderDate: string | null;
+  operationalStatus?: string | null;
+  deliveryDate?: string | null;
+  logisticsMode?: string | null;
 }
 
 export interface CrmContinuityRead {
@@ -348,7 +351,7 @@ export const defaultCrmAiContextSources: CrmAiContextSources = {
   },
   async loadOrders(contactId, limit) {
     const { data } = await db.from('orders')
-      .select('id, order_number, status, payment_status, total_value, order_date')
+      .select('id, order_number, status, payment_status, total_value, order_date, operational_status, delivery_date, logistics_mode')
       .eq('contact_id', contactId)
       .is('deleted_at', null)
       .order('order_date', { ascending: false })
@@ -653,6 +656,9 @@ export async function buildCrmAiContext(
         paymentStatus: row.payment_status ?? null,
         totalValue: row.total_value ?? null,
         orderDate: row.order_date ?? null,
+        operationalStatus: row.operational_status ?? null,
+        deliveryDate: row.delivery_date ?? null,
+        logisticsMode: row.logistics_mode ?? null,
       })),
     },
     tags,
