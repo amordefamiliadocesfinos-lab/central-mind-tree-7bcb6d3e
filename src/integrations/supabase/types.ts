@@ -3141,6 +3141,7 @@ export type Database = {
           updated_at: string
           value: number
           value_paid: number
+          value_supplier_credit: number
         }
         ComputedFields: never
         Insert: {
@@ -3189,6 +3190,7 @@ export type Database = {
           updated_at?: string
           value: number
           value_paid?: number
+          value_supplier_credit?: number
         }
         Update: {
           account_id?: string | null
@@ -3236,6 +3238,7 @@ export type Database = {
           updated_at?: string
           value?: number
           value_paid?: number
+          value_supplier_credit?: number
         }
         Relationships: [
           {

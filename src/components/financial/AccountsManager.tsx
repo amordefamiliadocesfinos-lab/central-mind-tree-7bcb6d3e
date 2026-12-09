@@ -514,7 +514,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       const data=await readFinancialPages<Row>(async(from,to)=>{
         const q=await supabase.from('financial_entries')
           .select('id,description,due_date,value:value::text,value_paid:value_paid::text',{count:'exact'})
-          .eq('account_id',cardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false)
+          .eq('account_id',cardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).eq('value_supplier_credit',0)
           .gte('due_date',start).lte('due_date',end).order('due_date').order('id').range(from,to).abortSignal(controller.signal);
         return {...q,data:q.data as unknown as Row[]|null};
       },controller.signal);
@@ -549,7 +549,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         const data:InvoiceFact[]=[];
         for(let i=0;i<ids.length;i+=50){
           data.push(...await readFinancialPages<InvoiceFact>(async(from,to)=>{
-            const q=await supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,due_date,payment_date',{count:'exact'}).in('id',ids.slice(i,i+50)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).order('id').range(from,to);
+            const q=await supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,due_date,payment_date',{count:'exact'}).in('id',ids.slice(i,i+50)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).eq('value_supplier_credit',0).order('id').range(from,to);
             return {...q,data:q.data as unknown as InvoiceFact[]|null};
           }));
         }

@@ -203,7 +203,7 @@ function summarizeDuePeriod(rows, from, to) {
     if (!/^\d+(\.\d+)?$/.test(s)) throw Error("Valor financeiro inv\xE1lido.");
     return s;
   };
-  const scale = rows.reduce((max, r) => Math.max(max, (raw(r.value).split(".")[1] || "").length, (raw(r.value_paid).split(".")[1] || "").length), 2);
+  const scale = rows.reduce((max, r) => Math.max(max, (raw(r.value).split(".")[1] || "").length, (raw(r.value_paid).split(".")[1] || "").length, (raw(r.value_supplier_credit ?? 0).split(".")[1] || "").length), 2);
   const factor = 10n ** BigInt(scale);
   const units = (v) => {
     const [w, f = ""] = raw(v).split(".");
@@ -212,13 +212,17 @@ function summarizeDuePeriod(rows, from, to) {
   const sums = { receber_total: 0n, receber_pago: 0n, receber_aberto: 0n, pagar_total: 0n, pagar_pago: 0n, pagar_aberto: 0n };
   const seen = /* @__PURE__ */ new Set();
   let overpaid = 0;
+  let supplierCredits = 0n;
   for (const r of rows) {
     if (seen.has(r.id) || !r.id || !["receber", "pagar"].includes(r.type) || r.due_date < from || r.due_date > to) throw Error("Obriga\xE7\xE3o incompat\xEDvel com o recorte.");
     seen.add(r.id);
     const t = r.type, v = units(r.value), p = units(r.value_paid);
+    const credit = units(r.value_supplier_credit ?? 0);
+    if (credit > 0n && (t !== "pagar" || p + credit !== v)) throw Error("Cr\xE9dito de fornecedor inconsistente.");
+    supplierCredits += credit;
     sums[t + "_total"] += v;
     sums[t + "_pago"] += p;
-    sums[t + "_aberto"] += v > p ? v - p : 0n;
+    sums[t + "_aberto"] += v > p + credit ? v - p - credit : 0n;
     if (p > v) overpaid++;
   }
   const n = (v) => {
@@ -226,7 +230,7 @@ function summarizeDuePeriod(rows, from, to) {
     if (!Number.isFinite(amount)) throw Error("Total financeiro fora da precis\xE3o suportada.");
     return amount;
   };
-  return { receber_total: n(sums.receber_total), receber_pago: n(sums.receber_pago), pagar_total: n(sums.pagar_total), pagar_pago: n(sums.pagar_pago), count: seen.size, receber_aberto: n(sums.receber_aberto), pagar_aberto: n(sums.pagar_aberto), obrigacoes_pagamento_excedente: overpaid, base_temporal: "due_date", data_inicial: from, data_final: to, fonte: "financial_entries ativas vis\xEDveis \xE0 sess\xE3o", ressalva: "Pago/recebido acumulado das obriga\xE7\xF5es com vencimento no recorte; n\xE3o \xE9 caixa realizado no per\xEDodo nem lucro. Leitura paginada n\xE3o transacional." };
+  return { receber_total: n(sums.receber_total), receber_pago: n(sums.receber_pago), pagar_total: n(sums.pagar_total), pagar_pago: n(sums.pagar_pago), pagar_credito_fornecedor: n(supplierCredits), count: seen.size, receber_aberto: n(sums.receber_aberto), pagar_aberto: n(sums.pagar_aberto), obrigacoes_pagamento_excedente: overpaid, base_temporal: "due_date", data_inicial: from, data_final: to, fonte: "financial_entries ativas vis\xEDveis \xE0 sess\xE3o", ressalva: "Pago/recebido acumulado das obriga\xE7\xF5es com vencimento no recorte; n\xE3o \xE9 caixa realizado no per\xEDodo nem lucro. Leitura paginada n\xE3o transacional." };
 }
 
 // src/lib/financial/readFinancialPages.ts
@@ -276,7 +280,7 @@ var financial_summary_default = defineTool6({
       const { data: profile, error: profileError } = await client.from("app_users").select("is_active,access_model,role").eq("auth_user_id", authData.user.id).eq("is_active", true).maybeSingle();
       if (profileError || !canReadFinancialSummary(profile)) return denied();
       const rows = await readFinancialPages(async (from, to) => {
-        const response = await client.from("financial_entries").select("id,type,value:value::text,value_paid:value_paid::text,due_date", { count: "exact" }).eq("lifecycle_status", "active").gte("due_date", from_date).lte("due_date", to_date).order("id").range(from, to);
+        const response = await client.from("financial_entries").select("id,type,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,due_date", { count: "exact" }).eq("lifecycle_status", "active").gte("due_date", from_date).lte("due_date", to_date).order("id").range(from, to);
         return { ...response, data: response.data };
       });
       const totals = summarizeDuePeriod(rows, from_date, to_date);

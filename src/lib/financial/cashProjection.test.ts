@@ -45,3 +45,5 @@ test('projection distinguishes account linkage without excluding open obligation
  assert.equal(p.outgoing,15.002);assert.equal(p.incoming,4);assert.equal(p.overdueReceivables,8);assert.equal(p.beyondOutgoing,20);
  assert.deepEqual(p.accountCoverage,[{direction:'pagar',kind:'unassigned',count:1,value:10.002},{direction:'pagar',kind:'unavailable',count:1,value:2},{direction:'pagar',kind:'card',count:1,value:3},{direction:'receber',kind:'cash',count:1,value:4}]);
 });
+
+test('fully compensated supplier credit does not forecast a fictitious payment',()=>{const p=projectCash([account],[{...entry('ivoti','pagar','1471.60','962.20','2026-11-27'),value_supplier_credit:'509.40'}],today,30);assert.equal(p.overduePayables,0);assert.equal(p.closing,100);});

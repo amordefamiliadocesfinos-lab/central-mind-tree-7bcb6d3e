@@ -1,4 +1,5 @@
-export type ClosingEntry={id:string;type:string;value:number;value_paid:number;due_date:string;category_id:string|null;is_conciliated:boolean;payment_date:string|null;description?:string;notes?:string|null;order_id?:string|null;purchase_order_id?:string|null;contact_id?:string|null;production_origin?:{closing_id:string}|null};
+import {settledPrincipal} from './supplierCredit.ts';
+export type ClosingEntry={id:string;type:string;value:number;value_paid:number;value_supplier_credit?:number|string|null;due_date:string;category_id:string|null;is_conciliated:boolean;payment_date:string|null;description?:string;notes?:string|null;order_id?:string|null;purchase_order_id?:string|null;contact_id?:string|null;production_origin?:{closing_id:string}|null};
 export type ClosingIssue='uncategorized'|'unconfirmed'|'overpaid';
 export const closingIssueLabels:Record<ClosingIssue,string>={uncategorized:'Sem categoria',unconfirmed:'Pagamento sem marca de conciliação',overpaid:'Pago acima do valor'};
 export function reviewPeriodEntries(rows:ClosingEntry[],start:string,end:string){
@@ -9,7 +10,7 @@ export function reviewPeriodEntries(rows:ClosingEntry[],start:string,end:string)
   if(seen.has(e.id))throw Error('Obrigação duplicada na leitura.');seen.add(e.id);
   if(e.due_date<start||e.due_date>end)continue;
   if(!['pagar','receber'].includes(e.type)||!Number.isFinite(Number(e.value))||!Number.isFinite(Number(e.value_paid)))throw Error('Obrigação inválida.');
-  const remaining=Number(e.value)-Number(e.value_paid);
+  const remaining=Number(e.value)-settledPrincipal(e);
   const issues:ClosingIssue[]=[];
   if(remaining<0){overpaid++;issues.push('overpaid');}
   if(remaining>0){if(e.type==='pagar')payable+=remaining;else receivable+=remaining;}

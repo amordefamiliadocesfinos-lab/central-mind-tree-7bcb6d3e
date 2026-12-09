@@ -23,3 +23,5 @@ test('unavailable cash accounts are not confirmed zero liquidity; null money fai
  assert.equal(p.cashAccountCount,0);assert.equal(p.coverage,null);
  assert.throws(()=>strategicPosition([],[{id:'p',type:'pagar',value:null as unknown as number,value_paid:0,due_date:'2026-11-28'}],'2026-11-28'));
 });
+
+test('supplier credit removes payable from open principal without altering cash balance',()=>{const p=strategicPosition([{id:'a',type:'banco',current_balance:100,is_active:true}],[{id:'ivoti',type:'pagar',value:'1471.60',value_paid:'962.20',value_supplier_credit:'509.40',due_date:'2026-12-08'}],'2026-12-09');assert.equal(p.cash,100);assert.equal(p.payable,0);});

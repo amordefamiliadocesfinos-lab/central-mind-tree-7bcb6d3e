@@ -1,3 +1,4 @@
+import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -64,7 +65,7 @@ export function QuickFinance() {
         // Entradas previstas hoje (a receber, vence hoje, não pago)
         supabase
           .from('financial_entries')
-          .select('value, value_paid')
+          .select('value, value_paid, value_supplier_credit')
           .eq('type', 'receber')
           .eq('due_date', todayStr)
           .is('payment_date', null),
@@ -72,7 +73,7 @@ export function QuickFinance() {
         // Pagamentos pendentes (a pagar até hoje, não pago)
         supabase
           .from('financial_entries')
-          .select('value, value_paid')
+          .select('value, value_paid, value_supplier_credit')
           .eq('type', 'pagar')
           .lte('due_date', todayStr)
           .is('payment_date', null),
@@ -104,7 +105,7 @@ export function QuickFinance() {
 
       const sumPending = (rows: any[] | null) =>
         (rows || []).reduce(
-          (acc, r) => acc + (Number(r.value) - Number(r.value_paid || 0)),
+          (acc, r) => acc + remainingPrincipal(r),
           0
         );
 
@@ -132,7 +133,7 @@ export function QuickFinance() {
         expectedIncome: sumPending(expectedQ.data as any),
         expectedIncomeCount: (expectedQ.data || []).length,
         pendingPayments: sumPending(pendingPayQ.data as any),
-        pendingPaymentsCount: (pendingPayQ.data || []).length,
+        pendingPaymentsCount: (pendingPayQ.data || []).filter(r=>remainingPrincipal(r)>0).length,
         overdueClients: overdueClientSet.size,
         overdueValue,
         operationalBalance: inflowToday - outflowToday,
