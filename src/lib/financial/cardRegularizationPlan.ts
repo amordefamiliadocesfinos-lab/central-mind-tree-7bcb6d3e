@@ -1,4 +1,5 @@
 // Read-only planning. Never a permission, approval or writer payload.
+import { invoiceDatesNear } from './cardPurchaseLink.ts';
 export type RegularizationLine={hash:string;description:string;date:string;type:'entrada'|'saida';amount:number|null;status:string;dueDate?:string|null;paid?:number|null;paymentDate?:string|null;conciliated?:boolean|null};
 export type ExistingObligation={id:string;description:string;value:string|number;account_id:string|null;due_date:string;category_id:string|null;purchase_order_id:string|null;order_id:string|null;import_hash:string|null;import_source:string|null;value_paid:string|number;payment_date:string|null;is_conciliated:boolean|null;lifecycle_status:string;type:string};
 const label=(s:string)=>s.trim().toLowerCase();
@@ -16,10 +17,10 @@ export function buildCardRegularizationPlan(lines:readonly RegularizationLine[],
   if(l.status!=='not_found')return {...base,kind:'review' as const,candidates:[] as ExistingObligation[]};
   // Only show unsettled candidates on this card, or unassigned purchase obligations.
   // Amount alone never proves a link, nor authorizes a write.
-  const candidates=entries.filter(e=>e.type==='pagar'&&e.lifecycle_status==='active'&&e.due_date===dueDate&&cents(e.value)===l.amount&&cents(e.value_paid)===0&&!e.payment_date&&e.is_conciliated!==true&&e.order_id===null&&e.import_hash===null&&e.import_source===null&&(e.account_id===accountId||(e.account_id===null&&!!e.purchase_order_id)));
+  const candidates=entries.filter(e=>e.type==='pagar'&&e.lifecycle_status==='active'&&(e.due_date===dueDate||!!e.purchase_order_id&&invoiceDatesNear(e.due_date,dueDate))&&cents(e.value)===l.amount&&cents(e.value_paid)===0&&!e.payment_date&&e.is_conciliated!==true&&e.order_id===null&&e.import_hash===null&&e.import_source===null&&(e.account_id===accountId||(e.account_id===null&&!!e.purchase_order_id)));
   const manual=candidates.filter(e=>e.account_id===accountId&&e.purchase_order_id===null&&label(e.description)===label(l.description)&&e.category_id!==null);
   // Other same-amount entries remain visible. Never auto-select among them.
-  const kind=manual.length===1?'manual_candidate' as const:candidates.length?'review' as const:'unmatched' as const;
+  const kind=manual.length===1&&candidates.length===1?'manual_candidate' as const:candidates.length?'review' as const:'unmatched' as const;
   return {...base,kind,candidates};
  });
 }
