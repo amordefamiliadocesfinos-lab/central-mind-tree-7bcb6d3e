@@ -5,6 +5,9 @@ import {
   requiresOfficialPixKnowledge,
 } from "../_shared/crm/reply-financial-guard.ts";
 
+// CRM16 — S3 L01.1-R1: inteligência comercial bidirecional.
+// Referência: PR #1574.
+
 // CRM16 — S3 L01.1: interpretação contextual
 // de clientes, fornecedores e relações mistas.
 // Referência: PR #1569.
