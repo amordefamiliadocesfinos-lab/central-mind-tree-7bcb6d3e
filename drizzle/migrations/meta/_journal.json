@@ -288,6 +288,13 @@
       "when": 1796776561950,
       "tag": "0040_fin02_complete_linked_installments",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796776561951,
+      "tag": "0041_ops_external_purchase_freight_link",
+      "breakpoints": true
     }
   ]
 }
