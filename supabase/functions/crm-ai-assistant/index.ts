@@ -122,6 +122,13 @@ function compactContinuity(ctx: any): string {
   ].join("\n");
 }
 /** Compilador enxuto: fatos soberanos → tarefa → recente → memória. */
+function compactOperationalOrders(ctx: any): string {
+  const orders = Array.isArray(ctx?.purchases?.lastOrders) ? ctx.purchases.lastOrders.slice(0, 5) : [];
+  return "Pedidos vinculados ao contato (não presumir vínculo com a conversa atual): " + (orders.map((o: any) =>
+    JSON.stringify({pedido:o.orderNumber ?? o.id, estado_legado:o.status ?? null, estado_operacional:o.operationalStatus ?? null, pagamento_registrado:o.paymentStatus ?? null, data_entrega_registrada:o.deliveryDate ?? null, modalidade_logistica:o.logisticsMode ?? null})
+  ).join(" | ") || "nenhum disponível") + ". Data registrada não comprova entrega; pagamento registrado não comprova conciliação; não inferir expedição, rastreio ou prazo.";
+}
+
 function compactContext(ctx: any) {
   const messages = Array.isArray(ctx?.messages) ? ctx.messages.slice(-8) : [];
   const history = Array.isArray(ctx?.history) ? ctx.history.slice(0, 4) : [];
@@ -141,6 +148,7 @@ function compactContext(ctx: any) {
     `Próxima Ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? "—"}` : "nenhuma"}`,
     `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? "—"}` : "nenhuma"}`,
     `Compras pagas: ${ctx?.purchases?.paidOrdersCount ?? 0} | Últimos pedidos: ${(ctx?.purchases?.lastOrders ?? []).map((o: any) => `#${o.orderNumber ?? o.id} ${o.status ?? ""}/${o.paymentStatus ?? ""}`).join(", ") || "nenhum"}`,
+    compactOperationalOrders(ctx),
     `Campanha: ${ctx?.campaign ? `${ctx.campaign.campaignName} (enviada em ${ctx.campaign.sentAt}, respondeu: ${ctx.campaign.responded ? "sim" : "não"})` : "nenhuma"}`,
     "",
     "--- MEMÓRIA VIVA (INTERPRETATIVA; NUNCA SUBSTITUI FATOS CANÔNICOS) ---",
@@ -497,6 +505,7 @@ function compactCommunicationContext(ctx: any) {
     `Estado do atendimento: ${ctx?.conversation?.state ?? "—"} | aguarda nossa resposta: ${ctx?.conversation?.needsReply ? "sim" : "não"} | return_at: ${ctx?.conversation?.returnAt ?? "—"}`,
     `Último Resultado: ${ctx?.lastResult ? `${ctx.lastResult.code} — ${ctx.lastResult.label}` : "nenhum"} | Próxima ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? "—"}` : "nenhuma"}`,
     `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? "—"}` : "nenhuma"} | Opt-out: ${ctx?.contact?.optOut ? "sim" : "não"}`,
+    compactOperationalOrders(ctx),
     `Memória interpretativa (não comprova fatos): ${String(ctx?.liveContext?.summary??'').slice(0,900)}`,
     `Preferências/interesses relevantes: ${JSON.stringify({ preferences: (memory.preferences ?? []).slice(0, 6), interests: (memory.interests ?? []).slice(0, 6), purchase_pattern: memory.purchase_pattern ?? {} })}`,
     compactContinuity(ctx),
