@@ -56,3 +56,10 @@ test('purchase stays recognized after reviewed invoice due date correction or li
  const draft=prepareCardPurchases(reviewCardStatement([b],[],'card',header,[]),[{import_hash:'other',due_date:'2026-10-17',import_transaction_date:a.date,value:'528.88'}]);
  assert.deepEqual(draft.needsReview,['b']);
 });
+
+test('compra registrada primeiro: parcela existente mesmo fora da janela impede importação comum',()=>{
+ const a=line('a',38.75,'Fixture card installment','FITID');
+ const review=reviewCardStatement([a],[],'card',header,[]);
+ const draft=prepareCardPurchases(review,[{purchase_order_id:'pc',import_hash:null,due_date:'2026-10-10',value:38.75}]);
+ assert.deepEqual(draft.candidates,[]);assert.deepEqual(draft.needsReview,['a']);
+});
