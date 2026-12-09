@@ -550,7 +550,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
       setFinancialConditionOrder(null);
       toastSuccess(result.already_invoiced
         ? 'O faturamento desta compra já estava registrado.'
-        : `Faturamento registrado e ${result.financial_entry_ids.length} obrigação(ões) financeira(s) criada(s). Nenhum pagamento foi registrado.`);
+        : `Faturamento registrado e ${result.financial_entry_ids.length} obrigação(ões) financeira(s) vinculada(s). Nenhum pagamento foi registrado.`);
     } catch (error) {
       toastError(errorMessage(error, 'Não foi possível registrar o faturamento da compra.'));
     } finally {

@@ -29,14 +29,14 @@ export function reviewCardStatement(lines:readonly (CardLine&{hash:string})[],en
 }
 
 export type CardPurchaseDraft={hash:string;description:string;externalId:string;date:string;cents:number};
-export type CardNearbyEntry={import_hash:string|null;due_date:string;import_transaction_date?:string|null;value:string|number};
+export type CardNearbyEntry={purchase_order_id?:string|null;import_hash:string|null;due_date:string;import_transaction_date?:string|null;value:string|number};
 export function prepareCardPurchases(review:ReturnType<typeof reviewCardStatement>,nearby:readonly CardNearbyEntry[]){
  const candidates:CardPurchaseDraft[]=[];const needsReview:string[]=[];
  for(const r of review.rows){
   if(r.status!=='not_found')continue;
   const date=Date.parse(r.date+'T00:00:00Z');
   if(r.type!=='saida'||r.amount===null||r.amount<=0||!r.externalId?.trim()||!r.description.trim()||!Number.isFinite(date)||
-     nearby.some(e=>e.import_hash!==r.hash&&cents(e.value)===r.amount&&Math.abs(Date.parse((e.import_transaction_date??e.due_date)+'T00:00:00Z')-date)<=7*86400000)){
+     nearby.some(e=>e.import_hash!==r.hash&&cents(e.value)===r.amount&&(!!e.purchase_order_id||Math.abs(Date.parse((e.import_transaction_date??e.due_date)+'T00:00:00Z')-date)<=7*86400000))){
    needsReview.push(r.hash);continue;
   }
   candidates.push({hash:r.hash,description:r.description,externalId:r.externalId,date:r.date,cents:r.amount});

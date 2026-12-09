@@ -36,6 +36,8 @@ on:
       - 'supabase/tests/fin_op02_card_reviewed_residual_disposable.sql'
       - 'supabase/tests/fin_g3_owner_policy_disposable.sql'
       - 'drizzle/migrations/0027_fin_g3_owner_policy.sql'
+      - 'drizzle/migrations/0039_fin02_card_purchase_link.sql'
+      - 'supabase/tests/fin02_card_purchase_link_disposable.sql'
       - 'drizzle/migrations/0032_fin_commercial_cash_account_guard.sql'
       - 'supabase/tests/fin_commercial_cash_account_disposable.sql'
       - 'docs/architecture/proposals/FIN_E3_OPERATIONS_SESSION_CANDIDATE_NAO_APLICAR.sql'
@@ -166,6 +168,11 @@ jobs:
         env:
           PGPASSWORD: localtest
         run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_g3_owner_policy_disposable.sql
+
+      - name: FIN-02 purchase and card link in both directions (rollback fixture)
+        env:
+          PGPASSWORD: localtest
+        run: psql -X -h localhost -U postgres -d fin_e3_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin02_card_purchase_link_disposable.sql
 
       - name: Concurrent protected operation request claims
         env:

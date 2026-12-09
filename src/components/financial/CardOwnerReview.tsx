@@ -43,7 +43,7 @@ export function CardOwnerReview({accountId,file,lines,categories,onImported,onUn
     matched.push(...(data||[]) as Entry[]);
    }
    for(let i=0;i<values.length;i+=40){
-    const {data,error,count}=await (supabase as any).from('financial_entries').select(fields,{count:'exact'}).eq('type','pagar').eq('lifecycle_status','active').eq('due_date',due).is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null).in('value',values.slice(i,i+40)).or('account_id.eq.'+accountId+',and(account_id.is.null,purchase_order_id.not.is.null)');
+    const {data,error,count}=await (supabase as any).from('financial_entries').select(fields,{count:'exact'}).eq('type','pagar').eq('lifecycle_status','active').is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null).in('value',values.slice(i,i+40)).or('account_id.eq.'+accountId+',and(account_id.is.null,purchase_order_id.not.is.null)');
     if(error||count!==(data||[]).length)throw Error('Consulta das obrigações existentes incompleta.');
     nearby.push(...(data||[]) as Entry[]);
    }
@@ -114,10 +114,11 @@ export function CardOwnerReview({accountId,file,lines,categories,onImported,onUn
      <p className="font-medium">{d.line.description} · {money(d.line.amount===null?null:d.line.amount/100)} · compra {d.line.date}</p>
      <div className="flex flex-wrap gap-2">
       <select className="border rounded bg-background p-1" aria-label={'Ação '+d.line.description} disabled={busy||uncertain||disabled} value={d.mode} onChange={e=>{const mode=e.target.value as Mode;const t=mode==='date'?d.dateTarget:undefined;setDraft(i,{mode,entryId:t?.id??'',categoryId:t?.category_id??''});}}>
-       <option value="skip">Não alterar</option>{d.dateTarget&&<option value="date">Corrigir vencimento</option>}{valid&&d.candidates.length>0&&<option value="link">Vincular obrigação existente</option>}{valid&&<option value="new">Registrar compra distinta</option>}
+       <option value="skip">Não alterar</option>{d.dateTarget&&<option value="date">Corrigir vencimento</option>}{valid&&d.candidates.length>0&&<option value="link">Vincular obrigação existente</option>}{valid&&<option value="new">{d.candidates.length ? "Confirmar nova compra distinta" : "Registrar nova compra"}</option>}
       </select>
-      {d.mode==='link'&&<select className="border rounded bg-background p-1 max-w-full" aria-label={'Vínculo '+d.line.description} disabled={busy||uncertain||disabled} value={d.entryId} onChange={e=>{const t=d.candidates.find(x=>x.id===e.target.value);setDraft(i,{entryId:t?.id??'',categoryId:t?.category_id??''});}}>
-       <option value="">Selecione a obrigação</option>{d.candidates.map(e=><option key={e.id} value={e.id}>{e.description} · {money(e.value)} · {e.due_date} · {e.id.slice(0,8)}</option>)}
+      {d.candidates.length>0&&<p className="text-xs text-amber-700">{d.candidates.length} possível(is) obrigação(ões) existente(s). Vincule a parcela correta antes de criar outra; vencimento divergente será ajustado somente na compra escolhida.</p>}
+     {d.mode==='link'&&<select className="border rounded bg-background p-1 max-w-full" aria-label={'Vínculo '+d.line.description} disabled={busy||uncertain||disabled} value={d.entryId} onChange={e=>{const t=d.candidates.find(x=>x.id===e.target.value);setDraft(i,{entryId:t?.id??'',categoryId:t?.category_id??''});}}>
+       <option value="">Selecione a obrigação</option>{d.candidates.map(e=><option key={e.id} value={e.id}>{e.description} · {money(e.value)} · {e.due_date}{e.due_date!==due?' → '+due:''} · {e.id.slice(0,8)}</option>)}
       </select>}
       {d.mode!=='skip'&&<select className="border rounded bg-background p-1" aria-label={'Categoria '+d.line.description} disabled={busy||uncertain||disabled||d.mode==='date'||!!target?.category_id} value={d.categoryId} onChange={e=>setDraft(i,{categoryId:e.target.value})}><option value="">Categoria</option>{cats.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>}
      </div>

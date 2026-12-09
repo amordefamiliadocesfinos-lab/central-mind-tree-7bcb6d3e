@@ -17,7 +17,7 @@ export function CardRegularizationPreview({accountId,lines}:{accountId:string;li
    const values=[...new Set(lines.filter(l=>l.type==='saida'&&l.status==='not_found'&&l.amount!==null&&l.amount>0).map(l=>(l.amount!/100).toFixed(2)))];
    const found:ExistingObligation[]=[];
    for(let i=0;i<values.length;i+=40){
-    const {data,error,count}=await (supabase as any).from('financial_entries').select('id,description,value:value::text,account_id,due_date,category_id,purchase_order_id,order_id,import_hash,import_source,value_paid:value_paid::text,payment_date,is_conciliated,lifecycle_status,type',{count:'exact'}).eq('type','pagar').eq('lifecycle_status','active').eq('due_date',due).is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null).in('value',values.slice(i,i+40)).or('account_id.eq.'+accountId+',and(account_id.is.null,purchase_order_id.not.is.null)');
+    const {data,error,count}=await (supabase as any).from('financial_entries').select('id,description,value:value::text,account_id,due_date,category_id,purchase_order_id,order_id,import_hash,import_source,value_paid:value_paid::text,payment_date,is_conciliated,lifecycle_status,type',{count:'exact'}).eq('type','pagar').eq('lifecycle_status','active').is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null).in('value',values.slice(i,i+40)).or('account_id.eq.'+accountId+',and(account_id.is.null,purchase_order_id.not.is.null)');
     if(error||count!==(data||[]).length)throw Error('Conferência dos candidatos incompleta.');
     found.push(...((data||[]) as ExistingObligation[]));
    }

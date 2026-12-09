@@ -24,3 +24,8 @@ test('requires explicit valid due date and never proposes date before purchase',
  assert.throws(()=>buildCardRegularizationPlan([line()],[],card,'2028-02-30'));
  assert.equal(buildCardRegularizationPlan([line()],[],card,'2028-01-17')[0].kind,'review');
 });
+
+test('compra existente com vencimento divergente permanece candidata, sem vínculo automático',()=>{
+ const [p]=buildCardRegularizationPlan([line()],[entry({id:'purchase',purchase_order_id:'pc',account_id:null,due_date:'2028-03-10'}),entry({id:'remote',purchase_order_id:'other',due_date:'2028-06-10'})],card,due);
+ assert.equal(p.kind,'review');assert.deepEqual(p.candidates.map(e=>e.id),['purchase']);
+});
