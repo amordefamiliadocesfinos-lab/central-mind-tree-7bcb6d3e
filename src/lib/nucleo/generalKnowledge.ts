@@ -197,5 +197,14 @@ export const generalKnowledge = [
     "scope": "Engenharia / Edge Functions",
     "summary": "Após implantação, NOT_FOUND desapareceu com propagação sem novo Save. Conferir deployment e consultar endpoint antes de repetir; não presumir que todo NOT_FOUND seja propagação.",
     "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/ebb50a2a6f85d188410989e9684327e6c9eb645e/docs/architecture/NUC_EF_METODO_EDGE_FUNCTIONS_V1_0_2026-12-08.md"
+  },
+  {
+    "id": "kdg-apply",
+    "category": "Diretrizes",
+    "title": "Recuperar conhecimento antes da decisão técnica",
+    "status": "Complemento operacional autorizado — efetividade em validação",
+    "scope": "Todos",
+    "summary": "Diante de necessidade técnica material nova, consultar o KDG e a fonte aplicável antes de escolher ferramenta. Reutilizar leitura atual e soluções comprovadas; verificar compatibilidade e autoridade. Builder somente por necessidade demonstrada; registrar exceções e créditos observados no checkpoint existente. Sem novos ritos.",
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/14c047fa66577ae33781df6b8f1d530b8555c38b/docs/architecture/NUC_KDG_EFETIVIDADE_V1_0_2026-12-09.md"
   }
 ] as const;
