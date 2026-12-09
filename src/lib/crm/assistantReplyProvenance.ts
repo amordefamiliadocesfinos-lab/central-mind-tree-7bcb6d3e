@@ -17,7 +17,7 @@ export function summarizeCrmAssistantReply(
   reply: Pick<CrmReplySuggestion, 'intent'> | null,
 ): CrmAssistantReplyPresentation {
   const objective: Record<string, string> = {
-    answer: 'Responder à solicitação do cliente',
+    answer: 'Responder à solicitação do interlocutor',
     follow_up: 'Dar continuidade ao atendimento',
     clarify: 'Solicitar esclarecimento antes de avançar',
     acknowledge: 'Confirmar recebimento ou entendimento',

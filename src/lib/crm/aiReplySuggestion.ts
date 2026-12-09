@@ -22,6 +22,7 @@ import { lookupOfficialWhatsappPriceQuote } from './commercialPriceContext';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
+import { canUseCrmSalesContext, deriveCrmCommercialDirection } from './commercialDirection';
 
 export interface CrmReplySuggestion extends CrmCommunicationDraft {
   /** null = não há motivo real para responder agora. */
@@ -367,10 +368,11 @@ async function suggestCrmReplyCore(
   // F2-B/F2-H: se qualquer pergunta ainda pendente no bloco inbound exige um
   // fato vivo que este contexto não transporta, não chamamos FAQ nem IA para
   // preencher a lacuna. Um outbound posterior encerra naturalmente esse bloco.
+  const salesContext = canUseCrmSalesContext(context);
   const unsupportedLiveData = lastIsInbound
     ? pendingUnsupportedLiveData(context.messages)
     : null;
-  if (unsupportedLiveData?.kind === 'current_price') {
+  if (salesContext && unsupportedLiveData?.kind === 'current_price') {
     // Valores somente da tabela vigente aprovada para WhatsApp direto.
     // Uma mensagem pode perguntar preço e sabores no mesmo bloco inbound.
     const pending: string[] = [];
@@ -429,7 +431,7 @@ async function suggestCrmReplyCore(
   }
   // R05: catálogo estável não equivale a estoque. Recuperar apenas a FAQ
   // exata quando o cliente pede sabores de trufa e disponibilidade atual.
-  if (unsupportedLiveData?.kind === 'current_stock') {
+  if (salesContext && unsupportedLiveData?.kind === 'current_stock') {
     const pending: string[] = [];
     for (let i = context.messages.length - 1; i >= 0; i--) {
       const m = context.messages[i];
@@ -481,7 +483,7 @@ async function suggestCrmReplyCore(
 
   // C2: Pix por solicitação natural ou opção de pagamento é SEMPRE
   // recuperado da FAQ oficial ativa, sem passar ao modelo gerativo.
-  if (isCrmPixKeyRequest(context.messages)) {
+  if (salesContext && isCrmPixKeyRequest(context.messages)) {
     try {
       const items = await (options?.knowledgeFetcher ?? defaultCrmKnowledgeFetcher)(context.conversation?.platformId ?? null);
       const official = selectOfficialPixAnswer(items);
@@ -513,7 +515,7 @@ async function suggestCrmReplyCore(
   // A Base de Conhecimento é consultada somente para dúvidas factuais estáveis.
   // Sua indisponibilidade é absorvida pelo helper e nunca bloqueia a resposta.
   const knowledgeContext = await resolveCrmKnowledgeContext({
-    message: canUsePendingFactualKnowledge(options, lastIsInbound)
+    message: salesContext && canUsePendingFactualKnowledge(options, lastIsInbound)
       ? pendingFactualQuestions(context.messages)
       : null,
     platformId: context.conversation?.platformId ?? null,
@@ -545,7 +547,7 @@ async function suggestCrmReplyCore(
       ? { code: options.nextAction.nextActionCode, label: options.nextAction.nextActionLabel }
       : null,
     decision: options?.decision,
-    communicationProfile: options?.profile ?? DEFAULT_BUILDING_COMMUNICATION_PROFILE,
+    communicationProfile: salesContext ? (options?.profile ?? DEFAULT_BUILDING_COMMUNICATION_PROFILE) : { ...(options?.profile ?? DEFAULT_BUILDING_COMMUNICATION_PROFILE), approvedExamples: [] },
     knowledgeContext,
     routing: { escalationReasons: getCrmAiEscalationReasons(context, { decision: options?.decision }) },
   });
@@ -553,6 +555,11 @@ async function suggestCrmReplyCore(
   const suggestion = guardShippingDataRepeat(guardTreatableObjectionReply(normalizeReplyResponse(raw), options?.decision), context.messages);
   if (suggestion.reply && (isUnsafePixReply(suggestion.reply) || hasUnverifiedPaymentCredentials(suggestion.reply))) {
     return blockedPixReply('Sugestão financeira bloqueada: identificador não confirmado pela fonte oficial.');
+  }
+  if (deriveCrmCommercialDirection(context) === 'purchase' && suggestion.reply
+      && /\b(?:quer que (?:eu|nos) (?:ja )?separe|posso (?:te )?separar|podemos (?:te )?vender|qual quantidade voce pretende comprar)\b/i.test(suggestion.reply.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))) {
+    const reason = 'A sugestão inverte a direção da compra. Revise a resposta ao fornecedor.';
+    return { reply: null, message: null, reason, rationale: reason, tone: null, intent: 'none', length: 'short' };
   }
   return guardPrematurePurchaseCommitment(suggestion, options);
 }

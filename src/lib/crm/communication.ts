@@ -1,4 +1,5 @@
 import type { CrmAiContext } from './aiContext';
+import { deriveCrmCommercialDirection, type CrmCommercialDirection } from './commercialDirection';
 import type { CrmNextActionRecommendation } from './aiNextActionRecommendation';
 import type { CrmResultSuggestion } from './aiResultSuggestion';
 import { getCrmOperationalResponsibility } from './canonical/operationalResponsibility';
@@ -21,6 +22,7 @@ export interface CrmCommunicationDecision {
   riskFlags: string[];
   reason: string;
   commercialIntent: CrmCommercialIntent;
+  commercialDirection?: CrmCommercialDirection;
   decisionState: CrmDecisionState;
   paymentState: CrmPaymentState;
 }
@@ -148,6 +150,7 @@ export function buildCrmCommunicationDecision(
     riskFlags,
     reason: result?.reason ?? nextAction?.reason ?? 'Não há evidência suficiente para uma decisão operacional.',
     commercialIntent: signals.commercialIntent,
+    commercialDirection: deriveCrmCommercialDirection(context),
     decisionState,
     paymentState: signals.paymentState,
   };
