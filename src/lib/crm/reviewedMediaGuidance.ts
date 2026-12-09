@@ -39,7 +39,14 @@ export function buildReviewedMediaGuidance(input:Input){
    if(!literal(item.product,160)||!literal(item.quantity,32))continue;
    docSources.push({messageId:doc.messageId,modality:'documento',location:'Página '+item.page+' · linha '+item.row+' · texto PDF',excerpt:item.product+' · quantidade declarada '+item.quantity+(item.unit?' '+item.unit:'')});
   }
-  if(docSources.length)guidance.push({category:'document',title:'Informações documentais a conferir',instruction:describeCrmDocumentNextStep(doc)+(doc.partial||doc.itemsPartial?' Leitura parcial: não concluir pelo conteúdo disponível.':''),sources:docSources.slice(0,5)});
+  // OCR quotation rows are reviewed evidence, not catalog matches or orders.
+  const quoteSources:Source[]=[];
+  if(doc.operatorPurpose==='Lista para cotação')for(const row of (doc.quoteRows??[]).slice(0,30)){
+   if(!literal(row.description,240)||!Number.isFinite(Number(row.quantity))||Number(row.quantity)<=0||!Number.isSafeInteger(row.page)||row.page<1||!Number.isSafeInteger(row.line)||row.line<1)continue;
+   quoteSources.push({messageId:doc.messageId,modality:'documento',location:'Página '+row.page+', linha '+row.line+' · OCR conferido',excerpt:row.description+' · '+row.quantity+' '+row.unit});
+  }
+  if(quoteSources.length)guidance.push({category:'document',title:'Preparação de cotação a partir da lista conferida',instruction:'Use o formulário comercial existente para conferir a associação de cada produto ao catálogo, apresentação e quantidade. Consulte os valores oficiais vigentes. A lista não confirma preço, disponibilidade ou pedido.',sources:quoteSources});
+  if(docSources.length&&!quoteSources.length)guidance.push({category:'document',title:'Informações documentais a conferir',instruction:describeCrmDocumentNextStep(doc)+(doc.partial||doc.itemsPartial?' Leitura parcial: não concluir pelo conteúdo disponível.':''),sources:docSources.slice(0,5)});
  }
  for(const [e,modality,types] of [[input.audio,'áudio',['audio','ptt','voice']],[input.video,'vídeo',['video']]] as const){
   if(!e||!sourceMessage(e,[...types])||(modality==='vídeo')!==(e.modality==='video'))continue;
