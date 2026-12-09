@@ -29,6 +29,7 @@ import { duplicateCommercialSaleLine, selectCommercialSaleLineVariant } from '@/
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealedP100';
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
+import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
 import { OFFICIAL_WHATSAPP_PRODUCT_NAMES, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
@@ -591,7 +592,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </div>
           </div>
 
-          {shipping > 0 && <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+          {<div className="space-y-3 rounded-lg border bg-muted/20 p-3">
             <label className="flex items-center gap-2 text-sm font-medium">
               <input
                 type="checkbox"
@@ -599,7 +600,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                 onChange={(e) => {
                   const checked = e.target.checked;
                   setRegisterLogisticsCost(checked);
-                  if (checked && logisticsCost <= 0) setLogisticsCost(shipping);
+                  // O custo efetivo é informado explicitamente; não assumir a cotação cobrada.
                 }}
               />
               Registrar custo do frete no Financeiro
@@ -608,6 +609,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
               O frete cobrado já compõe o valor a receber. Aqui registre apenas o custo real pago pela empresa.
             </p>
             {registerLogisticsCost && <>
+              <FreightMarginSummary charged={shipping} cost={logisticsCost > 0 ? logisticsCost : null} />
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-[11px] text-muted-foreground">Custo real do frete</Label>
