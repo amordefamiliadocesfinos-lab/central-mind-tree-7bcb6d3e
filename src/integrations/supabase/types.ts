@@ -3024,6 +3024,7 @@ export type Database = {
         Row: {
           account_number: string | null
           agency: string | null
+          balance_opening_date: string | null
           bank_name: string | null
           created_at: string
           current_balance: number
@@ -3038,6 +3039,7 @@ export type Database = {
         Insert: {
           account_number?: string | null
           agency?: string | null
+          balance_opening_date?: string | null
           bank_name?: string | null
           created_at?: string
           current_balance?: number
@@ -3051,6 +3053,7 @@ export type Database = {
         Update: {
           account_number?: string | null
           agency?: string | null
+          balance_opening_date?: string | null
           bank_name?: string | null
           created_at?: string
           current_balance?: number
