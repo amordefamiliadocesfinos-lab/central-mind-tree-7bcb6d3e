@@ -13,7 +13,7 @@ export interface CrmAssistantReplyPresentation {
 }
 
 export function summarizeCrmAssistantReply(
-  context: Pick<CrmAiContext, 'messages' | 'liveContext'>,
+  context: Pick<CrmAiContext, 'messages' | 'liveContext' | 'continuity'>,
   reply: Pick<CrmReplySuggestion, 'intent'> | null,
 ): CrmAssistantReplyPresentation {
   const objective: Record<string, string> = {
@@ -29,7 +29,7 @@ export function summarizeCrmAssistantReply(
     (message as typeof message & { contentAvailability?: string }).contentAvailability === 'audio_untranscribed'
     || /^\[Áudio não transcrito:/i.test(String(message.content ?? '').trim()));
   const basis = messages.length > 0
-    ? `Janela recente: ${messages.length} mensagem(ns) consultada(s)${context.liveContext ? ', com memória interpretativa disponível' : ''}. Não equivale ao histórico completo.`
+    ? `Janela recente: ${messages.length} mensagem(ns) consultada(s)${context.liveContext ? ', com memória interpretativa disponível' : ''}${context.continuity?.length ? `; ${context.continuity.length} referência(s) histórica(s) complementar(es)` : ''}. Não equivale ao histórico completo.`
     : 'Sem mensagens recentes no contexto consultado. A sugestão não substitui a verificação do histórico.';
   return {
     objective: objective[intent] ?? 'Ação sugerida para avaliação do operador',

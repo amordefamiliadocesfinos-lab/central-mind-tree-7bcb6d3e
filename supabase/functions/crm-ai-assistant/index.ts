@@ -91,6 +91,7 @@ const SYSTEM_PROMPT = `Você é um analista de CRM brasileiro. Sua única tarefa
 
 Regras OBRIGATÓRIAS:
 - ${RELATIONSHIP_INTERPRETATION_RULE}
+- Use referências históricas apenas quando pertinentes ao assunto atual. Aproveite CEP, quantidade, condições e declarações já fornecidas; não repita perguntas sem motivo. Se houver divergência, novo destino ou novo pedido, peça confirmação específica. Uma declaração de chegada é relato do interlocutor, não prova logística independente. Não transforme referência histórica em manifestação atual, Resultado novo, tarefa nova, pedido confirmado ou autorização de envio. Não suponha que mensagens de conversas diferentes tratam do mesmo pedido.
 - Escolha SOMENTE um código presente no catálogo enviado. Nunca invente código, etapa, próxima ação ou status.
 - Se a conversa ainda NÃO tem informação suficiente para registrar um Resultado com segurança, responda suggested_result_code = null.
 - Exemplo claro de null: o operador acabou de enviar uma mensagem e o cliente ainda não respondeu. NÃO sugira "Sem resposta" nesse caso.
@@ -105,6 +106,13 @@ Regras OBRIGATÓRIAS:
 
 Responda APENAS com JSON puro: {"suggested_result_code": "CRM-RES-0XX" ou null, "confidence": 0.0-1.0, "reason": "...", "evidence_quotes": ["..."]}`;
 
+/** Referências históricas nunca substituem fatos atuais nem alteram a conversa ativa. */
+function compactContinuity(ctx: any): string {
+  const rows = Array.isArray(ctx?.continuity) ? ctx.continuity.slice(-12) : [];
+  if (!rows.length) return "";
+  return ["--- REFERÊNCIAS HISTÓRICAS DO MESMO CONTATO (NÃO SÃO TURNOS ATUAIS) ---",
+    ...rows.map((m:any)=> `[${String(m.createdAt??"").slice(0,40)} | conversa ${String(m.conversationId??"").slice(0,64)} | ${m.direction==="inbound"?"INTERLOCUTOR":"OPERADOR"}] ${String(m.content??"").slice(0,500)}`)].join("\n");
+}
 /** Compilador enxuto: fatos soberanos → tarefa → recente → memória. */
 function compactContext(ctx: any) {
   const messages = Array.isArray(ctx?.messages) ? ctx.messages.slice(-8) : [];
@@ -137,6 +145,7 @@ function compactContext(ctx: any) {
         `[${m.createdAt}] ${m.direction === "inbound" ? "INTERLOCUTOR" : m.direction === "outbound" ? "OPERADOR" : "?"}: ${String(m.content ?? "").slice(0, 500)}`,
     ),
     "",
+    compactContinuity(ctx),
     `--- Eventos recentes (${history.length}) ---`,
     ...history.map((h: any) => `[${h.at}] ${h.eventType ?? "-"}: ${String(h.description ?? "").slice(0, 280)}`),
   ].join("\n");
@@ -221,6 +230,7 @@ const NEXT_ACTION_SYSTEM_PROMPT = `Você é um analista de CRM brasileiro. A Pr�
 
 Regras OBRIGATÓRIAS:
 - ${RELATIONSHIP_INTERPRETATION_RULE}
+- Use referências históricas apenas quando pertinentes ao assunto atual. Aproveite CEP, quantidade, condições e declarações já fornecidas; não repita perguntas sem motivo. Se houver divergência, novo destino ou novo pedido, peça confirmação específica. Uma declaração de chegada é relato do interlocutor, não prova logística independente. Não transforme referência histórica em manifestação atual, Resultado novo, tarefa nova, pedido confirmado ou autorização de envio. Não suponha que mensagens de conversas diferentes tratam do mesmo pedido.
 - Você NUNCA escolhe uma próxima ação. chosen_next_action_code é SEMPRE null, em qualquer situação.
 - NUNCA invente uma próxima ação. Nunca escreva texto livre no lugar de um código CRM-PA-xxx.
 - Se o motor já indicou uma próxima ação, apenas explique em uma frase curta por que ela faz sentido.
@@ -286,6 +296,7 @@ Sua tarefa: sugerir a PRÓXIMA MENSAGEM que o operador enviaria ao interlocutor,
 
 Regras OBRIGATÓRIAS:
 - ${RELATIONSHIP_INTERPRETATION_RULE}
+- Use referências históricas apenas quando pertinentes ao assunto atual. Aproveite CEP, quantidade, condições e declarações já fornecidas; não repita perguntas sem motivo. Se houver divergência, novo destino ou novo pedido, peça confirmação específica. Uma declaração de chegada é relato do interlocutor, não prova logística independente. Não transforme referência histórica em manifestação atual, Resultado novo, tarefa nova, pedido confirmado ou autorização de envio. Não suponha que mensagens de conversas diferentes tratam do mesmo pedido.
 - Retorne suggested_reply = null quando NÃO houver motivo real para responder agora. Exemplos: o operador acabou de enviar mensagem e o cliente não respondeu; estamos aguardando o cliente; conversa encerrada sem ação atual; contexto insuficiente. Nunca escreva mensagem só para preencher espaço.
 - Coerência: interesse demonstrado → avançar a conversa, nunca encerrar. Proposta em análise → respeitar o tempo do cliente, sem pressão indevida. Pagamento confirmado → reconhecer e orientar o próximo passo. Não deseja contato → NUNCA gerar nova abordagem promocional (retorne null).
 - Quando a decisão indicar intenção de objeção + responsabilidade do operador + ação requerida, NÃO encerre por padrão com "aguardamos seu retorno". Antes, tente UM próximo movimento legítimo para entender ou tratar a barreira (por exemplo: orçamento viável, quantidade menor, forma de pagamento, necessidade ou condição já conhecida no contexto).
@@ -478,6 +489,7 @@ function compactCommunicationContext(ctx: any) {
     `Último Resultado: ${ctx?.lastResult ? `${ctx.lastResult.code} — ${ctx.lastResult.label}` : "nenhum"} | Próxima ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? "—"}` : "nenhuma"}`,
     `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? "—"}` : "nenhuma"} | Opt-out: ${ctx?.contact?.optOut ? "sim" : "não"}`,
     `Preferências/interesses relevantes: ${JSON.stringify({ preferences: (memory.preferences ?? []).slice(0, 6), interests: (memory.interests ?? []).slice(0, 6), purchase_pattern: memory.purchase_pattern ?? {} })}`,
+    compactContinuity(ctx),
     "--- MENSAGENS RECENTES ---",
     ...messages.map(
       (m: any) =>

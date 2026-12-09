@@ -1,5 +1,6 @@
 import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
+import { isVerifiedCrmContinuityConversation, selectCrmContinuityMessages } from './contextContinuity';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.1 — contexto de IA do CRM: ${message}`);
@@ -48,6 +49,28 @@ async function run() {
   const reseller = await buildCrmAiContext('c1', 'conv1', sources({loadContact: async () => ({ ...baseContact, type: 'cliente', contact_type: 'revendedor' })}));
   assert(buildCrmAiRequestContext(reseller, 'reply').contact.contactType === 'revendedor', 'L01.1: subtipo oficial preservado');
 
+  // L01.2: continuidade separada e identidade confirmada, inclusive legado sem plataforma.
+  const active = {id:'v1',contact_id:'c1',channel:'whatsapp',platform_id:'p1',contact_handle:'47 99999-1234'};
+  const legacy = {...active,id:'v2',platform_id:null,contact_handle:'47999991234'};
+  assert(isVerifiedCrmContinuityConversation(active,legacy),'mesmo cadastro/canal/telefone no legado');
+  assert(!isVerifiedCrmContinuityConversation(active,{...legacy,contact_id:'c2'}),'contato distinto excluído');
+  assert(!isVerifiedCrmContinuityConversation(active,{...legacy,platform_id:'p2'}),'plataforma distinta excluída');
+  assert(!isVerifiedCrmContinuityConversation(active,{...legacy,contact_handle:'47999991235'}),'telefone distinto excluído');
+  const current = [{direction:'inbound' as const,content:'200 unidades',sender:null,createdAt:'2026-12-08T17:07:04Z'}];
+  const rows = [
+    {conversationId:'v2',direction:'inbound' as const,content:'12345-678',createdAt:'2026-12-08T15:42:21Z'},
+    {conversationId:'v1',direction:'inbound' as const,content:'200 unidades',createdAt:current[0].createdAt},
+    {conversationId:'v2',direction:'inbound' as const,content:'futuro',createdAt:'2026-12-09T17:07:04Z'},
+  ];
+  const evidence = selectCrmContinuityMessages(rows,'v1',current,current[0].createdAt);
+  assert(evidence.length===1 && evidence[0].conversationId==='v2','não duplicar turno atual nem antecipar fatos futuros');
+  const recovered = await buildCrmAiContext('c1','v1',sources({
+    loadConversation: async()=>active,
+    loadMessages: async()=>[{...current[0],created_at:current[0].createdAt}],
+    loadContinuity: async()=>evidence,
+  }));
+  assert(recovered.messages.length===1 && recovered.messages[0].content==='200 unidades','conversa ativa preservada');
+  for(const mode of ['result','reply','next_action'] as const) assert(buildCrmAiRequestContext(recovered,mode).continuity?.[0].conversationId==='v2','referência separada em todos modos');
   // B. contato sem compras
   const noPurchase = await buildCrmAiContext('c1', null, sources({
     loadContact: async () => ({ ...baseContact, paid_orders_count: 0, lifetime_value: null }),
