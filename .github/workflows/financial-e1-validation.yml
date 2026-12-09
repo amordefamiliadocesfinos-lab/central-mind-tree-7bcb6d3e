@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'src/components/financial/**'
+      - 'src/components/operations/purchases/PurchaseFinancialConditionDialog.tsx'
+      - 'src/lib/purchases/purchaseFinancialCondition.ts'
       - 'src/hooks/useFinancial.ts'
       - 'src/hooks/useEconomicReconciliation.ts'
       - 'src/lib/economic-engine/reconciliation*'
