@@ -1767,6 +1767,8 @@ export default function ContatosInbox() {
 
   // A3.1-A02: estado puramente visual; não altera o predicado da fila.
   const isConsultingAllContacts = Boolean(search.trim()) || stageFilter !== 'all';
+  const visibleSupplierCount = prioritized.filter(({ item }) => isPureSupplier(item)).length;
+  const queueScopeLabel = showingOutOfQueue ? 'Fora da fila' : isConsultingAllContacts ? 'Consulta geral' : conversationScope === 'commercial' ? 'Comercial' : 'Fornecedores / outras';
   const activeDetailedFilters = Number(stageFilter !== 'all')
     + Number(assignmentFilter !== 'all') + Number(waitingCustomerOnly)
     + Number(tagFilter !== 'all') + Number(inboxFilter === 'cooling');
@@ -1937,11 +1939,20 @@ export default function ContatosInbox() {
         {/* Lista */}
         <div className={cn('min-h-0 overflow-y-auto md:border md:rounded-l-lg md:bg-card', (selected || mobileStartVisible) && 'hidden md:block')}>
           {chatSending && <p role="status" className="sticky top-0 z-10 border-b bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Confirmando envio e atualizando atendimento. A conversa atual permanece ativa até concluir.</p>}
+          {!loading && <div className="border-b px-3 py-2 text-xs space-y-1" aria-label="Contexto da lista de atendimentos">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-semibold">{queueScopeLabel} · {prioritized.length} {prioritized.length === 1 ? 'contato exibido' : 'contatos exibidos'}</span>
+              {!showingOutOfQueue && !isConsultingAllContacts && <button type="button" className="underline text-muted-foreground" onClick={() => setConversationScope(conversationScope === 'commercial' ? 'suppliers' : 'commercial')}>{conversationScope === 'commercial' ? 'Ver fornecedores' : 'Ver comercial'}</button>}
+            </div>
+            {!showingOutOfQueue && !isConsultingAllContacts && conversationScope === 'commercial' && <p className="text-muted-foreground">Fornecedores prioritários também aparecem aqui para preservar obrigações.{visibleSupplierCount > 0 ? ' Nesta lista: ' + visibleSupplierCount + ' fornecedor(es).' : ''}</p>}
+            {!showingOutOfQueue && !isConsultingAllContacts && conversationScope === 'suppliers' && <p className="text-muted-foreground">Contatos cadastrados como fornecedores. A natureza do atendimento depende do assunto atual.</p>}
+            {isConsultingAllContacts && !showingOutOfQueue && <p className="text-muted-foreground">A consulta pode incluir contatos fora do escopo operacional selecionado.</p>}
+          </div>}
           {loading ? (
             <div className="p-6 text-center text-sm text-muted-foreground">Carregando...</div>
           ) : prioritized.length === 0 ? (
             <div className="p-6 text-center text-sm text-muted-foreground">
-              {search ? 'Nenhum resultado' : 'Nenhuma conversa registrada ainda.'}
+              {search ? 'Nenhum resultado para a consulta.' : 'Nenhum atendimento exibido com os filtros atuais.'}
             </div>
           ) : (
             <div className="divide-y">
@@ -2085,6 +2096,9 @@ export default function ContatosInbox() {
                 </div>
 
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <Badge variant="outline" className="h-5 px-1.5 text-[10px]" title="Classificação do cadastro; não determina o assunto atual">
+                    Cadastro: {selected.type === 'fornecedor' ? 'Fornecedor' : selected.type === 'cliente' ? 'Cliente' : 'Natureza não identificada'}
+                  </Badge>
                   <span className="text-[11px] text-muted-foreground">
                     {selected.status === 'resolved' ? 'Atendimento resolvido' : selected.assigned_to ? 'Responsável atribuído' : 'Sem responsável'}
                   </span>
