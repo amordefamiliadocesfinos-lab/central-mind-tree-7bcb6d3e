@@ -799,7 +799,18 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               ?nearQuery.or(`and(import_transaction_date.gte.${low},import_transaction_date.lte.${high}),and(import_transaction_date.is.null,due_date.gte.${low},due_date.lte.${high})`)
               :nearQuery.gte('due_date',low).lte('due_date',high));
             if(!nearError&&nearCount===(nearby||[]).length){
-              const draft=prepareCardPurchases(review,(nearby||[]) as unknown as CardNearbyEntry[]);
+              const purchaseCandidates:CardNearbyEntry[]=[];
+              const amounts=[...new Set(missing.filter(row=>row.amount!==null).map(row=>(row.amount!/100).toFixed(2)))];
+              for(let i=0;i<amounts.length;i+=40){
+                const {data:existing,error:purchaseError,count:purchaseCount}=await (supabase as any).from('financial_entries')
+                  .select('purchase_order_id,import_hash,due_date,value:value::text',{count:'exact'})
+                  .eq('type','pagar').eq('lifecycle_status','active').not('purchase_order_id','is',null)
+                  .is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null)
+                  .or('account_id.eq.'+accountId+',account_id.is.null').in('value',amounts.slice(i,i+40));
+                if(purchaseError||purchaseCount!==(existing||[]).length)throw Error('Conferência das parcelas de compras existentes indisponível.');
+                purchaseCandidates.push(...(existing||[]) as CardNearbyEntry[]);
+              }
+              const draft=prepareCardPurchases(review,[...(nearby||[]) as CardNearbyEntry[],...purchaseCandidates]);
               setCardDraft(draft);
               setCardChoices(Object.fromEntries(draft.candidates.map(r=>[r.hash,{selected:false,categoryId:findCategoryByKeyword(r.description,'saida')||''}])));
             }
@@ -1144,7 +1155,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <strong>Novas compras — revisar antes de registrar</strong>
                 <p className="text-sm text-muted-foreground">Apenas despesas de cartão com identificador OFX, sem correspondência histórica. Serão contas a pagar em aberto; nenhum movimento de caixa ou baixa. A data de origem segue o registro histórico de compras.</p>
                 {!cardDraft&&<p role="status">Verificação de possíveis duplicidades indisponível. Seleção bloqueada.</p>}
-                {!!cardDraft?.needsReview.length&&<p role="status">{cardDraft.needsReview.length} compra(s) exigem revisão de identidade ou possível correspondência. Não serão importadas.</p>}
+                {!!cardDraft?.needsReview.length&&<p role="status">{cardDraft.needsReview.length} compra(s) exigem revisão de identidade ou vínculo com parcela existente. Use a regularização abaixo e informe o vencimento da fatura; não registre outra despesa automaticamente.</p>}
                 {cardDraft?.candidates.map(r=><div key={r.hash} className="flex flex-wrap items-center gap-3 border-t pt-2">
                   <Checkbox aria-label={'Selecionar '+r.description} checked={!!cardChoices[r.hash]?.selected} disabled={importing||reviewRequired} onCheckedChange={v=>setCardChoices(prev=>({...prev,[r.hash]:{...prev[r.hash],selected:!!v}}))}/>
                   <div className="flex-1 min-w-48"><p className="text-sm font-medium">{r.description}</p><p className="text-xs text-muted-foreground">{r.date} · {moneyCents(r.cents)}</p></div>
