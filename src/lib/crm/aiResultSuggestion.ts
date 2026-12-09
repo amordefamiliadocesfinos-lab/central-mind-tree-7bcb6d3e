@@ -11,6 +11,7 @@ import { buildCrmAiContext, buildCrmAiRequestContext, isCrmAiPerformanceLoggingE
 import { getCanonicalResult } from './canonical/results';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isCrmPixKeyRequest } from './aiReplySuggestion';
+import { deriveCrmCommercialDirection, canUseCrmSalesContext } from './commercialDirection';
 
 /**
  * Limiar operacional já usado pela decisão de comunicação para marcar
@@ -275,7 +276,14 @@ export async function suggestCrmResultFromContext(
   const raw = await invoke(context);
   if (raw?.error) throw new Error(String(raw.error));
   const normalized = normalizeSuggestionTemporalReason(normalizeSuggestionResponse(raw), context);
-  return guardCrmResultFactualCoherence(guardShortConfirmationStrongResult(normalized, context), context);
+  const guarded = guardCrmResultFactualCoherence(guardShortConfirmationStrongResult(normalized, context), context);
+  // Não transformar confirmação de aquisição em handoff de venda.
+  if (guarded.code === 'CRM-RES-021' && !canUseCrmSalesContext(context)) {
+    return toCrmResultHypothesis(guarded, deriveCrmCommercialDirection(context) === 'purchase'
+      ? 'A confirmação se refere à aquisição junto ao fornecedor, não a um pedido de venda. Preserve a informação para continuidade de Compras.'
+      : 'A direção comercial não sustenta confirmação de pedido de venda. Confira a finalidade antes de encaminhar.');
+  }
+  return guarded;
 }
 
 export async function suggestCrmResult(

@@ -13,6 +13,8 @@ import { resolveCampaignContext, type CampaignContext } from './campaignContext'
 import { ensureCrmLiveContext, getCrmLiveContext, type CrmContactLiveContext } from './liveContext';
 import { getCrmOperationalTaskDueAt, indexCrmOperationalTasks, projectCrmOperationalState, type CrmOperationalProjection } from './operationalProjection';
 
+import { deriveCrmCommercialDirection, type CrmCommercialDirection } from './commercialDirection';
+
 const db = supabase as any;
 
 /** Limites fixos: o contexto é mínimo por definição. */
@@ -128,6 +130,7 @@ export interface CrmAiContext {
 /** Contexto transportado para cada modo da Edge Function. */
 export type CrmAiRequestContext = Omit<CrmAiContext, 'catalogs'> & {
   catalogs?: Pick<CrmAiContext['catalogs'], 'results'>;
+  commercialDirection?: CrmCommercialDirection;
 };
 
 const REQUEST_LIMITS = {
@@ -177,6 +180,7 @@ export function buildCrmAiRequestContext(
   // mas evita reenviar memória histórica extensa ou campos redundantes.
   const compactShared = {
     ...shared,
+    commercialDirection: deriveCrmCommercialDirection(context),
     messages: shared.messages.slice(-REQUEST_LIMITS.messages).map((message) => ({
       ...message,
       content: truncateRequestText(message.content, 500),
