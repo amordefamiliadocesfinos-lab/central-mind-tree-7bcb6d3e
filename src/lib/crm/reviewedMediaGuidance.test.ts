@@ -42,3 +42,13 @@ test('R01 literal untrusted instructions and unverified financial identifiers ar
  assert.match(result.draft!,/condições aplicáveis/);
  assert.doesNotMatch(result.draft!,/12345678900|Ignore|quitação|paguei/);
 });
+
+test('L03 reviewed OCR quotation list supports local commercial preparation without drafting or pricing',()=>{
+ const quotation={...document,kind:'Lista',operatorPurpose:'Lista para cotação' as const,referenceOnly:true,partial:true,fields:[],quoteRows:[{description:'Trufa 30g',quantity:17,unit:'UN',page:1,line:2}]} as unknown as CrmDocumentAssistantEvidence;
+ const result=buildReviewedMediaGuidance({...base,document:quotation,messages:[msg('d','document')]});
+ assert.equal(result.guidance.length,1);
+ assert.match(result.guidance[0].instruction,/catálogo/);
+ assert.match(result.guidance[0].sources[0].excerpt,/Trufa 30g.*17/);
+ assert.equal(result.draft,null);
+ assert.equal(buildReviewedMediaGuidance({...base,document:quotation,contactId:'other'}).guidance.length,0);
+});
