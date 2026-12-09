@@ -138,4 +138,53 @@ BEGIN
  OR (SELECT count(*) FROM public.purchase_orders WHERE id IN(pc1,pc2) AND billing_status='invoiced')<>2 THEN RAISE EXCEPTION 'purchase/card readback failed'; END IF;
  RAISE NOTICE 'PASS FIN-02: billing-first, import-first, duplicate rejection, invoice due-date correction, replay, card validation, no cash or duplicate obligation';
 END $test$;
+
+\ir ../../drizzle/migrations/0040_fin02_complete_linked_installments.sql
+DO $partial$
+DECLARE actor uuid:='701c0612-a2da-4a8e-b9f1-4322d801ca8c'; sess uuid:=gen_random_uuid();
+ card uuid:='00000000-0000-0000-0000-000000000013'; bank uuid:='00000000-0000-0000-0000-000000000012';
+ supplier uuid:=gen_random_uuid(); pc uuid:=gen_random_uuid(); otherpc uuid:=gen_random_uuid(); first_id uuid; second_id uuid; other_id uuid; mid uuid;
+ d date:='2029-06-10'; due date:='2029-07-17'; h text; h2 text; cat uuid; rows jsonb; res jsonb; old_first jsonb; n bigint; m bigint; balances jsonb;
+BEGIN
+ SELECT id INTO STRICT cat FROM public.financial_categories WHERE name='Fixture expense';
+ INSERT INTO auth.sessions VALUES(sess,actor,now()+interval '1 hour');
+ INSERT INTO public.contacts VALUES(supplier,'Synthetic supplier partial');
+ INSERT INTO public.purchase_orders(id,internal_purchase_number,status,billing_status,supplier_contact_id,freight_amount)
+ VALUES(pc,'FIX-PART','recebido','pending',supplier,0),(otherpc,'FIX-OTHER','confirmado','pending',supplier,0);
+ INSERT INTO public.purchase_order_items VALUES(pc,1,3267.82),(otherpc,1,1633.91);
+ h:=fin_e3_card_private.statement_hash(card,d,1633.91,'pagar','Fixture partial 1/2','FIN028-FIRST');
+ h2:=fin_e3_card_private.statement_hash(card,d+30,1633.91,'pagar','Fixture partial 2/2','FIN028-SECOND');
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id,category_id,purchase_order_id,purchase_installment_number,import_source,import_hash,import_transaction_date)
+ VALUES('pagar','Fixture partial 1/2',1633.91,due,card,cat,pc,1,'extrato_cartao',h,d) RETURNING id INTO first_id;
+ -- Preserve an already settled first installment (including an actual fixture movement).
+ INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date) VALUES(first_id,bank,1633.91,due) RETURNING id INTO mid;
+ UPDATE public.financial_entries SET payment_date=due,is_conciliated=true WHERE id=first_id;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id,category_id,purchase_order_id,purchase_installment_number)
+ VALUES('pagar','Fixture other purchase',1633.91,due+31,card,cat,otherpc,1) RETURNING id INTO other_id;
+ INSERT INTO public.financial_entries(type,description,value,due_date,account_id,category_id,import_source,import_hash,import_transaction_date)
+ VALUES('pagar','Fixture partial 2/2',1633.91,due+31,card,cat,'extrato_cartao',h2,d+30) RETURNING id INTO second_id;
+ SELECT to_jsonb(e) INTO old_first FROM public.financial_entries e WHERE id=first_id;
+ SELECT count(*) INTO n FROM public.financial_entries; SELECT count(*) INTO m FROM public.financial_movements;
+ SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ rows:=jsonb_build_array(
+ jsonb_build_object('installment_number',1,'value',1633.91,'due_date',due,'payment_method','cartao','account_id',card,'existing_entry_id',first_id),
+ jsonb_build_object('installment_number',2,'value',1633.91,'due_date',due+31,'payment_method','cartao','account_id',card,'existing_entry_id',second_id));
+ PERFORM set_config('fin_fixture.jwt_role','authenticated',true); PERFORM set_config('fin_fixture.actor',actor::text,true); PERFORM set_config('fin_fixture.session',sess::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN PERFORM public.register_purchase_billing(pc,rows #- '{0,existing_entry_id}');RAISE EXCEPTION 'unexpected omission';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Preserve todas as parcelas já vinculadas, com seus identificadores, valores, vencimentos e cartão.' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.register_purchase_billing(pc,jsonb_set(rows,'{0,due_date}',to_jsonb(due+1)));RAISE EXCEPTION 'unexpected changed due';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Preserve todas as parcelas já vinculadas, com seus identificadores, valores, vencimentos e cartão.' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.register_purchase_billing(pc,jsonb_set(rows,'{1,existing_entry_id}',to_jsonb(other_id)));RAISE EXCEPTION 'unexpected foreign link';EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Parcela de cartão selecionada mudou ou não corresponde à compra.' THEN RAISE; END IF; END;
+ res:=public.register_purchase_billing(pc,rows);
+ IF res->>'billing_status'<>'invoiced' OR res->'financial_entry_ids'<>jsonb_build_array(first_id,second_id) THEN RAISE EXCEPTION 'partial completion identity mismatch'; END IF;
+ IF (public.register_purchase_billing(pc,rows)->>'already_invoiced')::boolean IS DISTINCT FROM true THEN RAISE EXCEPTION 'partial replay mismatch'; END IF;
+ EXECUTE 'RESET ROLE';
+ IF (SELECT to_jsonb(e) FROM public.financial_entries e WHERE id=first_id) IS DISTINCT FROM old_first
+ OR NOT EXISTS(SELECT 1 FROM public.financial_entries WHERE id=second_id AND purchase_order_id=pc AND purchase_installment_number=2 AND import_hash=h2)
+ OR NOT EXISTS(SELECT 1 FROM public.financial_movements WHERE id=mid AND entry_id=first_id AND value=1633.91)
+ OR (SELECT count(*) FROM public.financial_entries)<>n
+ OR (SELECT count(*) FROM public.financial_movements)<>m
+ OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances
+ THEN RAISE EXCEPTION 'partial completion mutated existing paid entry or cash'; END IF;
+ RAISE NOTICE 'PASS FIN-02.8: partial purchase completed using original paid and imported installments; omission, changed date and foreign purchase rejected; replay and cash invariant';
+END $partial$;
 ROLLBACK;
