@@ -29,4 +29,8 @@ jobs:
         with:
           deno-version: v2.9.6
       - name: Execute native Drizzle in disposable database only
-        run: deno run --allow-net=127.0.0.1:5432 --allow-read --allow-write --allow-env scripts/nucleo-m06-native-drizzle-disposable.test.ts
+        run: |
+          test_dir="$(mktemp -d)"
+          cp scripts/nucleo-m06-native-drizzle-disposable.test.ts "$test_dir/test.ts"
+          cd "$test_dir"
+          deno run --no-config --no-lock --node-modules-dir=auto --allow-net=127.0.0.1:5432 --allow-read --allow-write --allow-env test.ts
