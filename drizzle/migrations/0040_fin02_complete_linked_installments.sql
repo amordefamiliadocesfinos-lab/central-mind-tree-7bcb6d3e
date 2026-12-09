@@ -155,6 +155,11 @@ BEGIN
     GROUP BY 1 HAVING count(*)>1
   ) THEN RAISE EXCEPTION 'A mesma obrigação não pode representar duas parcelas.'; END IF;
 
+  IF v_existing_count > 0 AND (
+    EXISTS (SELECT 1 FROM jsonb_array_elements(p_installments) i WHERE i->>'payment_method' IS DISTINCT FROM 'cartao')
+    OR (SELECT count(DISTINCT i->>'account_id') FROM jsonb_array_elements(p_installments) i)<>1
+  ) THEN RAISE EXCEPTION 'A complementação deve preservar o cartão já vinculado à compra.'; END IF;
+
   IF v_existing_count > 0 AND EXISTS (
     SELECT 1 FROM public.financial_entries e
     WHERE e.purchase_order_id=p_purchase_order_id
