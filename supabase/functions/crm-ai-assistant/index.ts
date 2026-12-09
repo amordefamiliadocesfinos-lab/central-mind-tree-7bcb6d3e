@@ -1,6 +1,13 @@
-import { formatCrmRelationshipContext, RELATIONSHIP_INTERPRETATION_RULE } from '../_shared/crm/relationship-context.ts';
-import { requiresLiveStockForReply } from '../_shared/crm/reply-live-stock.ts';
-import { hasUnverifiedFinancialIdentifier, requiresOfficialPixKnowledge } from '../_shared/crm/reply-financial-guard.ts';
+import { formatCrmRelationshipContext, RELATIONSHIP_INTERPRETATION_RULE } from "../_shared/crm/relationship-context.ts";
+import { requiresLiveStockForReply } from "../_shared/crm/reply-live-stock.ts";
+import {
+  hasUnverifiedFinancialIdentifier,
+  requiresOfficialPixKnowledge,
+} from "../_shared/crm/reply-financial-guard.ts";
+
+// CRM16 — S3 L01.1: interpretação contextual
+// de clientes, fornecedores e relações mistas.
+// Referência: PR #1569.
 
 // FRENTE 4.2 — Inteligência Assistida CRM: sugestão de Resultado.
 // A função é SOMENTE LEITURA: recebe o CrmAiContext montado no frontend (F4.1),
@@ -16,57 +23,64 @@ const corsHeaders = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-interface CatalogItem { code: string; label: string; description: string }
+interface CatalogItem {
+  code: string;
+  label: string;
+  description: string;
+}
 
-const FAST_MODEL = 'google/gemini-2.5-flash';
+const FAST_MODEL = "google/gemini-2.5-flash";
 // O gateway pode recusar temporariamente um modelo forte. A chamada abaixo
 // volta ao Flash nessa situação, sem interromper o atendimento.
-const STRONG_MODEL = 'google/gemini-2.5-pro';
+const STRONG_MODEL = "google/gemini-2.5-pro";
 const LOW_CONFIDENCE_THRESHOLD = 0.7;
 
 type EscalationReason =
-  | 'low_confidence'
-  | 'conflicting_signals'
-  | 'multiple_products_or_quantities'
-  | 'relative_date'
-  | 'multiple_plausible_readings'
-  | 'ambiguous_context';
+  | "low_confidence"
+  | "conflicting_signals"
+  | "multiple_products_or_quantities"
+  | "relative_date"
+  | "multiple_plausible_readings"
+  | "ambiguous_context";
 
 const ESCALATION_REASONS = new Set<EscalationReason>([
-  'low_confidence', 'conflicting_signals', 'multiple_products_or_quantities',
-  'relative_date', 'multiple_plausible_readings', 'ambiguous_context',
+  "low_confidence",
+  "conflicting_signals",
+  "multiple_products_or_quantities",
+  "relative_date",
+  "multiple_plausible_readings",
+  "ambiguous_context",
 ]);
 
 function requestEscalationReasons(body: any): EscalationReason[] {
   const values = body?.routing?.escalationReasons;
   return Array.isArray(values)
-    ? [...new Set(values.filter((value): value is EscalationReason => typeof value === 'string' && ESCALATION_REASONS.has(value as EscalationReason)))]
+    ? [
+        ...new Set(
+          values.filter(
+            (value): value is EscalationReason =>
+              typeof value === "string" && ESCALATION_REASONS.has(value as EscalationReason),
+          ),
+        ),
+      ]
     : [];
 }
 
-async function requestGateway(
-  apiKey: string,
-  model: string,
-  messages: Array<{ role: string; content: string }>,
-) {
-  return fetch('https://ai.gateway.lovable.dev/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages, response_format: { type: 'json_object' } }),
+async function requestGateway(apiKey: string, model: string, messages: Array<{ role: string; content: string }>) {
+  return fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, messages, response_format: { type: "json_object" } }),
   });
 }
 
-async function requestReplyModel(
-  apiKey: string,
-  model: string,
-  messages: Array<{ role: string; content: string }>,
-) {
+async function requestReplyModel(apiKey: string, model: string, messages: Array<{ role: string; content: string }>) {
   const response = await requestGateway(apiKey, model, messages);
   if (response.ok || model === FAST_MODEL) return { response, modelUsed: model };
 
   // Escalonamento é auxiliar. Se Pro estiver indisponível, o caso continua no
   // modelo rápido em vez de transformar uma sugestão em falha operacional.
-  console.warn('crm-ai-assistant strong model unavailable; falling back to Flash', response.status);
+  console.warn("crm-ai-assistant strong model unavailable; falling back to Flash", response.status);
   return { response: await requestGateway(apiKey, FAST_MODEL, messages), modelUsed: FAST_MODEL };
 }
 
@@ -93,11 +107,10 @@ function compactContext(ctx: any) {
   const messages = Array.isArray(ctx?.messages) ? ctx.messages.slice(-8) : [];
   const history = Array.isArray(ctx?.history) ? ctx.history.slice(0, 4) : [];
   const tasks = Array.isArray(ctx?.tasks) ? ctx.tasks.slice(0, 3) : [];
-  const officialTask = tasks.find((task: any) => task?.source === 'crm_next_action');
+  const officialTask = tasks.find((task: any) => task?.source === "crm_next_action");
   const memory = ctx?.liveContext?.memory ?? {};
-  const compactList = (value: unknown) => Array.isArray(value)
-    ? value.slice(0, 6).map((item) => String(item).slice(0, 180))
-    : [];
+  const compactList = (value: unknown) =>
+    Array.isArray(value) ? value.slice(0, 6).map((item) => String(item).slice(0, 180)) : [];
   return [
     "--- FATOS CANÔNICOS ATUAIS (SOBERANOS) ---",
     formatCrmRelationshipContext(ctx),
@@ -106,8 +119,8 @@ function compactContext(ctx: any) {
     `Estado do atendimento: ${ctx?.conversation?.state ?? "—"} | aguardando resposta nossa: ${ctx?.conversation?.needsReply ? "sim" : "não"}`,
     `Último inbound: ${ctx?.conversation?.lastInboundAt ?? "—"} | Último outbound: ${ctx?.conversation?.lastOutboundAt ?? "—"} | Retorno combinado: ${ctx?.conversation?.returnAt ?? "—"}`,
     `Último Resultado registrado: ${ctx?.lastResult ? `${ctx.lastResult.code} — ${ctx.lastResult.label} (${ctx.lastResultAt ?? "—"})` : "nenhum"}`,
-    `Próxima Ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? '—'}` : 'nenhuma'}`,
-    `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? '—'}` : 'nenhuma'}`,
+    `Próxima Ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? "—"}` : "nenhuma"}`,
+    `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? "—"}` : "nenhuma"}`,
     `Compras pagas: ${ctx?.purchases?.paidOrdersCount ?? 0} | Últimos pedidos: ${(ctx?.purchases?.lastOrders ?? []).map((o: any) => `#${o.orderNumber ?? o.id} ${o.status ?? ""}/${o.paymentStatus ?? ""}`).join(", ") || "nenhum"}`,
     `Campanha: ${ctx?.campaign ? `${ctx.campaign.campaignName} (enviada em ${ctx.campaign.sentAt}, respondeu: ${ctx.campaign.responded ? "sim" : "não"})` : "nenhuma"}`,
     "",
@@ -116,7 +129,10 @@ function compactContext(ctx: any) {
     `Preferências: ${JSON.stringify(compactList(memory.preferences))} | Interesses: ${JSON.stringify(compactList(memory.interests))} | Padrão de compra: ${JSON.stringify(memory.purchase_pattern ?? {})}`,
     "",
     `--- CONTEXTO RECENTE (${messages.length} mensagens, ordem cronológica) ---`,
-    ...messages.map((m: any) => `[${m.createdAt}] ${m.direction === "inbound" ? "INTERLOCUTOR" : m.direction === "outbound" ? "OPERADOR" : "?"}: ${String(m.content ?? "").slice(0, 500)}`),
+    ...messages.map(
+      (m: any) =>
+        `[${m.createdAt}] ${m.direction === "inbound" ? "INTERLOCUTOR" : m.direction === "outbound" ? "OPERADOR" : "?"}: ${String(m.content ?? "").slice(0, 500)}`,
+    ),
     "",
     `--- Eventos recentes (${history.length}) ---`,
     ...history.map((h: any) => `[${h.at}] ${h.eventType ?? "-"}: ${String(h.description ?? "").slice(0, 280)}`),
@@ -131,14 +147,14 @@ function compactContext(ctx: any) {
 export function filterEvidenceQuotes(raw: any, allowedMessages: any[]): string[] {
   if (!Array.isArray(raw)) return [];
   const haystacks = (Array.isArray(allowedMessages) ? allowedMessages : [])
-    .map((message: any) => String(message?.content ?? ''))
+    .map((message: any) => String(message?.content ?? ""))
     .filter((content) => content.trim().length > 0);
   if (!haystacks.length) return [];
   const accepted: string[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
     if (accepted.length >= 3) break;
-    if (typeof item !== 'string') continue;
+    if (typeof item !== "string") continue;
     const quote = item.trim();
     if (quote.length < 4 || quote.length > 180) continue;
     if (seen.has(quote)) continue;
@@ -163,19 +179,34 @@ export function validateSuggestion(raw: any, catalog: CatalogItem[], allowedMess
   if (!Number.isFinite(confidence)) confidence = suggested ? 0.5 : 0;
   if (confidence > 1) confidence = confidence / 100;
   confidence = Math.min(1, Math.max(0, confidence));
-  const reason = typeof raw.reason === "string" && raw.reason.trim()
-    ? raw.reason.trim().slice(0, 280)
-    : (suggested ? "Sugestão baseada no contexto do atendimento." : "Ainda aguardando resposta do cliente.");
+  const reason =
+    typeof raw.reason === "string" && raw.reason.trim()
+      ? raw.reason.trim().slice(0, 280)
+      : suggested
+        ? "Sugestão baseada no contexto do atendimento."
+        : "Ainda aguardando resposta do cliente.";
   const evidence_quotes = filterEvidenceQuotes(raw.evidence_quotes, allowedMessages);
   return { suggested_result_code: suggested, confidence, reason, evidence_quotes };
 }
 
 function parseAiJson(content: string): any {
-  const cleaned = content.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
-  try { return JSON.parse(cleaned); } catch { /* tenta extrair objeto */ }
+  const cleaned = content
+    .trim()
+    .replace(/^```(?:json)?/i, "")
+    .replace(/```$/, "")
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    /* tenta extrair objeto */
+  }
   const match = cleaned.match(/\{[\s\S]*\}/);
   if (!match) return null;
-  try { return JSON.parse(match[0]); } catch { return null; }
+  try {
+    return JSON.parse(match[0]);
+  } catch {
+    return null;
+  }
 }
 
 // FRENTE 4.3 + D3 — modo "next_action": a IA NÃO decide a Próxima Ação em
@@ -218,14 +249,16 @@ function handleNextActionMode(body: any, apiKey: string) {
   // Próxima Ação é canônica: explicação sempre fica no modelo rápido e nunca
   // passa a decidir o que o motor já resolveu.
   return requestGateway(apiKey, FAST_MODEL, [
-    { role: 'system', content: NEXT_ACTION_SYSTEM_PROMPT },
-    { role: 'user', content: userContent },
+    { role: "system", content: NEXT_ACTION_SYSTEM_PROMPT },
+    { role: "user", content: userContent },
   ]).then(async (aiResp) => {
     if (!aiResp.ok) {
       const detail = await aiResp.text();
       console.error("crm-ai-assistant next_action gateway error:", aiResp.status, detail);
-      if (aiResp.status === 429) return json({ error: "Limite de requisições da IA atingido. Tente novamente em instantes." }, 429);
-      if (aiResp.status === 402) return json({ error: "Créditos de IA esgotados. Adicione créditos no workspace." }, 402);
+      if (aiResp.status === 429)
+        return json({ error: "Limite de requisições da IA atingido. Tente novamente em instantes." }, 429);
+      if (aiResp.status === 402)
+        return json({ error: "Créditos de IA esgotados. Adicione créditos no workspace." }, 402);
       return json({ error: "Erro no gateway de IA" }, 502);
     }
     const data = await aiResp.json();
@@ -271,17 +304,17 @@ Responda APENAS com JSON puro: {"suggested_reply": "texto" ou null, "reason": "f
 
 async function handleReplyMode(body: any, apiKey: string) {
   const context = body?.context;
-  const lastMessage = Array.isArray(context?.messages) && context.messages.length
-    ? context.messages[context.messages.length - 1]
-    : null;
+  const lastMessage =
+    Array.isArray(context?.messages) && context.messages.length ? context.messages[context.messages.length - 1] : null;
   const lastIsInbound = lastMessage?.direction === "inbound";
   const optOut = Boolean(context?.contact?.optOut);
   const decision = body?.decision ?? {};
   const profile = body?.communicationProfile ?? {};
   const knowledge = Array.isArray(body?.knowledgeContext?.items) ? body.knowledgeContext.items.slice(0, 5) : [];
-  const authoritativeKnowledgeAnswer = typeof body?.knowledgeContext?.authoritativeAnswer === 'string'
-    ? body.knowledgeContext.authoritativeAnswer.trim()
-    : '';
+  const authoritativeKnowledgeAnswer =
+    typeof body?.knowledgeContext?.authoritativeAnswer === "string"
+      ? body.knowledgeContext.authoritativeAnswer.trim()
+      : "";
 
   // Guarda determinística: opt-out sem inbound recente nunca gera abordagem.
   if (optOut && !lastIsInbound) {
@@ -297,12 +330,13 @@ async function handleReplyMode(body: any, apiKey: string) {
   if (decision.shouldReply === false) {
     return json({
       suggested_reply: null,
-      reason: typeof decision.reason === 'string' && decision.reason.trim()
-        ? decision.reason.trim().slice(0, 280)
-        : 'A decisão operacional indica que não há resposta necessária no momento.',
+      reason:
+        typeof decision.reason === "string" && decision.reason.trim()
+          ? decision.reason.trim().slice(0, 280)
+          : "A decisão operacional indica que não há resposta necessária no momento.",
       tone: null,
-      intent: 'none',
-      length: 'short',
+      intent: "none",
+      length: "short",
     });
   }
 
@@ -310,7 +344,8 @@ async function handleReplyMode(body: any, apiKey: string) {
   if (lastIsInbound && requiresLiveStockForReply(context?.messages)) {
     return json({
       suggested_reply: null,
-      reason: 'Disponibilidade atual exige consulta à fonte viva de estoque por produto e variante. Não é seguro afirmar sabores sem essa confirmação.',
+      reason:
+        "Disponibilidade atual exige consulta à fonte viva de estoque por produto e variante. Não é seguro afirmar sabores sem essa confirmação.",
       tone: null,
     });
   }
@@ -323,42 +358,42 @@ async function handleReplyMode(body: any, apiKey: string) {
   if (lastIsInbound && requiresOfficialPixKnowledge(context?.messages)) {
     return json({
       suggested_reply: null,
-      reason: 'Solicitação de chave Pix requer consulta à base oficial ativa na Inbox.',
+      reason: "Solicitação de chave Pix requer consulta à base oficial ativa na Inbox.",
       tone: null,
-      intent: 'none',
-      length: 'short',
+      intent: "none",
+      length: "short",
     });
   }
   if (lastIsInbound && authoritativeKnowledgeAnswer) {
     if (hasUnverifiedFinancialIdentifier(authoritativeKnowledgeAnswer)) {
       return json({
         suggested_reply: null,
-        reason: 'Identificador financeiro não confirmado em fonte oficial.',
+        reason: "Identificador financeiro não confirmado em fonte oficial.",
         tone: null,
-        intent: 'none',
-        length: 'short',
+        intent: "none",
+        length: "short",
       });
     }
     return json({
       suggested_reply: authoritativeKnowledgeAnswer,
-      reason: 'Resposta baseada em conhecimento estável aplicável.',
-      tone: 'objetivo',
-      intent: 'answer',
-      length: 'short',
+      reason: "Resposta baseada em conhecimento estável aplicável.",
+      tone: "objetivo",
+      intent: "answer",
+      length: "short",
     });
   }
 
   const userContent = [
-    '--- DECISÃO OPERACIONAL ESTRUTURADA (NÃO REESCREVER) ---',
-    `Situação: ${decision.situation ?? '—'} | Intenção percebida: ${decision.perceivedIntent ?? '—'} | Intenção comercial: ${decision.commercialIntent ?? 'unknown'} | Responsabilidade: ${decision.responsibility ?? 'unknown'}`,
-    `Resultado: ${decision.suggestedResult?.code ?? '—'} | Próxima ação: ${decision.nextAction?.code ?? '—'} | Deve responder: ${decision.shouldReply ? 'sim' : 'não'}`,
-    `Estado decisório: ${decision.decisionState ?? 'unknown'} | Pagamento: ${decision.paymentState ?? 'none'} | Ambiguidade: ${decision.ambiguity ?? '—'} | Riscos: ${(decision.riskFlags ?? []).join(', ') || 'nenhum'} | Razão: ${decision.reason ?? '—'}`,
-    '',
-    '--- PERFIL DE COMUNICAÇÃO (INFLUENCIA SOMENTE A FORMA DE ESCREVER) ---',
-    `Status: ${profile.status ?? 'building'} | Formalidade: ${profile.formality ?? 'low'} | Tamanho: ${profile.preferredLength ?? 'short'} | Tom: ${profile.generalTone ?? 'cordial'}`,
-    `Follow-up: ${profile.followUpStyle ?? 'leve e sem pressão'} | Evitar: ${(profile.avoidedExpressions ?? []).join(' | ') || '—'}`,
-    `Exemplos aprovados: ${(profile.approvedExamples ?? []).join(' | ') || 'nenhum'}`,
-    '',
+    "--- DECISÃO OPERACIONAL ESTRUTURADA (NÃO REESCREVER) ---",
+    `Situação: ${decision.situation ?? "—"} | Intenção percebida: ${decision.perceivedIntent ?? "—"} | Intenção comercial: ${decision.commercialIntent ?? "unknown"} | Responsabilidade: ${decision.responsibility ?? "unknown"}`,
+    `Resultado: ${decision.suggestedResult?.code ?? "—"} | Próxima ação: ${decision.nextAction?.code ?? "—"} | Deve responder: ${decision.shouldReply ? "sim" : "não"}`,
+    `Estado decisório: ${decision.decisionState ?? "unknown"} | Pagamento: ${decision.paymentState ?? "none"} | Ambiguidade: ${decision.ambiguity ?? "—"} | Riscos: ${(decision.riskFlags ?? []).join(", ") || "nenhum"} | Razão: ${decision.reason ?? "—"}`,
+    "",
+    "--- PERFIL DE COMUNICAÇÃO (INFLUENCIA SOMENTE A FORMA DE ESCREVER) ---",
+    `Status: ${profile.status ?? "building"} | Formalidade: ${profile.formality ?? "low"} | Tamanho: ${profile.preferredLength ?? "short"} | Tom: ${profile.generalTone ?? "cordial"}`,
+    `Follow-up: ${profile.followUpStyle ?? "leve e sem pressão"} | Evitar: ${(profile.avoidedExpressions ?? []).join(" | ") || "—"}`,
+    `Exemplos aprovados: ${(profile.approvedExamples ?? []).join(" | ") || "nenhum"}`,
+    "",
     `Resultado do atendimento (sugerido/selecionado): ${body?.result?.code ?? "—"} — ${body?.result?.label ?? "—"}`,
     `Próxima Ação recomendada: ${body?.nextAction?.code ?? "nenhuma ação imediata"} — ${body?.nextAction?.label ?? "—"}`,
     `Última mensagem é do interlocutor: ${lastIsInbound ? "sim" : "não"}`,
@@ -366,28 +401,30 @@ async function handleReplyMode(body: any, apiKey: string) {
     "",
     "--- CONHECIMENTO RELEVANTE (FATOS ESTÁVEIS; NUNCA SUBSTITUI FATOS CANÔNICOS) ---",
     knowledge.length
-      ? knowledge.map((item: any) => `Pergunta: ${String(item.question ?? '').slice(0, 280)}\nResposta: ${String(item.answer ?? '').slice(0, 700)}\nCategoria: ${String(item.category ?? 'geral')}`).join('\n\n')
-      : 'Nenhum item aplicável.',
+      ? knowledge
+          .map(
+            (item: any) =>
+              `Pergunta: ${String(item.question ?? "").slice(0, 280)}\nResposta: ${String(item.answer ?? "").slice(0, 700)}\nCategoria: ${String(item.category ?? "geral")}`,
+          )
+          .join("\n\n")
+      : "Nenhum item aplicável.",
     "",
     "--- CONTEXTO PARA A RESPOSTA ---",
     compactCommunicationContext(context),
   ].join("\n");
 
   const escalationReasons = requestEscalationReasons(body);
-  const routed = await requestReplyModel(
-    apiKey,
-    escalationReasons.length ? STRONG_MODEL : FAST_MODEL,
-    [
-      { role: 'system', content: REPLY_SYSTEM_PROMPT },
-      { role: 'user', content: userContent },
-    ],
-  );
+  const routed = await requestReplyModel(apiKey, escalationReasons.length ? STRONG_MODEL : FAST_MODEL, [
+    { role: "system", content: REPLY_SYSTEM_PROMPT },
+    { role: "user", content: userContent },
+  ]);
   const aiResp = routed.response;
 
   if (!aiResp.ok) {
     const detail = await aiResp.text();
     console.error("crm-ai-assistant reply gateway error:", aiResp.status, detail);
-    if (aiResp.status === 429) return json({ error: "Limite de requisições da IA atingido. Tente novamente em instantes." }, 429);
+    if (aiResp.status === 429)
+      return json({ error: "Limite de requisições da IA atingido. Tente novamente em instantes." }, 429);
     if (aiResp.status === 402) return json({ error: "Créditos de IA esgotados. Adicione créditos no workspace." }, 402);
     return json({ error: "Erro no gateway de IA" }, 502);
   }
@@ -398,16 +435,31 @@ async function handleReplyMode(body: any, apiKey: string) {
   const reply = rawReply ? rawReply.slice(0, 1200) : null;
   // Defesa adicional: um identificador zerado jamais deve sair do gateway
   // como resposta comercial, mesmo quando chamado fora da Inbox.
-  const financialPlaceholder = reply && /\b(?:pix|chave|cnpj)\b/i.test(reply)
-    && (/\b0{2}\.0{3}\.0{3}\/0{4}-0{2}\b/.test(reply) || /\b0{11,14}\b/.test(reply));
+  const financialPlaceholder =
+    reply &&
+    /\b(?:pix|chave|cnpj)\b/i.test(reply) &&
+    (/\b0{2}\.0{3}\.0{3}\/0{4}-0{2}\b/.test(reply) || /\b0{11,14}\b/.test(reply));
   if (financialPlaceholder || hasUnverifiedFinancialIdentifier(reply)) {
-    return json({ suggested_reply: null, reason: 'Identificador financeiro gerado sem confirmação oficial. Consulte a base de conhecimento.', tone: null });
+    return json({
+      suggested_reply: null,
+      reason: "Identificador financeiro gerado sem confirmação oficial. Consulte a base de conhecimento.",
+      tone: null,
+    });
   }
-  const reason = typeof parsed?.reason === "string" && parsed.reason.trim()
-    ? parsed.reason.trim().slice(0, 280)
-    : (reply ? "Resposta alinhada ao Resultado e à Próxima Ação." : "Nenhuma resposta necessária no momento.");
+  const reason =
+    typeof parsed?.reason === "string" && parsed.reason.trim()
+      ? parsed.reason.trim().slice(0, 280)
+      : reply
+        ? "Resposta alinhada ao Resultado e à Próxima Ação."
+        : "Nenhuma resposta necessária no momento.";
   const tone = typeof parsed?.tone === "string" && parsed.tone.trim() ? parsed.tone.trim().slice(0, 40) : null;
-  return json({ suggested_reply: reply, reason, tone, model_used: routed.modelUsed, escalation_reasons: escalationReasons });
+  return json({
+    suggested_reply: reply,
+    reason,
+    tone,
+    model_used: routed.modelUsed,
+    escalation_reasons: escalationReasons,
+  });
 }
 
 /** Contexto de fala: somente etiquetas de relacionamento permitidas; exclui notas e demais tags internas. */
@@ -415,17 +467,20 @@ function compactCommunicationContext(ctx: any) {
   const messages = Array.isArray(ctx?.messages) ? ctx.messages.slice(-8) : [];
   const memory = ctx?.liveContext?.memory ?? {};
   const tasks = Array.isArray(ctx?.tasks) ? ctx.tasks.slice(0, 3) : [];
-  const officialTask = tasks.find((task: any) => task?.source === 'crm_next_action');
+  const officialTask = tasks.find((task: any) => task?.source === "crm_next_action");
   return [
-    `Interlocutor: ${ctx?.contact?.name ?? '—'} | Etapa: ${ctx?.contact?.stage ?? '—'}`,
+    `Interlocutor: ${ctx?.contact?.name ?? "—"} | Etapa: ${ctx?.contact?.stage ?? "—"}`,
     formatCrmRelationshipContext(ctx),
-    `Estado do atendimento: ${ctx?.conversation?.state ?? '—'} | aguarda nossa resposta: ${ctx?.conversation?.needsReply ? 'sim' : 'não'} | return_at: ${ctx?.conversation?.returnAt ?? '—'}`,
-    `Último Resultado: ${ctx?.lastResult ? `${ctx.lastResult.code} — ${ctx.lastResult.label}` : 'nenhum'} | Próxima ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? '—'}` : 'nenhuma'}`,
-    `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? '—'}` : 'nenhuma'} | Opt-out: ${ctx?.contact?.optOut ? 'sim' : 'não'}`,
+    `Estado do atendimento: ${ctx?.conversation?.state ?? "—"} | aguarda nossa resposta: ${ctx?.conversation?.needsReply ? "sim" : "não"} | return_at: ${ctx?.conversation?.returnAt ?? "—"}`,
+    `Último Resultado: ${ctx?.lastResult ? `${ctx.lastResult.code} — ${ctx.lastResult.label}` : "nenhum"} | Próxima ação oficial: ${ctx?.nextAction ? `${ctx.nextAction.code} — ${ctx.nextAction.label} | prazo: ${ctx.nextAction.dueAt ?? "—"}` : "nenhuma"}`,
+    `Tarefa oficial pendente: ${officialTask ? `${officialTask.title} | prazo: ${officialTask.dueAt ?? "—"}` : "nenhuma"} | Opt-out: ${ctx?.contact?.optOut ? "sim" : "não"}`,
     `Preferências/interesses relevantes: ${JSON.stringify({ preferences: (memory.preferences ?? []).slice(0, 6), interests: (memory.interests ?? []).slice(0, 6), purchase_pattern: memory.purchase_pattern ?? {} })}`,
-    '--- MENSAGENS RECENTES ---',
-    ...messages.map((m: any) => `[${m.createdAt}] ${m.direction === 'inbound' ? 'INTERLOCUTOR' : 'OPERADOR'}: ${String(m.content ?? '').slice(0, 500)}`),
-  ].join('\n');
+    "--- MENSAGENS RECENTES ---",
+    ...messages.map(
+      (m: any) =>
+        `[${m.createdAt}] ${m.direction === "inbound" ? "INTERLOCUTOR" : "OPERADOR"}: ${String(m.content ?? "").slice(0, 500)}`,
+    ),
+  ].join("\n");
 }
 
 Deno.serve(async (req) => {
@@ -460,16 +515,18 @@ Deno.serve(async (req) => {
     const userContent = `--- CATÁLOGO DE RESULTADOS CANÔNICOS (${catalog.length}) ---\n${catalogText}\n\n--- CONTEXTO DO ATENDIMENTO ---\n${compactContext(context)}`;
 
     const gatewayMessages = [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: userContent },
+      { role: "system", content: SYSTEM_PROMPT },
+      { role: "user", content: userContent },
     ];
     const aiResp = await requestGateway(LOVABLE_API_KEY, FAST_MODEL, gatewayMessages);
 
     if (!aiResp.ok) {
       const detail = await aiResp.text();
       console.error("crm-ai-assistant gateway error:", aiResp.status, detail);
-      if (aiResp.status === 429) return json({ error: "Limite de requisições da IA atingido. Tente novamente em instantes." }, 429);
-      if (aiResp.status === 402) return json({ error: "Créditos de IA esgotados. Adicione créditos no workspace." }, 402);
+      if (aiResp.status === 429)
+        return json({ error: "Limite de requisições da IA atingido. Tente novamente em instantes." }, 429);
+      if (aiResp.status === 402)
+        return json({ error: "Créditos de IA esgotados. Adicione créditos no workspace." }, 402);
       return json({ error: "Erro no gateway de IA" }, 502);
     }
 
@@ -480,7 +537,7 @@ Deno.serve(async (req) => {
     let validated = validateSuggestion(parsed, catalog, evidenceMessages);
     const escalationReasons = requestEscalationReasons(body);
     if (!validated || validated.confidence < LOW_CONFIDENCE_THRESHOLD) {
-      escalationReasons.push('low_confidence');
+      escalationReasons.push("low_confidence");
     }
 
     let modelUsed = FAST_MODEL;
@@ -488,7 +545,7 @@ Deno.serve(async (req) => {
       const strong = await requestGateway(LOVABLE_API_KEY, STRONG_MODEL, gatewayMessages);
       if (strong.ok) {
         const strongData = await strong.json();
-        const strongParsed = parseAiJson(String(strongData?.choices?.[0]?.message?.content ?? ''));
+        const strongParsed = parseAiJson(String(strongData?.choices?.[0]?.message?.content ?? ""));
         const strongValidated = validateSuggestion(strongParsed, catalog, evidenceMessages);
         if (strongValidated) {
           validated = strongValidated;
@@ -496,12 +553,18 @@ Deno.serve(async (req) => {
         }
       } else {
         // O escalonamento não é requisito para a disponibilidade do CRM.
-        console.warn('crm-ai-assistant strong model unavailable; keeping Flash result', strong.status);
+        console.warn("crm-ai-assistant strong model unavailable; keeping Flash result", strong.status);
       }
     }
     if (!validated) {
       // Resposta malformada ou código inexistente: erro controlado, nunca quebra a Inbox.
-      return json({ suggested_result_code: null, confidence: 0, reason: "Não foi possível interpretar a análise da IA com segurança.", evidence_quotes: [], invalid: true });
+      return json({
+        suggested_result_code: null,
+        confidence: 0,
+        reason: "Não foi possível interpretar a análise da IA com segurança.",
+        evidence_quotes: [],
+        invalid: true,
+      });
     }
 
     return json({ ...validated, model_used: modelUsed, escalation_reasons: [...new Set(escalationReasons)] });
