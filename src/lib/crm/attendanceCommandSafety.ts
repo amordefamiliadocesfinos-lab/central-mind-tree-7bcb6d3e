@@ -139,3 +139,15 @@ export function listCrmSessionReceipts(
     .filter(([key, receipt]) => receipt.sessionScope === scope && key === `${receipt.contactId}|${receipt.conversationId ?? ''}`)
     .sort(([, a], [, b]) => (b.startedAtMs ?? -1) - (a.startedAtMs ?? -1));
 }
+
+/** CLEAN-07: confirm the actual persisted state of the selected conversation. */
+export function isConfirmedAttendanceConclusion(
+  row: {id: string; contact_id: string | null; status: string | null; attendance_state: string | null;
+    needs_reply: boolean | null; unread_count: number | null; resolved_at: string | null} | null | undefined,
+  contactId: string, conversationId: string, resolvedAt: string,
+): boolean {
+  return Boolean(contactId && conversationId && row?.id === conversationId && row.contact_id === contactId
+    && row.status === 'resolved' && row.attendance_state === 'concluido' && row.needs_reply === false
+    && row.unread_count === 0 && Number.isFinite(Date.parse(resolvedAt))
+    && Date.parse(row.resolved_at ?? '') === Date.parse(resolvedAt));
+}

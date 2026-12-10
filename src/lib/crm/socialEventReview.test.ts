@@ -80,3 +80,20 @@ check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',co
 check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Ok'},{direction:'inbound',message_type:'text',content:'Quero 120 trufas'}])?.includes('solicitação anterior'), 'R05: confirmação não apaga demanda pendente');
 check(getCrmSocialContextReviewHint([{direction:'inbound',message_type:'text',content:'Ok, quero 120 trufas'}])===null, 'R05: demanda na própria mensagem não é confirmação isolada');
 check(getCrmSelectedContextReviewHint([{direction:'inbound',message_type:'text',content:'Ok'}],false)===null, 'R05: não cria obrigação de resposta');
+
+import { isCrmIrrelevantAfterExclusion, getCrmProviderEventPresentation } from './socialEventReview';
+const boundaryClean='2026-08-27T10:00:00Z', latestClean='2026-08-27T11:00:00Z';
+const cleanMsg={direction:'inbound',message_type:'text',content:'Obrigado!',created_at:latestClean};
+check(isCrmIrrelevantAfterExclusion([cleanMsg],latestClean,boundaryClean),'CLEAN-01 agradecimento completo');
+check(!isCrmIrrelevantAfterExclusion([{...cleanMsg,content:'Obrigado, quero 120 trufas'}],latestClean,boundaryClean),'CLEAN-01 pedido');
+check(!isCrmIrrelevantAfterExclusion([{...cleanMsg,message_type:'unsupported'}],latestClean,boundaryClean),'CLEAN-01 desconhecido');
+check(!isCrmIrrelevantAfterExclusion([cleanMsg,{...cleanMsg,content:'Quero orçamento'}],latestClean,boundaryClean),'CLEAN-01 demanda anterior');
+check(!isCrmIrrelevantAfterExclusion([cleanMsg], '2026-08-27T12:00:00Z',boundaryClean),'CLEAN-01 leitura incompleta');
+check(getCrmProviderEventPresentation('edit','Mensagem não suportada')?.body===null,'CLEAN-02 não inventa edição');
+check(getCrmProviderEventPresentation('order','Quero 10 caixas')?.body==='Quero 10 caixas','CLEAN-02 pedido preservado');
+check(getCrmProviderEventPresentation('text','Olá')===null,'CLEAN-02 texto intacto');
+
+check(isCrmIrrelevantAfterExclusion([{...cleanMsg,content:'Resposta automática: recebemos sua mensagem.'}],latestClean,boundaryClean),'CLEAN-01 aviso automático literal');
+check(isCrmIrrelevantAfterExclusion([{...cleanMsg,content:'Ganhe dinheiro https://example.invalid'}],latestClean,boundaryClean),'CLEAN-01 sinal forte de spam');
+check(!isCrmIrrelevantAfterExclusion([{...cleanMsg,content:'Ganhe dinheiro https://example.invalid. Preciso de orçamento'}],latestClean,boundaryClean),'CLEAN-01 sinal comercial prevalece');
+check(!isCrmIrrelevantAfterExclusion(Array(51).fill(cleanMsg),latestClean,boundaryClean),'CLEAN-01 leitura limitada não oculta');

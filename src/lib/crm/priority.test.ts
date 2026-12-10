@@ -229,3 +229,9 @@ assert(getCrmOutOfQueueReview({status:'open',return_at:'2026-08-27T20:00:00Z'},e
 assert(getCrmOutOfQueueReview({status:'resolved',reactivation_at:'2026-08-27T20:00:00Z'},excludedAt,now)==='due_commitment','R03 reativação devida');
 assert(getCrmOutOfQueueReview({...excludedTask,last_outbound_at:'2026-08-27T20:01:00Z'},excludedAt,now)==='due_commitment','R03 envio não conclui tarefa');
 assert(getCrmOutOfQueueReview({...excludedTask,status:'open',needs_reply:true,last_inbound_at:'2026-08-27T18:00:00Z'},excludedAt,now)==='due_commitment','R03 P0 anterior não oculta tarefa oficial que venceu depois da retirada');
+
+assert(getCrmOutOfQueueReview({...excludedInbound,post_exclusion_irrelevant:true},excludedAt,now)===null,'CLEAN-01 não reentra por interação comprovadamente irrelevante');
+assert(getCrmOutOfQueueReview({...excludedInbound,...excludedTask,post_exclusion_irrelevant:true},excludedAt,now)==='due_commitment','CLEAN-01 preserva tarefa devida');
+
+assert(getCrmOutOfQueueReview({...excludedInbound,post_exclusion_irrelevant:true,return_at:'2026-08-27T19:30:00Z'},excludedAt,now)==='due_commitment','CLEAN-01 retorno devido não é mascarado por agradecimento');
+assert(getCrmOutOfQueueReview({...excludedInbound,post_exclusion_irrelevant:true,reactivation_at:'2026-08-27T19:30:00Z'},excludedAt,now)==='due_commitment','CLEAN-01 reativação devida não é mascarada');
