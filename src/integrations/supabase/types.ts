@@ -3108,6 +3108,7 @@ export type Database = {
           description: string
           document_number: string | null
           due_date: string
+          external_freight_purchase_order_id: string | null
           id: string
           import_external_id: string | null
           import_file_name: string | null
@@ -3157,6 +3158,7 @@ export type Database = {
           description: string
           document_number?: string | null
           due_date: string
+          external_freight_purchase_order_id?: string | null
           id?: string
           import_external_id?: string | null
           import_file_name?: string | null
@@ -3205,6 +3207,7 @@ export type Database = {
           description?: string
           document_number?: string | null
           due_date?: string
+          external_freight_purchase_order_id?: string | null
           id?: string
           import_external_id?: string | null
           import_file_name?: string | null
@@ -3267,6 +3270,13 @@ export type Database = {
             columns: ["contact_id"]
             isOneToOne: false
             referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "financial_entries_external_freight_purchase_order_id_fkey"
+            columns: ["external_freight_purchase_order_id"]
+            isOneToOne: false
+            referencedRelation: "purchase_orders"
             referencedColumns: ["id"]
           },
           {
@@ -16376,6 +16386,14 @@ export type Database = {
         }
         Returns: Json
       }
+      cancel_duplicate_received_purchase: {
+        Args: {
+          p_canonical_id: string
+          p_duplicate_id: string
+          p_reason: string
+        }
+        Returns: Json
+      }
       cancel_purchase_with_financial_entries: {
         Args: { p_purchase_order_id: string; p_reason?: string }
         Returns: Json
@@ -18143,6 +18161,16 @@ export type Database = {
           p_installments: Json
           p_invoice_date: string
           p_purchase_order_id: string
+        }
+        Returns: Json
+      }
+      register_supplier_credit: {
+        Args: {
+          p_effective_date: string
+          p_entry_id: string
+          p_evidence: string
+          p_source_event_id: string
+          p_value: number
         }
         Returns: Json
       }
