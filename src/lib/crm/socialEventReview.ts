@@ -151,3 +151,37 @@ export function getCrmQueuePreviewReviewHint(input: {
   }
   return contextualTextHint(preview, true);
 }
+
+/** CLEAN-01: use complete post-exclusion evidence, never a truncated preview. */
+export function isCrmIrrelevantAfterExclusion(
+  messages: readonly (CrmLastMessage & { provider_timestamp?: string | null })[],
+  lastInboundAt: string | null, excludedAt: string,
+): boolean {
+  const boundary = Date.parse(excludedAt), latest = Date.parse(lastInboundAt ?? '');
+  if (!Number.isFinite(boundary) || !Number.isFinite(latest) || latest <= boundary
+    || !messages.length || messages.length > 50) return false;
+  const times = messages.map(m => Date.parse(m.provider_timestamp || m.created_at || ''));
+  if (times.some(t => !Number.isFinite(t) || t <= boundary) || Math.max(...times) !== latest) return false;
+  return messages.every(m => {
+    if (m.direction !== 'inbound') return false;
+    if (m.message_type === 'reaction' || m.message_type === 'sticker') return true;
+    if (m.message_type !== 'text') return false;
+    const value = normalizeReviewText(m.content ?? '');
+    if (/^(?:obrigad[oa](?: pela atencao)?|muito obrigad[oa]|tchau|ate mais|ate logo|ok|ta bom|esta bom|valeu)[.! ]*$/.test(value)) return true;
+    if (/^(?:resposta|mensagem) automatica[: -]+(?:recebemos (?:a |sua )?mensagem|agradecemos (?:o |seu )?contato)[.! ]*$/.test(value)) return true;
+    return hasGainOffer(value) && hasLinkSignal(m.content ?? '') && !/[?？]/u.test(value)
+      && !/\b(?:pedido|entrega|prazo|pagamento|pix|frete|orcamento|comprar|cotacao|preciso|solicito|confirmar|devolucao|reembolso)\b/u.test(value);
+  });
+}
+/** CLEAN-02: represent the known type without inventing missing original text. */
+export function getCrmProviderEventPresentation(type: string | null | undefined, content: string | null | undefined) {
+  const labels: Record<string, string> = {
+    unsupported: 'Conteúdo não suportado', edit: 'Evento de edição', revoke: 'Evento de revogação',
+    system: 'Aviso de sistema', order: 'Pedido recebido pelo canal',
+  };
+  const label = labels[(type ?? '').toLowerCase()];
+  if (!label) return null;
+  const body = content?.trim();
+  const generic = !body || /^mensagem n[aã]o suportada[.!]?$/iu.test(body);
+  return { label, body: generic ? null : body, limitation: generic ? 'O conteúdo original não está disponível neste registro do CRM. Confira no canal oficial se necessário.' : null };
+}
