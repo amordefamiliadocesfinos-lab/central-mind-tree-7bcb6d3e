@@ -1,4 +1,4 @@
-import { classifyCrmConfirmationContext, classifyCrmQueueConfirmation, isCrmSimpleConfirmationCandidate } from './consultativeTriage';
+import { executeCrmContextualConfirmation, CRM_PERSISTENT_CONFIRMATION_ENABLED, classifyCrmConfirmationContext, classifyCrmQueueConfirmation, isCrmSimpleConfirmationCandidate } from './consultativeTriage';
 import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
@@ -29,6 +29,21 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
 }
 
 async function run() {
+  let writes=0;
+  const executionInput={enabled:true,admin:true,current:()=>true,classification:'confirmation_review' as const,conversationId:'conversation',messageId:'message',write:async(c:string,m:string)=>{assert(c==='conversation'&&m==='message','S4.3 RPC exact identity');writes++;return 'recorded'}};
+  assert(!CRM_PERSISTENT_CONFIRMATION_ENABLED,'S4.3 production flag off');
+  assert(await executeCrmContextualConfirmation({...executionInput,enabled:false})==='disabled','S4.3 disabled');
+  assert(await executeCrmContextualConfirmation({...executionInput,admin:false})==='disabled','S4.3 operator restriction');
+  assert(await executeCrmContextualConfirmation({...executionInput,current:()=>false})==='not_eligible','S4.3 stale scope');
+  assert(await executeCrmContextualConfirmation({...executionInput,classification:'keep_attention'})==='not_eligible','S4.3 preserve attention');
+  assert(await executeCrmContextualConfirmation({...executionInput,messageId:null})==='not_eligible','S4.3 no message identity');
+  assert(writes===0,'S4.3 no writes on exclusion');
+  assert(await executeCrmContextualConfirmation(executionInput)==='recorded','S4.3 delegates eligible context');
+  assert(Number(writes)===1,'S4.3 exactly one invocation');
+  assert(await executeCrmContextualConfirmation({...executionInput,write:async()=>{throw Error('transport')}})==='unavailable','S4.3 transport uncertainty');
+  assert(await executeCrmContextualConfirmation({...executionInput,write:async()=>null})==='unavailable','S4.3 unexpected response');
+  assert(await executeCrmContextualConfirmation({...executionInput,write:async()=>'already_recorded'})==='already_recorded','S4.3 idempotent response');
+
   const inboundAt='2026-12-02T19:00:00Z', outboundAt='2026-12-02T18:00:00Z';
   const last={direction:'inbound',message_type:'text',content:'👍',created_at:inboundAt};
   const prior={direction:'outbound',message_type:'text',content:'Obrigado, até logo!',created_at:outboundAt};
