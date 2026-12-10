@@ -13,6 +13,7 @@ import { suggestCrmResultFromContext } from '@/lib/crm/aiResultSuggestion';
 import { buildCrmAiContext, isCrmAiPerformanceLoggingEnabled, normalizeCrmAiMessageContent } from '@/lib/crm/aiContext';
 import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
+import { isCrmSimpleConfirmationCandidate } from '@/lib/crm/consultativeTriage';
 import { summarizeCrmAssistantReply } from '@/lib/crm/assistantReplyProvenance';
 import { isRecentIdenticalCrmOutbound } from '@/lib/crm/recentReplySimilarity';
 import { recentCommercialReferences } from '@/lib/crm/recentCommercialReference';
@@ -89,6 +90,7 @@ interface ContactChatPanelProps {
   suggestionProjectionStamp?: string;
   /** S4 candidato: claim local de uma preparação consultiva por conversa/mensagem. */
   claimAutomaticPreparation?: (conversationId: string, inboundId: string) => boolean;
+  automaticPreparationReason?: string;
   onSuggestionEpochChanged?: (epoch: CrmSuggestionEpoch|null)=>void;
   /** F5.2.3: abre o agendamento manual oficial após o limite do ciclo. */
   onScheduleManualFollowUp?: () => void;
@@ -109,7 +111,7 @@ function CrmAssistantPortal({ target, children }: { target?: HTMLElement | null;
   return target ? createPortal(children, target) : <>{children}</>;
 }
 
-export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onSendingStateChange, onUseSuggestedResult, suggestionProjectionStamp, claimAutomaticPreparation, onSuggestionEpochChanged, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
+export function ContactChatPanel({ contactId, contactName, contactHandle, contactAvatar, funnelStage, knownConversationId, knownLastInboundAt, onWindowRefreshRequested, knownCommercialOptOut, heightClassName, assistantPortalTarget, documentEvidence, documentContactType, onDismissDocumentEvidence, onDocumentEvidenceChange, onAssistantRequested, onMessageSent, onOutboundConfirmed, onDraftStateChange, onSendingStateChange, onUseSuggestedResult, suggestionProjectionStamp, claimAutomaticPreparation, automaticPreparationReason, onSuggestionEpochChanged, onScheduleManualFollowUp, onRegisterManualResult, focusRequest, onPreparationHandled }: ContactChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // F5.2.1 — estado da conversa usado para identificar follow-up real (informativo).
   const [conversationMeta, setConversationMeta] = useState<{
@@ -637,7 +639,13 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       }
 
       if (!isCurrent()) return;
-      setAnalysis({ result: suggestion, nextAction: recommendation, reply, replyPresentation: summarizeCrmAssistantReply(context, reply), postSale: visiblePostSale, postSaleReview, repurchase: visibleRepurchase });
+      setAnalysis({ simpleConfirmationCandidate: Boolean(reply && isCrmSimpleConfirmationCandidate({
+        inbound: context.messages.at(-1)?.direction==='inbound' ? context.messages.at(-1)!.content : '',
+        previousOutbound: context.messages.at(-2)?.direction==='outbound' ? context.messages.at(-2)!.content : '',
+        noReplySuggested: reply.reply===null && reply.intent==='none',
+        hasOpenCommitment: Boolean(context.tasks.length || context.conversation?.returnAt || recommendation?.nextActionCode || visiblePostSale || visibleRepurchase || postSaleReview),
+        hasNewResult: Boolean(suggestion.code || suggestion.tentativeCode),
+      })), result: suggestion, nextAction: recommendation, reply, replyPresentation: summarizeCrmAssistantReply(context, reply), postSale: visiblePostSale, postSaleReview, repurchase: visibleRepurchase });
       // Carimbo do contexto usado: qualquer mudança posterior invalida a análise.
       setAnalyzedAt(requestedEpoch);
       if (isCrmAiPerformanceLoggingEnabled()) {
@@ -656,20 +664,30 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   // S4 Lote A: preparation on the selected, fully loaded conversation only.
   // The existing epoch and review flow still owns all suggestions. No writes,
   // automatic draft replacement, background queue or outbound effects.
+  const lastAutomaticMessage=messages[messages.length-1];
+  const automaticLocalReason = !claimAutomaticPreparation ? automaticPreparationReason ?? 'Preparação automática indisponível neste atendimento.'
+    : loading || !conversationMeta ? 'Aguardando carregamento do contexto.'
+    : sending || analyzing || analysisRunRef.current ? 'Operação ou análise em andamento.'
+    : analyzedAt ? 'Análise já realizada neste contexto.'
+    : analysisError || analysisInvalidated ? 'Análise requer revisão manual.'
+    : text.trim() || attachment || focusRequest?.prepareAssistant ? 'Há preparação manual em andamento.'
+    : !conversationId || knownConversationId!==conversationId || !isEpochCurrent(contextEpoch) ? 'Aguardando confirmação da conversa atual.'
+    : commercialOptOut || knownCommercialOptOut!==false ? 'Restrição comercial ou estado não confirmado.'
+    : metaWindowClosed || windowEvidenceMismatch ? 'Janela do canal fechada ou não confirmada.'
+    : !lastAutomaticMessage || lastAutomaticMessage.conversation_id!==conversationId || lastAutomaticMessage.sender!=='customer' || lastAutomaticMessage.message_type!=='text' || !lastAutomaticMessage.content.trim() ? 'Última mensagem não é um texto recebido elegível.'
+    : null;
+  const [automaticClaimRefused,setAutomaticClaimRefused]=useState<string|null>(null);
+  const automaticMessageKey=JSON.stringify([conversationId,lastAutomaticMessage?.id]);
   useEffect(() => {
-    const last = messages[messages.length - 1];
-    if (!claimAutomaticPreparation || loading || sending || analyzing || analysisRunRef.current
-      || analyzedAt || analysisError || analysisInvalidated || text.trim() || attachment
-      || focusRequest?.prepareAssistant || !conversationId || knownConversationId !== conversationId
-      || commercialOptOut || knownCommercialOptOut !== false || metaWindowClosed || windowEvidenceMismatch
-      || !conversationMeta || !last || last.conversation_id !== conversationId
-      || last.sender !== 'customer' || last.message_type !== 'text' || !last.content.trim()
-      || !isEpochCurrent(contextEpoch)) return;
-    if (!claimAutomaticPreparation(conversationId, last.id)) return;
+    if (automaticLocalReason || !claimAutomaticPreparation || !conversationId || !lastAutomaticMessage) return;
+    if (!claimAutomaticPreparation(conversationId,lastAutomaticMessage.id)) {
+      setAutomaticClaimRefused(automaticMessageKey);return;
+    }
+    setAutomaticClaimRefused(null);
     void handleAnalyze();
     // Same existing analysis flow; claims prevent repeated attempts on rerender.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [claimAutomaticPreparation, loading, sending, analyzing, analyzedAt, analysisError, analysisInvalidated,
+  }, [automaticLocalReason, automaticMessageKey, claimAutomaticPreparation, loading, sending, analyzing, analyzedAt, analysisError, analysisInvalidated,
     text, attachment, focusRequest, conversationId, knownConversationId, commercialOptOut,
     knownCommercialOptOut, metaWindowClosed, windowEvidenceMismatch, conversationMeta, messages, contextEpoch]);
 
@@ -795,9 +813,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       <div className="border-t pt-1.5 mt-1.5 space-y-1.5 bg-background/95">
         {/* F4.5 — card único do Assistente CRM (compacto, só aparece sob demanda). */}
         <CrmAssistantPortal target={assistantPortalTarget}>
+          {automaticPreparationReason!==undefined && <p className="text-xs text-muted-foreground" role="status">Preparação automática: {automaticLocalReason ?? (automaticClaimRefused===automaticMessageKey?'Tentativa já utilizada ou limite da sessão atingido.':'Atendimento elegível para preparação.')}</p>}
           {analysis && analyzedAt===contextEpoch && !analyzing && !analysisError && (
             <section className="rounded-md border p-2 text-xs space-y-1" aria-label="Prévia consultiva de execução controlada">
               <p className="font-medium">Execução controlada · somente avaliação</p>
+              {analysis.simpleConfirmationCandidate && <p className="font-medium">Possível confirmação simples sem resposta necessária — conferir histórico. A fila e as obrigações permanecem inalteradas.</p>}
               {!analysis.reply?.reply ? <p>Nenhuma resposta preparada nesta análise. {analysis.reply?.reason}</p>
                 : loading || !conversationId || knownConversationId!==conversationId || !conversationMeta || commercialOptOut || knownCommercialOptOut!==false || outboundBlocked || metaWindowClosed || windowEvidenceMismatch
                   ? <p>Conferir contexto, canal, janela e restrição comercial antes de prosseguir.</p>

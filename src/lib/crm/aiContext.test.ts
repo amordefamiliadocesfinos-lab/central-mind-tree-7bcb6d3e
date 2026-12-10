@@ -1,3 +1,4 @@
+import { isCrmSimpleConfirmationCandidate } from './consultativeTriage';
 import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
@@ -28,6 +29,15 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
 }
 
 async function run() {
+  const confirmation={inbound:'👍',previousOutbound:'Obrigado, combinado!',noReplySuggested:true,hasOpenCommitment:false,hasNewResult:false};
+  assert(isCrmSimpleConfirmationCandidate(confirmation),'S4.1 confirmação simples consultiva');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,previousOutbound:'Combinado, vou enviar amanhã'}),'S4.1 compromisso não é encerramento');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,previousOutbound:'Combinado?'}),'S4.1 pergunta exige revisão');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,hasOpenCommitment:true}),'S4.1 preserva obrigações');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,hasNewResult:true}),'S4.1 preserva novo Resultado');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,noReplySuggested:false}),'S4.1 não substitui decisão de resposta');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,inbound:'👍 quanto custa?'}),'S4.1 mensagem mista não é confirmação simples');
+
   // A. contato com conversa e histórico completo
   const full = await buildCrmAiContext('c1', 'conv1', sources());
   assert(full.contact.name === 'Amor' && full.conversation?.id === 'conv1', 'contato e conversa devem ser incluídos.');

@@ -20,6 +20,7 @@ import type { RepurchaseSignal } from '@/lib/crm/repurchase';
  * Estados tratados: analisando, sugestão pronta, sem sugestão suficiente, erro controlado.
  */
 export interface CrmAssistantAnalysis {
+  simpleConfirmationCandidate?: boolean;
   result: CrmResultSuggestion | null;
   nextAction: CrmNextActionRecommendation | null;
   reply: CrmReplySuggestion | null;
