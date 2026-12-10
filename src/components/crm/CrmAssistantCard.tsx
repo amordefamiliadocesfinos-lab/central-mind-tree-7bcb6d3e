@@ -6,7 +6,7 @@ import type { ReviewedMediaGuidance } from '@/lib/crm/reviewedMediaGuidance';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
-import type { CrmSuggestionReview } from '@/lib/crm/suggestionReview';
+import { canPrepareCrmNextActionReview, type CrmSuggestionReview } from '@/lib/crm/suggestionReview';
 import type { CrmResultSuggestion } from '@/lib/crm/aiResultSuggestion';
 import type { CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import type { CrmReplySuggestion } from '@/lib/crm/aiReplySuggestion';
@@ -48,6 +48,7 @@ interface CrmAssistantCardProps {
   review?: CrmSuggestionReview;
   onRejectSuggestion?: (kind:keyof CrmSuggestionReview)=>void;
   onUseResult?: (resultCode: string) => void;
+  onPrepareNextAction?: () => void;
   onUseReply: (reply: string) => void;
   onDismiss: () => void;
   onRetry: () => void;
@@ -56,7 +57,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, reviewedGuidance, audioReviewPriority, onPrepareReviewedReply, onUseResult, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, reviewedGuidance, audioReviewPriority, onPrepareReviewedReply, onUseResult, onPrepareNextAction, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -248,6 +249,17 @@ export function CrmAssistantCard({
                 <div className="text-muted-foreground">
                   <span className="font-medium text-foreground/80">Possibilidades canônicas:</span>{' '}
                   {nextAction.candidates.map((candidate) => candidate.label).join(' · ')}
+                </div>
+              )}
+              {review?.nextAction==='prepared' && <p role="status">Próxima Ação encaminhada para revisão do Resultado e continuidade; nenhuma gravação por esta preparação.</p>}
+              {review?.nextAction==='rejected' && <p role="status">Próxima Ação rejeitada nesta análise · não altera obrigações registradas.</p>}
+              {review && nextAction.nextActionCode && review.nextAction==='pending' && (
+                <div className="space-y-1">
+                  <p className="text-xs text-muted-foreground">Derivada do Resultado provável. Confira o Resultado e a ação canônica no formulário oficial; prazo e responsável não são presumidos.</p>
+                  <div className="flex flex-wrap gap-1">
+                    {onPrepareNextAction && canPrepareCrmNextActionReview(review,result?.code,nextAction) && <Button type="button" size="sm" variant="outline" onClick={onPrepareNextAction}>Preparar Próxima Ação</Button>}
+                    {onRejectSuggestion && <Button type="button" size="sm" variant="ghost" onClick={()=>onRejectSuggestion('nextAction')}>Rejeitar Próxima Ação</Button>}
+                  </div>
                 </div>
               )}
               {nextActionReason && (
