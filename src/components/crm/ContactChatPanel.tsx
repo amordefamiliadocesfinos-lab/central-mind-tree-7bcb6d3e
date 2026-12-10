@@ -26,7 +26,7 @@ import { mediaModality, updateMediaEvidence, visibleMediaEvidence, retainAvailab
 import { buildReviewedMediaGuidance } from '@/lib/crm/reviewedMediaGuidance';
 import type { CrmDocumentEvidenceChange, CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { CrmAssistantCard, type CrmAssistantAnalysis } from './CrmAssistantCard';
-import { advanceCrmSuggestionEpoch, createCrmSuggestionHandoff, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
+import { canPrepareCrmNextActionReview, advanceCrmSuggestionEpoch, createCrmSuggestionHandoff, decideCrmSuggestion, emptyCrmSuggestionReview, getCrmDraftPreparationDecision, type CrmSuggestionEpoch } from '@/lib/crm/suggestionReview';
 import { getFollowUpCycleLabel, getFollowUpLimitNotice, type FollowUpCycleState } from '@/lib/crm/followUpCycle';
 import { loadFollowUpCycle, registerFollowUpAttemptIfReal } from '@/lib/crm/followUpTracking';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
@@ -813,6 +813,12 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           invalidated={analysisInvalidated}
           review={review}
           onRejectSuggestion={kind=>{if(reviewIsCurrent())setReview(v=>decideCrmSuggestion(v,kind,'rejected'))}}
+          onPrepareNextAction={onUseSuggestedResult?()=>{
+            const action=analysis?.nextAction;
+            if(!reviewIsCurrent()||!action||!canPrepareCrmNextActionReview(review,analysis?.result?.code,action))return;
+            const epoch=contextEpoch;
+            onUseSuggestedResult(action.resultCode,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>setReview(v=>decideCrmSuggestion(v,'nextAction','prepared'))}));
+          }:undefined}
           onUseResult={onUseSuggestedResult?(code)=>{
             if(!reviewIsCurrent()||review.result!=='pending')return;
             const epoch=contextEpoch;
