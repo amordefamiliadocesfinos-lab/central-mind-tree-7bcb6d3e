@@ -1,0 +1,35 @@
+name: Finance salary terms PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0047_fin_salary_remuneration_terms.sql'
+      - 'supabase/tests/financial_salary_terms_disposable.sql'
+      - '.github/workflows/finance-salary-terms.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/financial_salary_terms_disposable.sql
