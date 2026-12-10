@@ -60,11 +60,13 @@ test('rejected read and explicit null preserve caller failure contract',async()=
   assert.equal(failures,1);q.stop();
 });
 
-test('Inbox read scope uses abort for all seven query paths; writers keep fresh load contract',()=>{
+test('Inbox read scope uses abort for all eight query paths; writers keep fresh load contract',()=>{
   const s=readFileSync(new URL('../../src/pages/ContatosInbox.tsx',import.meta.url),'utf8');
   const from=s.indexOf('const readInbox = useCallback('),to=s.indexOf('const inboxQueueRef',from);
   const raw=s.slice(from,to);
-  assert.equal((raw.match(/\.abortSignal\(signal\)/g)||[]).length,7);
+  assert.equal((raw.match(/\.abortSignal\(signal\)/g)||[]).length,8);
+  assert.match(raw,/excludedCandidates\.slice\(offset, offset \+ 8\)/);
+  assert.match(raw,/\.eq\('conversation_id', item\.conversation_id\)\.eq\('direction', 'inbound'\)[\s\S]*?\.limit\(51\)\.abortSignal\(signal\)/);
   assert.match(raw,/\.in\('contact_id',batch\)[\s\S]*?\.range\(offset,offset\+499\)\.abortSignal\(signal\)/);
   assert.match(raw,/scopedContactIds \? await readScopedConversations\(scopedContactIds\) : await conversationQuery\(\)/);
   assert.match(raw,/if\(signal.aborted\)return \{data:rows,error:null\}/);
