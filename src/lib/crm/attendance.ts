@@ -251,6 +251,7 @@ export async function applyCanonicalAttendanceResult(input: {
     event_code: CRM_EVENT_CODES.CONTACT_ATTEMPTED,
     event_metadata: {
       source: 'inbox_canonical_result',
+      conversation_id: input.conversationId,
       // O modelo pode sugerir, mas o operador sempre confirma a escolha.
       selection_origin: input.selectionOrigin ?? 'unspecified',
       result_code: input.resultCode,
