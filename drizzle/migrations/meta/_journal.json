@@ -379,6 +379,13 @@
       "when": 1796918400006,
       "tag": "0053_fin_salary_cash_advance_allocation",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796918400007,
+      "tag": "0054_fin_salary_only_closing",
+      "breakpoints": true
     }
   ]
 }
