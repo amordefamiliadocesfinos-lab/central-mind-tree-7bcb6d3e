@@ -55,3 +55,13 @@ assert(listCrmSessionReceipts(journal,null).length === 0 && listCrmSessionReceip
 assert(hasConfirmedCrmTask({...expectation,assignedTo:'user-a'},[{...task,assigned_to:'user-a'}]), 'S2: responsável escolhido conferido');
 assert(!hasConfirmedCrmTask({...expectation,assignedTo:'user-a'},[{...task,assigned_to:'user-b'}]), 'S2: responsável divergente não confirma');
 assert(!hasConfirmedCrmTask({...expectation,assignedTo:null},[task]) && hasConfirmedCrmTask({...expectation,assignedTo:null},[{...task,assigned_to:null}]), 'S2: ausência de leitura não confirma retirada explícita');
+
+import { isConfirmedAttendanceConclusion } from './attendanceCommandSafety';
+const closed = {id:'conversation-a',contact_id:'contact-a',status:'resolved',attendance_state:'concluido',needs_reply:false,unread_count:0,resolved_at:'2026-12-10T20:00:00+00:00'};
+const closedAt = '2026-12-10T20:00:00Z';
+assert(isConfirmedAttendanceConclusion(closed,'contact-a','conversation-a',closedAt),'CLEAN-07 conclusão exata');
+assert(!isConfirmedAttendanceConclusion({...closed,id:'conversation-b'},'contact-a','conversation-a',closedAt),'CLEAN-07 conversa errada');
+assert(!isConfirmedAttendanceConclusion({...closed,contact_id:'contact-b'},'contact-a','conversation-a',closedAt),'CLEAN-07 contato errado');
+assert(!isConfirmedAttendanceConclusion({...closed,status:'open',needs_reply:true},'contact-a','conversation-a',closedAt),'CLEAN-07 reabertura concorrente');
+assert(!isConfirmedAttendanceConclusion({...closed,resolved_at:'2026-12-09T20:00:00Z'},'contact-a','conversation-a',closedAt),'CLEAN-07 conclusão anterior não comprova nova');
+assert(!isConfirmedAttendanceConclusion(null,'contact-a','conversation-a',closedAt),'CLEAN-07 leitura ausente');
