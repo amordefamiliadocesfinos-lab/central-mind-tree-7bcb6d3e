@@ -132,7 +132,7 @@ DO $empty$
 DECLARE cid uuid; q jsonb; plan jsonb; first jsonb:='{"10000000-0000-0000-0000-000000000001":1500}'; n int; moves int; s uuid:='60000000-0000-0000-0000-000000000031'; c2 uuid;
 BEGIN
  SELECT count(*) INTO n FROM financial_entries;SELECT count(*) INTO moves FROM financial_movements;
- q:=create_production_closing('2019-02-01','2019-02-15',NULL);
+ q:=create_production_closing('2019-01-31','2019-02-15',NULL);
  IF q->>'reason'<>'salary_only_fixed_terms_required' THEN RAISE EXCEPTION 'unexpected pre-vigency %',q;END IF;
  q:=create_production_closing('2021-02-02','2021-02-15',NULL);
  IF q->>'reason'<>'no_unclosed_entries' THEN RAISE EXCEPTION 'manual empty accepted %',q;END IF;
