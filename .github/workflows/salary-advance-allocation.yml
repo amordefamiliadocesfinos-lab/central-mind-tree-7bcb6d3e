@@ -2,7 +2,7 @@ name: Salary advance allocation PostgreSQL
 on:
   pull_request:
     paths:
-      - 'drizzle/migrations/0052_fin_salary_cash_advance_allocation.sql'
+      - 'drizzle/migrations/0053_fin_salary_cash_advance_allocation.sql'
       - 'supabase/tests/salary_advance_allocation_disposable.sql'
       - '.github/workflows/salary-advance-allocation.yml'
 permissions:

@@ -79,7 +79,7 @@ BEGIN
  BEGIN PERFORM list_salary_card_allocations(t);RAISE EXCEPTION 'leader accepted';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
 END $e02$;
 SELECT set_config('test.role','Administrador',true);
-\ir ../../drizzle/migrations/0052_fin_salary_cash_advance_allocation.sql
+\ir ../../drizzle/migrations/0053_fin_salary_cash_advance_allocation.sql
 INSERT INTO production_closings VALUES('30000000-0000-0000-0000-000000000003','2021-01-01','2021-01-15','a_pagar',200,NULL),('30000000-0000-0000-0000-000000000004','2021-01-16','2021-01-30','a_pagar',200,NULL);
 INSERT INTO financial_entries(id,type,description,value,value_paid,category_id,contact_id,lifecycle_status,account_id,competence_date,payment_date) VALUES
 ('60000000-0000-0000-0000-000000000021','pagar','Salário 1',200,0,'40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002','active',NULL,'2021-01-15',NULL),

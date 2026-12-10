@@ -370,7 +370,14 @@
       "idx": 52,
       "version": "7",
       "when": 1796918400005,
-      "tag": "0052_fin_salary_cash_advance_allocation",
+      "tag": "0052_crm_confirmation_controlled_release",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1796918400006,
+      "tag": "0053_fin_salary_cash_advance_allocation",
       "breakpoints": true
     }
   ]
