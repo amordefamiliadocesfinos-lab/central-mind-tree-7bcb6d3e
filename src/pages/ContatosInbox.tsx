@@ -600,6 +600,7 @@ export default function ContatosInbox() {
     const lastHandoffByContact = new Map<string, boolean | null>();
     const lastResultOrderIdByContact = new Map<string, string>();
     const lastReviewedByContact = new Map<string, string>();
+    const confirmationReviewedByConversation = new Map<string, string>();
     if (ids.length) {
       const { data: resultHistory } = await supabase
         .from('contact_history')
@@ -611,14 +612,20 @@ export default function ContatosInbox() {
       if (signal.aborted) return null;
       const { data: reviewedHistory } = await supabase
         .from('contact_history')
-        .select('contact_id,interaction_date')
+        .select('contact_id,interaction_date,event_code,event_metadata')
         .in('contact_id', ids)
-        .eq('event_code', 'crm_attendance_no_new_fact')
+        .in('event_code', ['crm_attendance_no_new_fact','crm_simple_confirmation_triage'])
         .order('interaction_date', { ascending: false })
         .limit(2000).abortSignal(signal);
       if (signal.aborted) return null;
       for (const row of reviewedHistory || []) {
         const contactId = row.contact_id as string;
+        if(row.event_code==='crm_simple_confirmation_triage'){
+          const metadata=row.event_metadata as {conversation_id?:string;inbound_at?:string;message_id?:string}|null;
+          const conversation=convList.find(c=>c.id===metadata?.conversation_id && c.contact_id===contactId);
+          if(conversation && metadata?.message_id && metadata.inbound_at && Date.parse(metadata.inbound_at)===Date.parse(conversation.last_inbound_at??'') && !confirmationReviewedByConversation.has(conversation.id))confirmationReviewedByConversation.set(conversation.id,metadata.inbound_at);
+          continue;
+        }
         if (contactId && !lastReviewedByContact.has(contactId) && row.interaction_date) {
           lastReviewedByContact.set(contactId, row.interaction_date as string);
         }
@@ -687,7 +694,7 @@ export default function ContatosInbox() {
         commercial_opt_out: Boolean(contact?.commercial_opt_out),
         reactivation_at: reactivationByContact.get(conversation.contact_id) || null,
         last_result_at: lastResultByContact.get(conversation.contact_id) || null,
-        last_no_new_fact_at: lastReviewedByContact.get(conversation.contact_id) || null,
+        last_no_new_fact_at: confirmationReviewedByConversation.get(conversation.id) || lastReviewedByContact.get(conversation.contact_id) || null,
       });
     }
 
