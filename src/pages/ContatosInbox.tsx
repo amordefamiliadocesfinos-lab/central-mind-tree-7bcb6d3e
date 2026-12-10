@@ -54,7 +54,7 @@ import { indexCrmOperationalTasks, projectCrmOperationalState, toCrmOperationalP
 import { getCrmInboxOrientation, getCrmOrientationShortcut, prepareCrmSupervisedAction } from '@/lib/crm/inboxOrientation';
 import { getCrmPostResultGuidance, type CrmPostResultGuidance } from '@/lib/crm/postResultGuidance';
 import { classifyCrmConfirmationContext, classifyCrmQueueConfirmation, executeCrmContextualConfirmation, CRM_PERSISTENT_CONFIRMATION_ENABLED } from '@/lib/crm/consultativeTriage';
-import { getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint } from '@/lib/crm/socialEventReview';
+import { getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint, isCrmIrrelevantAfterExclusion } from '@/lib/crm/socialEventReview';
 import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
 import { crmUniqueOfficialTask, type CrmContinuityTask } from '@/lib/crm/continuityReview';
 import { evaluateCrmHandoffEvidence, type CrmOrderLookup, type CrmReferencedOrder } from '@/lib/crm/handoffEvidence';
@@ -81,6 +81,7 @@ interface InboxItem {
   attendance_state: string | null;
   assigned_to: string | null;
   continuityTask?: CrmContinuityTask | null;
+  post_exclusion_irrelevant?: boolean;
   status: string;
   channel: string | null;
   platform_name: string | null;
@@ -204,6 +205,7 @@ export default function ContatosInbox() {
     setItems(current => current.map(item => item.id === updated.id ? {
       ...item,
       name: updated.name,
+      type: updated.type || null,
       whatsapp: updated.whatsapp || null,
       phone: updated.phone || null,
       commercial_opt_out: Boolean(updated.commercial_opt_out),
@@ -427,7 +429,7 @@ export default function ContatosInbox() {
   }, [assignments, outOfQueueTag?.id]);
   const reviewExcluded = (item: InboxItem, now = new Date()) => getCrmOutOfQueueReview({
     ...toCrmPriorityInput(item), official_task_present: item.official_task_present,
-    commercial_opt_out: item.commercial_opt_out,
+    commercial_opt_out: item.commercial_opt_out, post_exclusion_irrelevant: item.post_exclusion_irrelevant,
   }, exclusionDates.get(item.id), now);
   const showingOutOfQueue = Boolean(outOfQueueTag && tagFilter === outOfQueueTag.id);
 
@@ -802,13 +804,31 @@ export default function ContatosInbox() {
     }
 
     for(const item of merged)item.continuityTask=continuityReadError?null:crmUniqueOfficialTask(item.id,continuityRows.get(item.id)??[]);
+    // CLEAN-01: a failed or incomplete read never hides a new demand.
+    const excludedCandidates = merged.filter(item => item.conversation_id && exclusionDates.has(item.id)
+      && getCrmOutOfQueueReview({...toCrmPriorityInput(item), official_task_present: item.official_task_present,
+        commercial_opt_out: item.commercial_opt_out}, exclusionDates.get(item.id)) === 'new_inbound');
+    for (let offset = 0; offset < excludedCandidates.length && !signal.aborted; offset += 8) {
+      await Promise.all(excludedCandidates.slice(offset, offset + 8).map(async item => {
+        const boundary = exclusionDates.get(item.id)!;
+        try {
+          const { data, error } = await supabase.from('service_messages')
+            .select('direction,message_type,content,created_at,provider_timestamp')
+            .eq('conversation_id', item.conversation_id).eq('direction', 'inbound')
+            .or(`provider_timestamp.gt.${boundary},and(provider_timestamp.is.null,created_at.gt.${boundary})`)
+            .limit(51).abortSignal(signal);
+          if (!error && data && !signal.aborted) item.post_exclusion_irrelevant =
+            isCrmIrrelevantAfterExclusion(data, item.last_inbound_at, boundary);
+        } catch { /* preserve review */ }
+      }));
+    }
     if (signal.aborted) return null;
     setItems(merged);
     hasLoadedInboxRef.current = true;
     setLoading(false);
     return merged;
 
-  }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id, activeUserId, isLinked]);
+  }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id, exclusionDates, activeUserId, isLinked]);
 
   const inboxQueueRef = useRef<{ read: typeof readInbox; queue: ReturnType<typeof createInboxReadQueue<InboxItem[]>> } | null>(null);
 
@@ -1340,14 +1360,46 @@ export default function ContatosInbox() {
     }
     if (!beginAttendanceOperation()) return;
     try {
+      const fields = 'id,contact_id,status,attendance_state,needs_reply,unread_count,assigned_to,resolved_at,updated_at';
       const { data, error } = await supabase.from('service_conversations')
-        .update(patch).eq('id', conversationId).eq('contact_id', contactId).select('id').maybeSingle();
+        .update(patch).eq('id', conversationId).eq('contact_id', contactId).select(fields).maybeSingle();
       if (error) throw error;
-      if (!isConfirmedAttendanceMutation(data, conversationId)) {
-        toast.error('Nenhuma conversa foi atualizada. Reabra o atendimento antes de tentar novamente.');
+      if (!isConfirmedAttendanceMutation(data, conversationId) || data?.contact_id !== contactId) {
+        toast.error('Nenhuma conversa foi confirmada. Confira o atendimento antes de tentar novamente.');
         return;
       }
-      toast.success(successMessage);
+      const applyConfirmed = (row: typeof data) => {
+        if (!row) return;
+        setItems(current => current.map(item => item.id === contactId && item.conversation_id === conversationId ? {
+          ...item, status: row.status || 'open', attendance_state: row.attendance_state,
+          needs_reply: Boolean(row.needs_reply), unread_count: row.unread_count ?? 0,
+          assigned_to: row.assigned_to, conversation_updated_at: row.updated_at,
+        } : item));
+      };
+      applyConfirmed(data);
+      if (patch.status === 'resolved') {
+        const matchesConclusion = (row: typeof data) => Boolean(row?.id === conversationId && row?.contact_id === contactId
+          && row.status === 'resolved' && row.attendance_state === 'concluido' && row.needs_reply === false
+          && row.unread_count === 0 && Date.parse(row.resolved_at ?? '') === Date.parse(String(patch.resolved_at)));
+        if (!matchesConclusion(data)) {
+          toast.warning('A gravação retornou um estado diferente da conclusão solicitada. Confira a conversa.');
+          await load();
+          return;
+        }
+        const { data: readback, error: readbackError } = await supabase.from('service_conversations')
+          .select(fields).eq('id', conversationId).eq('contact_id', contactId).maybeSingle();
+        if (readbackError || !readback) {
+          toast.warning('Conclusão gravada, mas a releitura não foi possível. Atualize a Inbox antes de repetir.');
+        } else if (!matchesConclusion(readback)) {
+          applyConfirmed(readback);
+          toast.warning('Conclusão gravada, mas o estado da conversa mudou depois. Confira o atendimento atual.');
+        } else {
+          applyConfirmed(readback);
+          toast.success(successMessage);
+        }
+      } else {
+        toast.success(successMessage);
+      }
       await load();
     } catch (error) {
       console.error('CRM D-01: updateAttendance', error);
@@ -2242,7 +2294,7 @@ export default function ContatosInbox() {
 
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <Badge variant="outline" className="h-5 px-1.5 text-[10px]" title="Classificação do cadastro; não determina o assunto atual">
-                    Cadastro: {selected.type === 'fornecedor' ? 'Fornecedor' : selected.type === 'cliente' ? 'Cliente' : 'Natureza não identificada'}
+                    Cadastro: {selected.type === 'fornecedor' ? 'Fornecedor' : selected.type === 'cliente' ? 'Cliente' : selected.type === 'ambos' ? 'Ambos' : 'Natureza não identificada'}
                   </Badge>
                   <span className="text-[11px] text-muted-foreground">
                     {selected.status === 'resolved' ? 'Atendimento resolvido' : selected.assigned_to ? 'Responsável atribuído' : 'Sem responsável'}
