@@ -386,6 +386,13 @@
       "when": 1796918400007,
       "tag": "0054_fin_salary_only_closing",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1796918400008,
+      "tag": "0055_fin_salary_prior_eligibility",
+      "breakpoints": true
     }
   ]
 }
