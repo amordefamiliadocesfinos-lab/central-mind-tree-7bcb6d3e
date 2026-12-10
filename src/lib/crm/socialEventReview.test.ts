@@ -92,3 +92,8 @@ check(!isCrmIrrelevantAfterExclusion([cleanMsg], '2026-08-27T12:00:00Z',boundary
 check(getCrmProviderEventPresentation('edit','Mensagem não suportada')?.body===null,'CLEAN-02 não inventa edição');
 check(getCrmProviderEventPresentation('order','Quero 10 caixas')?.body==='Quero 10 caixas','CLEAN-02 pedido preservado');
 check(getCrmProviderEventPresentation('text','Olá')===null,'CLEAN-02 texto intacto');
+
+check(isCrmIrrelevantAfterExclusion([{...cleanMsg,content:'Resposta automática: recebemos sua mensagem.'}],latestClean,boundaryClean),'CLEAN-01 aviso automático literal');
+check(isCrmIrrelevantAfterExclusion([{...cleanMsg,content:'Ganhe dinheiro https://example.invalid'}],latestClean,boundaryClean),'CLEAN-01 sinal forte de spam');
+check(!isCrmIrrelevantAfterExclusion([{...cleanMsg,content:'Ganhe dinheiro https://example.invalid. Preciso de orçamento'}],latestClean,boundaryClean),'CLEAN-01 sinal comercial prevalece');
+check(!isCrmIrrelevantAfterExclusion(Array(51).fill(cleanMsg),latestClean,boundaryClean),'CLEAN-01 leitura limitada não oculta');
