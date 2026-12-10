@@ -26,3 +26,26 @@ export function isCrmSimpleConfirmationCandidate(input:{
     && !/[?？]/u.test(input.previousOutbound)
     && !/\b(?:pix|pagar|pagamento|pedido|entrega|prazo|frete|pre[cç]o|valor|enviar|envio|amanh[aã]|retorno|retornar|aguard\w*|pendente|promet\w*|vou|iremos|precis\w*|confirmar|falta|faltam)\b/iu.test(input.previousOutbound);
 }
+
+/** S4.3: contextual triage executes automatically, but its result is local and
+ * advisory. Never infer that a CRM obligation or reply flag can be cleared. */
+export function classifyCrmConfirmationContext(input:{
+  latestFirst:readonly {direction:string|null;message_type:string|null;content?:string|null;created_at?:string|null}[];
+  lastInboundAt:string|null;lastOutboundAt:string|null;hasVisibleCommitment:boolean;
+}):'confirmation_review'|'keep_attention' {
+  const [last,previous]=input.latestFirst;
+  if(input.hasVisibleCommitment || !last || !previous || last.direction!=='inbound'
+    || previous.direction!=='outbound' || last.message_type!=='text' || previous.message_type!=='text'
+    || !input.lastInboundAt || !input.lastOutboundAt
+    || !Number.isFinite(Date.parse(input.lastInboundAt)) || !Number.isFinite(Date.parse(input.lastOutboundAt))
+    || Date.parse(last.created_at??'')!==Date.parse(input.lastInboundAt)
+    || Date.parse(previous.created_at??'')!==Date.parse(input.lastOutboundAt)
+    || Date.parse(input.lastInboundAt)<=Date.parse(input.lastOutboundAt)) return 'keep_attention';
+  // Only literal farewell/thanks combinations, not statements that merely
+  // contain a cordial word. The existing contextual AI remains authoritative
+  // for the reply suggestion; this does not impersonate its output.
+  const closure=(previous.content??'').trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  return isCrmSimpleConfirmationPreview(last.content??'')
+    && /^(?:obrigad[oa]|muito obrigad[oa]|valeu|ate logo|ate mais|tchau)(?:[.! ,]+(?:obrigad[oa]|ate logo|ate mais|tchau))?[.! ]*$/.test(closure)
+    ? 'confirmation_review':'keep_attention';
+}
