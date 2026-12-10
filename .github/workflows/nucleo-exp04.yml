@@ -77,5 +77,6 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp04-s1-schema-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp04-s1-manager-decision-candidate.sql
           psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp04-map-schema-candidate.sql
-          psql -X -v ON_ERROR_STOP=1 -f scripts/nucleo-exp04-incremental-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 -f drizzle/migrations/0043_nucleo_exp04_incremental_verified.sql
+          psql -X -v ON_ERROR_STOP=1 -f drizzle/migrations/0043_nucleo_exp04_incremental_verified.sql
           psql -X -v ON_ERROR_STOP=1 -v exp04_map=1 -f scripts/nucleo-exp04-disposable.test.sql
