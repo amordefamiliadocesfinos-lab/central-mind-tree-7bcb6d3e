@@ -11,7 +11,7 @@ import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useMemo, useState, useRef } from 'react';
 import { useRealizedCash } from '@/hooks/useRealizedCash';
 import { toast } from 'sonner';
-import {validateEntryFields,financialOperationError} from '@/lib/financial/formValidation';
+import {validateEntryFields,financialOperationError,canEditPurchaseDueDate} from '@/lib/financial/formValidation';
 import { format, parseISO, startOfMonth, endOfMonth } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
@@ -107,6 +107,7 @@ export function MobileFinancialView({
   const [needsReview,setNeedsReview]=useState(false);
   const [editing, setEditing] = useState<FinancialEntry | null>(null);
   const purchaseProtected = Boolean(editing?.purchase_order_id);
+  const dueDateEditable = canEditPurchaseDueDate(editing);
   const [creditEntry,setCreditEntry]=useState<FinancialEntry|null>(null);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | null>(null);
   const [advancedEntry,setAdvancedEntry]=useState<FinancialEntry|null>(null);
@@ -476,7 +477,7 @@ export function MobileFinancialView({
             </SheetTitle>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: tipo, valor e vencimento são protegidos. Corrija a compra pelo fluxo de regularização, quando permitido. Pagamentos já registrados exigem retificação financeira, não alteração da obrigação.</p>}
+            {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: tipo e valor protegidos. O administrador pode corrigir o vencimento de parcela em aberto, sem baixa ou conciliação; a data anterior fica no histórico.</p>}
             {formError&&<p role="alert" className="rounded border border-destructive p-2 text-sm text-destructive">{formError}</p>}
             {!editing&&!needsReview&&<EntryTemplatePicker entries={entries} categories={categories} type={formType} onApply={t=>setForm(f=>({...f,description:t.description,category_id:t.category_id}))}/>}
             {/* Type toggle */}
@@ -536,7 +537,7 @@ export function MobileFinancialView({
                 <Label className="text-xs">Vencimento</Label>
                 <Input
                   type="date"
-                  readOnly={purchaseProtected}
+                  readOnly={!dueDateEditable}
                   value={form.due_date}
                   onChange={(e) => setForm(f => ({ ...f, due_date: e.target.value }))}
                   className="h-11"
