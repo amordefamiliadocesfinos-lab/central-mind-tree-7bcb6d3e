@@ -1,4 +1,4 @@
-import { isCrmSimpleConfirmationCandidate } from './consultativeTriage';
+import { classifyCrmQueueConfirmation, isCrmSimpleConfirmationCandidate } from './consultativeTriage';
 import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
@@ -29,6 +29,16 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
 }
 
 async function run() {
+  const queuePreview={preview:'👍',needsReply:true,lastInboundAt:'2026-12-02T19:00:00Z',lastOutboundAt:'2026-12-02T18:00:00Z',lastMessageAt:'2026-12-02T19:00:00Z',commercialEligible:true,hasVisibleCommitment:false};
+  assert(classifyCrmQueueConfirmation(queuePreview)==='review_candidate','S4.2 pré-classificação antes de abrir atendimento');
+  assert(classifyCrmQueueConfirmation({...queuePreview,hasVisibleCommitment:true})==='keep_commitment','S4.2 obrigação permanece explícita');
+  assert(classifyCrmQueueConfirmation({...queuePreview,commercialEligible:false})===null,'S4.2 fora do escopo comercial');
+  assert(classifyCrmQueueConfirmation({...queuePreview,needsReply:false})===null,'S4.2 não cria demanda');
+  assert(classifyCrmQueueConfirmation({...queuePreview,lastOutboundAt:queuePreview.lastInboundAt})===null,'S4.2 empate temporal não confirma direção');
+  assert(classifyCrmQueueConfirmation({...queuePreview,lastOutboundAt:null})===null,'S4.2 sem mensagem anterior não presume confirmação');
+  assert(classifyCrmQueueConfirmation({...queuePreview,lastMessageAt:null})===null,'S4.2 prévia sem timestamp verificável');
+  assert(classifyCrmQueueConfirmation({...queuePreview,preview:'👍 quero comprar'})===null,'S4.2 texto comercial não é confirmação isolada');
+
   const confirmation={inbound:'👍',previousOutbound:'Obrigado, combinado!',noReplySuggested:true,hasOpenCommitment:false,hasNewResult:false};
   assert(isCrmSimpleConfirmationCandidate(confirmation),'S4.1 confirmação simples consultiva');
   assert(!isCrmSimpleConfirmationCandidate({...confirmation,previousOutbound:'Combinado, vou enviar amanhã'}),'S4.1 compromisso não é encerramento');
