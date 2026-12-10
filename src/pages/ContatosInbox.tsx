@@ -221,6 +221,17 @@ export default function ContatosInbox() {
   const writeReceiptsRef = useRef<Record<string, CrmWriteReceipt>>({});
   // RR05: in-memory only, same authenticated/operator scope as the Inbox.
   const receiptScope = documentSession?.user.id ? `${documentSession.user.id}|${activeUserId ?? ''}` : null;
+  // S4 preview: opt-in and bounded claims live only in the current Inbox session.
+  const [automaticPreparationScope,setAutomaticPreparationScope]=useState<string|null>(null);
+  const automaticPreparationClaims=useRef(new Set<string>());
+  const automaticPreparationEnabled=Boolean(receiptScope && automaticPreparationScope===receiptScope);
+  useLayoutEffect(()=>{setAutomaticPreparationScope(null);automaticPreparationClaims.current.clear()},[receiptScope]);
+  const claimAutomaticPreparation=useCallback((conversationId:string,inboundId:string)=>{
+    const key=JSON.stringify([receiptScope,conversationId,inboundId]);
+    if(!automaticPreparationEnabled||!receiptScope||automaticPreparationClaims.current.has(key)||automaticPreparationClaims.current.size>=5)return false;
+    automaticPreparationClaims.current.add(key);
+    return true;
+  },[receiptScope,automaticPreparationEnabled]);
   const receiptScopeRef = useRef(receiptScope);
   receiptScopeRef.current = receiptScope;
   useLayoutEffect(() => {
@@ -1784,6 +1795,11 @@ export default function ContatosInbox() {
             </Button>
           </Link>
           <h1 className="shrink-0 text-sm font-bold text-slate-900 dark:text-slate-100">Inbox</h1>
+          {receiptScope && isLinked && <Button type="button" size="sm" variant={automaticPreparationEnabled?'secondary':'outline'} aria-pressed={automaticPreparationEnabled} className="h-8 shrink-0 text-xs" title="Até cinco preparações de conversas elegíveis nesta sessão; não envia nem registra ações" onClick={()=>{
+            if(automaticPreparationEnabled){setAutomaticPreparationScope(null);return;}
+            automaticPreparationClaims.current.clear();setAutomaticPreparationScope(receiptScope);
+          }}>{automaticPreparationEnabled?'Preparação automática: ligada':'Preparação automática: desligada'}</Button>}
+
           {sessionReceipts.length > 0 && (
             <Popover>
               <PopoverTrigger asChild>
@@ -2387,6 +2403,8 @@ export default function ContatosInbox() {
                     knownLastInboundAt={selected.last_inbound_at}
                     onWindowRefreshRequested={() => load().then(() => undefined)}
                     knownCommercialOptOut={selected.commercial_opt_out}
+                    claimAutomaticPreparation={automaticPreparationEnabled && isLinked && Boolean(selected.needs_reply) && selected.status!=='resolved' && !selectedIsOutOfQueue && !writeBlocked && !activeActionMode && !attendanceBusy && !saleDecisionBusy && !saleOpen && !saleDecisionOpen && !chatSending && conversationScope==='commercial' && detailTab==='conversa' && !isPureSupplier(selected) ? claimAutomaticPreparation : undefined}
+
                     suggestionProjectionStamp={JSON.stringify([receiptScope,selected.id,selected.conversation_id,selected.last_message_at,selected.last_inbound_at,selected.last_outbound_at,selected.last_result_code,selected.last_result_at,selected.next_action_title,selected.next_action_date,selected.next_action_text,selected.official_task_present,selected.needs_reply,selected.assigned_to,selected.continuityTask,selected.commercial_opt_out])}
                     onSuggestionEpochChanged={setAssistantReviewEpoch}
                     heightClassName="min-h-0 flex-1"
