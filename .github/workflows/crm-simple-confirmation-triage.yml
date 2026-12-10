@@ -4,6 +4,8 @@ on:
     paths:
       - 'drizzle/migrations/0048_crm_simple_confirmation_triage.sql'
       - 'drizzle/migrations/0050_crm_confirmation_legacy_eligibility.sql'
+      - 'drizzle/migrations/0052_crm_confirmation_controlled_release.sql'
+      - 'supabase/tests/crm_confirmation_controlled_release_disposable.sql'
       - 'supabase/tests/crm_confirmation_legacy_eligibility_disposable.sql'
       - 'supabase/tests/crm_simple_confirmation_triage_disposable.sql'
       - '.github/workflows/crm-simple-confirmation-triage.yml'
@@ -37,3 +39,5 @@ jobs:
       - run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/crm_simple_confirmation_triage_disposable.sql
 
       - run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/crm_confirmation_legacy_eligibility_disposable.sql
+
+      - run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/crm_confirmation_controlled_release_disposable.sql
