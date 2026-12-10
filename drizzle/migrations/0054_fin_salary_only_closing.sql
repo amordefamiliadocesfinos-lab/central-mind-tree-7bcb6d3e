@@ -94,7 +94,7 @@ BEGIN
   GROUP BY lower(btrim(employee_name)),process_id,lower(btrim(process_name_snapshot));
   UPDATE public.production_closings SET total_value=v_total WHERE id=v_closing_id;
   RETURN jsonb_build_object('success',true,'closing_id',v_closing_id,'source_count',v_source_count,'total_value',v_total);
-END; $function$
+END; $function$;
 
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION public.integrated_salary_closing(p_closing_id uuid,p_due_date date,p_first jsonb,p_prior uuid[],p_expected jsonb DEFAULT NULL)
