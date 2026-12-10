@@ -13,7 +13,7 @@ BEGIN
     AND NOT has_function_privilege('service_role','public.nucleo_exp04_guard()','EXECUTE') THEN
     RETURN;
   END IF;
-  IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND ((p.proname='nucleo_exp04_stage_options' AND pg_get_function_identity_arguments(p.oid)='p_front uuid' AND md5(pg_get_functiondef(p.oid))='5a35c0417f9afd3f9cca21a03fb8b5fb') OR (p.proname='nucleo_exp04_guard' AND p.pronargs=0 AND md5(pg_get_functiondef(p.oid))='f5dbf3d4c4943b6c58c8e773e4395c96')))=2 THEN
+  IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND ((p.proname='nucleo_exp04_stage_options' AND pg_get_function_identity_arguments(p.oid)='p_front uuid' AND md5(p.prosrc)='11a92f2180decdea7f4b5bc25e64d2c2') OR (p.proname='nucleo_exp04_guard' AND p.pronargs=0 AND md5(p.prosrc) IN ('bffba588a5f6f8f8ce5c114d62c7ac7f','5c50cc5bd78529368f62f4f25bdd0765'))))=2 THEN
     EXECUTE $exp04_ddl$
 ALTER TABLE public.nucleo_expectation_stage_acts
  DROP CONSTRAINT nucleo_expectation_stage_acts_act_check,
