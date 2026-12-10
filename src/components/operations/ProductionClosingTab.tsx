@@ -103,7 +103,7 @@ export function ProductionClosingTab() {
           <h2 className="text-lg font-semibold flex items-center gap-2"><DollarSign className="h-5 w-5" />Fechamentos ({closings.length})</h2>
           <p className="text-xs text-muted-foreground">O fechamento consolida o trabalho. O pagamento acontece no Financeiro.</p>
         </div>
-        <Button onClick={() => setShowCreateDialog(true)}><Plus className="h-4 w-4 mr-2" />Novo Fechamento</Button>
+        <Button onClick={() => { selectSalaryPeriod(salaryFortnightForDate(salaryCivilDate())); setShowCreateDialog(true); }}><Plus className="h-4 w-4 mr-2" />Novo Fechamento</Button>
       </div>
 
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -140,7 +140,7 @@ export function ProductionClosingTab() {
         })}
       </div>
 
-      <Dialog open={showCreateDialog} onOpenChange={open => { setShowCreateDialog(open); if (!open) setSalaryPeriod(null); }}>
+      <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
         <DialogContent>
           <DialogHeader><DialogTitle>Novo Fechamento</DialogTitle></DialogHeader>
           <div className="space-y-4">
