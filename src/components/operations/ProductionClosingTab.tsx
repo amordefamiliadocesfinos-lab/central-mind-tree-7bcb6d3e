@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { SalaryClosingPreview } from './SalaryClosingPreview';
 import { SalaryCardAllocationDialog } from './SalaryCardAllocationDialog';
+import { SalaryLateProductionDialog } from './SalaryLateProductionDialog';
 import { useSearchParams } from 'react-router-dom';
 import { useProductionClosing, ProductionClosing, CLOSING_STATUS } from '@/hooks/useProductionClosing';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -48,6 +49,7 @@ export function ProductionClosingTab() {
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [salaryPreviewDate,setSalaryPreviewDate]=useState<string|null>(null);
   const [allocationTarget,setAllocationTarget]=useState<string|null>(null);
+  const [lateClosing,setLateClosing]=useState<string|null>(null);
   const [selectedClosing, setSelectedClosing] = useState<ProductionClosing | null>(null);
   const [searchParams,setSearchParams]=useSearchParams();
   const closingId=searchParams.get('closingId');
@@ -136,9 +138,9 @@ export function ProductionClosingTab() {
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2"><Calendar className="h-4 w-4 text-muted-foreground" /><span className="font-medium">{formatDateOnly(closing.start_date)} - {formatDateOnly(closing.end_date)}</span><Badge className={cn('text-xs text-white', statusConfig.color)}>{statusConfig.label}</Badge></div>
                     {closing.notes && <p className="text-sm text-muted-foreground">{closing.notes}</p>}
-                    <p className="text-xs text-muted-foreground">{closing.salary_only?'Exclusivamente salarial · sem apontamentos de produção':`${employees} operador(es) · ${(closing.items || []).length} processo(s) consolidado(s)`}</p>
+                    <p className="text-xs text-muted-foreground">{closing.salary_only?'Exclusivamente salarial · sem apontamentos de produção':closing.salary_complemented?'Salarial com produção complementada':`${employees} operador(es) · ${(closing.items || []).length} processo(s) consolidado(s)`}</p>
                   </div>
-                  <div className="text-right"><p className="text-xl sm:text-2xl font-bold">{formatCurrency(closing.salary_only?(closing.financial_links||[]).reduce((sum,l)=>sum+Number(l.salary_attributed_value??l.financial_entry?.value??0),0):closing.total_value)}</p>{closing.salary_only&&<p className="text-xs text-muted-foreground">{closing.status==='aberto'?'A apurar':'Remuneração apurada'}</p>}</div>
+                  <div className="text-right"><p className="text-xl sm:text-2xl font-bold">{formatCurrency((closing.salary_only||closing.salary_complemented)?(closing.financial_links||[]).reduce((sum,l)=>sum+Number(l.salary_attributed_value??l.financial_entry?.value??0),0):closing.total_value)}</p>{(closing.salary_only||closing.salary_complemented)&&<p className="text-xs text-muted-foreground">{closing.status==='aberto'?'A apurar':'Remuneração apurada'}</p>}</div>
                 </div>
               </CardContent>
             </Card>
@@ -146,6 +148,7 @@ export function ProductionClosingTab() {
         })}
       </div>
 
+      {lateClosing&&<SalaryLateProductionDialog closingId={lateClosing} close={()=>setLateClosing(null)} changed={()=>void fetchClosings()}/>}
       {allocationTarget&&<SalaryCardAllocationDialog target={allocationTarget} close={()=>setAllocationTarget(null)} changed={()=>void fetchClosings()}/>}
       {salaryPreviewDate&&<SalaryClosingPreview closings={closings} initialDate={salaryPreviewDate} onClose={()=>setSalaryPreviewDate(null)} onConfirmed={()=>void fetchClosings()}/>}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
@@ -191,6 +194,8 @@ export function ProductionClosingTab() {
                   <div className="flex justify-between"><span className="text-muted-foreground">Total de produção:</span><span className="font-bold text-lg">{formatCurrency(selectedClosing.total_value)}</span></div>
                   <Button size="sm" variant="outline" onClick={()=>{setSalaryPreviewDate(selectedClosing.end_date);setSelectedClosing(null);}}>Consultar prévia salarial da quinzena</Button>
                   {selectedClosing.salary_only&&<p className="text-sm text-muted-foreground">Fechamento exclusivamente salarial. Nenhum apontamento produtivo foi criado.</p>}
+                  {selectedClosing.salary_complemented&&<p className="text-sm text-muted-foreground">Fechamento salarial original com apontamentos produtivos complementares.</p>}
+                  {(selectedClosing.salary_only||selectedClosing.salary_complemented)&&['pago','a_pagar','parcialmente_pago','fechado_sem_valor'].includes(selectedClosing.status)&&<Button size="sm" variant="outline" onClick={()=>{setLateClosing(selectedClosing.id);setSelectedClosing(null);}}>Complementar produção tardia</Button>}
                   {selectedClosing.notes && <div><span className="text-muted-foreground">Obs:</span><p className="text-sm">{selectedClosing.notes}</p></div>}
                 </CardContent></Card>
 
