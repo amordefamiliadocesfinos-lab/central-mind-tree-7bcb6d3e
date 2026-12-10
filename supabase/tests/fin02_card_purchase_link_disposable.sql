@@ -192,6 +192,9 @@ END $partial$;
 -- This fixture uses the existing disposable authentication functions, never production identity.
 ALTER TABLE public.financial_entries ADD COLUMN IF NOT EXISTS value_supplier_credit numeric NOT NULL DEFAULT 0;
 \ir ../../drizzle/migrations/0044_fin_purchase_due_date_edit.sql
+-- Mirror production Auth schema access in this disposable fixture only.
+GRANT USAGE ON SCHEMA auth TO authenticated;
+GRANT EXECUTE ON FUNCTION auth.uid(),auth.role() TO authenticated;
 GRANT SELECT,UPDATE,DELETE ON public.financial_entries TO authenticated;
 GRANT SELECT ON public.financial_movements,public.app_users TO authenticated;
 DO $due$
