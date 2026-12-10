@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { SalaryClosingPreview } from './SalaryClosingPreview';
 import { useSearchParams } from 'react-router-dom';
 import { useProductionClosing, ProductionClosing, CLOSING_STATUS } from '@/hooks/useProductionClosing';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -11,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Plus, Calendar, Users, Trash2, DollarSign, ArrowRight, CircleDollarSign } from 'lucide-react';
 import { cn, formatCurrency } from '@/lib/utils';
+import { salaryCivilDate, salaryFortnightForDate, previousSalaryFortnight, type SalaryFortnight } from '@/lib/financial/salaryFortnight';
 
 function todaySaoPaulo() {
   return new Intl.DateTimeFormat('en-CA', {
@@ -42,22 +44,31 @@ export function ProductionClosingTab() {
   } = useProductionClosing();
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
+  const [salaryPreviewDate,setSalaryPreviewDate]=useState<string|null>(null);
   const [selectedClosing, setSelectedClosing] = useState<ProductionClosing | null>(null);
   const [searchParams,setSearchParams]=useSearchParams();
   const closingId=searchParams.get('closingId');
   useEffect(()=>{if(!closingId||loading)return;const found=closings.find(c=>c.id===closingId);if(found){setSelectedClosing(found);const next=new URLSearchParams(searchParams);next.delete('closingId');setSearchParams(next,{replace:true});}},[closingId,loading,closings,searchParams,setSearchParams]);
   const [confirming, setConfirming] = useState(false);
   const [confirmDueDate, setConfirmDueDate] = useState(todaySaoPaulo());
+  const [salaryPeriod, setSalaryPeriod] = useState<SalaryFortnight | null>(null);
+  const selectSalaryPeriod = (period: SalaryFortnight) => {
+    setSalaryPeriod(period);
+    setFormData(previous => ({ ...previous, start_date: period.sourceStart, end_date: period.sourceEnd }));
+  };
   const [formData, setFormData] = useState({
     start_date: daysAgoSaoPaulo(7),
     end_date: todaySaoPaulo(),
     notes: '',
   });
 
+  const salaryPeriodStillOpen = !!salaryPeriod && salaryPeriod.sourceEnd > salaryCivilDate();
   const handleCreate = async () => {
+    if (salaryPeriodStillOpen) return;
     const result = await createClosing(formData.start_date, formData.end_date, formData.notes || undefined);
     if (!result) return;
     setShowCreateDialog(false);
+    setSalaryPeriod(null);
     setFormData({ start_date: daysAgoSaoPaulo(7), end_date: todaySaoPaulo(), notes: '' });
   };
 
@@ -94,7 +105,7 @@ export function ProductionClosingTab() {
           <h2 className="text-lg font-semibold flex items-center gap-2"><DollarSign className="h-5 w-5" />Fechamentos ({closings.length})</h2>
           <p className="text-xs text-muted-foreground">O fechamento consolida o trabalho. O pagamento acontece no Financeiro.</p>
         </div>
-        <Button onClick={() => setShowCreateDialog(true)}><Plus className="h-4 w-4 mr-2" />Novo Fechamento</Button>
+        <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" onClick={()=>setSalaryPreviewDate(salaryCivilDate())}>Apuração salarial</Button><Button onClick={() => { selectSalaryPeriod(salaryFortnightForDate(salaryCivilDate())); setShowCreateDialog(true); }}><Plus className="h-4 w-4 mr-2" />Novo Fechamento</Button></div>
       </div>
 
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -131,17 +142,31 @@ export function ProductionClosingTab() {
         })}
       </div>
 
+      {salaryPreviewDate&&<SalaryClosingPreview closings={closings} initialDate={salaryPreviewDate} onClose={()=>setSalaryPreviewDate(null)}/>}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
         <DialogContent>
           <DialogHeader><DialogTitle>Novo Fechamento</DialogTitle></DialogHeader>
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground">Serão incluídos somente apontamentos ainda não utilizados em outro fechamento, respeitando o dia operacional de São Paulo.</p>
+            <div className="space-y-2 rounded-lg border p-3">
+              <Label>Calendário quinzenal salarial</Label>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => selectSalaryPeriod(salaryFortnightForDate(salaryCivilDate()))}>Quinzena atual</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => selectSalaryPeriod(previousSalaryFortnight(salaryCivilDate()))}>Última quinzena encerrada</Button>
+              </div>
+              {salaryPeriod && <div className="text-sm space-y-1">
+                <p>Competência: {formatDateOnly(salaryPeriod.competenceStart)} a {formatDateOnly(salaryPeriod.competenceEnd)}</p>
+                {salaryPeriod.sourceStart !== salaryPeriod.competenceStart && <p className="text-muted-foreground">Inclui o dia {formatDateOnly(salaryPeriod.sourceStart)} na competência seguinte, sem alterar a data real do apontamento.</p>}
+                {salaryPeriodStillOpen && <p className="text-muted-foreground" role="status">Quinzena em curso. Prepare o período agora; gere o fechamento ao alcançar a data final.</p>}
+              </div>}
+              <p className="text-xs text-muted-foreground">Atalhos para apuração de produção. A remuneração fixa e os pagamentos são tratados separadamente. Datas manuais continuam disponíveis.</p>
+            </div>
             <div className="grid grid-cols-2 gap-3">
-              <div><Label>Data Inicial</Label><Input type="date" className="h-12" value={formData.start_date} onChange={e => setFormData({ ...formData, start_date: e.target.value })} /></div>
-              <div><Label>Data Final</Label><Input type="date" className="h-12" value={formData.end_date} onChange={e => setFormData({ ...formData, end_date: e.target.value })} /></div>
+              <div><Label>Data Inicial</Label><Input type="date" className="h-12" value={formData.start_date} onChange={e => { setSalaryPeriod(null); setFormData({ ...formData, start_date: e.target.value }); }} /></div>
+              <div><Label>Data Final</Label><Input type="date" className="h-12" value={formData.end_date} onChange={e => { setSalaryPeriod(null); setFormData({ ...formData, end_date: e.target.value }); }} /></div>
             </div>
             <div><Label>Observações</Label><Textarea value={formData.notes} onChange={e => setFormData({ ...formData, notes: e.target.value })} rows={2} /></div>
-            <Button className="w-full h-12" onClick={() => void handleCreate()}>Gerar fechamento em preparação</Button>
+            <Button className="w-full h-12" disabled={salaryPeriodStillOpen} onClick={() => void handleCreate()}>Gerar fechamento em preparação</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -157,6 +182,7 @@ export function ProductionClosingTab() {
                 <Card><CardContent className="pt-4 space-y-2">
                   <div className="flex justify-between gap-3"><span className="text-muted-foreground">Período:</span><span>{formatDateOnly(selectedClosing.start_date)} - {formatDateOnly(selectedClosing.end_date)}</span></div>
                   <div className="flex justify-between"><span className="text-muted-foreground">Total:</span><span className="font-bold text-lg">{formatCurrency(selectedClosing.total_value)}</span></div>
+                  <Button size="sm" variant="outline" onClick={()=>{setSalaryPreviewDate(selectedClosing.end_date);setSelectedClosing(null);}}>Consultar prévia salarial da quinzena</Button>
                   {selectedClosing.notes && <div><span className="text-muted-foreground">Obs:</span><p className="text-sm">{selectedClosing.notes}</p></div>}
                 </CardContent></Card>
 
@@ -180,7 +206,7 @@ export function ProductionClosingTab() {
 
                 {selectedClosing.status === 'aberto' ? <div className="space-y-3 rounded-xl border p-3">
                   <div><Label>Vencimento das contas a pagar</Label><Input type="date" value={confirmDueDate} onChange={e => setConfirmDueDate(e.target.value)} /></div>
-                  <p className="text-xs text-muted-foreground">Ao confirmar, será criada uma obrigação financeira por operador com valor positivo. Nenhum pagamento será realizado aqui.</p>
+                  <p className="text-xs text-muted-foreground">Ao confirmar, será utilizada a regra de produção existente: uma obrigação por operador com valor positivo. O fixo ainda não é aplicado automaticamente; confira a prévia salarial para evitar duplicidade. Nenhum pagamento será realizado aqui.</p>
                   <div className="flex gap-2">
                     <Button className="flex-1" disabled={confirming || !confirmDueDate} onClick={() => void handleConfirm(selectedClosing.id)}><ArrowRight className="h-4 w-4 mr-2" />{confirming ? 'Enviando...' : 'Confirmar → Financeiro'}</Button>
                     <Button variant="destructive" onClick={() => void handleDelete(selectedClosing.id)}><Trash2 className="h-4 w-4" /></Button>
