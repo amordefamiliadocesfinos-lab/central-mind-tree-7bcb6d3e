@@ -365,6 +365,13 @@
       "when": 1796918400004,
       "tag": "0051_fin_salary_card_allocation",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1796918400005,
+      "tag": "0052_crm_confirmation_controlled_release",
+      "breakpoints": true
     }
   ]
 }
