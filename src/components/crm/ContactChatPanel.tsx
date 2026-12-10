@@ -1,3 +1,4 @@
+import { getCrmProviderEventPresentation } from '@/lib/crm/socialEventReview';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -727,6 +728,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             const isAgent = m.sender === 'agent';
             const isAi = m.sender === 'ai_suggestion';
             const isMediaMessage = ['image', 'audio', 'video', 'document'].includes(m.message_type);
+            const providerEvent = getCrmProviderEventPresentation(m.message_type, m.content);
             const privateEntry = CRM_PRIVATE_DOCUMENT_PILOT_ENABLED && !!onDocumentEvidenceChange && conversationMeta?.channel === 'whatsapp' && !!conversationId && conversationId === m.conversation_id && (!knownConversationId || knownConversationId === conversationId) && canReviewPrivateConversationAttachment(m);
             const historicalEntry = CRM_PRIVATE_DOCUMENT_PILOT_ENABLED && !!onDocumentEvidenceChange && conversationMeta?.channel === 'whatsapp' && !!conversationId && conversationId === m.conversation_id && (!knownConversationId || knownConversationId === conversationId) && !!historicalAttachmentReference(import.meta.env.VITE_SUPABASE_URL,m);
             return (
@@ -788,7 +790,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                       )}
                     </div>
                   )}
-                  {(!m.media_url || Boolean(m.media_caption)) && <div>{m.media_caption || m.content}</div>}
+                  {providerEvent ? <div><div className="font-semibold text-xs">{providerEvent.label}</div>{providerEvent.body && <div>{providerEvent.body}</div>}{providerEvent.limitation && <div className="text-xs opacity-80">{providerEvent.limitation}</div>}</div> : (!m.media_url || Boolean(m.media_caption)) && <div>{m.media_caption || m.content}</div>}
                   {isAgent && (
                     <div className="text-[9px] mt-1 opacity-70">
                       {m.source === 'mobile'
