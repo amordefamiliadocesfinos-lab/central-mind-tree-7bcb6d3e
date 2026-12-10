@@ -334,6 +334,14 @@ BEGIN
  IF (plan->>'salary_delta')::numeric<>0 THEN RAISE EXCEPTION 'cumulative rounding %',plan;END IF;
  PERFORM complement_salary_only_closing(cid,'2021-02-20',req2,plan);
  IF (SELECT count(*) FROM financial_entries)<>n+1 OR (SELECT count(*) FROM financial_movements)<>m OR (SELECT count(*) FROM production_closing_sources WHERE closing_id=cid)<>3 OR (SELECT total_value FROM production_closings WHERE id=cid)<>180.01 OR (SELECT jsonb_array_length(complements) FROM production_salary_assessments WHERE closing_id=cid)<>2 THEN RAISE EXCEPTION 'second complement';END IF;
+ -- Regression: normal create must still capture all three original source types through the shared helper.
+ INSERT INTO app_users(id,name,is_active) VALUES(variable_id,'Produção',true);
+ INSERT INTO production_entries VALUES('83000000-0000-0000-0000-000000000011','2021-05-03','Produção',NULL,2,20);
+ INSERT INTO production_fact_process_entries VALUES('83000000-0000-0000-0000-000000000012',fact_id,'2021-05-04T12:00:00Z','Produção',variable_id,NULL,1,30);
+ INSERT INTO production_logs VALUES('83000000-0000-0000-0000-000000000013','2021-05-05','Produção','Teste',1);
+ q:=create_production_closing('2021-04-30','2021-05-15',NULL);
+ IF NOT (q->>'success')::boolean OR (q->>'source_count')::integer<>3 OR (q->>'total_value')::numeric<>50 THEN RAISE EXCEPTION 'shared normal capture %',q; END IF;
+ IF NOT coalesce((validate_production_closing_integrity((q->>'closing_id')::uuid)->>'valid')::boolean,false) THEN RAISE EXCEPTION 'shared normal integrity'; END IF;
  IF has_function_privilege('anon','public.complement_salary_only_closing(uuid,date,uuid,jsonb)','EXECUTE') OR has_function_privilege('authenticated','public.unclosed_production_sources(date,date)','EXECUTE') THEN RAISE EXCEPTION 'permission';END IF;
  PERFORM set_config('test.role','LIDER PRODUÇÃO',true);
  BEGIN PERFORM complement_salary_only_closing(cid,'2021-02-20',gen_random_uuid());RAISE EXCEPTION 'leader accepted';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
