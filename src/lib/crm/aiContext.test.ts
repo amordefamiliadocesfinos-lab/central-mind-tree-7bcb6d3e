@@ -1,4 +1,4 @@
-import { classifyCrmQueueConfirmation, isCrmSimpleConfirmationCandidate } from './consultativeTriage';
+import { classifyCrmConfirmationContext, classifyCrmQueueConfirmation, isCrmSimpleConfirmationCandidate } from './consultativeTriage';
 import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
@@ -29,6 +29,20 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
 }
 
 async function run() {
+  const inboundAt='2026-12-02T19:00:00Z', outboundAt='2026-12-02T18:00:00Z';
+  const last={direction:'inbound',message_type:'text',content:'👍',created_at:inboundAt};
+  const prior={direction:'outbound',message_type:'text',content:'Obrigado, até logo!',created_at:outboundAt};
+  const contextInput={latestFirst:[last,prior],lastInboundAt:inboundAt,lastOutboundAt:outboundAt,hasVisibleCommitment:false};
+  assert(classifyCrmConfirmationContext(contextInput)==='confirmation_review','S4.3 despedida literal após leitura contextual');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last,{...prior,content:'Obrigado, vou enviar o pedido amanhã'}]})==='keep_attention','S4.3 compromisso no texto');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last,{...prior,content:'Obrigado?'}]})==='keep_attention','S4.3 pergunta anterior');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last,{...last,content:'Quero comprar'},prior]})==='keep_attention','S4.3 outra inbound pendente');
+  assert(classifyCrmConfirmationContext({...contextInput,hasVisibleCommitment:true})==='keep_attention','S4.3 obrigação visível');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last]})==='keep_attention','S4.3 contexto incompleto');
+  assert(classifyCrmConfirmationContext({...contextInput,lastInboundAt:'2026-12-02T20:00:00Z'})==='keep_attention','S4.3 projeção desatualizada');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[{...last,message_type:'reaction'},prior]})==='keep_attention','S4.3 reação não interpretada como texto');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[{...last,content:'👍 quero comprar'},prior]})==='keep_attention','S4.3 texto comercial não é confirmação');
+
   const queuePreview={preview:'👍',needsReply:true,lastInboundAt:'2026-12-02T19:00:00Z',lastOutboundAt:'2026-12-02T18:00:00Z',lastMessageAt:'2026-12-02T19:00:00Z',commercialEligible:true,hasVisibleCommitment:false};
   assert(classifyCrmQueueConfirmation(queuePreview)==='review_candidate','S4.2 pré-classificação antes de abrir atendimento');
   assert(classifyCrmQueueConfirmation({...queuePreview,hasVisibleCommitment:true})==='keep_commitment','S4.2 obrigação permanece explícita');
