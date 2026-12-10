@@ -38,7 +38,7 @@ import { useActiveUser } from '@/hooks/useActiveUser';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { MetaWindowBadge } from '@/components/crm/MetaWindowBadge';
 import { AttendanceActionBar } from '@/components/crm/AttendanceActionBar';
-import { createAttendanceWriteGate, isConfirmedAttendanceMutation, finalizeCrmWriteReceipt, listCrmSessionReceipts, type CrmWriteReceipt } from '@/lib/crm/attendanceCommandSafety';
+import { createAttendanceWriteGate, isConfirmedAttendanceMutation, isConfirmedAttendanceConclusion, finalizeCrmWriteReceipt, listCrmSessionReceipts, type CrmWriteReceipt } from '@/lib/crm/attendanceCommandSafety';
 import { getConcludeAttendanceWarning, getArchiveAttendanceWarning } from '@/lib/crm/attendanceCommandPresentation';
 import { getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason, getCrmPendingActionRecovery } from '@/lib/crm/crmGlobalNavigation';
 import { registerCrmRouteGuard } from '@/lib/crm/crmRouteNavigationGuards';
@@ -806,6 +806,7 @@ export default function ContatosInbox() {
     for(const item of merged)item.continuityTask=continuityReadError?null:crmUniqueOfficialTask(item.id,continuityRows.get(item.id)??[]);
     // CLEAN-01: a failed or incomplete read never hides a new demand.
     const excludedCandidates = merged.filter(item => item.conversation_id && exclusionDates.has(item.id)
+      && (!item.last_outbound_at || Date.parse(item.last_outbound_at) <= Date.parse(exclusionDates.get(item.id)!))
       && getCrmOutOfQueueReview({...toCrmPriorityInput(item), official_task_present: item.official_task_present,
         commercial_opt_out: item.commercial_opt_out}, exclusionDates.get(item.id)) === 'new_inbound');
     for (let offset = 0; offset < excludedCandidates.length && !signal.aborted; offset += 8) {
@@ -1378,9 +1379,8 @@ export default function ContatosInbox() {
       };
       applyConfirmed(data);
       if (patch.status === 'resolved') {
-        const matchesConclusion = (row: typeof data) => Boolean(row?.id === conversationId && row?.contact_id === contactId
-          && row.status === 'resolved' && row.attendance_state === 'concluido' && row.needs_reply === false
-          && row.unread_count === 0 && Date.parse(row.resolved_at ?? '') === Date.parse(String(patch.resolved_at)));
+        const matchesConclusion = (row: typeof data) =>
+          isConfirmedAttendanceConclusion(row, contactId, conversationId, String(patch.resolved_at));
         if (!matchesConclusion(data)) {
           toast.warning('A gravação retornou um estado diferente da conclusão solicitada. Confira a conversa.');
           await load();
