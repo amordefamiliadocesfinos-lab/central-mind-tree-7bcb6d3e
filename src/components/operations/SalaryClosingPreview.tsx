@@ -52,7 +52,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose}:Props){
  const resolvedIds=new Set(data?.terms.flatMap(t=>t.employee_user_id?[t.employee_user_id]:[])||[]);
  const unmatched=grouped.filter(g=>!g.employeeId||!resolvedIds.has(g.employeeId));
  const sourceSum=grouped.reduce((a,g)=>a+g.total,0);
- const sourceValid=!!closure&&data?.sources!==null&&!!data&&Math.abs(sourceSum-Number(closure.total_value))<1e-8;
+ const sourceValid=!!closure&&!!data?.sources?.length&&Math.abs(sourceSum-Number(closure.total_value))<1e-8;
  const stateLabels={effective:'Vigência confirmada',pending:'Vigência não definida',change:'Mudança dentro da quinzena — revisar',future:'Vigência posterior à quinzena'};
  return <Dialog open onOpenChange={v=>{if(!v)onClose();}}>
   <DialogContent className="max-w-2xl max-h-[88dvh] overflow-y-auto">
@@ -75,7 +75,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose}:Props){
     return <section key={id} className="space-y-2 rounded-lg border p-3">
      <div><strong>{term.employee_name||term.contact_name}</strong><p className="text-xs text-muted-foreground">{term.employee_user_id?'Operador vinculado':'Operador não vinculado'} · {stateLabels[state]}</p></div>
      <p className="text-sm">Modalidade: {term.mode==='fixed'?'Fixa':'Por produção'}{state==='effective'?'':' (a confirmar para o período)'}</p>
-     <p className="text-sm">Produção registrada no fechamento: {production===null?'Não apurada':formatCurrency(production)}{term.mode==='fixed'?' — informação operacional, não somada ao fixo.':''}</p>
+     <p className="text-sm">Produção identificada no fechamento: {production===null?'Não apurada':formatCurrency(production)}{sourceValid&&unmatched.length>0?' (há fontes não atribuídas; valor identificado, não total definitivo)':''}{term.mode==='fixed'?' — informação operacional, não somada ao fixo.':''}</p>
      {term.mode==='fixed'&&term.monthly_amount!==null&&<div className="space-y-1">
       <p className="text-sm">Valor mensal: {formatCurrency(Number(term.monthly_amount))}</p>
       <Label htmlFor={'first-half-'+id}>Valor da primeira quinzena (R$) — simulação</Label>

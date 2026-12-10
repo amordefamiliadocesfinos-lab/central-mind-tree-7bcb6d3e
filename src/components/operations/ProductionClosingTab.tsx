@@ -206,7 +206,7 @@ export function ProductionClosingTab() {
 
                 {selectedClosing.status === 'aberto' ? <div className="space-y-3 rounded-xl border p-3">
                   <div><Label>Vencimento das contas a pagar</Label><Input type="date" value={confirmDueDate} onChange={e => setConfirmDueDate(e.target.value)} /></div>
-                  <p className="text-xs text-muted-foreground">Ao confirmar, será criada uma obrigação financeira por operador com valor positivo. Nenhum pagamento será realizado aqui.</p>
+                  <p className="text-xs text-muted-foreground">Ao confirmar, será utilizada a regra de produção existente: uma obrigação por operador com valor positivo. O fixo ainda não é aplicado automaticamente; confira a prévia salarial para evitar duplicidade. Nenhum pagamento será realizado aqui.</p>
                   <div className="flex gap-2">
                     <Button className="flex-1" disabled={confirming || !confirmDueDate} onClick={() => void handleConfirm(selectedClosing.id)}><ArrowRight className="h-4 w-4 mr-2" />{confirming ? 'Enviando...' : 'Confirmar → Financeiro'}</Button>
                     <Button variant="destructive" onClick={() => void handleDelete(selectedClosing.id)}><Trash2 className="h-4 w-4" /></Button>
