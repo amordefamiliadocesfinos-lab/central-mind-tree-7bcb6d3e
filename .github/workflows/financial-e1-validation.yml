@@ -6,6 +6,7 @@ on:
       - 'src/components/financial/**'
       - 'src/components/operations/purchases/PurchaseFinancialConditionDialog.tsx'
       - 'src/components/operations/SalaryClosingPreview.tsx'
+      - 'src/components/operations/SalaryLateProductionDialog.tsx'
       - 'src/components/operations/SalaryCardAllocationDialog.tsx'
       - 'src/components/operations/ProductionClosingTab.tsx'
       - 'src/hooks/useProductionClosing.ts'

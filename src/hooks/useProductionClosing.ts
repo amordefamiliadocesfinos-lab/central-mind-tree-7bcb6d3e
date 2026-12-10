@@ -40,6 +40,7 @@ export interface ProductionClosing {
   total_value: number;
   notes: string | null;
   salary_only?: boolean;
+  salary_complemented?: boolean;
   created_at: string;
   closed_at: string | null;
   items?: ProductionClosingItem[];
