@@ -187,4 +187,47 @@ BEGIN
  THEN RAISE EXCEPTION 'partial completion mutated existing paid entry or cash'; END IF;
  RAISE NOTICE 'PASS FIN-02.8: partial purchase completed using original paid and imported installments; omission, changed date and foreign purchase rejected; replay and cash invariant';
 END $partial$;
+
+-- FIN: ordinary editing of the due date of an unpaid installment on a received purchase.
+-- This fixture uses the existing disposable authentication functions, never production identity.
+ALTER TABLE public.financial_entries ADD COLUMN IF NOT EXISTS value_supplier_credit numeric NOT NULL DEFAULT 0;
+\ir ../../drizzle/migrations/0044_fin_purchase_due_date_edit.sql
+-- The inherited fixture auth.role() returns NULL; model the synthetic JWT role only in this rollback fixture.
+CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $role$ SELECT nullif(current_setting('fin_fixture.jwt_role',true),'') $role$;
+-- Mirror production Auth schema access in this disposable fixture only.
+GRANT USAGE ON SCHEMA auth TO authenticated;
+GRANT EXECUTE ON FUNCTION auth.uid(),auth.role() TO authenticated;
+GRANT SELECT,UPDATE,DELETE ON public.financial_entries TO authenticated;
+GRANT SELECT ON public.financial_movements,public.app_users TO authenticated;
+DO $due$
+DECLARE actor uuid:='701c0612-a2da-4a8e-b9f1-4322d801ca8c'; pc uuid; paid_id uuid; open_id uuid; prev_due date; new_due date; old_first jsonb; old_entry jsonb; balances jsonb; old_purchase jsonb; n bigint; m bigint;
+BEGIN
+ SELECT id INTO STRICT pc FROM public.purchase_orders WHERE internal_purchase_number='FIX-PART' AND status='recebido' AND billing_status='invoiced';
+ SELECT id,to_jsonb(e) INTO STRICT paid_id,old_first FROM public.financial_entries e WHERE purchase_order_id=pc AND purchase_installment_number=1;
+ SELECT id,due_date INTO STRICT open_id,prev_due FROM public.financial_entries WHERE purchase_order_id=pc AND purchase_installment_number=2;
+ new_due:=prev_due+1;
+ SELECT to_jsonb(e) INTO STRICT old_entry FROM public.financial_entries e WHERE id=open_id;
+ SELECT to_jsonb(p) INTO STRICT old_purchase FROM public.purchase_orders p WHERE id=pc;
+ SELECT count(*) INTO n FROM public.financial_entries; SELECT count(*) INTO m FROM public.financial_movements; SELECT jsonb_object_agg(id,current_balance) INTO balances FROM public.financial_accounts;
+ PERFORM set_config('app.purchase_regularization_authorized','0',true);
+ PERFORM set_config('fin_fixture.jwt_role','authenticated',true);
+ PERFORM set_config('fin_fixture.actor',gen_random_uuid()::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN UPDATE public.financial_entries SET due_date=new_due WHERE id=open_id; RAISE EXCEPTION 'unexpected non-admin correction'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'A correção do vencimento exige administrador autenticado.' THEN RAISE; END IF; END;
+ EXECUTE 'RESET ROLE';
+ PERFORM set_config('fin_fixture.actor',actor::text,true);
+ EXECUTE 'SET LOCAL ROLE authenticated';
+ BEGIN UPDATE public.financial_entries SET due_date=new_due,value=value+1 WHERE id=open_id; RAISE EXCEPTION 'unexpected value correction'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Valor da obrigação da compra exige regularização explícita.' THEN RAISE; END IF; END;
+ BEGIN UPDATE public.financial_entries SET due_date=new_due WHERE id=paid_id; RAISE EXCEPTION 'unexpected paid correction'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Somente parcelas ativas, sem baixa, crédito ou conciliação podem ter o vencimento editado.' THEN RAISE; END IF; END;
+ BEGIN UPDATE public.financial_entries SET due_date=new_due,purchase_installment_number=3 WHERE id=open_id; RAISE EXCEPTION 'unexpected structural change'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Vínculo estrutural da obrigação da compra não pode ser alterado.' THEN RAISE; END IF; END;
+ UPDATE public.financial_entries SET due_date=new_due,notes='Correção de teste' WHERE id=open_id;
+ EXECUTE 'RESET ROLE';
+ IF NOT EXISTS(SELECT 1 FROM public.financial_entries WHERE id=open_id AND due_date=new_due AND original_due_date=COALESCE((old_entry->>'original_due_date')::date,prev_due) AND notes LIKE '%FIN: correção de vencimento%' AND notes LIKE '%Correção de teste%')
+ OR (SELECT to_jsonb(e)-ARRAY['due_date','original_due_date','notes','updated_at'] FROM public.financial_entries e WHERE id=open_id) IS DISTINCT FROM (old_entry-ARRAY['due_date','original_due_date','notes','updated_at'])
+ OR (SELECT to_jsonb(e) FROM public.financial_entries e WHERE id=paid_id) IS DISTINCT FROM old_first
+ OR (SELECT to_jsonb(p) FROM public.purchase_orders p WHERE id=pc) IS DISTINCT FROM old_purchase
+ OR (SELECT count(*) FROM public.financial_entries)<>n OR (SELECT count(*) FROM public.financial_movements)<>m
+ OR (SELECT jsonb_object_agg(id,current_balance) FROM public.financial_accounts) IS DISTINCT FROM balances THEN RAISE EXCEPTION 'due date correction invariant failed'; END IF;
+ RAISE NOTICE 'PASS FIN: received purchase due date edit, admin only, paid/value/structure rejected, original history and cash preserved';
+END $due$;
 ROLLBACK;
