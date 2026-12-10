@@ -15,7 +15,7 @@ import { withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment, normalize
 import type { CrmAiContext } from '../../src/lib/crm/aiContext';
 import { getMetaWindowPresentation, hasMetaWindowEvidenceMismatch, isMetaCustomerServiceWindowOpen } from '../../src/lib/crm/whatsappOperational';
 
-import {advanceCrmSuggestionEpoch,createCrmSuggestionHandoff,decideCrmSuggestion,emptyCrmSuggestionReview,getCrmDraftPreparationDecision,type CrmSuggestionEpoch} from '../../src/lib/crm/suggestionReview';
+import {canPrepareCrmNextActionReview,advanceCrmSuggestionEpoch,createCrmSuggestionHandoff,decideCrmSuggestion,emptyCrmSuggestionReview,getCrmDraftPreparationDecision,type CrmSuggestionEpoch} from '../../src/lib/crm/suggestionReview';
 import {resolveCrmAttendanceOpenRequest} from '../../src/lib/crm/resultRegistrationPresentation';
 import {CrmAssistantCard,type CrmAssistantAnalysis} from '../../src/components/crm/CrmAssistantCard';
 import { crmAssignmentPatch, crmAssignmentSelection, crmContinuityBasis, crmContinuityStillCurrent, crmContinuityFactsMatch, crmUniqueOfficialTask, type CrmContinuityTask } from '../../src/lib/crm/continuityReview';
@@ -30,6 +30,14 @@ async function verifyPure() {
  check(firstReview.result==='pending'&&firstReview.reply==='prepared','S1.2 revisão independente');
  const rejected=decideCrmSuggestion(firstReview,'result','rejected');
  check(rejected.reply==='prepared'&&decideCrmSuggestion(rejected,'result','prepared')===rejected,'S1.2 rejeição independente');
+ const action={resultCode:'CRM-RES-001',nextActionCode:'test-canonical-action',noImmediateAction:false};
+ const actionReview=decideCrmSuggestion(emptyCrmSuggestionReview(),'nextAction','prepared');
+ check(actionReview.result==='pending'&&actionReview.reply==='pending'&&actionReview.nextAction==='prepared','S4B preparação independente');
+ check(canPrepareCrmNextActionReview(emptyCrmSuggestionReview(),'CRM-RES-001',action),'S4B ação definida elegível para revisão');
+ check(!canPrepareCrmNextActionReview(rejected,'CRM-RES-001',action)&&!canPrepareCrmNextActionReview(actionReview,'CRM-RES-001',action),'S4B resultado rejeitado e preparação repetida não elegíveis');
+ check(!canPrepareCrmNextActionReview(emptyCrmSuggestionReview(),'CRM-RES-032',action)&&!canPrepareCrmNextActionReview(emptyCrmSuggestionReview(),'CRM-RES-001',{...action,nextActionCode:null}),'S4B divergência ou ambiguidade não prepara');
+ const rejectedAction=decideCrmSuggestion(firstReview,'nextAction','rejected');
+ check(rejectedAction.result==='pending'&&rejectedAction.reply==='prepared'&&rejectedAction.nextAction==='rejected','S4B rejeição preserva sugestões irmãs');
  const e1=advanceCrmSuggestionEpoch(null,'A'), e2=advanceCrmSuggestionEpoch(e1,'B'),e3=advanceCrmSuggestionEpoch(e2,'A');
  check(e1!==e3&&advanceCrmSuggestionEpoch(e3,'A')===e3,'S1.2 A-B-A');
  check(getCrmDraftPreparationDecision({text:'manual',attachment:false,sending:false},'novo')==='confirm_replace'&&getCrmDraftPreparationDecision({text:'',attachment:true,sending:false},'novo')==='blocked','S1.2 proteção rascunho/anexo');
