@@ -9,12 +9,12 @@ CREATE FUNCTION public.salary_allocation_source_evidence(p_id uuid)
 RETURNS TABLE(source_kind text,actual_date date,budget numeric,legacy_cash boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $f$
  SELECT CASE WHEN a.type='cartao' THEN 'card' WHEN m.bank_count=m.n THEN 'bank' WHEN m.cash_count=m.n THEN 'cash' ELSE 'mixed' END,
- CASE WHEN a.type='cartao' THEN coalesce(e.import_transaction_date,e.competence_date) ELSE m.day END,
+ CASE WHEN a.type='cartao' THEN coalesce(e.import_transaction_date,e.competence_date) ELSE m.first_day END,
  e.value,coalesce(m.legacy,false)
  FROM financial_entries e LEFT JOIN financial_accounts a ON a.id=e.account_id
  CROSS JOIN LATERAL (
  SELECT count(*) n,count(*) FILTER(WHERE ma.type='banco') bank_count,count(*) FILTER(WHERE ma.type='caixa') cash_count,
- sum(fm.value) total,min(fm.movement_date) day,max(fm.movement_date) last_day,
+ sum(fm.value) total,min(fm.movement_date) AS first_day,max(fm.movement_date) last_day,
  count(*) FILTER(WHERE fm.value>0 AND fm.movement_date IS NOT NULL) positives,
  bool_or(ma.type='caixa' AND ma.name ILIKE '%legado%') legacy
  FROM financial_movements fm LEFT JOIN financial_accounts ma ON ma.id=fm.account_id WHERE fm.entry_id=e.id
@@ -23,7 +23,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS $f$
  AND coalesce(e.value_supplier_credit,0)=0
  AND ((a.type='cartao' AND coalesce(e.import_transaction_date,e.competence_date)<=(now() AT TIME ZONE 'America/Sao_Paulo')::date)
  OR (a.type IS DISTINCT FROM 'cartao' AND e.value_paid=e.value AND m.n>0 AND m.total=e.value AND m.positives=m.n
- AND m.bank_count+m.cash_count=m.n AND m.day=m.last_day AND m.day<=(now() AT TIME ZONE 'America/Sao_Paulo')::date));
+ AND m.bank_count+m.cash_count=m.n AND m.first_day=m.last_day AND m.first_day<=(now() AT TIME ZONE 'America/Sao_Paulo')::date));
 $f$;
 REVOKE ALL ON FUNCTION public.salary_allocation_source_evidence(uuid) FROM PUBLIC,anon,authenticated;
 --> statement-breakpoint
