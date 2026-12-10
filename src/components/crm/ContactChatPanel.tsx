@@ -795,6 +795,20 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       <div className="border-t pt-1.5 mt-1.5 space-y-1.5 bg-background/95">
         {/* F4.5 — card único do Assistente CRM (compacto, só aparece sob demanda). */}
         <CrmAssistantPortal target={assistantPortalTarget}>
+          {analysis && analyzedAt===contextEpoch && !analyzing && !analysisError && (
+            <section className="rounded-md border p-2 text-xs space-y-1" aria-label="Prévia consultiva de execução controlada">
+              <p className="font-medium">Execução controlada · somente avaliação</p>
+              {!analysis.reply?.reply ? <p>Nenhuma resposta preparada nesta análise. {analysis.reply?.reason}</p>
+                : loading || !conversationId || knownConversationId!==conversationId || !conversationMeta || commercialOptOut || knownCommercialOptOut!==false || outboundBlocked || metaWindowClosed || windowEvidenceMismatch
+                  ? <p>Conferir contexto, canal, janela e restrição comercial antes de prosseguir.</p>
+                  : sending || attachment || text.trim() || latestReviewableAudio
+                    ? <p>Revisar edição, anexo, mídia ou envio em andamento antes de prosseguir.</p>
+                    : isRecentIdenticalCrmOutbound(analysis.reply.reply,messages,new Date(clockNow))
+                      ? <p>Resposta semelhante a envio recente: conferir histórico antes de repetir.</p>
+                      : <p>Resposta disponível para revisão humana; utilize a preparação existente do Assistente.</p>}
+              <p className="text-muted-foreground">Esta prévia não autoriza envio automático, Resultado ou tarefa. Nenhuma execução automática está habilitada por este componente.</p>
+            </section>
+          )}
           <CrmAssistantCard
           analyzing={analyzing}
           documentEvidence={documentEvidence?.contactId===contactId && documentEvidence.conversationId===conversationId ? documentEvidence : null}
