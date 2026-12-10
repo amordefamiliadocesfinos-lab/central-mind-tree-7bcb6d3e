@@ -16237,6 +16237,8 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      crm_acknowledge_simple_confirmation: { Args: { p_conversation: string; p_message: string }; Returns: string }
+
       accept_shopee_push_shadow_event: {
         Args: {
           p_delivery: number

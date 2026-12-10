@@ -53,7 +53,7 @@ import { readCrmInboxFilterSession, writeCrmInboxFilterSession } from '@/lib/crm
 import { indexCrmOperationalTasks, projectCrmOperationalState, toCrmOperationalPriorityInput, type CrmOperationalSource } from '@/lib/crm/operationalProjection';
 import { getCrmInboxOrientation, getCrmOrientationShortcut, prepareCrmSupervisedAction } from '@/lib/crm/inboxOrientation';
 import { getCrmPostResultGuidance, type CrmPostResultGuidance } from '@/lib/crm/postResultGuidance';
-import { classifyCrmConfirmationContext, classifyCrmQueueConfirmation } from '@/lib/crm/consultativeTriage';
+import { classifyCrmConfirmationContext, classifyCrmQueueConfirmation, executeCrmContextualConfirmation, CRM_PERSISTENT_CONFIRMATION_ENABLED } from '@/lib/crm/consultativeTriage';
 import { getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint } from '@/lib/crm/socialEventReview';
 import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
 import { crmUniqueOfficialTask, type CrmContinuityTask } from '@/lib/crm/continuityReview';
@@ -1796,19 +1796,26 @@ export default function ContatosInbox() {
     hasVisibleCommitment:Boolean(item.official_task_present || item.continuityTask || item.next_action_title || item.next_action_text || item.next_action_date || item.return_at || item.reactivation_at || item.handoff_required),
   })] as const));
   // S4.3 — bounded, explicitly enabled contextual read of visible candidates.
-  // Results belong to the exact projection and authenticated session; no writers.
+  // Results belong to the exact projection and authenticated session. Persistence stays hard off.
   const [contextTriageScope,setContextTriageScope]=useState<string|null>(null);
   const contextTriageEnabled=Boolean(receiptScope && contextTriageScope===receiptScope);
   const [contextTriageResults,setContextTriageResults]=useState<Record<string,'confirmation_review'|'keep_attention'|'unavailable'>>({});
   const contextTriageAttempts=useRef(new Set<string>());
+  const [persistentTriageScope,setPersistentTriageScope]=useState<string|null>(null);
+  const persistentTriageEnabled=Boolean(CRM_PERSISTENT_CONFIRMATION_ENABLED && canActivateDocuments && receiptScope && persistentTriageScope===receiptScope);
+  const persistentTriageRef=useRef(false);
+  persistentTriageRef.current=persistentTriageEnabled;
+  const contextTriageCurrentRef=useRef('');
+  const contextTriageWriteRef=useRef(false);
   const contextTriageKey=(item:InboxItem)=>JSON.stringify([receiptScope,item.id,item.conversation_id,item.last_inbound_at,item.last_outbound_at,item.last_message_at,item.conversation_updated_at,item.last_result_at,item.last_summary]);
   useLayoutEffect(()=>{
-    setContextTriageScope(null);setContextTriageResults({});contextTriageAttempts.current.clear();
+    setContextTriageScope(null);setPersistentTriageScope(null);setContextTriageResults({});contextTriageAttempts.current.clear();
   },[receiptScope]);
   const contextTriageBatch=JSON.stringify(contextTriageEnabled && isLinked && !loading && !attendanceBusy && !chatSending
     ? prioritized.filter(({item})=>queueConfirmationClass.get(item.id)==='review_candidate')
       .map(({item})=>({key:contextTriageKey(item),conversationId:item.conversation_id,lastInboundAt:item.last_inbound_at,lastOutboundAt:item.last_outbound_at}))
     : []);
+  contextTriageCurrentRef.current=contextTriageBatch;
   useEffect(()=>{
     const candidates: {key:string;conversationId:string;lastInboundAt:string|null;lastOutboundAt:string|null}[]=JSON.parse(contextTriageBatch);
     let active=true;
@@ -1820,7 +1827,7 @@ export default function ContatosInbox() {
         contextTriageAttempts.current.add(candidate.key);
         try {
           const {data,error}=await supabase.from('service_messages')
-            .select('direction,message_type,created_at,content')
+            .select('id,direction,message_type,created_at,content')
             .eq('conversation_id',candidate.conversationId)
             .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(3).abortSignal(abort.signal);
           if(!active) return;
@@ -1828,13 +1835,45 @@ export default function ContatosInbox() {
             latestFirst:data??[],lastInboundAt:candidate.lastInboundAt,lastOutboundAt:candidate.lastOutboundAt,hasVisibleCommitment:false,
           });
           setContextTriageResults(previous=>({...previous,[candidate.key]:result}));
+          // Reuse the existing sequential candidate loop and the shared write gate.
+          // Never write against the open/selected conversation or an obsolete scope.
+          const execution=await executeCrmContextualConfirmation({
+            enabled:persistentTriageEnabled,admin:canActivateDocuments,
+            current:()=>active && persistentTriageRef.current && contextTriageCurrentRef.current===contextTriageBatch
+              && receiptScopeRef.current===receiptScope && !chatSendingRef.current && !chatDraftRef.current && !editingProfileRef.current
+              && !contextTriageWriteRef.current && !selectedId,
+            classification:result,conversationId:candidate.conversationId,messageId:data?.[0]?.id??null,
+            write:async(conversationId,messageId)=>{
+              if(!attendanceWriteGateRef.current.acquire())return 'not_eligible';
+              contextTriageWriteRef.current=true;
+              try{
+                const {data:outcome,error:writeError}=await supabase.rpc('crm_acknowledge_simple_confirmation',{p_conversation:conversationId,p_message:messageId});
+                if(writeError)throw writeError;
+                return outcome;
+              }finally{
+                contextTriageWriteRef.current=false;
+                attendanceWriteGateRef.current.release();
+              }
+            },
+          });
+          if(!active)return;
+          if(execution==='recorded'||execution==='already_recorded'){
+            await load();
+            if(active)toast.success('Confirmação simples tratada; fila atualizada.');
+            return;
+          }
+          if(execution==='unavailable'){
+            setPersistentTriageScope(null);
+            toast.warning('Triagem persistente interrompida. Confira a fila antes de reativar.');
+            return;
+          }
         }catch{
           if(active)setContextTriageResults(previous=>({...previous,[candidate.key]:'unavailable'}));
         }
       }
     })();
     return()=>{active=false;abort.abort()};
-  },[contextTriageBatch]);
+  },[contextTriageBatch,persistentTriageEnabled,canActivateDocuments,selectedId,load]);
   const contextualConfirmationClass=(item:InboxItem)=>contextTriageEnabled && queueConfirmationClass.get(item.id)==='review_candidate'
     ? contextTriageResults[contextTriageKey(item)] : undefined;
   const queueConfirmationCandidates=Array.from(queueConfirmationClass.values()).filter(value=>value==='review_candidate').length;
@@ -1863,6 +1902,10 @@ export default function ContatosInbox() {
           {receiptScope && isLinked && <Button type="button" size="sm" variant={contextTriageEnabled?'secondary':'outline'} aria-pressed={contextTriageEnabled} className="h-8 shrink-0 text-xs" title="Lê até cinco contextos elegíveis por sessão; não grava nem altera a fila" onClick={()=>{
             setContextTriageScope(contextTriageEnabled?null:receiptScope);
           }}>{contextTriageEnabled?'Triagem contextual: ligada':'Triagem contextual: desligada'}</Button>}
+          {CRM_PERSISTENT_CONFIRMATION_ENABLED && canActivateDocuments && receiptScope && isLinked && <Button type="button" size="sm" variant="outline" aria-pressed={persistentTriageEnabled} className="h-8 shrink-0 text-xs" onClick={()=>{
+            if(persistentTriageEnabled){setPersistentTriageScope(null);return;}
+            contextTriageAttempts.current.clear();setContextTriageScope(receiptScope);setPersistentTriageScope(receiptScope);
+          }}>{persistentTriageEnabled?'Triagem efetiva: ligada':'Triagem efetiva: desligada'}</Button>}
           {sessionReceipts.length > 0 && (
             <Popover>
               <PopoverTrigger asChild>

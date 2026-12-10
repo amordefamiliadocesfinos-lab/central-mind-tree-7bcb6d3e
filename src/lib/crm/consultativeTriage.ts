@@ -49,3 +49,21 @@ export function classifyCrmConfirmationContext(input:{
     && /^(?:obrigad[oa]|muito obrigad[oa]|valeu|ate logo|ate mais|tchau)(?:[.! ,]+(?:obrigad[oa]|ate logo|ate mais|tchau))?[.! ]*$/.test(closure)
     ? 'confirmation_review':'keep_attention';
 }
+
+/** Production stays off until the owner approves the activation revision. */
+export const CRM_PERSISTENT_CONFIRMATION_ENABLED:boolean = false;
+export type CrmConfirmationExecution = 'recorded'|'already_recorded'|'not_eligible'|'unavailable'|'disabled';
+/** Existing contextual flow delegates persistence to the installed atomic RPC.
+ * No retries, optimistic state, or independent queue. */
+export async function executeCrmContextualConfirmation(input:{
+  enabled:boolean;admin:boolean;current:()=>boolean;classification:'confirmation_review'|'keep_attention'|'unavailable';
+  conversationId:string;messageId:string|null;
+  write:(conversationId:string,messageId:string)=>Promise<unknown>;
+}):Promise<CrmConfirmationExecution>{
+  if(!input.enabled||!input.admin)return 'disabled';
+  if(!input.current()||input.classification!=='confirmation_review'||!input.conversationId||!input.messageId)return 'not_eligible';
+  try {
+    const result=await input.write(input.conversationId,input.messageId);
+    return result==='recorded'||result==='already_recorded'||result==='not_eligible'?result:'unavailable';
+  }catch{return 'unavailable'}
+}
