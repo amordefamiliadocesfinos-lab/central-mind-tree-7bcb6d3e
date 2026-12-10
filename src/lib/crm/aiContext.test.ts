@@ -31,7 +31,7 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
 async function run() {
   let writes=0;
   const executionInput={enabled:true,admin:true,current:()=>true,classification:'confirmation_review' as const,conversationId:'conversation',messageId:'message',write:async(c:string,m:string)=>{assert(c==='conversation'&&m==='message','S4.3 RPC exact identity');writes++;return 'recorded'}};
-  assert(!CRM_PERSISTENT_CONFIRMATION_ENABLED,'S4.3 production flag off');
+  assert(CRM_PERSISTENT_CONFIRMATION_ENABLED,'S4.3 activation candidate exposes session opt-in');
   assert(await executeCrmContextualConfirmation({...executionInput,enabled:false})==='disabled','S4.3 disabled');
   assert(await executeCrmContextualConfirmation({...executionInput,admin:false})==='disabled','S4.3 operator restriction');
   assert(await executeCrmContextualConfirmation({...executionInput,current:()=>false})==='not_eligible','S4.3 stale scope');

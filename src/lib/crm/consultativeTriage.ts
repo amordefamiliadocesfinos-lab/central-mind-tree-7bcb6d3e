@@ -50,8 +50,9 @@ export function classifyCrmConfirmationContext(input:{
     ? 'confirmation_review':'keep_attention';
 }
 
-/** Production stays off until the owner approves the activation revision. */
-export const CRM_PERSISTENT_CONFIRMATION_ENABLED:boolean = false;
+/** Activation candidate: availability is compiled in, actual execution requires
+ * explicit session opt-in and the separately authorized database EXECUTE grant. */
+export const CRM_PERSISTENT_CONFIRMATION_ENABLED:boolean = true;
 export type CrmConfirmationExecution = 'recorded'|'already_recorded'|'not_eligible'|'unavailable'|'disabled';
 /** Existing contextual flow delegates persistence to the installed atomic RPC.
  * No retries, optimistic state, or independent queue. */
