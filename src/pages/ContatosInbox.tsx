@@ -1796,7 +1796,7 @@ export default function ContatosInbox() {
     hasVisibleCommitment:Boolean(item.official_task_present || item.continuityTask || item.next_action_title || item.next_action_text || item.next_action_date || item.return_at || item.reactivation_at || item.handoff_required),
   })] as const));
   // S4.3 — bounded, explicitly enabled contextual read of visible candidates.
-  // Results belong to the exact projection and authenticated session. Persistence stays hard off.
+  // Results belong to the exact projection and authenticated session. Persistence requires session opt-in.
   const [contextTriageScope,setContextTriageScope]=useState<string|null>(null);
   const contextTriageEnabled=Boolean(receiptScope && contextTriageScope===receiptScope);
   const [contextTriageResults,setContextTriageResults]=useState<Record<string,'confirmation_review'|'keep_attention'|'unavailable'>>({});
@@ -1807,9 +1807,11 @@ export default function ContatosInbox() {
   persistentTriageRef.current=persistentTriageEnabled;
   const contextTriageCurrentRef=useRef('');
   const contextTriageWriteRef=useRef(false);
+  const persistentTriageClaims=useRef(new Set<string>());
+  const [persistentTriageCounts,setPersistentTriageCounts]=useState({attempts:0,recorded:0,alreadyRecorded:0,skipped:0,uncertain:0});
   const contextTriageKey=(item:InboxItem)=>JSON.stringify([receiptScope,item.id,item.conversation_id,item.last_inbound_at,item.last_outbound_at,item.last_message_at,item.conversation_updated_at,item.last_result_at,item.last_summary]);
   useLayoutEffect(()=>{
-    setContextTriageScope(null);setPersistentTriageScope(null);setContextTriageResults({});contextTriageAttempts.current.clear();
+    setContextTriageScope(null);setPersistentTriageScope(null);setContextTriageResults({});contextTriageAttempts.current.clear();persistentTriageClaims.current.clear();setPersistentTriageCounts({attempts:0,recorded:0,alreadyRecorded:0,skipped:0,uncertain:0});
   },[receiptScope]);
   const contextTriageBatch=JSON.stringify(contextTriageEnabled && isLinked && !loading && !attendanceBusy && !chatSending
     ? prioritized.filter(({item})=>queueConfirmationClass.get(item.id)==='review_candidate')
@@ -1844,7 +1846,11 @@ export default function ContatosInbox() {
               && !contextTriageWriteRef.current && !selectedId,
             classification:result,conversationId:candidate.conversationId,messageId:data?.[0]?.id??null,
             write:async(conversationId,messageId)=>{
+              const claim=JSON.stringify([conversationId,messageId]);
+              if(persistentTriageClaims.current.size>=5||persistentTriageClaims.current.has(claim))return 'not_eligible';
               if(!attendanceWriteGateRef.current.acquire())return 'not_eligible';
+              persistentTriageClaims.current.add(claim);
+              setPersistentTriageCounts(previous=>({...previous,attempts:previous.attempts+1}));
               contextTriageWriteRef.current=true;
               try{
                 const {data:outcome,error:writeError}=await supabase.rpc('crm_acknowledge_simple_confirmation',{p_conversation:conversationId,p_message:messageId});
@@ -1856,6 +1862,14 @@ export default function ContatosInbox() {
               }
             },
           });
+          if(receiptScopeRef.current===receiptScope && execution!=='disabled'){
+            setPersistentTriageCounts(previous=>({...previous,
+              recorded:previous.recorded+Number(execution==='recorded'),
+              alreadyRecorded:previous.alreadyRecorded+Number(execution==='already_recorded'),
+              skipped:previous.skipped+Number(execution==='not_eligible'),
+              uncertain:previous.uncertain+Number(execution==='unavailable'),
+            }));
+          }
           if(!active)return;
           if(execution==='recorded'||execution==='already_recorded'){
             await load();
@@ -1903,9 +1917,12 @@ export default function ContatosInbox() {
             setContextTriageScope(contextTriageEnabled?null:receiptScope);
           }}>{contextTriageEnabled?'Triagem contextual: ligada':'Triagem contextual: desligada'}</Button>}
           {CRM_PERSISTENT_CONFIRMATION_ENABLED && canActivateDocuments && receiptScope && isLinked && <Button type="button" size="sm" variant="outline" aria-pressed={persistentTriageEnabled} className="h-8 shrink-0 text-xs" onClick={()=>{
-            if(persistentTriageEnabled){setPersistentTriageScope(null);return;}
+            if(persistentTriageEnabled){persistentTriageRef.current=false;setPersistentTriageScope(null);return;}
+            if(persistentTriageClaims.current.size>=5){toast.warning('Limite de cinco tentativas persistentes nesta sessão atingido.');return;}
+            if(selectedId||chatSendingRef.current||chatDraftRef.current||editingProfileRef.current){toast.warning('Encerre o atendimento aberto antes de ativar a triagem.');return;}
             contextTriageAttempts.current.clear();setContextTriageScope(receiptScope);setPersistentTriageScope(receiptScope);
           }}>{persistentTriageEnabled?'Triagem efetiva: ligada':'Triagem efetiva: desligada'}</Button>}
+          {CRM_PERSISTENT_CONFIRMATION_ENABLED && canActivateDocuments && persistentTriageCounts.attempts>0 && <span className="shrink-0 text-xs text-muted-foreground" title="Contadores locais da sessão; histórico oficial registra somente execução confirmada">Triagem: {persistentTriageCounts.recorded} tratadas · {persistentTriageCounts.attempts}/5 tentativas · {persistentTriageCounts.uncertain} incertas</span>}
           {sessionReceipts.length > 0 && (
             <Popover>
               <PopoverTrigger asChild>
