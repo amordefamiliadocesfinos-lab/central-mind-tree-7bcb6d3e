@@ -193,7 +193,7 @@ END $partial$;
 ALTER TABLE public.financial_entries ADD COLUMN IF NOT EXISTS value_supplier_credit numeric NOT NULL DEFAULT 0;
 \ir ../../drizzle/migrations/0044_fin_purchase_due_date_edit.sql
 -- The inherited fixture auth.role() returns NULL; model the synthetic JWT role only in this rollback fixture.
-CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $ SELECT nullif(current_setting('fin_fixture.jwt_role',true),'') $;
+CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $role$ SELECT nullif(current_setting('fin_fixture.jwt_role',true),'') $role$;
 -- Mirror production Auth schema access in this disposable fixture only.
 GRANT USAGE ON SCHEMA auth TO authenticated;
 GRANT EXECUTE ON FUNCTION auth.uid(),auth.role() TO authenticated;
