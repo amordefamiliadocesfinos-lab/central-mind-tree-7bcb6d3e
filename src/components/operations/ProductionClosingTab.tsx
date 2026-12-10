@@ -70,6 +70,7 @@ export function ProductionClosingTab() {
     if (salaryPeriodStillOpen) return;
     const result = await createClosing(formData.start_date, formData.end_date, formData.notes || undefined);
     if (!result) return;
+    if (result.salary_only) setSalaryPreviewDate(formData.end_date);
     setShowCreateDialog(false);
     setSalaryPeriod(null);
     setFormData({ start_date: daysAgoSaoPaulo(7), end_date: todaySaoPaulo(), notes: '' });
@@ -135,9 +136,9 @@ export function ProductionClosingTab() {
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2"><Calendar className="h-4 w-4 text-muted-foreground" /><span className="font-medium">{formatDateOnly(closing.start_date)} - {formatDateOnly(closing.end_date)}</span><Badge className={cn('text-xs text-white', statusConfig.color)}>{statusConfig.label}</Badge></div>
                     {closing.notes && <p className="text-sm text-muted-foreground">{closing.notes}</p>}
-                    <p className="text-xs text-muted-foreground">{employees} operador(es) · {(closing.items || []).length} processo(s) consolidado(s)</p>
+                    <p className="text-xs text-muted-foreground">{closing.salary_only?'Exclusivamente salarial · sem apontamentos de produção':`${employees} operador(es) · ${(closing.items || []).length} processo(s) consolidado(s)`}</p>
                   </div>
-                  <p className="text-xl sm:text-2xl font-bold">{formatCurrency(closing.total_value)}</p>
+                  <div className="text-right"><p className="text-xl sm:text-2xl font-bold">{formatCurrency(closing.salary_only?(closing.financial_links||[]).reduce((sum,l)=>sum+Number(l.salary_attributed_value??l.financial_entry?.value??0),0):closing.total_value)}</p>{closing.salary_only&&<p className="text-xs text-muted-foreground">{closing.status==='aberto'?'A apurar':'Remuneração apurada'}</p>}</div>
                 </div>
               </CardContent>
             </Card>
@@ -151,7 +152,7 @@ export function ProductionClosingTab() {
         <DialogContent>
           <DialogHeader><DialogTitle>Novo Fechamento</DialogTitle></DialogHeader>
           <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">Serão incluídos somente apontamentos ainda não utilizados em outro fechamento, respeitando o dia operacional de São Paulo.</p>
+            <p className="text-sm text-muted-foreground">Serão incluídos somente apontamentos ainda não utilizados em outro fechamento, respeitando o dia operacional de São Paulo. Se a quinzena estiver completa, sem produção e com salário fixo vigente, o administrador pode gerar o mesmo fechamento exclusivamente salarial.</p>
             <div className="space-y-2 rounded-lg border p-3">
               <Label>Calendário quinzenal salarial</Label>
               <div className="flex flex-wrap gap-2">
@@ -189,6 +190,7 @@ export function ProductionClosingTab() {
                   <div className="flex justify-between gap-3"><span className="text-muted-foreground">Período:</span><span>{formatDateOnly(selectedClosing.start_date)} - {formatDateOnly(selectedClosing.end_date)}</span></div>
                   <div className="flex justify-between"><span className="text-muted-foreground">Total de produção:</span><span className="font-bold text-lg">{formatCurrency(selectedClosing.total_value)}</span></div>
                   <Button size="sm" variant="outline" onClick={()=>{setSalaryPreviewDate(selectedClosing.end_date);setSelectedClosing(null);}}>Consultar prévia salarial da quinzena</Button>
+                  {selectedClosing.salary_only&&<p className="text-sm text-muted-foreground">Fechamento exclusivamente salarial. Nenhum apontamento produtivo foi criado.</p>}
                   {selectedClosing.notes && <div><span className="text-muted-foreground">Obs:</span><p className="text-sm">{selectedClosing.notes}</p></div>}
                 </CardContent></Card>
 

@@ -58,7 +58,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose,onConfirmed}:
  const resolvedIds=new Set(data?.terms.flatMap(t=>t.employee_user_id?[t.employee_user_id]:[])||[]);
  const unmatched=grouped.filter(g=>!g.employeeId||!resolvedIds.has(g.employeeId));
  const sourceSum=grouped.reduce((a,g)=>a+g.total,0);
- const sourceValid=!!closure&&!!data?.sources?.length&&Math.abs(sourceSum-Number(closure.total_value))<1e-8;
+ const sourceValid=!!closure&&Array.isArray(data?.sources)&&Math.abs(sourceSum-Number(closure.total_value))<1e-8&&(closure.salary_only?data!.sources!.length===0&&Number(closure.total_value)===0:data!.sources!.length>0);
  async function submit(confirm:boolean){
   if(!closureId||!data||busy||!due)return;
   const first:Record<string,string>={};
@@ -75,7 +75,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose,onConfirmed}:
    if(error)throw error;
    if(result.confirmed){setPlan(null);setMessage('Apuração confirmada. Somente o saldo devido foi lançado.');onConfirmed();onClose();}
    else setPlan(result.plan);
-  }catch(e:any){setPlan(null);const errors:Record<string,string>={salary_fixed_effective_date_required:'Confirme a vigência dos salários fixos em Financeiro > Contatos > Remuneração.',salary_monthly_split_conflict:'A divisão mensal difere da já confirmada para a outra quinzena.',salary_period_not_complete:'A quinzena ainda não terminou ou o período não é exato.',salary_prior_exceeds_gross:'Os lançamentos selecionados excedem o salário devido.',salary_prior_entry_invalid:'Um lançamento selecionado já foi atribuído ou não é elegível.',salary_card_use_date_invalid:'Confira a data real de utilização do cartão.',salary_cash_payment_unproven:'O pagamento em dinheiro/Pix não tem baixa integral comprovada nesta quinzena.',salary_preview_changed:'Os dados mudaram; gere nova prévia.',salary_source_identity_ambiguous:'Há apontamentos sem identidade inequívoca; revise as fontes.',salary_overlapping_closing:'Há outro fechamento sobreposto.',salary_term_changes_mid_period:'Há alteração de vigência dentro da quinzena; revise a definição.'};setMessage(errors[e?.message]||'Não foi possível confirmar a operação. Atualize e confira o fechamento antes de repetir.');}
+  }catch(e:any){setPlan(null);const errors:Record<string,string>={salary_only_late_production:'Surgiram apontamentos nesta quinzena. Exclua o fechamento salarial em preparação e gere novamente com as fontes.',salary_only_fixed_terms_required:'Nenhum salário fixo vigente para esta quinzena. Confira as definições remuneratórias.',salary_fixed_effective_date_required:'Confirme a vigência dos salários fixos em Financeiro > Contatos > Remuneração.',salary_monthly_split_conflict:'A divisão mensal difere da já confirmada para a outra quinzena.',salary_period_not_complete:'A quinzena ainda não terminou ou o período não é exato.',salary_prior_exceeds_gross:'Os lançamentos selecionados excedem o salário devido.',salary_prior_entry_invalid:'Um lançamento selecionado já foi atribuído ou não é elegível.',salary_card_use_date_invalid:'Confira a data real de utilização do cartão.',salary_cash_payment_unproven:'O pagamento em dinheiro/Pix não tem baixa integral comprovada nesta quinzena.',salary_preview_changed:'Os dados mudaram; gere nova prévia.',salary_source_identity_ambiguous:'Há apontamentos sem identidade inequívoca; revise as fontes.',salary_overlapping_closing:'Há outro fechamento sobreposto.',salary_term_changes_mid_period:'Há alteração de vigência dentro da quinzena; revise a definição.'};setMessage(errors[e?.message]||'Não foi possível confirmar a operação. Atualize e confira o fechamento antes de repetir.');}
   finally{setBusy(false);}
  }
  const stateLabels={effective:'Vigência confirmada',pending:'Vigência não definida',change:'Mudança dentro da quinzena — revisar',future:'Vigência posterior à quinzena'};
@@ -87,7 +87,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose,onConfirmed}:
     <Label htmlFor="salary-preview-date">Data dentro da quinzena</Label><Input id="salary-preview-date" type="date" disabled={busy} value={date} onChange={e=>{if(e.target.value){try{salaryFortnightForDate(e.target.value);setDate(e.target.value);}catch{}}}}/>
     <p className="text-sm">Competência: {dateLabel(period.competenceStart)} a {dateLabel(period.competenceEnd)}.</p>
     <p className="text-xs text-muted-foreground">Apontamentos: {dateLabel(periodStart)} a {dateLabel(periodEnd)}. {periodEnd>=salaryCivilDate()?'Quinzena em curso.':''}</p>
-    <p className="text-sm">{matches.length>1?'Mais de um fechamento para a janela: produção não consolidada nesta prévia.':closure?'Fechamento existente: '+closure.status:'Sem fechamento exato para a janela. Produção ainda não apurada — não equivale a zero.'}</p>
+    <p className="text-sm">{matches.length>1?'Mais de um fechamento para a janela: produção não consolidada nesta prévia.':closure?(closure.salary_only?'Fechamento exclusivamente salarial: ':'Fechamento existente: ')+closure.status:'Sem fechamento exato para a janela. Produção ainda não apurada — não equivale a zero.'}</p>
    </div>
    {error?<p role="alert" className="text-destructive text-sm">{error}</p>:!data?<p>Consultando definições e lançamentos...</p>:<>
    {closure&&!sourceValid&&<p role="alert" className="text-destructive text-sm">O total das fontes não confere com o fechamento; valores de produção indisponíveis.</p>}
@@ -100,7 +100,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose,onConfirmed}:
     return <section key={id} className="space-y-2 rounded-lg border p-3">
      <div><strong>{term.employee_name||term.contact_name}</strong><p className="text-xs text-muted-foreground">{term.employee_user_id?'Operador vinculado':'Operador não vinculado'} · {stateLabels[state]}</p></div>
      <p className="text-sm">Modalidade: {term.mode==='fixed'?'Fixa':'Por produção'}{state==='effective'?'':' (a confirmar para o período)'}</p>
-     <p className="text-sm">Produção identificada no fechamento: {production===null?'Não apurada':formatCurrency(production)}{sourceValid&&unmatched.length>0?' (há fontes não atribuídas; valor identificado, não total definitivo)':''}{term.mode==='fixed'?' — informação operacional, não somada ao fixo.':''}</p>
+     <p className="text-sm">Produção identificada no fechamento: {closure?.salary_only&&sourceValid?'Sem apontamentos':production===null?'Não apurada':formatCurrency(production)}{sourceValid&&unmatched.length>0?' (há fontes não atribuídas; valor identificado, não total definitivo)':''}{term.mode==='fixed'?' — informação operacional, não somada ao fixo.':''}</p>
      {term.mode==='fixed'&&term.monthly_amount!==null&&<div className="space-y-1">
       <p className="text-sm">Valor mensal: {formatCurrency(Number(term.monthly_amount))}</p>
       <Label htmlFor={'first-half-'+id}>Valor da primeira quinzena (R$) — simulação</Label>
