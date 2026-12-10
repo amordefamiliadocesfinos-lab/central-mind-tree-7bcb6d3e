@@ -126,7 +126,7 @@ CREATE TABLE app_users(id uuid PRIMARY KEY,name text,is_active boolean,created_a
 CREATE TABLE production_facts(id uuid PRIMARY KEY,status text);
 CREATE TABLE production_fact_process_entries(id uuid PRIMARY KEY,production_fact_id uuid,occurred_at timestamptz,operator_name text,operator_user_id uuid,process_id uuid,quantity numeric,total_value numeric);
 CREATE TABLE production_logs(id uuid PRIMARY KEY,date date,employee_name text,process text,quantity numeric);
-CREATE FUNCTION assert_production_closing_manager() RETURNS void LANGUAGE plpgsql AS $BEGIN NULL;END$;
+CREATE FUNCTION assert_production_closing_manager() RETURNS void LANGUAGE plpgsql AS $manager$BEGIN NULL;END;$manager$;
 \ir ../../drizzle/migrations/0054_fin_salary_only_closing.sql
 DO $empty$
 DECLARE cid uuid; q jsonb; plan jsonb; first jsonb:='{"10000000-0000-0000-0000-000000000001":1500}'; n int; moves int; s uuid:='60000000-0000-0000-0000-000000000031'; c2 uuid;
