@@ -193,7 +193,7 @@ export function ProductionClosingTab() {
                 </CardContent></Card>
 
                 {(selectedClosing.financial_links||[]).some(l=>l.salary_attribution_kind)&&<Card><CardContent className="pt-4 space-y-2"><strong>Apuração salarial confirmada</strong>{(selectedClosing.financial_links||[]).filter(l=>l.salary_attribution_kind).map(l=><div key={l.id} className="text-sm border-t pt-2"><p>{l.employee_name} · {l.salary_attribution_kind==="card"?"Cartão atribuído (fatura separada)":l.salary_attribution_kind==="cash"?"Pagamento anterior atribuído":"Saldo salarial"} — {formatCurrency(Number(l.salary_attributed_value||0))}</p>{l.salary_attribution_kind==="balance"&&<p>Baixas: {formatCurrency(Number(l.financial_entry?.value_paid||0))}</p>}</div>)}</CardContent></Card>}
-                {(selectedClosing.financial_links||[]).filter(l=>!l.salary_attribution_kind||l.salary_attribution_kind==='balance').map(l=><Button key={l.id} size="sm" variant="outline" onClick={()=>{setAllocationTarget(l.financial_entry_id);setSelectedClosing(null);}}>Atribuir cartão — {l.employee_name}</Button>)}
+                {(selectedClosing.financial_links||[]).filter(l=>!l.salary_attribution_kind||l.salary_attribution_kind==='balance').map(l=><Button key={l.id} size="sm" variant="outline" onClick={()=>{setAllocationTarget(l.financial_entry_id);setSelectedClosing(null);}}>Atribuir pagamento — {l.employee_name}</Button>)}
                 {Object.entries(byEmployee).map(([key, data]) => {
                   const employee = data.items[0]?.employee_name || key;
                   const financial = data.financial?.salary_attribution_kind?null:data.financial?.financial_entry;
