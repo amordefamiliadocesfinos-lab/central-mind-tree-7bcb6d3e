@@ -358,6 +358,13 @@
       "when": 1796918400003,
       "tag": "0050_crm_confirmation_legacy_eligibility",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796918400004,
+      "tag": "0051_fin_salary_card_allocation",
+      "breakpoints": true
     }
   ]
 }

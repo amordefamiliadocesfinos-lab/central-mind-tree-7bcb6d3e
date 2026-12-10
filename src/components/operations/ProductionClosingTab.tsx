@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { SalaryClosingPreview } from './SalaryClosingPreview';
+import { SalaryCardAllocationDialog } from './SalaryCardAllocationDialog';
 import { useSearchParams } from 'react-router-dom';
 import { useProductionClosing, ProductionClosing, CLOSING_STATUS } from '@/hooks/useProductionClosing';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -46,6 +47,7 @@ export function ProductionClosingTab() {
 
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [salaryPreviewDate,setSalaryPreviewDate]=useState<string|null>(null);
+  const [allocationTarget,setAllocationTarget]=useState<string|null>(null);
   const [selectedClosing, setSelectedClosing] = useState<ProductionClosing | null>(null);
   const [searchParams,setSearchParams]=useSearchParams();
   const closingId=searchParams.get('closingId');
@@ -88,7 +90,7 @@ export function ProductionClosingTab() {
     if (ok) setSelectedClosing(null);
   };
 
-  const totalPaid = closings.filter(c => c.status === 'pago').reduce((sum, c) => sum + ((c.financial_links||[]).some(l=>l.salary_attribution_kind)?(c.financial_links||[]).reduce((n,l)=>n+Number(l.salary_attributed_value||0),0):Number(c.total_value||0)), 0);
+  const totalPaid = closings.filter(c => c.status === 'pago').reduce((sum, c) => sum + ((c.financial_links||[]).some(l=>l.salary_attribution_kind)?(c.financial_links||[]).reduce((n,l)=>n+Number(l.salary_attributed_value??l.financial_entry?.value??0),0):Number(c.total_value||0)), 0);
   const totalOpenFinance = closings.reduce((sum, closing) => sum + (closing.financial_links || []).reduce((inner, link) => {
     const entry = link.financial_entry;
     if (!entry || entry.lifecycle_status !== 'active' || link.salary_attribution_kind==='card') return inner;
@@ -143,6 +145,7 @@ export function ProductionClosingTab() {
         })}
       </div>
 
+      {allocationTarget&&<SalaryCardAllocationDialog target={allocationTarget} close={()=>setAllocationTarget(null)} changed={()=>void fetchClosings()}/>}
       {salaryPreviewDate&&<SalaryClosingPreview closings={closings} initialDate={salaryPreviewDate} onClose={()=>setSalaryPreviewDate(null)} onConfirmed={()=>void fetchClosings()}/>}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
         <DialogContent>
@@ -190,6 +193,7 @@ export function ProductionClosingTab() {
                 </CardContent></Card>
 
                 {(selectedClosing.financial_links||[]).some(l=>l.salary_attribution_kind)&&<Card><CardContent className="pt-4 space-y-2"><strong>Apuração salarial confirmada</strong>{(selectedClosing.financial_links||[]).filter(l=>l.salary_attribution_kind).map(l=><div key={l.id} className="text-sm border-t pt-2"><p>{l.employee_name} · {l.salary_attribution_kind==="card"?"Cartão atribuído (fatura separada)":l.salary_attribution_kind==="cash"?"Pagamento anterior atribuído":"Saldo salarial"} — {formatCurrency(Number(l.salary_attributed_value||0))}</p>{l.salary_attribution_kind==="balance"&&<p>Baixas: {formatCurrency(Number(l.financial_entry?.value_paid||0))}</p>}</div>)}</CardContent></Card>}
+                {(selectedClosing.financial_links||[]).filter(l=>!l.salary_attribution_kind||l.salary_attribution_kind==='balance').map(l=><Button key={l.id} size="sm" variant="outline" onClick={()=>{setAllocationTarget(l.financial_entry_id);setSelectedClosing(null);}}>Atribuir cartão — {l.employee_name}</Button>)}
                 {Object.entries(byEmployee).map(([key, data]) => {
                   const employee = data.items[0]?.employee_name || key;
                   const financial = data.financial?.salary_attribution_kind?null:data.financial?.financial_entry;
