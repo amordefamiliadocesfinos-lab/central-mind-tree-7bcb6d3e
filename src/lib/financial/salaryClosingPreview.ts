@@ -3,7 +3,7 @@ import type { SalaryFortnight } from './salaryFortnight.ts';
 
 export type SalaryTerm = { contact_id:string; contact_name:string; employee_user_id:string|null; employee_name:string|null; revision:number; mode:'fixed'|'production'; monthly_amount:number|string|null; effective_from:string|null };
 export type SalarySource = { id:string; employee_name:string; employee_user_id:string|null; total_value:number|string };
-export type SalaryCandidate = { id:string; contact_id:string|null; description:string; value:number|string; value_paid:number|string; competence_date:string|null; import_transaction_date:string|null; due_date:string|null; payment_date:string|null; account_id:string|null };
+export type SalaryCandidate = { eligibility?:string; source_kind?:'card'|'cash'; legacy_cash?:boolean; id:string; contact_id:string|null; description:string; value:number|string; value_paid:number|string; competence_date:string|null; import_transaction_date:string|null; due_date:string|null; payment_date:string|null; account_id:string|null };
 export type SalaryTermSelection = { term:SalaryTerm; state:'effective'|'pending'|'change'|'future' };
 /** Select the actual term for the whole civil competence; never activate a pending term. */
 export function selectSalaryTerm(rows:SalaryTerm[],period:SalaryFortnight):SalaryTermSelection {
