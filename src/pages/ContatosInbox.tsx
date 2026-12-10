@@ -53,7 +53,7 @@ import { readCrmInboxFilterSession, writeCrmInboxFilterSession } from '@/lib/crm
 import { indexCrmOperationalTasks, projectCrmOperationalState, toCrmOperationalPriorityInput, type CrmOperationalSource } from '@/lib/crm/operationalProjection';
 import { getCrmInboxOrientation, getCrmOrientationShortcut, prepareCrmSupervisedAction } from '@/lib/crm/inboxOrientation';
 import { getCrmPostResultGuidance, type CrmPostResultGuidance } from '@/lib/crm/postResultGuidance';
-import { classifyCrmQueueConfirmation } from '@/lib/crm/consultativeTriage';
+import { classifyCrmConfirmationContext, classifyCrmQueueConfirmation } from '@/lib/crm/consultativeTriage';
 import { getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint } from '@/lib/crm/socialEventReview';
 import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
 import { crmUniqueOfficialTask, type CrmContinuityTask } from '@/lib/crm/continuityReview';
@@ -1788,6 +1788,48 @@ export default function ContatosInbox() {
     commercialEligible:conversationScope==='commercial' && !showingOutOfQueue && !isConsultingAllContacts && Boolean(item.conversation_id) && item.status!=='resolved' && !isPureSupplier(item) && !item.commercial_opt_out && !outOfQueueContactIds.has(item.id),
     hasVisibleCommitment:Boolean(item.official_task_present || item.continuityTask || item.next_action_title || item.next_action_text || item.next_action_date || item.return_at || item.reactivation_at || item.handoff_required),
   })] as const));
+  // S4.3 — bounded, explicitly enabled contextual read of visible candidates.
+  // Results belong to the exact projection and authenticated session; no writers.
+  const [contextTriageScope,setContextTriageScope]=useState<string|null>(null);
+  const contextTriageEnabled=Boolean(receiptScope && contextTriageScope===receiptScope);
+  const [contextTriageResults,setContextTriageResults]=useState<Record<string,'confirmation_review'|'keep_attention'|'unavailable'>>({});
+  const contextTriageAttempts=useRef(new Set<string>());
+  const contextTriageKey=(item:InboxItem)=>JSON.stringify([receiptScope,item.id,item.conversation_id,item.last_inbound_at,item.last_outbound_at,item.last_message_at,item.conversation_updated_at,item.last_result_at,item.last_summary]);
+  useLayoutEffect(()=>{
+    setContextTriageScope(null);setContextTriageResults({});contextTriageAttempts.current.clear();
+  },[receiptScope]);
+  const contextTriageBatch=JSON.stringify(contextTriageEnabled && isLinked && !loading && !attendanceBusy && !chatSending
+    ? prioritized.filter(({item})=>queueConfirmationClass.get(item.id)==='review_candidate')
+      .map(({item})=>({key:contextTriageKey(item),conversationId:item.conversation_id,lastInboundAt:item.last_inbound_at,lastOutboundAt:item.last_outbound_at}))
+    : []);
+  useEffect(()=>{
+    const candidates: {key:string;conversationId:string;lastInboundAt:string|null;lastOutboundAt:string|null}[]=JSON.parse(contextTriageBatch);
+    let active=true;
+    const abort=new AbortController();
+    void (async()=>{
+      for(const candidate of candidates){
+        if(!active || contextTriageAttempts.current.size>=5) break;
+        if(contextTriageAttempts.current.has(candidate.key)) continue;
+        contextTriageAttempts.current.add(candidate.key);
+        try {
+          const {data,error}=await supabase.from('service_messages')
+            .select('direction,message_type,created_at,content')
+            .eq('conversation_id',candidate.conversationId)
+            .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(3).abortSignal(abort.signal);
+          if(!active) return;
+          const result=error?'unavailable':classifyCrmConfirmationContext({
+            latestFirst:data??[],lastInboundAt:candidate.lastInboundAt,lastOutboundAt:candidate.lastOutboundAt,hasVisibleCommitment:false,
+          });
+          setContextTriageResults(previous=>({...previous,[candidate.key]:result}));
+        }catch{
+          if(active)setContextTriageResults(previous=>({...previous,[candidate.key]:'unavailable'}));
+        }
+      }
+    })();
+    return()=>{active=false;abort.abort()};
+  },[contextTriageBatch]);
+  const contextualConfirmationClass=(item:InboxItem)=>contextTriageEnabled && queueConfirmationClass.get(item.id)==='review_candidate'
+    ? contextTriageResults[contextTriageKey(item)] : undefined;
   const queueConfirmationCandidates=Array.from(queueConfirmationClass.values()).filter(value=>value==='review_candidate').length;
   const queueConfirmationCommitments=Array.from(queueConfirmationClass.values()).filter(value=>value==='keep_commitment').length;
   const queueScopeLabel = showingOutOfQueue ? 'Fora da fila' : isConsultingAllContacts ? 'Consulta geral' : conversationScope === 'commercial' ? 'Comercial' : 'Fornecedores / outras';
@@ -1811,6 +1853,9 @@ export default function ContatosInbox() {
             automaticPreparationClaims.current.clear();setAutomaticPreparationScope(receiptScope);
           }}>{automaticPreparationEnabled?'Preparação automática: ligada':'Preparação automática: desligada'}</Button>}
 
+          {receiptScope && isLinked && <Button type="button" size="sm" variant={contextTriageEnabled?'secondary':'outline'} aria-pressed={contextTriageEnabled} className="h-8 shrink-0 text-xs" title="Lê até cinco contextos elegíveis por sessão; não grava nem altera a fila" onClick={()=>{
+            setContextTriageScope(contextTriageEnabled?null:receiptScope);
+          }}>{contextTriageEnabled?'Triagem contextual: ligada':'Triagem contextual: desligada'}</Button>}
           {sessionReceipts.length > 0 && (
             <Popover>
               <PopoverTrigger asChild>
@@ -1994,6 +2039,7 @@ export default function ContatosInbox() {
                   lastMessageAt: item.last_message_at,
                 });
                 const confirmationClass=queueConfirmationClass.get(item.id);
+                const contextualClass=contextualConfirmationClass(item);
                 const excludedReview = outOfQueueContactIds.has(item.id) ? reviewExcluded(item) : null;
                 const isSelected = selectedId === item.id;
                 return (
@@ -2021,7 +2067,7 @@ export default function ContatosInbox() {
                     </p>
                     {search.trim()&&<p className="mt-1 text-[11px] font-medium text-muted-foreground">{crmConversationSearchLabel(item)}</p>}
                     {confirmationClass && <p className="mt-0.5 text-[10px] leading-4 font-medium text-muted-foreground" title="Triagem pela prévia e obrigações visíveis; não substitui análise contextual.">
-                      {confirmationClass==='keep_commitment'?'Confirmação aparente · manter compromisso':'Possível confirmação simples · conferir contexto'}
+                      {confirmationClass==='keep_commitment'?'Confirmação aparente · manter compromisso':contextualClass==='confirmation_review'?'Contexto compatível com confirmação simples · revisão humana':contextualClass==='keep_attention'?'Contexto exige atenção · preservar atendimento':contextualClass==='unavailable'?'Leitura contextual indisponível · conferir manualmente':'Possível confirmação simples · conferir contexto'}
                     </p>}
                     {previewReview && !confirmationClass && (
                       <p className="mt-0.5 text-[10px] leading-4 font-medium text-amber-800 dark:text-amber-300" title="Sinal baseado apenas na prévia. A prioridade e as obrigações continuam inalteradas.">
