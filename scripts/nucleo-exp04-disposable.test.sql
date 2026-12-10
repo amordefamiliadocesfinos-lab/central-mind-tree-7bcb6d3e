@@ -317,6 +317,38 @@ END $$;
 RESET ROLE;
 SELECT set_config('request.jwt.claim.sub','',false);
 
+-- Incremental delivery: S2 already evaluated and deployed, without reopening development.
+COMMIT;
+BEGIN;
+SELECT a.* FROM public.nucleo_development_workstreams w CROSS JOIN LATERAL nucleo_u06f_private.register_m3_checkpoint(
+ 'dfe47290-4f2b-4d72-9428-6a105e320b65',w.id,w.updated_at,w.next_action,
+ E'EXP04 entrega S2\nEXP04 revisão: 2222222222222222222222222222222222222222\nIncremental delivery fixture.',
+ 'Review incremental delivery.',
+ 'https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7412803711') a WHERE w.code='CRM-SA';
+SELECT id AS increment FROM public.nucleo_development_events WHERE registration_request_id='dfe47290-4f2b-4d72-9428-6a105e320b65' \gset
+SELECT set_config('test.exp04_increment',:'increment',false);
+CREATE TEMP TABLE incremental_prior AS SELECT front_id,act,to_jsonb(a) state FROM public.nucleo_expectation_stage_acts a;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+DO $$ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; h uuid:=current_setting('test.exp04_increment')::uuid; j jsonb; BEGIN
+ j:=public.nucleo_exp04_stage_options(p);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(j->'options') o WHERE o->>'act'='avaliar_etapa:S2:'||h::text AND o->>'event_id'=h::text)
+ OR EXISTS(SELECT 1 FROM jsonb_array_elements(j->'options') o WHERE o->>'act'='implantar_etapa:S2:'||h::text OR o->>'act'='autorizar_etapa:S2') THEN RAISE EXCEPTION 'incremental evaluation unavailable or bypass %',j; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'implantar_etapa:S2:'||h::text,h,'autorizado','Attempt skip incremental evaluation'); RAISE EXCEPTION 'incremental skip accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'avaliar_etapa:S2:'||h::text,h,'atendido','Accept incremental fixture');
+ j:=public.nucleo_exp04_stage_options(p);
+ IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(j->'options') o WHERE o->>'act'='implantar_etapa:S2:'||h::text AND o->>'event_id'=h::text AND o->>'scope' LIKE '%2222222222222222222222222222222222222222%') THEN RAISE EXCEPTION 'incremental deployment unavailable %',j; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'implantar_etapa:S2:'||h::text,current_setting('test.exp04_s1')::uuid,'autorizado','Wrong incremental delivery'); RAISE EXCEPTION 'wrong incremental delivery accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'implantar_etapa:S2:'||h::text,h,'autorizado','Authorize incremental fixture');
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(public.nucleo_exp04_stage_options(p)->'options') o WHERE o->>'code'='S2') THEN RAISE EXCEPTION 'incremental replay offered'; END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM incremental_prior p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.front_id=p.front_id AND a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a)) THEN RAISE EXCEPTION 'incremental changed history'; END IF;
+END $$;
+SELECT 'PASS EXP04 incremental: distinct delivery, exact revision, immutable history, no reauthorization or replay';
+
 -- A different approved front and different map codes, same capability and engine.
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
