@@ -79,7 +79,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose,onConfirmed}:
   finally{setBusy(false);}
  }
  const stateLabels={effective:'Vigência confirmada',pending:'Vigência não definida',change:'Mudança dentro da quinzena — revisar',future:'Vigência posterior à quinzena'};
- return <Dialog open onOpenChange={v=>{if(!v)onClose();}}>
+ return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose();}}>
   <DialogContent className="max-w-2xl max-h-[88dvh] overflow-y-auto">
    <DialogHeader><DialogTitle>Apuração salarial — prévia</DialogTitle><DialogDescription>Apuração integrada ao fechamento existente. Confira os valores e confirme somente o saldo devido.</DialogDescription></DialogHeader>
    <div className="space-y-2">

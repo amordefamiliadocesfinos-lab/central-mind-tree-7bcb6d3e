@@ -177,6 +177,8 @@ export function ProductionClosingTab() {
           {selectedClosing && (() => {
             const statusConfig = CLOSING_STATUS[selectedClosing.status as keyof typeof CLOSING_STATUS] || { label: selectedClosing.status, color: 'bg-slate-500' };
             const byEmployee = getClosingSummaryByEmployee(selectedClosing);
+            const competence = salaryFortnightForDate(selectedClosing.end_date);
+            const exactSalaryPeriod = selectedClosing.start_date===competence.sourceStart && selectedClosing.end_date===competence.sourceEnd;
             return <>
               <DialogHeader><DialogTitle className="flex items-center gap-2">Fechamento <Badge className={cn('text-xs text-white', statusConfig.color)}>{statusConfig.label}</Badge></DialogTitle></DialogHeader>
               <div className="space-y-4">
@@ -208,9 +210,9 @@ export function ProductionClosingTab() {
 
                 {selectedClosing.status === 'aberto' ? <div className="space-y-3 rounded-xl border p-3">
                   <div><Label>Vencimento das contas a pagar</Label><Input type="date" value={confirmDueDate} onChange={e => setConfirmDueDate(e.target.value)} /></div>
-                  <p className="text-xs text-muted-foreground">Ao confirmar, será utilizada a regra de produção existente: uma obrigação por operador com valor positivo. O fixo ainda não é aplicado automaticamente; confira a prévia salarial para evitar duplicidade. Nenhum pagamento será realizado aqui.</p>
+                  <p className="text-xs text-muted-foreground">Na quinzena completa, utilize a apuração salarial integrada. Nos períodos manuais, a confirmação abaixo permanece restrita à produção. Nenhum pagamento será realizado aqui.</p>
                   <div className="flex gap-2">
-                    <Button className="flex-1" disabled={confirming || !confirmDueDate} onClick={() => void handleConfirm(selectedClosing.id)}><ArrowRight className="h-4 w-4 mr-2" />{confirming ? 'Enviando...' : 'Confirmar somente produção'}</Button>
+                    {exactSalaryPeriod?<Button className="flex-1" onClick={()=>{setSalaryPreviewDate(selectedClosing.end_date);setSelectedClosing(null);}}><ArrowRight className="h-4 w-4 mr-2"/>Apurar salário → Financeiro</Button>:<Button className="flex-1" disabled={confirming || !confirmDueDate} onClick={() => void handleConfirm(selectedClosing.id)}><ArrowRight className="h-4 w-4 mr-2" />{confirming ? 'Enviando...' : 'Confirmar somente produção'}</Button>}
                     <Button variant="destructive" onClick={() => void handleDelete(selectedClosing.id)}><Trash2 className="h-4 w-4" /></Button>
                   </div>
                 </div> : <Alert><CircleDollarSign className="h-4 w-4" /><AlertDescription>O pagamento deste fechamento é controlado pelo Financeiro. Alterações de valor pago são refletidas automaticamente neste status.</AlertDescription></Alert>}
