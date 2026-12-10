@@ -279,9 +279,9 @@ export function getCrmOutOfQueueReview(
     const at = asTime(value);
     return at !== null && at > boundary && at <= now.getTime();
   };
-  if (['return_overdue', 'return_today'].includes(priority.reason) && due(input.return_at)) return 'due_commitment';
+  if ((input.post_exclusion_irrelevant || ['return_overdue', 'return_today'].includes(priority.reason)) && due(input.return_at)) return 'due_commitment';
   // Uma tarefa oficial devida não desaparece atrás de um motivo P0 anterior à etiqueta.
   if (input.official_task_present && due(input.next_action_date)) return 'due_commitment';
-  if (['reactivation_overdue', 'reactivation_today'].includes(priority.reason) && due(input.reactivation_at)) return 'due_commitment';
+  if ((input.post_exclusion_irrelevant || ['reactivation_overdue', 'reactivation_today'].includes(priority.reason)) && due(input.reactivation_at)) return 'due_commitment';
   return null;
 }
