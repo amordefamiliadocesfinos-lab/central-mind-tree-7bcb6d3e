@@ -102,9 +102,19 @@ BEGIN
     AND left(h.after_state->>'next_action',length(old.prefix))=old.prefix
     AND left(sub.new_delta,length(E'\n\nEXP04 entrega '||code||E'\n'))=E'\n\nEXP04 entrega '||code||E'\n'
    ORDER BY h.recorded_at DESC,h.id DESC LIMIT 1;
-   IF delivered IS NOT NULL AND (ev.act IS NULL OR (ev.delivery_event_id<>delivered AND (ev.outcome<>'atendido' OR (
-     -- A later versioned delivery after an authorized deployment is a new decision, not a replay.
-     (regexp_match(delta,'(?m)^EXP04 revisão: ([a-f0-9]{40})
+   rev:=(regexp_match(delta,'(?m)^EXP04 revisão: ([a-f0-9]{40})$'))[1];
+   IF delivered IS NOT NULL AND (ev.act IS NULL OR (ev.delivery_event_id<>delivered AND (
+    ev.outcome<>'atendido' OR (
+     rev IS NOT NULL
+     AND EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts t WHERE t.front_id=w.id
+       AND split_part(t.act,':',1)='implantar_etapa' AND split_part(t.act,':',2)=code
+       AND t.delivery_event_id=ev.delivery_event_id AND t.outcome='autorizado'
+       AND EXISTS(SELECT 1 FROM public.app_admin_capabilities c WHERE c.auth_user_id=t.decided_by AND c.capability='nucleo_manage' AND c.active AND c.revoked_at IS NULL))
+     AND NOT EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts t WHERE t.front_id=w.id
+       AND split_part(t.act,':',1)='implantar_etapa' AND split_part(t.act,':',2)=code
+       AND position('revisão '||rev IN t.scope)>0)
+    )
+   )))
     AND NOT EXISTS(SELECT 1 FROM public.nucleo_expectation_stage_acts t WHERE t.front_id=w.id AND split_part(t.act,':',1)='avaliar_etapa' AND split_part(t.act,':',2)=code AND t.delivery_event_id=delivered) THEN
     action_key:='avaliar_etapa:'||code||CASE WHEN ev.act IS NULL THEN '' ELSE ':'||delivered::text END;
     opts:=opts||jsonb_build_array(jsonb_build_object('act',action_key,'code',code,'kind','evaluate','event_id',delivered,'scope','','evidence',delta,'reference',ref));
