@@ -37,6 +37,7 @@ export function ProductionClosingTab() {
   const {
     closings,
     loading,
+    fetchClosings,
     createClosing,
     confirmClosing,
     deleteClosing,
@@ -87,10 +88,10 @@ export function ProductionClosingTab() {
     if (ok) setSelectedClosing(null);
   };
 
-  const totalPaid = closings.filter(c => c.status === 'pago').reduce((sum, c) => sum + Number(c.total_value || 0), 0);
+  const totalPaid = closings.filter(c => c.status === 'pago').reduce((sum, c) => sum + ((c.financial_links||[]).some(l=>l.salary_attribution_kind)?(c.financial_links||[]).reduce((n,l)=>n+Number(l.salary_attributed_value||0),0):Number(c.total_value||0)), 0);
   const totalOpenFinance = closings.reduce((sum, closing) => sum + (closing.financial_links || []).reduce((inner, link) => {
     const entry = link.financial_entry;
-    if (!entry || entry.lifecycle_status !== 'active') return inner;
+    if (!entry || entry.lifecycle_status !== 'active' || link.salary_attribution_kind==='card') return inner;
     return inner + Math.max(0, Number(entry.value || 0) - Number(entry.value_paid || 0));
   }, 0), 0);
   const preparing = closings.filter(c => c.status === 'aberto').length;
@@ -142,7 +143,7 @@ export function ProductionClosingTab() {
         })}
       </div>
 
-      {salaryPreviewDate&&<SalaryClosingPreview closings={closings} initialDate={salaryPreviewDate} onClose={()=>setSalaryPreviewDate(null)}/>}
+      {salaryPreviewDate&&<SalaryClosingPreview closings={closings} initialDate={salaryPreviewDate} onClose={()=>setSalaryPreviewDate(null)} onConfirmed={()=>void fetchClosings()}/>}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
         <DialogContent>
           <DialogHeader><DialogTitle>Novo Fechamento</DialogTitle></DialogHeader>
@@ -176,19 +177,22 @@ export function ProductionClosingTab() {
           {selectedClosing && (() => {
             const statusConfig = CLOSING_STATUS[selectedClosing.status as keyof typeof CLOSING_STATUS] || { label: selectedClosing.status, color: 'bg-slate-500' };
             const byEmployee = getClosingSummaryByEmployee(selectedClosing);
+            const competence = salaryFortnightForDate(selectedClosing.end_date);
+            const exactSalaryPeriod = selectedClosing.start_date===competence.sourceStart && selectedClosing.end_date===competence.sourceEnd;
             return <>
               <DialogHeader><DialogTitle className="flex items-center gap-2">Fechamento <Badge className={cn('text-xs text-white', statusConfig.color)}>{statusConfig.label}</Badge></DialogTitle></DialogHeader>
               <div className="space-y-4">
                 <Card><CardContent className="pt-4 space-y-2">
                   <div className="flex justify-between gap-3"><span className="text-muted-foreground">Período:</span><span>{formatDateOnly(selectedClosing.start_date)} - {formatDateOnly(selectedClosing.end_date)}</span></div>
-                  <div className="flex justify-between"><span className="text-muted-foreground">Total:</span><span className="font-bold text-lg">{formatCurrency(selectedClosing.total_value)}</span></div>
+                  <div className="flex justify-between"><span className="text-muted-foreground">Total de produção:</span><span className="font-bold text-lg">{formatCurrency(selectedClosing.total_value)}</span></div>
                   <Button size="sm" variant="outline" onClick={()=>{setSalaryPreviewDate(selectedClosing.end_date);setSelectedClosing(null);}}>Consultar prévia salarial da quinzena</Button>
                   {selectedClosing.notes && <div><span className="text-muted-foreground">Obs:</span><p className="text-sm">{selectedClosing.notes}</p></div>}
                 </CardContent></Card>
 
+                {(selectedClosing.financial_links||[]).some(l=>l.salary_attribution_kind)&&<Card><CardContent className="pt-4 space-y-2"><strong>Apuração salarial confirmada</strong>{(selectedClosing.financial_links||[]).filter(l=>l.salary_attribution_kind).map(l=><div key={l.id} className="text-sm border-t pt-2"><p>{l.employee_name} · {l.salary_attribution_kind==="card"?"Cartão atribuído (fatura separada)":l.salary_attribution_kind==="cash"?"Pagamento anterior atribuído":"Saldo salarial"} — {formatCurrency(Number(l.salary_attributed_value||0))}</p>{l.salary_attribution_kind==="balance"&&<p>Baixas: {formatCurrency(Number(l.financial_entry?.value_paid||0))}</p>}</div>)}</CardContent></Card>}
                 {Object.entries(byEmployee).map(([key, data]) => {
                   const employee = data.items[0]?.employee_name || key;
-                  const financial = data.financial?.financial_entry;
+                  const financial = data.financial?.salary_attribution_kind?null:data.financial?.financial_entry;
                   const paid = Number(financial?.value_paid || 0);
                   const value = Number(financial?.value || data.total);
                   return <Card key={key}>
@@ -206,9 +210,9 @@ export function ProductionClosingTab() {
 
                 {selectedClosing.status === 'aberto' ? <div className="space-y-3 rounded-xl border p-3">
                   <div><Label>Vencimento das contas a pagar</Label><Input type="date" value={confirmDueDate} onChange={e => setConfirmDueDate(e.target.value)} /></div>
-                  <p className="text-xs text-muted-foreground">Ao confirmar, será utilizada a regra de produção existente: uma obrigação por operador com valor positivo. O fixo ainda não é aplicado automaticamente; confira a prévia salarial para evitar duplicidade. Nenhum pagamento será realizado aqui.</p>
+                  <p className="text-xs text-muted-foreground">Na quinzena completa, utilize a apuração salarial integrada. Nos períodos manuais, a confirmação abaixo permanece restrita à produção. Nenhum pagamento será realizado aqui.</p>
                   <div className="flex gap-2">
-                    <Button className="flex-1" disabled={confirming || !confirmDueDate} onClick={() => void handleConfirm(selectedClosing.id)}><ArrowRight className="h-4 w-4 mr-2" />{confirming ? 'Enviando...' : 'Confirmar → Financeiro'}</Button>
+                    {exactSalaryPeriod?<Button className="flex-1" onClick={()=>{setSalaryPreviewDate(selectedClosing.end_date);setSelectedClosing(null);}}><ArrowRight className="h-4 w-4 mr-2"/>Apurar salário → Financeiro</Button>:<Button className="flex-1" disabled={confirming || !confirmDueDate} onClick={() => void handleConfirm(selectedClosing.id)}><ArrowRight className="h-4 w-4 mr-2" />{confirming ? 'Enviando...' : 'Confirmar somente produção'}</Button>}
                     <Button variant="destructive" onClick={() => void handleDelete(selectedClosing.id)}><Trash2 className="h-4 w-4" /></Button>
                   </div>
                 </div> : <Alert><CircleDollarSign className="h-4 w-4" /><AlertDescription>O pagamento deste fechamento é controlado pelo Financeiro. Alterações de valor pago são refletidas automaticamente neste status.</AlertDescription></Alert>}

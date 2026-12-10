@@ -10,14 +10,20 @@ import {selectSalaryTerm,fixedFortnightAmount,salarySourceGroups,salaryCandidate
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import type {ProductionClosing} from '@/hooks/useProductionClosing';
 
-type Props={closings:ProductionClosing[]; initialDate:string; onClose:()=>void};
+type Props={closings:ProductionClosing[]; initialDate:string; onClose:()=>void; onConfirmed:()=>void};
+type Plan={gross:number;attributed:number;remaining:number;rows:{name:string;gross:number;attributed:number;remaining:number}[]};
 const dateLabel=(v:string)=>v.split('-').reverse().join('/');
-export function SalaryClosingPreview({closings,initialDate,onClose}:Props){
+export function SalaryClosingPreview({closings,initialDate,onClose,onConfirmed}:Props){
  const [date,setDate]=useState(initialDate);
  const [reload,setReload]=useState(0);
  const [data,setData]=useState<{terms:SalaryTerm[];sources:SalarySource[]|null;candidates:SalaryCandidate[]}|null>(null);
  const [error,setError]=useState('');
  const [splits,setSplits]=useState<Record<string,string>>({});
+ const [selected,setSelected]=useState<string[]>([]);
+ const [due,setDue]=useState(salaryCivilDate());
+ const [plan,setPlan]=useState<Plan|null>(null);
+ const [busy,setBusy]=useState(false);
+ const [message,setMessage]=useState('');
  const period=salaryFortnightForDate(date);
  const matches=closings.filter(c=>c.start_date===period.sourceStart&&c.end_date===period.sourceEnd);
  const closure=matches.length===1?matches[0]:undefined;
@@ -25,7 +31,7 @@ export function SalaryClosingPreview({closings,initialDate,onClose}:Props){
  const periodStart=period.sourceStart,periodEnd=period.sourceEnd;
  useEffect(()=>{
   const controller=new AbortController();const signal=controller.signal;
-  setData(null);setError('');setSplits({});
+  setData(null);setError('');setSplits({});setSelected([]);setPlan(null);setMessage('');
   async function load(){
    try{
     // The existing admin-only RPC is the authority for salary terms.
@@ -53,13 +59,32 @@ export function SalaryClosingPreview({closings,initialDate,onClose}:Props){
  const unmatched=grouped.filter(g=>!g.employeeId||!resolvedIds.has(g.employeeId));
  const sourceSum=grouped.reduce((a,g)=>a+g.total,0);
  const sourceValid=!!closure&&!!data?.sources?.length&&Math.abs(sourceSum-Number(closure.total_value))<1e-8;
+ async function submit(confirm:boolean){
+  if(!closureId||!data||busy||!due)return;
+  const first:Record<string,string>={};
+  for(const id of contacts){
+   const {term,state}=selectSalaryTerm(data.terms.filter(t=>t.contact_id===id),period);
+   if(term.mode==='fixed'&&state==='effective'){
+    if(fixedFortnightAmount(term.monthly_amount!,splits[id]||'',period)===null){setMessage('Informe a divisão acordada dos salários fixos.');return;}
+    first[id]=splits[id].replace(',','.');
+   }
+  }
+  setBusy(true);setMessage('');
+  try{
+   const {data:result,error}=await (supabase.rpc as any)('integrated_salary_closing',{p_closing_id:closureId,p_due_date:due,p_first:first,p_prior:selected,p_expected:confirm?plan:null});
+   if(error)throw error;
+   if(result.confirmed){setPlan(null);setMessage('Apuração confirmada. Somente o saldo devido foi lançado.');onConfirmed();onClose();}
+   else setPlan(result.plan);
+  }catch(e:any){setPlan(null);const errors:Record<string,string>={salary_fixed_effective_date_required:'Confirme a vigência dos salários fixos em Financeiro > Contatos > Remuneração.',salary_monthly_split_conflict:'A divisão mensal difere da já confirmada para a outra quinzena.',salary_period_not_complete:'A quinzena ainda não terminou ou o período não é exato.',salary_prior_exceeds_gross:'Os lançamentos selecionados excedem o salário devido.',salary_prior_entry_invalid:'Um lançamento selecionado já foi atribuído ou não é elegível.',salary_card_use_date_invalid:'Confira a data real de utilização do cartão.',salary_cash_payment_unproven:'O pagamento em dinheiro/Pix não tem baixa integral comprovada nesta quinzena.',salary_preview_changed:'Os dados mudaram; gere nova prévia.',salary_source_identity_ambiguous:'Há apontamentos sem identidade inequívoca; revise as fontes.',salary_overlapping_closing:'Há outro fechamento sobreposto.',salary_term_changes_mid_period:'Há alteração de vigência dentro da quinzena; revise a definição.'};setMessage(errors[e?.message]||'Não foi possível confirmar a operação. Atualize e confira o fechamento antes de repetir.');}
+  finally{setBusy(false);}
+ }
  const stateLabels={effective:'Vigência confirmada',pending:'Vigência não definida',change:'Mudança dentro da quinzena — revisar',future:'Vigência posterior à quinzena'};
- return <Dialog open onOpenChange={v=>{if(!v)onClose();}}>
+ return <Dialog open onOpenChange={v=>{if(!v&&!busy)onClose();}}>
   <DialogContent className="max-w-2xl max-h-[88dvh] overflow-y-auto">
-   <DialogHeader><DialogTitle>Apuração salarial — prévia</DialogTitle><DialogDescription>Consulta integrada ao fechamento de Produção e aos contatos do Financeiro. Não cria obrigação, baixa ou folha paralela.</DialogDescription></DialogHeader>
+   <DialogHeader><DialogTitle>Apuração salarial — prévia</DialogTitle><DialogDescription>Apuração integrada ao fechamento existente. Confira os valores e confirme somente o saldo devido.</DialogDescription></DialogHeader>
    <div className="space-y-2">
-    <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>setDate(salaryCivilDate())}>Quinzena atual</Button><Button size="sm" variant="outline" onClick={()=>setDate(previousSalaryFortnight(salaryCivilDate()).competenceStart)}>Última encerrada</Button><Button size="sm" variant="ghost" onClick={()=>setReload(n=>n+1)}>Atualizar</Button></div>
-    <Label htmlFor="salary-preview-date">Data dentro da quinzena</Label><Input id="salary-preview-date" type="date" value={date} onChange={e=>{if(e.target.value){try{salaryFortnightForDate(e.target.value);setDate(e.target.value);}catch{}}}}/>
+    <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>setDate(salaryCivilDate())}>Quinzena atual</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>setDate(previousSalaryFortnight(salaryCivilDate()).competenceStart)}>Última encerrada</Button><Button size="sm" variant="ghost" disabled={busy} onClick={()=>setReload(n=>n+1)}>Atualizar</Button></div>
+    <Label htmlFor="salary-preview-date">Data dentro da quinzena</Label><Input id="salary-preview-date" type="date" disabled={busy} value={date} onChange={e=>{if(e.target.value){try{salaryFortnightForDate(e.target.value);setDate(e.target.value);}catch{}}}}/>
     <p className="text-sm">Competência: {dateLabel(period.competenceStart)} a {dateLabel(period.competenceEnd)}.</p>
     <p className="text-xs text-muted-foreground">Apontamentos: {dateLabel(periodStart)} a {dateLabel(periodEnd)}. {periodEnd>=salaryCivilDate()?'Quinzena em curso.':''}</p>
     <p className="text-sm">{matches.length>1?'Mais de um fechamento para a janela: produção não consolidada nesta prévia.':closure?'Fechamento existente: '+closure.status:'Sem fechamento exato para a janela. Produção ainda não apurada — não equivale a zero.'}</p>
@@ -79,19 +104,25 @@ export function SalaryClosingPreview({closings,initialDate,onClose}:Props){
      {term.mode==='fixed'&&term.monthly_amount!==null&&<div className="space-y-1">
       <p className="text-sm">Valor mensal: {formatCurrency(Number(term.monthly_amount))}</p>
       <Label htmlFor={'first-half-'+id}>Valor da primeira quinzena (R$) — simulação</Label>
-      <Input id={'first-half-'+id} inputMode="decimal" value={splits[id]||''} placeholder="Informe o valor acordado" onChange={e=>setSplits(s=>({...s,[id]:e.target.value}))}/>
+      <Input id={'first-half-'+id} inputMode="decimal" value={splits[id]||''} placeholder="Informe o valor acordado" disabled={busy} onChange={e=>{setPlan(null);setSplits(s=>({...s,[id]:e.target.value}));}}/>
       <p className="text-sm">Bruto simulado desta quinzena: {fixed===null?'Não definido':formatCurrency(fixed)}. {state!=='effective'?'Vigência pendente de confirmação.':''}</p>
      </div>}
      <details className="text-sm"><summary>Lançamentos salariais existentes para conferência ({related.length})</summary>
-      {related.map(e=><div key={e.id} className="border-t py-2 text-xs"><p>{e.description} — {formatCurrency(Number(e.value))} (baixas {formatCurrency(Number(e.value_paid))})</p><p>{salaryCandidateDates(e,period).map(d=>d.label+': '+dateLabel(d.date)).join(' · ')}</p></div>)}
-      <p className="text-xs text-muted-foreground">São candidatos por data e contato, não pagamentos imputados. Não são descontados automaticamente.</p>
+      {related.map(e=><div key={e.id} className="border-t py-2 text-xs"><label className="flex gap-2 items-start"><input type="checkbox" disabled={busy||closure?.status!=='aberto'} checked={selected.includes(e.id)} onChange={ev=>{setPlan(null);setSelected(s=>ev.target.checked?[...s,e.id]:s.filter(x=>x!==e.id));}}/><span>Atribuir integralmente a esta quinzena</span></label><p>{e.description} — {formatCurrency(Number(e.value))} (baixas {formatCurrency(Number(e.value_paid))})</p><p>{salaryCandidateDates(e,period).map(d=>d.label+': '+dateLabel(d.date)).join(' · ')}</p></div>)}
+      <p className="text-xs text-muted-foreground">Selecione somente despesas que efetivamente pagaram esta quinzena. O Core confere data, contato, valor e vínculo. Não gera outra baixa.</p>
      </details>
     </section>;
    })}
    {sourceValid&&unmatched.length>0&&<section className="rounded border p-3 text-sm"><strong>Produção sem vínculo salarial inequívoco</strong>{unmatched.map((g,i)=><p key={i}>{g.name}: {formatCurrency(g.total)}</p>)}</section>}
-   <p className="text-xs text-muted-foreground">A confirmação de salário fixo e a imputação de despesas existentes exigem integração da liquidação salarial. O fechamento de produção atual permanece disponível, sem alteração de seus valores.</p>
+   <p className="text-xs text-muted-foreground">A confirmação integrada preserva a produção e gera apenas o saldo salarial. Pagamentos por cartão permanecem como dívida da fatura no Financeiro.</p>
    </>}
-   <Button variant="outline" onClick={onClose}>Fechar prévia</Button>
+   {closure?.status==='aberto'&&data&&sourceValid&&<div className="space-y-2 border rounded-lg p-3">
+    <Label htmlFor="salary-due">Vencimento do saldo salarial</Label><Input id="salary-due" type="date" disabled={busy} value={due} onChange={e=>{setPlan(null);setDue(e.target.value);}}/>
+    <Button disabled={busy||!due} onClick={()=>void submit(false)}>Calcular apuração definitiva</Button>
+    {plan&&<div className="space-y-2"><strong>Conferência do Core</strong>{plan.rows.map((row,i)=><p key={i} className="text-sm">{row.name}: devido {formatCurrency(Number(row.gross))} · recebido {formatCurrency(Number(row.attributed))} · saldo {formatCurrency(Number(row.remaining))}</p>)}<p>Saldo total: <strong>{formatCurrency(Number(plan.remaining))}</strong></p><Button disabled={busy} onClick={()=>{if(window.confirm('Confirmar esta apuração e gerar somente o saldo no Financeiro?'))void submit(true);}}>Confirmar → Financeiro</Button></div>}
+   </div>}
+   {message&&<p role="status" className="text-sm">{message}</p>}
+   <Button variant="outline" disabled={busy} onClick={onClose}>Fechar apuração</Button>
   </DialogContent>
  </Dialog>;
 }

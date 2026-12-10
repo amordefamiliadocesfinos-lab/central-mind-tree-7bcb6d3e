@@ -7,6 +7,8 @@ export interface ProductionClosingFinancialEntry {
   closing_id: string;
   employee_name: string;
   financial_entry_id: string;
+  salary_attribution_kind?: 'balance'|'cash'|'card'|null;
+  salary_attributed_value?: number|null;
   financial_entry?: {
     id: string;
     description: string;
@@ -68,7 +70,7 @@ export function useProductionClosing() {
           process:processes(id, name)
         ),
         financial_links:production_closing_financial_entries(
-          id,closing_id,employee_name,financial_entry_id,
+          id,closing_id,employee_name,financial_entry_id,salary_attribution_kind,salary_attributed_value,
           financial_entry:financial_entries(
             id,description,value,value_paid,due_date,payment_date,lifecycle_status
           )

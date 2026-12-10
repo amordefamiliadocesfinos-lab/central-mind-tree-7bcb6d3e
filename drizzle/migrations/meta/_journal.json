@@ -344,6 +344,13 @@
       "when": 1796918400001,
       "tag": "0048_crm_simple_confirmation_triage",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1796918400002,
+      "tag": "0049_fin_integrated_salary_closing",
+      "breakpoints": true
     }
   ]
 }
