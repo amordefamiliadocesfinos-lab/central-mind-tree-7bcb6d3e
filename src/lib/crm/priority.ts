@@ -264,7 +264,7 @@ export function compareCrmPriority(a: CrmPriorityInput, b: CrmPriorityInput, now
 /** R03: a etiqueta continua deliberada; apenas fatos posteriores pedem revisão.
  * Não muda a prioridade canônica, não remove etiqueta e não autoriza envio. */
 export function getCrmOutOfQueueReview(
-  input: CrmPriorityInput & { official_task_present?: boolean; commercial_opt_out?: boolean },
+  input: CrmPriorityInput & { official_task_present?: boolean; commercial_opt_out?: boolean; post_exclusion_irrelevant?: boolean },
   excludedAt: string | null | undefined,
   now = new Date(),
 ): 'new_inbound' | 'due_commitment' | null {
@@ -272,7 +272,7 @@ export function getCrmOutOfQueueReview(
   if (boundary === null || boundary > now.getTime() || input.commercial_opt_out) return null;
   const inbound = asTime(input.last_inbound_at);
   const outbound = asTime(input.last_outbound_at);
-  if (input.needs_reply && inbound !== null && inbound > boundary
+  if (!input.post_exclusion_irrelevant && input.needs_reply && inbound !== null && inbound > boundary
     && inbound <= now.getTime() && (outbound === null || inbound > outbound)) return 'new_inbound';
   const priority = getCrmPriority(input, now);
   const due = (value?: string | null) => {
