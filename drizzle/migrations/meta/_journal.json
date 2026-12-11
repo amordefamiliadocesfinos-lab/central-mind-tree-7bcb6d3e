@@ -421,6 +421,13 @@
       "when": 1797029241490,
       "tag": "0059_fin_op03_e042_verify_0058",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797029241491,
+      "tag": "0060_fin_op03_bank_statement_import",
+      "breakpoints": true
     }
   ]
 }

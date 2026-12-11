@@ -472,9 +472,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [writerRefresh,setWriterRefresh]=useState(0);
   useEffect(()=>{
     let active=true;setWriterReady(false);
-    if(open) void Promise.resolve((supabase.rpc as any)('fin_e3_statement_writer_status_v1')).then(({data,error})=>{if(active)setWriterReady(!error&&data?.contract==='fin-e3-statement-v1'&&data?.ready===true);},()=>{if(active)setWriterReady(false);});
+    if(open&&originType==='banco'&&accountId&&accounts.some(a=>a.id===accountId&&a.type==='banco'&&a.is_active)) void Promise.resolve((supabase.rpc as any)('fin_e3_statement_writer_status_v1')).then(({data,error})=>{if(active)setWriterReady(!error&&data?.contract==='fin-e3-statement-v1'&&data?.ready===true);},()=>{if(active)setWriterReady(false);});
     return ()=>{active=false;};
-  },[open,writerRefresh]);
+  },[open,writerRefresh,originType,accountId,accounts]);
   const submitting=useRef(false);
   const [reviewRequired,setReviewRequired]=useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -696,7 +696,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         for(const m of movementCandidates){
           const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
           const remaining=remainingCents(decimalSource(e?.value),decimalSource(e?.value_paid));
-          const eligible=!isCreditCard&&!m.import_hash&&m.account_id===accountId&&m.movement_date===r.date&&amount!==null&&exactMoneyCents(decimalSource(m.value))===amount&&e?.lifecycle_status==='active'&&!e?.is_conciliated&&(!e?.account_id||e.account_id===accountId)&&remaining!==null;
+          const eligible=!isCreditCard&&!m.import_hash&&m.account_id===accountId&&m.movement_date===r.date&&amount!==null&&exactMoneyCents(decimalSource(m.value))===amount&&e?.lifecycle_status==='active'&&(!e?.account_id||e.account_id===accountId)&&remaining!==null;
           candidates.push({id:m.id,entryId:m.entry_id,mode:'movement',description:e?.description||'Movimento existente',date:m.movement_date,value:String(m.value),accountId:m.account_id,eligible,reason:eligible?'Associar evidência ao movimento, sem criar nova movimentação.':m.import_hash?'Movimento já possui identificador de importação.':'Data, conta, valor ou estado incompatível com associação.'});
         }
         candidateCount=candidates.length;
@@ -969,7 +969,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   };
 
   const handleImport = async () => {
-    if(submitting.current||readingRef.current||reviewRequired||blockedPreview||!writerReady)return;
+    if(isCreditCard||!accounts.some(a=>a.id===accountId&&a.type==='banco'&&a.is_active)||submitting.current||readingRef.current||reviewRequired||blockedPreview||!writerReady)return;
     const selected=rows.filter(r=>r.selected);
     const linked=selected.filter(r=>r.reconciliationMode==='entry'||r.reconciliationMode==='movement');
     const targets=linked.map(r=>r.candidates?.find(c=>c.eligible&&c.id===r.chosenCandidate&&c.mode===r.reconciliationMode)?.entryId);
@@ -1328,7 +1328,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               </Table>
             </div>
 
-            {!writerReady&&<div role="status" className="text-sm text-muted-foreground">Gravação bloqueada: o escritor transacional precisa estar disponível e autorizado no Core. A conferência continua somente leitura. <Button size="sm" variant="outline" disabled={importing} onClick={()=>setWriterRefresh(n=>n+1)}>Verificar liberação</Button></div>}
+            {!writerReady&&<div role="status" className="text-sm text-muted-foreground">Gravação bancária disponível ao proprietário em conta bancária ativa. Cartões utilizam a ferramenta OFX específica; caixa físico permanece em conferência. <Button size="sm" variant="outline" disabled={importing} onClick={()=>setWriterRefresh(n=>n+1)}>Verificar liberação</Button></div>}
             <div className="rounded border p-2 text-sm space-y-1"><strong>{selectedSummary.count} linha(s) selecionada(s)</strong>{selectedSummary.valid&&<p>{isCreditCard?'Compras em aberto':'Entradas a registrar'}: {moneyCents(isCreditCard?selectedSummary.outgoing:selectedSummary.incoming)}{!isCreditCard&&<> · Saídas a registrar: {moneyCents(selectedSummary.outgoing)} · Movimentos existentes (sem nova movimentação): {moneyCents(selectedSummary.existing)}</>}</p>}<p className="text-xs text-muted-foreground">Prévia da seleção, não é saldo bancário nem confirmação de gravação.</p></div>
             <p className="text-xs text-muted-foreground">Seleção de até 300 linhas por lote. Conciliação não reclassifica categoria/contato da obrigação existente. Vínculo direto a pedido permanece em revisão.</p>
             {reviewRequired && <p role="alert" className="text-sm text-destructive">Resultado não confirmado. Confira o Financeiro antes de fechar e reler o arquivo.</p>}

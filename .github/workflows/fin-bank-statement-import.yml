@@ -1,0 +1,35 @@
+name: Finance E04.3 bank statement PostgreSQL
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0060_fin_op03_bank_statement_import.sql'
+      - 'supabase/tests/fin_bank_statement_import_disposable.sql'
+      - '.github/workflows/fin-bank-statement-import.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -X -v ON_ERROR_STOP=1 -f supabase/tests/fin_bank_statement_import_disposable.sql
