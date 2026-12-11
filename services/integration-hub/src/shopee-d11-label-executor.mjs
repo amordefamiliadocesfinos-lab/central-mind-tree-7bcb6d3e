@@ -89,10 +89,21 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     if(r?.ok!==true||r.payload?.status!=='ok'||!id(r.payload.document_id))return {ok:false};
     documentId=r.payload.document_id;return r;
    };
+   // Read-only calls are scoped by the verified candidate and fresh live detail.
+   // Do not spend the observation window repeating a remote scope read before
+   // each read-only Shopee request. All writes still recheck the Core.
+   const readOnlyPaths=new Map([
+    ['/api/v2/order/get_order_detail','GET'],
+    ['/api/v2/logistics/get_shipping_document_parameter','POST'],
+    ['/api/v2/logistics/get_shipping_document_result','POST'],
+    ['/api/v2/logistics/get_tracking_number','GET'],
+    ['/api/v2/logistics/download_shipping_document','POST'],
+   ]);
    const guardedFetch=async(url,opts)=>{
-    if(!await same())throw Error('d11_label_scope_changed');
     const u=new URL(url);
     if(u.origin!=='https://partner.shopeemobile.com')throw Error('d11_label_origin');
+    const readOnly=readOnlyPaths.get(u.pathname)===String(opts?.method??'GET').toUpperCase();
+    if(!within()||(!readOnly&&!await same()))throw Error('d11_label_scope_changed');
     if(u.pathname==='/api/v2/logistics/create_shipping_document'&&!attemptId)throw Error('d11_label_claim_required');
     return fetchImpl(url,{...opts,redirect:'error',signal:AbortSignal.timeout(timeout())});
    };
