@@ -99,6 +99,6 @@ test('D11 distinguishes projection and verify refusal without leaking order data
  assert.equal((await f.run(scope)).ok,false);
  assert.ok(f.diagnostics.some(x=>x.stage==='verify'&&x.reason==='bridge_unavailable'));
  const g=fixture();g.batch.mappings=[];assert.equal((await g.run(scope)).ok,false);
- assert.ok(g.diagnostics.some(x=>x.stage==='projection'&&x.reason==='reconciliation_not_verified'));
+ assert.ok(g.diagnostics.some(x=>x.stage==='projection'&&x.reason==='reconciliation_not_verified'&&x.mode==='reconcile'&&x.blockers.includes('item_0:mapping_needs_mapping')));
  assert.ok([...f.diagnostics,...g.diagnostics].every(x=>!JSON.stringify(x).includes(S)));
 });
