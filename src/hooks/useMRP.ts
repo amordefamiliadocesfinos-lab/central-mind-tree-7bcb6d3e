@@ -1,11 +1,11 @@
 import { useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
+import { isPendingOperationalDemand, physicalIdentityKey } from '@/lib/operations/operationalDemand';
+export { physicalIdentityKey } from '@/lib/operations/operationalDemand';
 
 const db = supabase as any;
-const SIMPLE_VARIANT_KEY = '__simple__';
 const OPEN_PURCHASE_STATUSES = ['confirmado', 'em_transito', 'parcialmente_recebido'] as const;
-export const physicalIdentityKey = (productId: string, variantId: string | null) => `${productId}:${variantId ?? SIMPLE_VARIANT_KEY}`;
 
 export interface ProductionDemandOrigin { order_id: string; reference: string; quantity: number; due_date: string | null; }
 export interface ProductionNeed {
@@ -116,10 +116,7 @@ export function useMRP() {
     `).is('deleted_at', null);
     if (ordersError || !orders) { console.error('Erro ao buscar demanda do planejamento:', ordersError); return { production: [] as ProductionNeed[], materials: [] as MaterialNeed[] }; }
 
-    const activeOrders = (orders as any[]).filter(order =>
-      !['cancelado', 'concluido', 'entregue'].includes(order.status) &&
-      !['finalized', 'finalizado', 'concluido', 'cancelado'].includes(order.operational_status || '')
-    );
+    const activeOrders = (orders as any[]).filter(isPendingOperationalDemand);
     const demandRows = activeOrders.flatMap(order => (order.items || []).filter((item: any) => item.product_id).map((item: any) => ({
       order_id: order.id, product_id: item.product_id, variant_id: item.variant_id || null,
       quantity: Number(item.quantity || 0), product: item.product, variant: item.variant,

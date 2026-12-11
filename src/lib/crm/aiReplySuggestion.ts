@@ -20,6 +20,7 @@ import {
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
+import { lookupRegisteredAvailability } from './registeredAvailability';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
@@ -40,6 +41,7 @@ export interface SuggestCrmReplyOptions {
   knowledgeFetcher?: (platformId?: string | null) => Promise<CrmKnowledgeContext['items']>;
   invoke?: (payload: unknown) => Promise<any>;
   priceLookup?: typeof lookupOfficialWhatsappPriceQuote;
+  availabilityLookup?: typeof lookupRegisteredAvailability;
 }
 
 const PASSIVE_OBJECTION_CLOSE = /\b(?:aguard(?:amos|o) (?:o )?seu retorno|fic(?:o|amos) no aguardo(?: do seu retorno)?|quando tiver novidades|quando puder(?:,)? (?:me )?cham[ae]|quando conseguir(?:,)? (?:me )?avis[ae])\b/i;
@@ -452,6 +454,15 @@ async function suggestCrmReplyCore(
       pending.unshift(m.content);
     }
     const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    // Availability only for the pending stock request; keep other outstanding commercial needs intact.
+    if (!isCrmCurrentPriceQuestion(question)
+      && !/\b(pix|pagamento|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question)) {
+      const live = await (options?.availabilityLookup ?? lookupRegisteredAvailability)(pending.join(' '));
+      if (live) {
+        return {reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
+          tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'};
+      }
+    }
     if (/\btrufas?\b/.test(question) && /\bsabores?\b/.test(question)
       && !isCrmCurrentPriceQuestion(question)
       && !/\b(pix|pagamento|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question)) {
