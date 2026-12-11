@@ -1,6 +1,7 @@
 export type CrmUnsupportedLiveDataKind =
   | 'current_price'
   | 'current_stock'
+  | 'current_production'
   | 'current_discount'
   | 'current_freight'
   | 'current_delivery_eta';
@@ -23,6 +24,13 @@ export function isCrmCurrentStockQuestion(message: string | null | undefined): b
   return /\b(estoque|disponibilidade|disponivel|disponiveis|tem pronta entrega|pronta entrega|tem agora)\b/.test(normalize(String(message ?? '')));
 }
 
+/** Production planning, not a confirmed delivery promise. */
+export function isCrmProductionQuestion(message:string|null|undefined):boolean{
+  const text=normalize(String(message??''));
+  return /\b(?:consegue[m]?|conseguiria[m]?|pode[m]?|podem|podemos|daria para|da para)\s+(?:produzir|fabricar)\b|\b(?:producao programada|prazo de producao|quando (?:fica|ficam|estara|estarao) pronto[s]?)\b/.test(text)
+    || /\b(?:tem|teria|terao|disponiveis?)\b[\s\S]*\b(?:amanha|semana que vem|proxima semana|para (?:segunda|terca|quarta|quinta|sexta|sabado|domingo))\b/.test(text);
+}
+
 /**
  * Detecta perguntas cujo fato atual NÃO está presente no CrmAiContext.
  * Pedido e pagamento ficam fora desta lista porque o contexto já transporta
@@ -41,6 +49,9 @@ export function getUnsupportedCrmLiveDataRequirement(
   }
   if (/\b(prazo de entrega|previsao de entrega|quando chega|quando entrega|chega quando|entrega quando)\b/.test(text)) {
     return { kind: 'current_delivery_eta', reason: 'Previsão/prazo operacional atual deve vir da fonte logística viva.' };
+  }
+  if (isCrmProductionQuestion(text)) {
+    return {kind:'current_production',reason:'Produção futura depende da programação oficial e confirmação de Operações.'};
   }
   if (isCrmCurrentStockQuestion(text)) {
     return { kind: 'current_stock', reason: 'Estoque/disponibilidade atual deve vir da fonte de estoque viva.' };

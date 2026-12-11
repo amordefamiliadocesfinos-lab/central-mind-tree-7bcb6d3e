@@ -1,12 +1,16 @@
 import { supabase } from '@/integrations/supabase/client';
 import { isFinishedAvailabilityProduct, projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { normalizeSaleSearch } from './saleProductSearch';
+import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
+import { directCommercialDate } from '@/lib/operations/commercialPricing';
+import { isCrmProductionQuestion } from './dynamicLiveData';
 
 export type AvailabilityLookupResult = {reply:string|null;reason:string};
 export type AvailabilityReader = {
   catalog:()=>Promise<AvailabilityProduct[]>;
   variants:(productId:string)=>Promise<AvailabilityVariant[]>;
   snapshot:(productId:string)=>Promise<AvailabilitySnapshot>;
+  production?:(productId:string,variantId:string|null)=>Promise<ProductionPlanSnapshot>;
 };
 const normalize=(s:string)=>normalizeSaleSearch(s).replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor').replace(/\bartesanais\b/g,'artesanal').replace(/\b(\d+)\s*g\b/g,'$1g');
 const words=(s:string)=>normalize(s).replace(/[^a-z0-9]+/g,' ').trim();
@@ -45,7 +49,7 @@ function requestedPieces(question:string):number|null {
   const qty=matches.length===1?Number(matches[0][1]):NaN;
   return Number.isSafeInteger(qty)&&qty>0?qty:null;
 }
-/** Read fresh sources for every request. No writes, reservation, forecast or free model generation. */
+/** Read fresh sources. Production plan is consultative, not a capacity/ETA promise. No writes. */
 export async function prepareRegisteredAvailability(question:string,reader:AvailabilityReader):Promise<AvailabilityLookupResult|null> {
   try{
     const text=words(question);
@@ -79,6 +83,23 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     if(value.openIncidents)return reason(detail+' Existem ocorrências abertas de falta associadas à identidade. Conferir com Operações; não assumir disponibilidade.');
     const qty=requestedPieces(question);
     if(qty===null)return reason(detail+' Confirme a quantidade física solicitada. Leitura consultiva, não reserva.');
+    const future=isCrmProductionQuestion(question);
+    const shortage=Math.max(0,qty-value.planningBalance);
+    if((future||shortage>0)&&reader.production){
+      let plan:ProductionPlanObservation;
+      try{plan=observeProductionPlan(product.id,variant?.id??null,await reader.production(product.id,variant?.id??null),directCommercialDate());}
+      catch{plan={kind:'unknown',reason:'Não foi possível consultar a programação oficial.'};}
+      if(plan.kind==='unknown')return {reply:'Vou conferir a programação de produção e a disponibilidade de '+label+' antes de confirmar o atendimento e o prazo.',reason:detail+' '+plan.reason+' Capacidade futura não confirmada.'};
+      const projected=value.planningBalance+plan.programmed;
+      const planningDetail=' · programação lida '+plan.readAt+' · saldo restante das OPs '+plan.programmed+' un. (com data vigente '+plan.scheduled+', data vencida '+plan.overdue+', sem data '+plan.undated+') · datas de programação '+(plan.scheduledDates.join(', ')||'nenhuma')+' · saldo projetado após demanda '+projected+' un. · necessidade adicional imediata '+shortage+' un. · componentes cadastrados '+plan.componentCount+'.';
+      const answer=shortage===0
+        ? 'O saldo registrado comporta as '+qty+' unidades de '+label+'. Vou confirmar a disponibilidade e o prazo antes de assumir o compromisso.'
+        : plan.scheduled>0&&value.planningBalance+plan.scheduled>=qty
+          ? 'Há produção programada para '+label+' que, na projeção atual, pode atender à quantidade solicitada. Vou confirmar a execução e o prazo antes de assumir o compromisso.'
+          : 'Para as '+qty+' unidades de '+label+', preciso conferir a programação de reposição e a capacidade de produção antes de confirmar o prazo.';
+      return {reply:answer,reason:detail+planningDetail+' Planejamento não é estoque, reserva ou prazo confirmado. '+(plan.componentCount===0?'Sem componentes cadastrados para esta identidade. ':'Componentes cadastrados não comprovam disponibilidade de insumos. ')+'Capacidade produtiva não calculada.'};
+    }
+    if(future)return reason(detail+' Consulte a programação oficial antes de confirmar produção ou prazo.');
     const reply=value.planningBalance>=qty
       ? 'O saldo registrado neste momento comporta as '+qty+' unidades solicitadas de '+label+'. Vou confirmar a disponibilidade antes de reservar.'
       : 'Para as '+qty+' unidades solicitadas de '+label+', preciso conferir a reposição e a disponibilidade antes de confirmar o atendimento.';
@@ -116,8 +137,33 @@ export async function lookupRegisteredCatalogOptions(question:string):Promise<st
   const text=descriptions.filter(Boolean).join('; ');
   return text?'Opções cadastradas atualmente: '+text+'. A disponibilidade de cada opção precisa ser confirmada.':null;
 }
+type ProductionHeader={id:string;product_id:string|null;variant_id:string|null;target_quantity:number|null;status:string;physical_flow_mode:string;scheduled_date:string|null};
+type ProductionItem={id:string;production_order_id:string;product_id:string;variant_id:string|null;planned_quantity:number|null};
+type ProductionFact={id:string;production_order_id:string;product_id:string;variant_id:string|null;quantity:number|null;status:string};
+/** Flat, count-checked reads avoid truncated embedded item/fact arrays; all open OPs
+ * are considered because an OP may contain a secondary product/variant.
+ */
+async function readProductionPlan(productId:string,variantId:string|null):Promise<ProductionPlanSnapshot>{
+  const headers=await allRows<ProductionHeader>(()=>db.from('production_orders').select('id,product_id,variant_id,target_quantity,status,physical_flow_mode,scheduled_date',{count:'exact'}).in('status',['aberto','producao']));
+  const items:ProductionItem[]=[];const facts:ProductionFact[]=[];
+  for(let offset=0;offset<headers.length;offset+=100){
+    const ids=headers.slice(offset,offset+100).map(h=>h.id);
+    const [i,f]=await Promise.all([
+      allRows<ProductionItem>(()=>db.from('production_order_items').select('id,production_order_id,product_id,variant_id,planned_quantity',{count:'exact'}).in('production_order_id',ids)),
+      allRows<ProductionFact>(()=>db.from('production_facts').select('id,production_order_id,product_id,variant_id,quantity,status',{count:'exact'}).in('production_order_id',ids)),
+    ]);
+    items.push(...i);facts.push(...f);
+  }
+  const components=await allRows<{id:string}>(()=>{
+    const q=db.from('product_components').select('id',{count:'exact'}).eq('product_id',productId);
+    return variantId?q.eq('product_variant_id',variantId):q.is('product_variant_id',null);
+  });
+  const orders:ProductionPlanningOrder[]=headers.map(h=>({...h,items:items.filter(i=>i.production_order_id===h.id),facts:facts.filter(f=>f.production_order_id===h.id)}));
+  return {orders,componentCount:components.length,readAt:new Date().toISOString()};
+}
 export const lookupRegisteredAvailability=async(question:string):Promise<AvailabilityLookupResult|null>=>{
   const reader:AvailabilityReader={
+    production:readProductionPlan,
     catalog:async()=>{
       const {data:role,error}=await db.rpc('current_app_user_role');
       // Exact roles from the existing Operational users can read orders policy.
