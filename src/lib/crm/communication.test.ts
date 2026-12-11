@@ -1,4 +1,4 @@
-import { buildCrmCommunicationDecision, DEFAULT_BUILDING_COMMUNICATION_PROFILE, deriveCommercialSignals } from './communication';
+import { describeCrmDemandDecision, buildCrmCommunicationDecision, DEFAULT_BUILDING_COMMUNICATION_PROFILE, deriveCommercialSignals } from './communication';
 import type { CrmAiContext } from './aiContext';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -51,3 +51,11 @@ assert(deriveCommercialSignals(withMessage('Quero fazer novo pedido'), null).com
 assert(deriveCommercialSignals(withMessage('Olá'), null).commercialIntent !== 'repurchase', 'I: compra antiga sozinha não é recompra.');
 assert(buildCrmCommunicationDecision(withMessage('Quanto custa?'), result, { ...action, nextActionCode: null, noImmediateAction: true }).shouldReply, 'J: inbound atual pode exigir resposta sem próxima ação.');
 assert(deriveCommercialSignals(withMessage('Quero fechar 30 unidades'), null).commercialIntent === 'interest', 'K: inbound atual prevalece sobre memória antiga.');
+
+const demand = describeCrmDemandDecision(decision);
+assert(demand.intent === 'Interesse comercial' || demand.intent === 'Demanda não identificada', 'S4.4 reuses intent, never creates a result.');
+assert(describeCrmDemandDecision({...decision, commercialIntent:'unknown', commercialDirection:'unknown', ambiguity:'high'}).reviewRequired, 'S4.4 ambiguous context remains reviewable.');
+assert(describeCrmDemandDecision({...decision, commercialIntent:'payment', paymentState:'informed', decisionState:'verification_required'}).state === 'Conferência necessária', 'S4.4 payment statement does not confirm payment.');
+assert(describeCrmDemandDecision({...decision, commercialDirection:'purchase'}).direction === 'Compra pela empresa', 'S4.4 purchase is not a customer sale.');
+assert(describeCrmDemandDecision({...decision, commercialIntent:'post_sale', riskFlags:['no_immediate_action']}).reviewRequired, 'S4.4 retains risk signals.');
+assert(describeCrmDemandDecision({...decision, decisionState:'closed'}).state === 'Possível encerramento', 'S4.4 no closure authority.');
