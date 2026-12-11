@@ -24,6 +24,15 @@ export function prepareD11Observation(detail,scope,nowMs){
  if(detail?.response?.ok!==true||parseShopeeError(body)||typeof body?.request_id!=='string'||!REQUEST.test(body.request_id)
    ||!Array.isArray(rows)||rows.length!==1)return fail('observation_official_response_invalid');
  const o=rows[0],pkg=o?.package_list?.[0];
+ const terminal=['SHIPPED','TO_CONFIRM_RECEIVE','COMPLETED','CANCELLED'].includes(o?.order_status);
+ if(terminal){
+  if(o.order_sn!==scope.orderSn||!Number.isSafeInteger(o.create_time)||o.create_time<=scope.historyCutoff||o.create_time>Math.floor(nowMs/1000))return fail('observation_official_order_refused');
+  const order={...pick(o,orderFields)};
+  if(Array.isArray(o.item_list))order.item_list=o.item_list.map(i=>pick(i,fields));
+  if(Array.isArray(o.package_list))order.package_list=o.package_list.map(p=>pick(p,['package_number','logistics_status']));
+  const payload={response:{order_list:[order]}};
+  return {ok:true,terminal:true,payload,requestId:body.request_id,hash:sha256Hex(JSON.stringify(payload))};
+ }
  if(o?.order_sn!==scope.orderSn||!Number.isSafeInteger(o.create_time)||o.create_time<=scope.historyCutoff
    ||o.create_time>Math.floor(nowMs/1000)||typeof o.split_up!=='boolean'
    ||!Array.isArray(o.package_list)||o.package_list.length!==1||!PKG.test(pkg?.package_number??'')
@@ -100,7 +109,9 @@ export function createD11OfficialObservation({
    const receipt=await recordObservation({p_account:accountId,p_lease:leaseId,p_revision:revision,
     p_shop:s.shopId,p_order:s.orderSn,p_hash:prepared.hash,p_payload:prepared.payload,
     p_request:prepared.requestId,p_started:new Date(started).toISOString(),p_received:new Date(received).toISOString()});
-   if(!within()||receipt?.status!=='observation_recorded'||!UUID.test(receipt.observation_id??'')||!UUID.test(receipt.raw_id??''))
+   if(prepared.terminal===true&&receipt?.status==='terminal_closed'&&UUID.test(receipt.observation_id??'')&&UUID.test(receipt.raw_id??''))
+    return {ok:true,code:'observation_terminal_closed',observationId:receipt.observation_id,rawId:receipt.raw_id,orderSn:s.orderSn,shopId:s.shopId,ordersWritten:0,leaseReleased:true};
+   if(prepared.terminal===true||!within()||receipt?.status!=='observation_recorded'||!UUID.test(receipt.observation_id??'')||!UUID.test(receipt.raw_id??''))
     return fail('observation_receipt_unconfirmed');
    return {ok:true,code:'observation_recorded',observationId:receipt.observation_id,rawId:receipt.raw_id,
     orderSn:s.orderSn,shopId:s.shopId,ordersWritten:0};
