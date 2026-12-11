@@ -4,7 +4,7 @@ import { moneyCents } from '@/lib/financial/manualMoney';
 import { isOperationalDestination,getOperationalDestinationLabel } from '@/lib/orders/operationalDestination';
 import { ORDER_OPERATIONAL_STATUS } from '@/lib/orders/operationalStatus';
 import { resolveUnconfiguredSpecialCondition } from '@/lib/operations/commercialPricing';
-import { explicitInternalOrderReferences,requestedOrderFacts,isFreightPreparationQuestion,isPaymentMethodsQuestion,type ExistingOrderFact } from './commercialFulfillmentIntent';
+import { explicitInternalOrderReferences,requestedOrderFacts,isFreightPreparationQuestion,isPaymentMethodsQuestion } from './commercialFulfillmentIntent';
 import type { CrmKnowledgeFetcher } from './knowledgeContext';
 
 type Money=number|string|null;

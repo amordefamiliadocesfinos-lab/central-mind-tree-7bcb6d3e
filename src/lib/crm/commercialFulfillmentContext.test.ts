@@ -51,6 +51,7 @@ async function run(){
  assert(route('Posso parcelar em 3 vezes sem juros?')?.kind==='current_payment_terms','installments need live approval');
  assert((await suggestCrmReplyFromContext(ctx('Posso parcelar em 3 vezes sem juros?'),options)).reply===null,'no invented credit terms');
  assert((await suggestCrmReplyFromContext(ctx(q+' Posso parcelar?'),options)).reply===null,'mixed payment confirmation and new credit not swallowed');
+ assert((await suggestCrmReplyFromContext(ctx('Tem 100 trufas 30g disponíveis? Posso parcelar?'),{...options,availabilityLookup:async()=>{throw Error('no isolated stock response')}})).reply===null,'stock and credit preserved');
  const combined=await suggestCrmReplyFromContext(ctx('Qual o valor de 100 trufas 30g e quais são as formas de pagamento?'),{...options,priceLookup:async()=> 'Trufa 30g: referência oficial',knowledgeFetcher:fetcher});
  assert(combined.reply?.includes('referência oficial')&&combined.reply.includes(faq[1].answer),'price plus payment methods preserved');
  assert((await suggestCrmReplyFromContext(ctx(q),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null,'operator decision');

@@ -478,7 +478,7 @@ async function suggestCrmReplyCore(
       if (m.direction === 'inbound') pending.unshift(m.content);
     }
     const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-    if (!isCrmCurrentPriceQuestion(question)
+    if (!isCrmCurrentPriceQuestion(question) && !isCrmPaymentTermsQuestion(question)
       && !/\b(pix|pagamento|pago|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question.replace(/\bprazo de producao\b/g,''))) {
       try {
         const live = await (options?.availabilityLookup ?? lookupRegisteredAvailability)(pending.join(' '));
