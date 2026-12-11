@@ -14,7 +14,7 @@ const record={p_account:A,p_lease:L,p_revision:1,p_shop:123,p_order:S,p_hash:sha
  p_request:'req_1',p_started:iso(N-1000),p_received:iso(N)};
 const effect={...scope,shopId:123,orderSn:S,packageNumber:'PKG1',requestHash:'b'.repeat(64),observationId:I,effect:'ship'};
 function fixture(){
- const f={enabled:true,orders:[],admitted:true,lease:true,reads:0,calls:[],claim:{status:'claimed',fresh:true,attempt_id:I}};
+ const f={enabled:true,orders:[],admitted:true,lease:true,reads:0,calls:[],readerModes:[],batchReads:0,claim:{status:'claimed',fresh:true,attempt_id:I}};
  const state={channel_account_id:A,lease_id:L,lease_policy_revision:1,candidate_order_sn:S,halted_code:null,
  updated_at:iso(N-10000),lease_expires_at:iso(N+60000)};
  const core={from(table){f.reads++;const q={select(){return q},eq(){return q},limit(){return Promise.resolve({data:f.orders})},maybeSingle(){return Promise.resolve({data:table==='shopee_cycle_state'?state:{channel_account_id:A,order_sn:S,state:'pending'}})}};return q;},
@@ -31,9 +31,9 @@ function fixture(){
  action,history_cutoff:Math.floor(N/1000)-3600,expires_at:iso(N+60000),fiscal_mode:'cpf_no_invoice_step',shipping_mode:'simple_dropoff',document_type:'NORMAL_AIR_WAYBILL',work_budget_ms:48000}}),
  checkLease:async()=>({ok:f.lease}),
  prepareReconciliation:()=>async scope=>{
-  assert.equal(scope.expectedObservationId,I);
+  assert.equal(scope.expectedObservationId,I);f.readerModes.push(scope.verificationOnly);
   return {ok:true,orderSn:S,shopId:123,observationId:I,rawId:L,
-   readExistingBatch:async()=>({ok:true,payload:{channel_account_id:A,snapshots:[],mappings:[]}}),
+   readExistingBatch:async()=>{f.batchReads++;assert.equal(scope.verificationOnly,false);return {ok:true,payload:{channel_account_id:A,snapshots:[],mappings:[]}};},
    verifyCanonicalOrder:async p=>({ok:true,status:'verified_existing',channel_account_id:p.channel_account_id,order_number:p.order_number,order_id:I})};
  }})});
  f.call=({action,data,secret=SECRET})=>callCoreBridgeAction({action,data,url:CORE_BRIDGE_URL,secret,logger:()=>{},
@@ -99,6 +99,7 @@ test('D11 signed reconciliation actions pin receipt and reuse the existing proje
  quantity:2,commercial_quantity:1,physical_multiplier:2,unit_price:20,external_item_key:'fixture',
  item_id:'1',model_id:'2',mapping_id:I,composition_position:0}]};
  assert.equal((await f.adapters.verifyReconciliation(pinned,p)).status,'verified_existing');
+ assert.deepEqual(f.readerModes,[false,true]);assert.equal(f.batchReads,1);
  assert.equal(await f.adapters.verifyReconciliation(pinned,{...p,channel_account_id:L}),null);
  assert.equal(await f.adapters.verifyReconciliation(pinned,{...p,items:[]}),null);
  assert.deepEqual(f.calls,[]);
