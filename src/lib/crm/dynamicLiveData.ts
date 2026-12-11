@@ -1,10 +1,11 @@
-import { requestedOrderFacts } from './commercialFulfillmentIntent';
+import { requestedOrderFacts,isCrmPaymentTermsQuestion } from './commercialFulfillmentIntent';
 
 export type CrmUnsupportedLiveDataKind =
   | 'current_price'
   | 'current_stock'
   | 'current_production'
   | 'current_order'
+  | 'current_payment_terms'
   | 'current_discount'
   | 'current_freight'
   | 'current_delivery_eta';
@@ -63,6 +64,7 @@ export function getUnsupportedCrmLiveDataRequirement(
   if (/\b(desconto|promocao|oferta|condicao especial)\b/.test(text)) {
     return { kind: 'current_discount', reason: 'Desconto/condição comercial atual deve vir da fonte comercial viva.' };
   }
+  if (isCrmPaymentTermsQuestion(text)) return {kind:'current_payment_terms',reason:'Condição de parcelamento, crédito ou vencimento exige aprovação vigente; formas de pagamento não estabelecem prazo ou juros.'};
   if (isCrmCurrentPriceQuestion(text)) {
     return { kind: 'current_price', reason: 'Preço/valor vigente deve vir da fonte comercial viva.' };
   }

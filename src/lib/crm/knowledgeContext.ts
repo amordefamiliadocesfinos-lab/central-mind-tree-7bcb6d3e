@@ -1,5 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
-import { requestedOrderFacts } from './commercialFulfillmentIntent';
+import { requestedOrderFacts,isCrmPaymentTermsQuestion } from './commercialFulfillmentIntent';
 import { isCrmCurrentPriceQuestion, isCrmCurrentStockQuestion, isCrmProductionQuestion } from './dynamicLiveData';
 
 const db = supabase as any;
@@ -49,7 +49,7 @@ function normalize(value: string): string {
  */
 export function isDynamicCrmKnowledgeQuestion(message: string | null | undefined): boolean {
   const text = normalize(String(message ?? '').trim());
-  return Boolean(text) && (DYNAMIC_ONLY.test(text) || isCrmCurrentPriceQuestion(text) || isCrmCurrentStockQuestion(text) || isCrmProductionQuestion(text) || requestedOrderFacts(text).length>0);
+  return Boolean(text) && (DYNAMIC_ONLY.test(text) || isCrmCurrentPriceQuestion(text) || isCrmCurrentStockQuestion(text) || isCrmProductionQuestion(text) || requestedOrderFacts(text).length>0 || isCrmPaymentTermsQuestion(text));
 }
 
 function tokens(value: string): string[] {

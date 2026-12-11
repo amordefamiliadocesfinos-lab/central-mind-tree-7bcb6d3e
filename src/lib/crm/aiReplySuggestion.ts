@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
-import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts } from './commercialFulfillmentIntent';
+import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
@@ -396,7 +396,8 @@ async function suggestCrmReplyCore(
   });
   if(unsupportedLiveData?.kind==='current_order'){
     if((salesContext||deriveCrmCommercialDirection(context)==='other')&&context.contact?.relationshipType!=='fornecedor'
-      && !/\b(?:estoque|disponibilidade|disponiveis|produzir|fabricar|quanto custa|quanto fica|quanto sai|tabela de precos|promocao|condicao especial|chave pix)\b/.test(commercialText)){
+      && !isCrmPaymentTermsQuestion(commercialQuestion)&&!isPaymentMethodsQuestion(commercialQuestion)
+      && !/\b(?:estoque|disponibilidade|disponiveis|produzir|fabricar|precos?|quanto (?:custa|custaria|fica|ficaria|sai|sairia)|promocao|condicao especial|chave pix)\b/.test(commercialText)){
       try{return commercialResult(await (options?.orderFactsLookup??lookupExistingOrderFacts)(context.contact.id,commercialQuestion));}
       catch{/* no invented financial/logistics fact */}
     }
@@ -440,6 +441,10 @@ async function suggestCrmReplyCore(
               const optionsText=await (options?.catalogLookup??lookupRegisteredCatalogOptions)(question);
               productText=optionsText?' '+optionsText:' Preciso conferir as opções cadastradas.';
             } catch { productText=' Preciso conferir as opções cadastradas.'; }
+          }
+          if(isPaymentMethodsQuestion(question)){
+            const methods=await lookupCommercialInstructions(question,context.conversation?.platformId??null,options?.knowledgeFetcher??defaultCrmKnowledgeFetcher);
+            productText+=' '+(methods?.reply&&!hasUnverifiedPaymentCredentials(methods.reply)?methods.reply:'Preciso conferir as formas de pagamento vigentes.');
           }
           const reply = 'Olá! ' + quote + '.' + productText
             + ' Os valores são para atendimento direto pelo WhatsApp, sujeitos à confirmação da disponibilidade.'
@@ -485,7 +490,7 @@ async function suggestCrmReplyCore(
     }
   }
   if (unsupportedLiveData) {
-    const reason = unsupportedLiveData.kind==='current_discount'?specialConditionGuidance():unsupportedLiveData.kind==='current_freight'?unsupportedLiveData.reason+' Confira produtos, quantidades, apresentação e CEP de destino antes de solicitar cotação; não reutilizar custo ou frete histórico.':`${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
+    const reason = unsupportedLiveData.kind==='current_discount'?specialConditionGuidance():unsupportedLiveData.kind==='current_payment_terms'?unsupportedLiveData.reason+' Confira a condição específica antes de assumir compromisso.':unsupportedLiveData.kind==='current_freight'?unsupportedLiveData.reason+' Confira produtos, quantidades, apresentação e CEP de destino antes de solicitar cotação; não reutilizar custo ou frete histórico.':`${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
     return {
       reply: null,
       message: null,

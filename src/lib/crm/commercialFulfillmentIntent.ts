@@ -6,7 +6,7 @@ export function explicitInternalOrderReferences(message:string):string[]{
 export function requestedOrderFacts(message:string|null|undefined):ExistingOrderFact[]{
   const t=String(message??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
   const refs=explicitInternalOrderReferences(t);
-  const existing=refs.length>0||/\b(?:meu|nosso|este|esse|o) pedido\b/.test(t);
+  const existing=refs.length>0||/\b(?:meu|nosso|este|esse|o|do) pedido\b/.test(t);
   const facts:ExistingOrderFact[]=[];
   if(/\b(?:pagamento (?:confirmado|aprovado|recebido)|(?:confirmaram|receberam|confirmou|recebeu|caiu) (?:o |meu )?(?:pix|pagamento)|(?:pix|pagamento) (?:caiu|foi confirmado|foi recebido)|(?:ja )?(?:foi|esta) pago|ja paguei|ja fiz (?:o )?pix)\b/.test(t)||(existing&&/\b(?:pagamento|pago|recebimento)\b/.test(t)&&/\b(?:confirm|status|situacao|recebe|caiu|pago)/.test(t)))facts.push('payment');
   if(existing&&/\bfrete\b/.test(t))facts.push('freight');
@@ -22,4 +22,10 @@ export function isFreightPreparationQuestion(message:string|null|undefined):bool
 export function isPaymentMethodsQuestion(message:string|null|undefined):boolean{
   const t=String(message??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
   return /\b(?:quais? (?:sao )?(?:as )?(?:formas?|meios?|opcoes?) de pagamento|como (?:posso|podemos) pagar)\b/.test(t);
+}
+
+/** Credit, installments and due dates are not established by a payment-method FAQ. */
+export function isCrmPaymentTermsQuestion(message:string|null|undefined):boolean{
+  const t=String(message??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  return /\b(?:parcelamento|parcelar|parcelado|quantas vezes|em quantas parcelas|sem juros|com juros|prazo (?:de|para) paga(?:mento|r)|pagar a prazo|pagar depois|venda a prazo|credito a prazo|limite de credito|boleto (?:a prazo|para \d+ dias))\b/.test(t);
 }
