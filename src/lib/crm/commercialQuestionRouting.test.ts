@@ -41,6 +41,7 @@ async function run(){
   const options={
     priceLookup:async (message:string)=>{quotes++;return getOfficialWhatsappPriceQuote(rows,message,'2026-12-11')},
     knowledgeFetcher:async()=>{faqCalls++;return []},
+    availabilityLookup:async()=>null,
     invoke:async()=>{gatewayCalls++;throw Error('no live gateway in synthetic test')},
   };
   for(const expression of ['Quanto custa','Quanto sai','Quanto fica','Quanto ficaria','Quanto custaria','Quanto sairia']){

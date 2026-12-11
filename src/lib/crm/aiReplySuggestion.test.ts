@@ -311,6 +311,7 @@ async function run() {
     inbound('Quais vc tem em estoque hoje?'),
     inbound('Sss'),
   ]), {
+    availabilityLookup: async () => null,
     invoke: async () => { stockCalled = true; return { suggested_reply: 'Temos tradicional e morango hoje.' }; },
   });
   assert(currentStock.reply === null && !stockCalled,
@@ -443,21 +444,21 @@ async function run() {
   const absentRR02 = normalizeReplyResponse({ suggested_reply: null, reason: 'Sem resposta necessária.' });
   assert(guardPrematurePurchaseCommitment(absentRR02, repurchaseOptions) === absentRR02, 'RR02: não inventar resposta ausente');
 
-  // R05: catálogo estável não confirma estoque atual.
-  const flavorFaq = { id:'flavors', question:'Quais sabores de trufa vocês trabalham?', answer:'Trabalhamos com brigadeiro e beijinho.', category:'Produtos', keywords:['trufa','sabores'], platformId:null };
+  // R05 / CRM18: a rota viva substitui a lista estática de sabores.
   const stockAndFlavors = context({}, [inbound('Quais sabores de trufa vocês têm?'), inbound('Tem pronta entrega?')]);
-  const stockOptions = { knowledgeFetcher: async () => [flavorFaq], invoke: async () => { throw Error('R05 não gerar estoque'); } };
+  const stockOptions = {
+    availabilityLookup: async (question:string) => /sabores/i.test(question) ? {reply:'Brigadeiro e Beijinho são variantes cadastradas. Preciso conferir a disponibilidade.',reason:'Cadastro ativo, não estoque.'} : null,
+    knowledgeFetcher: async () => { throw Error('R05 não consultar FAQ estática'); },
+    invoke: async () => { throw Error('R05 não gerar estoque'); },
+  };
   const catalogOnly = await suggestCrmReplyFromContext(stockAndFlavors, stockOptions);
-  assert(catalogOnly.reply?.includes(flavorFaq.answer) && catalogOnly.reply.includes('preciso conferir'), 'R05 catálogo literal e estoque não confirmado');
-  assert((await suggestCrmReplyFromContext(stockAndFlavors, {...stockOptions, knowledgeFetcher:async()=>[]})).reply===null,'R05 fonte ausente');
-  assert((await suggestCrmReplyFromContext(stockAndFlavors, {...stockOptions, knowledgeFetcher:async()=>[flavorFaq,{...flavorFaq,id:'conflict'}]})).reply===null,'R05 fonte ambígua');
-  assert((await suggestCrmReplyFromContext(stockAndFlavors, {...stockOptions, knowledgeFetcher:async()=>[{...flavorFaq,answer:'Todos disponíveis hoje.'}]})).reply===null,'R05 FAQ não confirma estoque');
+  assert(catalogOnly.reply?.includes('Brigadeiro') && catalogOnly.reply.includes('Preciso conferir'), 'R05 catálogo vivo sem afirmar estoque');
+  assert((await suggestCrmReplyFromContext(stockAndFlavors, {...stockOptions, availabilityLookup:async()=>null})).reply===null,'R05 fonte ausente');
+  assert((await suggestCrmReplyFromContext(stockAndFlavors, {...stockOptions, availabilityLookup:async()=>({reply:null,reason:'identidade ambígua'})})).reply===null,'R05 fonte ambígua');
   assert((await suggestCrmReplyFromContext(context({},[inbound('Quais sabores de trufa e preço? Tem pronta entrega?')]),stockOptions)).reply===null,'R05 não omitir outra necessidade dinâmica');
   assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null,'R05 decisão operacional preservada');
-
-  assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,knowledgeFetcher:async()=>[{...flavorFaq,platformId:'other-channel'}]})).reply===null,'R05 FAQ de outro canal não serve');
   assert((await suggestCrmReplyFromContext(context({},[inbound('Quais sabores de trufa?'),outbound('Catálogo enviado.'),inbound('Tem pronta entrega?')]),stockOptions)).reply===null,'R05 não recuperar pergunta já respondida');
-  assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,knowledgeFetcher:async()=>{throw Error('fonte indisponível')}})).reply===null,'R05 falha da fonte mantém abstenção');
+  assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,availabilityLookup:async()=>{throw Error('fonte indisponível')}})).reply===null,'R05 falha da fonte mantém abstenção');
 
   // M. Normalização nunca envia mensagem nem inventa texto.
   const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
