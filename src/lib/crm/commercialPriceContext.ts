@@ -1,5 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
-import { validateDirectPriceTable, resolveDirectPriceReference, matchesDirectCommercialUnit, type DirectPriceTier, type DirectPriceTable } from '@/lib/operations/commercialPricing';
+import { validateDirectPriceTable, resolveDirectPriceReference, matchesDirectCommercialUnit, directCommercialDate, type DirectPriceTier, type DirectPriceTable } from '@/lib/operations/commercialPricing';
 
 type Tier = DirectPriceTier;
 type OfficialTable = DirectPriceTable;
@@ -59,7 +59,7 @@ function validateTable(table: OfficialTable | undefined, qty: number | null, uni
  */
 export function getOfficialWhatsappTierPrice(
   rows: CrmCommercialPriceRow[], productName: string, commercialQuantity: number,
-  today = new Date().toISOString().slice(0, 10),
+  today = directCommercialDate(),
 ): number | null {
   if (!Number.isSafeInteger(commercialQuantity) || commercialQuantity < 1) return null;
   const family = FAMILIES.find(item => item.name === productName);
@@ -74,7 +74,7 @@ export function getOfficialWhatsappTierPrice(
 /** Consulta somente os níveis oficialmente aprovados no próprio produto. */
 export type PricePresentation = {product_id:string;is_active:boolean;commercial_unit_label:string;conversion_factor:number};
 export function getOfficialWhatsappPriceQuote(
-  rows: CrmCommercialPriceRow[], message: string, today = new Date().toISOString().slice(0, 10),
+  rows: CrmCommercialPriceRow[], message: string, today = directCommercialDate(),
   presentations?: PricePresentation[],
 ): string | null {
   const families = requestedFamilies(message);
@@ -83,7 +83,7 @@ export function getOfficialWhatsappPriceQuote(
   const text = normalize(message);
   const wholesale = /\b(?:atacado|revenda|pedido minimo|quantidade minima|tabela)\b/.test(text);
   const mixedFamilies = families.length>1 && !families.every(f=>f.name.includes('TRUFA'));
-  const ambiguousPresentation = /\b\d+\s*(?:caixas?|kits?|pacotes?|displays?)\b/.test(text);
+  const ambiguousPresentation = /\b(?:caixas?|kits?|pacotes?|displays?)\b/.test(text) || /\d[.,]\d/.test(text);
   const lines: string[] = [];
   let needsPresentationCheck=false;
   for (const family of families) {
@@ -91,7 +91,7 @@ export function getOfficialWhatsappPriceQuote(
     if (matching.length !== 1) return null;
     const table = matching[0].attributes?.crm_direct_whatsapp_price_table;
     const unit = family.name.includes('TRUFA') || family.name.includes('CHOCOIM') ? 'unit' : 'bandeja';
-    // PR #453 approved only the matching commercial shape, never a caja/display equivalence.
+    // PR #453 approved only the matching commercial shape, never a caixa/display equivalence.
     // Without live presentation evidence only the historic Alfajor rule is known.
     const compatibleBandeja = unit !== 'bandeja' || (family.label === 'Alfajor 60g' &&
       (presentations === undefined || (Boolean(matching[0].id) && presentations.some(p =>

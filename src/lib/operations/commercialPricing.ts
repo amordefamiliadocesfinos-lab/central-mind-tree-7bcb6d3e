@@ -31,6 +31,13 @@ export type DirectPriceReference = {
 export const DIRECT_COMMERCIAL_SOURCE =
   'products.attributes.crm_direct_whatsapp_price_table' as const;
 
+/** Vigência comercial no calendário operacional brasileiro, não na virada UTC. */
+export function directCommercialDate(now=new Date()):string{
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
+  const value=(type:string)=>parts.find(p=>p.type===type)?.value??'';
+  return value('year')+'-'+value('month')+'-'+value('day');
+}
+
 export function validateDirectPriceTable(
   table: DirectPriceTable | undefined, quantity: number, today: string,
 ): DirectPriceTier | null {
@@ -58,7 +65,7 @@ export function validateDirectPriceTable(
 
 export function resolveDirectPriceReference(
   rows: DirectCommercialRow[], productName: string, commercialQuantity: number,
-  today = new Date().toISOString().slice(0,10),
+  today = directCommercialDate(),
 ): DirectPriceReference | null {
   const matches = rows.filter(row => row.name === productName && row.is_active && !row.deleted_at);
   if (matches.length !== 1) return null;
@@ -93,7 +100,7 @@ export function matchesDirectCommercialUnit(
 export function resolveDirectSalePriceAdvice(
   rows: DirectCommercialRow[], product: {id:string; name:string},
   current: CommercialLineForPricing, lines: CommercialLineForPricing[],
-  today = new Date().toISOString().slice(0,10),
+  today = directCommercialDate(),
 ): DirectPriceReference | null {
   if (current.product_id !== product.id) return null;
   const row = rows.find(x => x.name === product.name && x.is_active && !x.deleted_at);

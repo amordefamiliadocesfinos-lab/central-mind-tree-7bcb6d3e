@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   validateDirectPriceTable, resolveDirectPriceReference,
-  resolveDirectSalePriceAdvice, resolveUnconfiguredSpecialCondition,
+  resolveDirectSalePriceAdvice, resolveUnconfiguredSpecialCondition, directCommercialDate,
 } from '../src/lib/operations/commercialPricing.ts';
 
 const tiers = [
@@ -72,4 +72,9 @@ test('invalid/out-of-term/overlapping/expired pricing fails closed', () => {
 });
 test('client-specific terms are not fabricated',() => {
   assert.deepEqual(resolveUnconfiguredSpecialCondition(),{kind:'not_configured'});
+});
+
+test('commercial validity follows Sao Paulo, not UTC midnight',()=>{
+  assert.equal(directCommercialDate(new Date('2026-12-12T01:00:00Z')),'2026-12-11');
+  assert.equal(directCommercialDate(new Date('2026-12-12T03:00:00Z')),'2026-12-12');
 });

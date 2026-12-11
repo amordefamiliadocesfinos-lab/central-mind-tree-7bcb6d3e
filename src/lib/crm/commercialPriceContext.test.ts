@@ -57,7 +57,7 @@ function run() {
   assert(exact40?.includes('Trufa 40g: R$ 1,50')&&!exact40.includes('Trufa 30g'),'peso e linha explícitos');
   assert(getOfficialWhatsappPriceQuote(rows,'Quanto custa trufa 50g?',today)===null,'peso sem fonte não vira outro produto');
   const decimal=getOfficialWhatsappPriceQuote(rows,'Quanto fica 1,5 trufas 30g?',today);
-  assert(decimal?.includes('varejo (')&&!decimal.includes('5 unidades ·'),'decimal não vira quantidade inteira por sufixo');
+  assert(decimal?.includes('varejo (')&&decimal.includes('Valores de referência')&&!decimal.includes('5 unidades ·'),'decimal não vira quantidade inteira por sufixo');
   const changed=structuredClone(rows);
   changed[0].attributes!.crm_direct_whatsapp_price_table!.prices[1].price_brl=1.75;
   assert(getOfficialWhatsappPriceQuote(changed,'Quanto fica 100 trufas 30g?',today)?.includes('R$ 1,75'),'mudança da tabela altera cotação sem alterar código');
