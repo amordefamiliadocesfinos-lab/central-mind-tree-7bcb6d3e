@@ -407,6 +407,13 @@
       "when": 1796918400010,
       "tag": "0057_fin_op03_credit_card_management",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796918400011,
+      "tag": "0058_fin_op03_bank_position",
+      "breakpoints": true
     }
   ]
 }
