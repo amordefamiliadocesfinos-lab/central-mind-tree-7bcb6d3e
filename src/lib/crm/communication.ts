@@ -155,3 +155,37 @@ export function buildCrmCommunicationDecision(
     paymentState: signals.paymentState,
   };
 }
+
+
+/** S4.4: projeção consultiva da decisão já usada para preparar a resposta.
+ * Não reclassifica prioridades, não infere fatos e não autoriza efeitos.
+ */
+export function describeCrmDemandDecision(decision: CrmCommunicationDecision) {
+  const intents: Record<CrmCommercialIntent, string> = {
+    interest: 'Interesse comercial', information_request: 'Pedido de informação',
+    objection: 'Possível objeção', deferred_decision: 'Decisão adiada',
+    payment: 'Assunto de pagamento', post_sale: 'Pós-venda',
+    repurchase: 'Possível recompra', refusal: 'Possível recusa',
+    restriction: 'Restrição comercial', unknown: 'Demanda não identificada',
+  };
+  const directions: Record<CrmCommercialDirection, string> = {
+    purchase: 'Compra pela empresa', sale: 'Venda pela empresa',
+    other: 'Outro assunto', unknown: 'Direção não identificada',
+  };
+  const responsibilities = { operator: 'Operador indicado', customer: 'Cliente indicado', external: 'Terceiro indicado', unknown: 'Responsabilidade não identificada' };
+  const states: Record<CrmDecisionState, string> = {
+    action_required: 'Possível ação necessária', awaiting_counterparty: 'Possível espera da contraparte',
+    verification_required: 'Conferência necessária', handoff: 'Possível encaminhamento',
+    closed: 'Possível encerramento', unknown: 'Estado inconclusivo',
+  };
+  return {
+    intent: intents[decision.commercialIntent],
+    direction: directions[decision.commercialDirection ?? 'unknown'],
+    responsibility: responsibilities[decision.responsibility],
+    state: states[decision.decisionState],
+    reviewRequired: decision.ambiguity !== 'none' || decision.riskFlags.length > 0
+      || decision.commercialIntent === 'unknown' || decision.decisionState === 'unknown'
+      || decision.commercialDirection === 'unknown' || !decision.commercialDirection
+      || decision.responsibility === 'unknown' || decision.decisionState === 'verification_required',
+  };
+}
