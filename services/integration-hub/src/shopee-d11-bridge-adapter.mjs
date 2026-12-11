@@ -31,8 +31,12 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
   },
   commitIntake:(p,projection)=>invoke('shopee.d11.intake.commit',{...scopeData(p),observation_id:p.observationId,projection}),
   readReconciliation:p=>invoke('shopee.d11.reconcile.read',{...scopeData(p),observation_id:p.observationId}),
-  verifyReconciliation:(p,projection)=>invoke('shopee.d11.reconcile.verify',{
-   ...scopeData(p),observation_id:p.observationId,projection}),
+  verifyReconciliation:(p,projection)=>{
+   if(p.remainingMs!==undefined&&!Number.isFinite(p.remainingMs))return null;
+   const timeoutMs=p.remainingMs===undefined?5000:Math.min(12000,Math.floor(p.remainingMs));
+   if(!Number.isFinite(timeoutMs)||timeoutMs<1)return null;
+   return invoke('shopee.d11.reconcile.verify',{...scopeData(p),observation_id:p.observationId,projection},timeoutMs);
+  },
   readEffectScope:p=>invoke('shopee.d11.effect.scope',{...scopeData(p),observation_id:p.observationId,effect:p.effect}),
   resolveEffect:p=>invoke('shopee.d11.effect.resolve',{...scopeData(p),observation_id:p.observationId,effect:p.effect,
    attempt_id:p.attemptId,request_hash:p.requestHash,outcome:p.outcome}),

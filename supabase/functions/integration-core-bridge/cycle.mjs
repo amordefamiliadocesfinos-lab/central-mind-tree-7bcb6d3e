@@ -67,8 +67,17 @@ export async function verifyCycleOrder(core, orderId, payload) {
   const o = order.data;
   if (order.error || !o || o.channel_account_id !== payload.channel_account_id || o.channel !== 'shopee'
     || o.order_number !== payload.order_number || o.sale_origin !== 'shopee_open_platform' || o.deleted_at != null) return false;
+  return verifyCycleItems(core, orderId, payload);
+}
+
+async function verifyCycleItems(core, orderId, payload) {
   const items = await core.from('order_items').select('product_id,variant_id,quantity,unit_price').eq('order_id', orderId);
-  if (items.error || !Array.isArray(items.data)) return false;
+  if (items.error) return false;
+  return compareCycleItems(items.data,payload);
+}
+
+function compareCycleItems(items,payload) {
+  if (!Array.isArray(items)) return false;
   const totals = (rows, projected) => {
     const grouped = new Map();
     for (const i of rows) {
@@ -83,7 +92,7 @@ export async function verifyCycleOrder(core, orderId, payload) {
     }
     return grouped;
   };
-  const expected = totals(payload.items, true), actual = totals(items.data, false);
+  const expected = totals(payload.items, true), actual = totals(items, false);
   return expected !== null && actual !== null && expected.size === actual.size
     && [...expected].every(([k, e]) => { const a = actual.get(k); return a && a.quantity === e.quantity
       && a.unknown === e.unknown && Math.abs(a.value - e.value) < 0.00001; });
@@ -100,7 +109,7 @@ export async function verifyCycleExistingOrder(core, payload) {
     || !Array.isArray(payload.items) || !payload.items.length) return refused();
   try {
     const result = await core.from('orders')
-      .select('id,channel_account_id,channel,order_number,sale_origin,deleted_at,status,operational_status,total_value')
+      .select('id,channel_account_id,channel,order_number,sale_origin,deleted_at,status,operational_status,total_value,order_items!order_items_order_id_fkey(product_id,variant_id,quantity,unit_price)')
       .eq('channel_account_id',payload.channel_account_id).eq('channel','shopee')
       .eq('order_number',payload.order_number).limit(2);
     if (result.error || !Array.isArray(result.data) || result.data.length !== 1) return refused();
@@ -114,7 +123,7 @@ export async function verifyCycleExistingOrder(core, payload) {
       || !Number.isFinite(Number(o.total_value)) || !Number.isFinite(Number(payload.total_value))
       || Number(o.total_value) < 0 || Number(payload.total_value) < 0
       || Math.abs(Number(o.total_value) - Number(payload.total_value)) > 0.00001
-      || !(await verifyCycleOrder(core,o.id,payload))) return refused();
+      || !compareCycleItems(o.order_items,payload)) return refused();
     return {ok:true,status:'verified_existing',channel_account_id:o.channel_account_id,
       order_number:o.order_number,order_id:o.id};
   } catch { return refused(); }
