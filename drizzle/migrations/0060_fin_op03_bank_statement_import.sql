@@ -147,7 +147,7 @@ REVOKE ALL ON FUNCTION public.fin_e3_bank_statement_batch_internal(uuid,text,tex
 --> statement-breakpoint
 CREATE FUNCTION public.fin_e3_import_statement_batch_v1(p_account uuid,p_file_name text,p_file_type text,p_rows jsonb)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $batch$
-DECLARE r record; a public.financial_accounts%ROWTYPE;
+DECLARE r record; v_account public.financial_accounts%ROWTYPE;
 BEGIN
  IF fin_e3_card_private.lock_owner_capability() IS NULL THEN RAISE EXCEPTION 'Importação bancária: proprietário autorizado requerido.' USING ERRCODE='42501'; END IF;
  IF p_file_name IS NULL OR length(btrim(p_file_name)) NOT BETWEEN 1 AND 255 OR p_file_type IS NULL OR p_file_type NOT IN ('ofx','csv','xls','xlsx','txt','pdf') THEN RAISE EXCEPTION 'Arquivo de extrato inválido.'; END IF;
@@ -160,9 +160,9 @@ BEGIN
  -- These locks prevent concurrent DML through paths that do not take our hash locks.
  -- They do not prevent a later legacy writer from posting a duplicate after commit.
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
- SELECT * INTO a FROM public.financial_accounts WHERE id=p_account;
- IF a.id IS NULL OR NOT a.is_active OR a.type<>'banco' OR a.balance_opening_date IS NULL THEN RAISE EXCEPTION 'Selecione conta bancária ativa com abertura definida.'; END IF;
- IF EXISTS(SELECT 1 FROM jsonb_to_recordset(p_rows) x(movement_date date) WHERE x.movement_date<a.balance_opening_date OR x.movement_date>(now() AT TIME ZONE 'America/Sao_Paulo')::date) THEN RAISE EXCEPTION 'Confira data do extrato: fora do período de movimentação da conta.'; END IF;
+ SELECT * INTO v_account FROM public.financial_accounts WHERE id=p_account;
+ IF v_account.id IS NULL OR NOT v_account.is_active OR v_account.type<>'banco' OR v_account.balance_opening_date IS NULL THEN RAISE EXCEPTION 'Selecione conta bancária ativa com abertura definida.'; END IF;
+ IF EXISTS(SELECT 1 FROM jsonb_to_recordset(p_rows) x(movement_date date) WHERE x.movement_date<v_account.balance_opening_date OR x.movement_date>(now() AT TIME ZONE 'America/Sao_Paulo')::date) THEN RAISE EXCEPTION 'Confira data do extrato: fora do período de movimentação da conta.'; END IF;
  IF EXISTS(
   SELECT 1 FROM jsonb_array_elements(p_rows) WITH ORDINALITY a(item,n)
   JOIN jsonb_array_elements(p_rows) WITH ORDINALITY b(item,n) ON a.n<b.n
