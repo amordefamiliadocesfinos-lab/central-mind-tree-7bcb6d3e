@@ -8,6 +8,7 @@ on:
       - 'src/lib/crm/**'
       - 'src/lib/operations/operationalDemand.ts'
       - 'src/lib/operations/registeredAvailability.ts'
+      - 'src/lib/operations/programmedProduction.ts'
       - 'src/hooks/useMRP.ts'
       - 'src/pages/ContatosInbox.tsx'
       - 'src/pages/TarefasAgendadas.tsx'
@@ -121,6 +122,7 @@ jobs:
             src/lib/crm/commercialPriceContext.test.ts \
             src/lib/crm/commercialQuestionRouting.test.ts \
             src/lib/crm/registeredAvailability.test.ts \
+            src/lib/crm/productionPlanningContext.test.ts \
             src/lib/crm/commercialDirection.test.ts \
             supabase/functions/_shared/crm/relationship-context.test.ts \
             src/lib/crm/crmPaymentSafety.test.ts \

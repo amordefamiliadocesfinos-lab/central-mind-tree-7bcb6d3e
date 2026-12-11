@@ -434,7 +434,7 @@ async function suggestCrmReplyCore(
     }
   }
   // R05 / CRM18: catálogo e saldo vêm das fontes atuais, não de FAQ estática.
-  if (salesContext && unsupportedLiveData?.kind === 'current_stock') {
+  if (salesContext && (unsupportedLiveData?.kind === 'current_stock' || unsupportedLiveData?.kind === 'current_production')) {
     const pending: string[] = [];
     for (let i = context.messages.length - 1; i >= 0; i--) {
       const m = context.messages[i];
@@ -443,7 +443,7 @@ async function suggestCrmReplyCore(
     }
     const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     if (!isCrmCurrentPriceQuestion(question)
-      && !/\b(pix|pagamento|pago|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question)) {
+      && !/\b(pix|pagamento|pago|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question.replace(/\bprazo de producao\b/g,''))) {
       try {
         const live = await (options?.availabilityLookup ?? lookupRegisteredAvailability)(pending.join(' '));
         if (live) {
