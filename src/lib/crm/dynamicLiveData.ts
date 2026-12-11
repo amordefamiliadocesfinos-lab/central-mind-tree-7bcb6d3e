@@ -14,6 +14,15 @@ function normalize(value: string): string {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
+/** Shared lexical recognition for both the live-data route and the FAQ guard. */
+export function isCrmCurrentPriceQuestion(message: string | null | undefined): boolean {
+  return /\b(precos?|valor(?:es)?|quanto (?:custa|custaria|fica|ficaria|sai|sairia)|tabela de precos?|tabela de valores?)\b/.test(normalize(String(message ?? '')));
+}
+
+export function isCrmCurrentStockQuestion(message: string | null | undefined): boolean {
+  return /\b(estoque|disponibilidade|disponivel|disponiveis|tem pronta entrega|pronta entrega|tem agora)\b/.test(normalize(String(message ?? '')));
+}
+
 /**
  * Detecta perguntas cujo fato atual NÃO está presente no CrmAiContext.
  * Pedido e pagamento ficam fora desta lista porque o contexto já transporta
@@ -33,13 +42,13 @@ export function getUnsupportedCrmLiveDataRequirement(
   if (/\b(prazo de entrega|previsao de entrega|quando chega|quando entrega|chega quando|entrega quando)\b/.test(text)) {
     return { kind: 'current_delivery_eta', reason: 'Previsão/prazo operacional atual deve vir da fonte logística viva.' };
   }
-  if (/\b(estoque|disponibilidade|disponivel|tem pronta entrega|pronta entrega|tem agora)\b/.test(text)) {
+  if (isCrmCurrentStockQuestion(text)) {
     return { kind: 'current_stock', reason: 'Estoque/disponibilidade atual deve vir da fonte de estoque viva.' };
   }
   if (/\b(desconto|promocao|oferta|condicao especial)\b/.test(text)) {
     return { kind: 'current_discount', reason: 'Desconto/condição comercial atual deve vir da fonte comercial viva.' };
   }
-  if (/\b(precos?|valor(?:es)?|quanto custa|quanto sai|tabela de precos?|tabela de valores?)\b/.test(text)) {
+  if (isCrmCurrentPriceQuestion(text)) {
     return { kind: 'current_price', reason: 'Preço/valor vigente deve vir da fonte comercial viva.' };
   }
 

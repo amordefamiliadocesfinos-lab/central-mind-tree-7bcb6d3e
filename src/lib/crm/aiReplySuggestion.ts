@@ -17,7 +17,7 @@ import {
   type CrmCommunicationDecision,
   type CrmCommunicationDraft,
 } from './communication';
-import { getUnsupportedCrmLiveDataRequirement, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
+import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -39,6 +39,7 @@ export interface SuggestCrmReplyOptions {
   profile?: CommunicationProfile;
   knowledgeFetcher?: (platformId?: string | null) => Promise<CrmKnowledgeContext['items']>;
   invoke?: (payload: unknown) => Promise<any>;
+  priceLookup?: typeof lookupOfficialWhatsappPriceQuote;
 }
 
 const PASSIVE_OBJECTION_CLOSE = /\b(?:aguard(?:amos|o) (?:o )?seu retorno|fic(?:o|amos) no aguardo(?: do seu retorno)?|quando tiver novidades|quando puder(?:,)? (?:me )?cham[ae]|quando conseguir(?:,)? (?:me )?avis[ae])\b/i;
@@ -113,14 +114,15 @@ function pendingFactualQuestions(messages: CrmAiContext['messages']): string | n
 function pendingUnsupportedLiveData(
   messages: CrmAiContext['messages'],
 ): CrmUnsupportedLiveDataRequirement | null {
+  const pending: string[] = [];
   for (let index = (messages?.length ?? 0) - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (message?.direction === 'outbound') break;
-    if (message?.direction !== 'inbound') continue;
-    const requirement = getUnsupportedCrmLiveDataRequirement(message.content);
-    if (requirement) return requirement;
+    if (message?.direction === 'inbound') pending.unshift(String(message.content ?? ''));
   }
-  return null;
+  // Classify the whole unanswered block so a newer price question cannot
+  // override an earlier freight, ETA, stock or discount requirement.
+  return getUnsupportedCrmLiveDataRequirement(pending.join('\n'));
 }
 
 /** F5: não solicitar novamente um formulário de envio já preenchido. */
@@ -396,7 +398,7 @@ async function suggestCrmReplyCore(
           const reason='Já existe condição comercial comunicada nesta conversa. Confira se a solicitação se refere à mesma proposta antes de substituir o valor pela tabela vigente. Referência: '+prior.content.slice(0,500);
           return {reply:null,message:null,reason,rationale:reason,tone:null,intent:'none',length:'short'};
         }
-        const quote = await lookupOfficialWhatsappPriceQuote(question);
+        const quote = await (options?.priceLookup ?? lookupOfficialWhatsappPriceQuote)(question);
         if (quote) {
           let productText = '';
           if (/\btrufas?\b/.test(normalized) && /\bsabores?\b/.test(normalized)) {
@@ -451,7 +453,8 @@ async function suggestCrmReplyCore(
     }
     const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     if (/\btrufas?\b/.test(question) && /\bsabores?\b/.test(question)
-      && !/\b(pix|pagamento|frete|prazo|desconto|precos?|valores?|quanto custa|quanto sai)\b/.test(question)) {
+      && !isCrmCurrentPriceQuestion(question)
+      && !/\b(pix|pagamento|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question)) {
       try {
         const platform = context.conversation?.platformId ?? null;
         const faq = 'Quais sabores de trufa vocês trabalham?';

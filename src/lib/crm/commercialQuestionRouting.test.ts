@@ -1,0 +1,91 @@
+import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
+import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
+import { getOfficialWhatsappPriceQuote, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { suggestCrmReplyFromContext } from './aiReplySuggestion';
+import type { CrmAiContext } from './aiContext';
+
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error('CRM18 commercial routing: ' + message);
+}
+const rows: CrmCommercialPriceRow[] = [{
+  name:'TRUFA ARTESANAL 30G', is_active:true, deleted_at:null,
+  attributes:{crm_direct_whatsapp_price_table:{
+    version:1, channel:'whatsapp_direto', unit:'unit',
+    approved_on:'2026-11-04',valid_from:'2026-11-04',valid_until:null,
+    prices:[
+      {level:'varejo',min_qty:1,max_qty:20,price_brl:1.4},
+      {level:'atacado_1',min_qty:21,max_qty:200,price_brl:1.3},
+      {level:'atacado_2',min_qty:201,max_qty:500,price_brl:1.25},
+      {level:'atacado_3',min_qty:501,max_qty:1000,price_brl:1.2},
+      {level:'atacado_4',min_qty:1001,max_qty:2000,price_brl:1.15},
+      {level:'atacado_5',min_qty:2001,max_qty:null,price_brl:1.1},
+    ],
+  }},
+}];
+const incoming=(content:string)=>({id:'synthetic-in',direction:'inbound',content,createdAt:'2026-12-11T12:00:00Z'});
+const outgoing=(content:string)=>({...incoming(content),direction:'outbound',id:'synthetic-out'});
+function context(messages:ReturnType<typeof incoming>[], relationshipType='cliente'):CrmAiContext {
+  return {
+    generatedAt:'2026-12-11T12:00:00Z',
+    contact:{id:'synthetic-contact',name:'Synthetic',relationshipType,optOut:false},
+    conversation:{id:'synthetic-conversation',state:'em_atendimento',status:'open',needsReply:true,platformId:null},
+    messages,history:[],lastResult:null,lastResultAt:null,nextAction:null,tasks:[],
+    purchases:{paidOrdersCount:0,lifetimeValue:null,lastOrders:[]},tags:[],campaign:null,
+    catalogs:{results:[],nextActions:[]},limits:{messages:15,historyEvents:8,tasks:3,orders:3},
+  } as unknown as CrmAiContext;
+}
+async function run(){
+  let quotes=0;
+  let faqCalls=0;
+  let gatewayCalls=0;
+  const options={
+    priceLookup:async (message:string)=>{quotes++;return getOfficialWhatsappPriceQuote(rows,message,'2026-12-11')},
+    knowledgeFetcher:async()=>{faqCalls++;return []},
+    invoke:async()=>{gatewayCalls++;throw Error('no live gateway in synthetic test')},
+  };
+  for(const expression of ['Quanto custa','Quanto sai','Quanto fica','Quanto ficaria','Quanto custaria','Quanto sairia']){
+    const question=expression+' 100 trufas 30g?';
+    assert(route(question)?.kind==='current_price',question+' uses official-price route');
+    assert(isDynamicCrmKnowledgeQuestion(question)&&!shouldQueryCrmKnowledge(question),question+' is not a static FAQ');
+    const r=await suggestCrmReplyFromContext(context([incoming(question)]),options);
+    assert(r.reply?.includes('R$ 1,30 por unidade')&&r.reply.includes('100 unidades')&&r.reply.includes('confirmação da disponibilidade'),question+' uses real tier resolver and caveat');
+  }
+  assert(quotes===6&&faqCalls===0&&gatewayCalls===0,'all six variants use table without FAQ/model');
+  const before=quotes;
+  const blocked=await suggestCrmReplyFromContext(context([incoming('Quanto fica 100 trufas 30g?')]),{...options,priceLookup:async()=>null});
+  assert(blocked.reply===null&&gatewayCalls===0,'missing table abstains');
+  for(const [question,kind] of [
+    ['Quanto fica o frete?','current_freight'],
+    ['Quanto ficaria o prazo de entrega?','current_delivery_eta'],
+    ['Quanto custa com desconto?','current_discount'],
+    ['Vocês têm trufas disponíveis?','current_stock'],
+  ] as const){
+    assert(route(question)?.kind===kind,question+' preserves source precedence');
+    assert((await suggestCrmReplyFromContext(context([incoming(question)]),options)).reply===null,question+' does not quote unsupported fact');
+  }
+  for(const messages of [
+    [incoming('Qual o frete?'),incoming('Quanto fica 100 trufas 30g?')],
+    [incoming('Quanto ficaria 100 trufas 30g?'),incoming('Tem disponíveis?')],
+    [incoming('Quais sabores de trufa e quanto ficaria?'),incoming('Tem pronta entrega?')],
+    [incoming('Quanto fica 100 trufas 30g com desconto?')],
+  ]){
+    assert((await suggestCrmReplyFromContext(context(messages),options)).reply===null,'mixed pending dynamic needs cannot turn into standalone quote');
+  }
+  assert(quotes===before&&gatewayCalls===0,'no quote/model for mixed or unsupported needs');
+  const fresh=await suggestCrmReplyFromContext(context([incoming('Qual o frete?'),outgoing('Já conferi.'),incoming('Quanto fica 100 trufas 30g?')]),options);
+  assert(fresh.reply?.includes('R$ 1,30'), 'previous outbound ends old pending block');
+  const prior=quotes;
+  const refused=await suggestCrmReplyFromContext(context([incoming('Quanto fica 100 trufas 30g?')]),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+  assert(refused.reply===null&&quotes===prior,'operator decision wins');
+  const supplier=await suggestCrmReplyFromContext(context([outgoing('Quanto custa?'),incoming('Quanto ficaria 100 trufas 30g?')],'fornecedor'),options);
+  assert(supplier.reply===null&&quotes===prior,'supplier purchase context does not use sales table');
+  assert(route('Quais são as formas de entrega?')===null&&!isDynamicCrmKnowledgeQuestion('Quais são as formas de entrega?'),'stable delivery FAQ preserved');
+  assert(shouldQueryCrmKnowledge('Qual a validade da trufa 30g?'),'stable validity FAQ preserved');
+  const q=await resolveCrmKnowledgeContext({message:'Quanto ficaria a caixa de trufas?'},options.knowledgeFetcher);
+  assert(!q.matched&&faqCalls===0,'dynamic variants never access static FAQ');
+  const ambiguous=await suggestCrmReplyFromContext(context([incoming('Quanto fica 3 caixas de trufa 30g?')]),options);
+  assert(ambiguous.reply?.includes('Valores de referência')&&!ambiguous.reply.includes('3 unidades'),'ambiguous packaging is not silently converted');
+  assert(gatewayCalls===0,'zero external calls');
+  console.log('commercialQuestionRouting.test: OK');
+}
+run();
