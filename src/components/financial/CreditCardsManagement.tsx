@@ -7,7 +7,9 @@ import { Label } from '@/components/ui/label';
 import { CreditCard } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { moneyCents } from '@/lib/financial/manualMoney';
-import { formatCurrency } from '@/lib/utils';
+import { formatCurrency as sharedFormatCurrency } from '@/lib/utils';
+import { partitionCardCycles } from '@/lib/financial/cardCycleGroups';
+const formatCurrency = (value:number) => sharedFormatCurrency(value,{maxDecimals:2});
 
 type Observation = { observed_on:string;source:string;total_limit:string|null;available_limit:string|null;observed_invoice_amount:string|null;invoice_state:string;closing_date:string|null;due_date:string|null };
 type Cycle={due_date:string;entries:number;principal:string;paid:string;credit:string;remaining:string};
@@ -22,6 +24,10 @@ const amount=(v:string,signed=false)=>{
   return (negative?-cents:cents)/100;
 };
 const empty=()=>({observed_on:'',source:'',total_limit:'',available_limit:'',observed_invoice_amount:'',invoice_state:'unknown',closing_date:'',due_date:''});
+
+function CycleTable({cycles,review=false}:{cycles:Cycle[];review?:boolean}){
+ return <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted-foreground"><th>Vencimento</th><th className="text-right">Total</th><th className="text-right">Pago</th><th className="text-right">{review?'Saldo a conferir':'Em aberto'}</th></tr></thead><tbody>{cycles.map(c=><tr key={c.due_date} className="border-t"><td className="py-2">{dateLabel(c.due_date)} <span className="text-xs text-muted-foreground">({c.entries})</span></td><td className="text-right">{money(c.principal)}</td><td className="text-right">{money(c.paid)}</td><td className="text-right">{money(c.remaining)}</td></tr>)}</tbody></table></div>;
+}
 
 export function CreditCardsManagement(){
  const [open,setOpen]=useState(false);
@@ -70,6 +76,7 @@ export function CreditCardsManagement(){
     {cards?.length===0&&<p className="text-sm text-muted-foreground">Nenhum cartão ativo encontrado.</p>}
     {cards?.map(card=>{
      const o=card.observation;
+     const {open:openCycles,paid:paidCycles,review:reviewCycles}=partitionCardCycles(card.cycles);
      const used=o?.total_limit!=null&&o?.available_limit!=null?formatCurrency(Number(o.total_limit)-Number(o.available_limit)):'Não informado';
      return <Card key={card.id}><CardContent className="p-4 space-y-3">
       <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">{card.name}</h3><Button size="sm" variant="outline" disabled={saving} onClick={()=>{setSelected(card.id);setForm(empty());setSaveError('');}}>Registrar posição</Button></div>
@@ -91,8 +98,17 @@ export function CreditCardsManagement(){
        {saveError&&<p role="alert" className="text-sm text-destructive">{saveError}</p>}
        <div className="flex gap-2"><Button type="submit" disabled={saving}>{saving?'Registrando…':'Salvar posição'}</Button><Button type="button" variant="outline" disabled={saving} onClick={()=>setSelected(null)}>Cancelar</Button></div>
       </form>}
-      <h4 className="text-sm font-medium">Compromissos cadastrados por vencimento</h4>
-      {card.cycles.length===0?<p className="text-sm text-muted-foreground">Nenhum compromisso neste recorte. Isso não comprova ausência de dívida no banco.</p>:<div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted-foreground"><th>Vencimento</th><th className="text-right">Total</th><th className="text-right">Pago</th><th className="text-right">Em aberto</th></tr></thead><tbody>{card.cycles.map(c=><tr key={c.due_date} className="border-t"><td className="py-2">{dateLabel(c.due_date)} <span className="text-xs text-muted-foreground">({c.entries})</span></td><td className="text-right">{money(c.principal)}</td><td className="text-right">{money(c.paid)}</td><td className="text-right">{money(c.remaining)}</td></tr>)}</tbody></table></div>}
+      <h4 className="text-sm font-medium">Compromissos em aberto por vencimento</h4>
+      {openCycles.length===0?<p className="text-sm text-muted-foreground">Nenhum compromisso em aberto registrado neste recorte. Isso não comprova ausência de dívida no banco.</p>:<CycleTable cycles={openCycles}/>}
+      {reviewCycles.length>0&&<section className="rounded-md border border-amber-500/50 p-2 space-y-2">
+       <h4 className="text-sm font-medium">Divergências para conferência ({reviewCycles.length})</h4>
+       <p className="text-xs">Saldo negativo indica excesso de baixa registrado no ciclo; não representa dívida negativa nem crédito bancário confirmado. Confira os lançamentos e movimentos antes de corrigir.</p>
+       <CycleTable cycles={reviewCycles} review/>
+      </section>}
+      {paidCycles.length>0&&<details className="rounded-md border p-2">
+       <summary className="cursor-pointer text-sm font-medium">Ciclos quitados ({paidCycles.length})</summary>
+       <div className="pt-2"><CycleTable cycles={paidCycles}/></div>
+      </details>}
       <p className="text-xs text-muted-foreground">Inclui obrigações abertas e ciclos quitados dos últimos 90 dias. Valores registrados podem divergir da fatura bancária.</p>
      </CardContent></Card>;
     })}
