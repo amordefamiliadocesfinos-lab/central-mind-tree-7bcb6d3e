@@ -1,3 +1,4 @@
+import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import { CreditCardsManagement } from './CreditCardsManagement';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
 import {remainingPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
@@ -325,7 +326,7 @@ export function MobileFinancialView({
       {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={onRefreshEntries}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
       {(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
-      {section==='resumo'&&<div className="px-3 pt-3"><CreditCardsManagement/></div>}
+      {section==='resumo'&&<div className="px-3 pt-3"><CreditCardsManagement/><BankAccountsManagement/></div>}
       {/* Section content */}
       {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
       {importerOpen&&<StatementImporter open={importerOpen} onOpenChange={setImporterOpen} accounts={accounts} categories={categories} onImported={onRefreshEntries}/>}
