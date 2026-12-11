@@ -205,6 +205,6 @@ export const generalKnowledge = [
     "status": "Complemento operacional autorizado — efetividade em validação",
     "scope": "Todos",
     "summary": "Antes de qualquer implantação, inclusive rotineira: migration Drizzle → editor SQL administrativo autorizado (0036; M05 Work experimental); Edge Function → NUC-EF e efeitos cruzados; frontend → deploy_project direto. Conferir fonte, compatibilidade, autoridade e estado real; reutilizar leitura atual. Antes de Builder, demonstrar impedimento concreto da rota suficiente; registrar exceção e créditos no checkpoint existente. Sem novos ritos.",
-    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/14c047fa66577ae33781df6b8f1d530b8555c38b/docs/architecture/NUC_KDG_EFETIVIDADE_V1_0_2026-12-09.md"
+    "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/fba33f597d227ab053b421510fbb8b5e3aeec398/docs/architecture/NUC_KDG_EFETIVIDADE_V1_0_2026-12-09.md"
   }
 ] as const;
