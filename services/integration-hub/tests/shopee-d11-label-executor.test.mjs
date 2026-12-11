@@ -6,11 +6,11 @@ const scope={accountId:A,leaseId:L,revision:1},iso=n=>new Date(n).toISOString();
 const pdf=Buffer.from('%PDF-1.4\n1 0 obj\nendobj\n%%EOF\n');
 const success=payload=>({response:{ok:true},payload:{error:'',response:payload}});
 function fixture(){
- const f={calls:[],flag:'true',status:'READY',orderStatus:'PROCESSED',packageNumber:'PKG1',logistics:'LOGISTICS_REQUEST_CREATED',effect:{status:'effect_scope',effect:'label',...scope,observationId:I,shopId:123,orderSn:S,packageNumber:'PKG1',splitUp:false,fiscalMode:'cpf_no_invoice_step',expiresAt:iso(N+120000),workBudgetMs:48000}};
+ const f={calls:[],scopeReads:0,flag:'true',status:'READY',orderStatus:'PROCESSED',packageNumber:'PKG1',logistics:'LOGISTICS_REQUEST_CREATED',effect:{status:'effect_scope',effect:'label',...scope,observationId:I,shopId:123,orderSn:S,packageNumber:'PKG1',splitUp:false,fiscalMode:'cpf_no_invoice_step',expiresAt:iso(N+120000),workBudgetMs:48000}};
  f.run=createD11LabelExecutor({enabled:true,now:()=>N,getEnv:k=>({SHOPEE_D11_LABEL_EXECUTOR_ENABLED:f.flag,SHOPEE_LIVE_PARTNER_KEY:'fixture',SHOPEE_LIVE_TOKEN_ENCRYPTION_KEY:'fixture'})[k],
  adapters:{
   readScope:async()=>({ok:true,...scope,partnerId:2047685,shopId:123,orderSn:S,workBudgetMs:48000,expiresAt:iso(N+120000)}),
-  readEffectScope:async()=>f.effect,
+  readEffectScope:async()=>{f.scopeReads++;return f.effect;},
   claimEffect:async p=>{f.calls.push('claim');assert.equal(p.effect,'label');assert.equal(p.observationId,I);f.hash=p.requestHash;if(f.pause)f.effect=null;return f.denyClaim?null:{status:'claimed',fresh:true,attempt_id:T};},
   resolveEffect:async p=>{f.calls.push('resolve:'+p.outcome);assert.equal(p.attemptId,T);assert.equal(p.requestHash,f.hash);return {status:'resolved',state:p.outcome};}
  },
@@ -22,9 +22,9 @@ function fixture(){
    f.loseCommit?null:{ok:true,payload:{status:'ok',document_id:O}};
  },
  uploadFetch:async()=>{f.calls.push('upload');return {ok:true};},
- fetchImpl:async()=>{f.calls.push('create');return new Response(JSON.stringify({error:'',response:{result_list:[{order_sn:S,package_number:'PKG1'}]}}),{status:200});},
+ fetchImpl:async(url)=>{if(new URL(url).pathname!=='/api/v2/logistics/create_shipping_document'){f.calls.push('read');if(f.pauseOnRead)f.effect=null;return new Response('{}',{status:200});}f.calls.push('create');return new Response(JSON.stringify({error:'',response:{result_list:[{order_sn:S,package_number:'PKG1'}]}}),{status:200});},
  labelOptions:{decryptToken:async()=> 'fixture',
-  readParameter:async()=>success({result_list:[{order_sn:S,package_number:'PKG1',selectable_shipping_document_type:['NORMAL_AIR_WAYBILL']}]}),
+  readParameter:async d=>{if(f.exerciseRead)await d.fetchImpl('https://partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter',{method:'POST'});return success({result_list:[{order_sn:S,package_number:'PKG1',selectable_shipping_document_type:['NORMAL_AIR_WAYBILL']}]});},
   readDocumentResult:async()=>f.status==='MISSING'?{response:{ok:true},payload:{error:'logistics.shipping_document_should_print_first'}}:success({result_list:[{order_sn:S,package_number:'PKG1',status:f.status}]}),
   readTracking:async()=>success({tracking_number:'TRACK1'}),
   createDocument:async d=>{const r=await d.fetchImpl('https://partner.shopeemobile.com/api/v2/logistics/create_shipping_document',{method:'POST'});return {response:r,payload:await r.json()};},
@@ -53,4 +53,13 @@ test('D11 lost claim or pause after claim cannot repeat document creation',async
 test('D11 uncertain attachment retains reconciliation obligation',async()=>{
  const f=fixture();f.loseCommit=true;const r=await f.run(scope);assert.equal(r.ok,false);assert.equal(r.reconciliationRequired,true);
  assert.deepEqual(f.calls,['download','shopee.shipping_label.prepare','upload','shopee.shipping_label.commit']);
+});
+
+test('R1.10.8 read-only parameter does not repeat scope; writes still revalidate',async()=>{
+ const f=fixture();f.exerciseRead=true;const r=await f.run(scope);
+ assert.equal(r.ok,true);assert.equal(f.scopeReads,4);
+ assert.deepEqual(f.calls,['read','download','shopee.shipping_label.prepare','upload','shopee.shipping_label.commit']);
+ const g=fixture();g.exerciseRead=true;g.pauseOnRead=true;g.status='MISSING';
+ const denied=await g.run(scope);assert.equal(denied.ok,false);
+ assert.deepEqual(g.calls,['read']);assert.equal(g.scopeReads,2);
 });
