@@ -42,6 +42,7 @@ async function run(){
     priceLookup:async (message:string)=>{quotes++;return getOfficialWhatsappPriceQuote(rows,message,'2026-12-11')},
     knowledgeFetcher:async()=>{faqCalls++;return []},
     availabilityLookup:async()=>null,
+    catalogLookup:async()=>null,
     invoke:async()=>{gatewayCalls++;throw Error('no live gateway in synthetic test')},
   };
   for(const expression of ['Quanto custa','Quanto sai','Quanto fica','Quanto ficaria','Quanto custaria','Quanto sairia']){
@@ -86,6 +87,14 @@ async function run(){
   assert(!q.matched&&faqCalls===0,'dynamic variants never access static FAQ');
   const ambiguous=await suggestCrmReplyFromContext(context([incoming('Quanto fica 3 caixas de trufa 30g?')]),options);
   assert(ambiguous.reply?.includes('Valores de referência')&&!ambiguous.reply.includes('3 unidades'),'ambiguous packaging is not silently converted');
+  const mixed=await suggestCrmReplyFromContext(context([incoming('Qual o valor da trufa 30g e os sabores?')]),{...options,catalogLookup:async()=> 'Opções cadastradas atualmente: Brigadeiro.'});
+  assert(mixed.reply?.includes('Brigadeiro')&&mixed.reply.includes('R$ 1,40')&&faqCalls===0,'preço e catálogo consultados sem FAQ antiga');
+  const unknown=await suggestCrmReplyFromContext(context([incoming('Qual o valor da trufa 30g e os sabores?')]),{...options,priceLookup:async()=>null,catalogLookup:async()=> 'Opções cadastradas atualmente: Brigadeiro.'});
+  assert(unknown.reply?.includes('Brigadeiro')&&unknown.reply.includes('preciso confirmar a tabela')&&!unknown.reply.includes('R
+  console.log('commercialQuestionRouting.test: OK');
+}
+run();
+),'catálogo sem preço não inventa valor');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
