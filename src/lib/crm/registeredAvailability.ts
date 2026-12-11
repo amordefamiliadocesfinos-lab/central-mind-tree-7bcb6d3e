@@ -41,7 +41,7 @@ function requestedPieces(question:string):number|null {
   const text=normalize(question);
   // Do not interpret a package, grams, fractional or separated thousands as pieces.
   if(/\b(?:caixas?|kits?|bandejas?|pacotes?|displays?|sacos?|kg|quilos?|duzias?)\b|\d[.,]\d/.test(text))return null;
-  const matches=[...text.matchAll(/\b(\d{1,6})\s*(?:unidades?|un\b|trufa\b|alfajor\b|chocoim\b|caseirinho\b|torrao\b|pe de moca\b)/g)];
+  const matches=[...text.matchAll(/\b(\d{1,6})\s*(?:unidades?|un|trufa|alfajor|chocoim|caseirinho|torrao|pe de moca)\b/g)];
   const qty=matches.length===1?Number(matches[0][1]):NaN;
   return Number.isSafeInteger(qty)&&qty>0?qty:null;
 }
@@ -52,6 +52,14 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     if(/\b(?:caixas?|kits?|bandejas?|pacotes?|displays?|sacos?|kg|quilos?|duzias?)\b/.test(text))return reason('A disponibilidade desta apresentação exige conferir a composição comercial oficial; nenhuma conversão presumida.');
     const products=resolveAvailabilityProduct(await reader.catalog(),question);
     if(!products.length)return null;
+    if(/\b(?:quais|quais os|quais as)\s+(?:sabores|coberturas)\b/.test(text)&&!/\b\d{1,6}\s*(?:unidades?|un|trufa|alfajor|chocoim)\b/.test(text)){
+      const descriptions=await Promise.all(products.map(async p=>{
+        const variants=(await reader.variants(p.id)).filter(v=>v.product_id===p.id&&v.is_active===true);
+        if(p.variation_mode!=='variacoes_fisicas'||!variants.length||new Set(variants.map(v=>v.id)).size!==variants.length||variants.some(v=>!v.variant_name.trim()))throw Error('catalog identity incomplete');
+        return p.name+': '+variants.map(v=>v.variant_name).join(', ');
+      }));
+      return {reply:'No cadastro atual constam estas opções: '+descriptions.join('; ')+'. Preciso conferir quais estão disponíveis no momento.',reason:'Variantes ativas consultadas no cadastro oficial. A lista não comprova estoque; escolha a identidade e quantidade para conferir o saldo.'};
+    }
     if(products.length!==1)return reason('Produto não identificado de forma única. Confira no cadastro: '+products.map(p=>p.name).join('; ')+'.');
     const product=products[0];
     const registeredVariants=(await reader.variants(product.id)).filter(v=>v.product_id===product.id);

@@ -444,53 +444,24 @@ async function suggestCrmReplyCore(
       } catch { /* Manter o bloqueio original. */ }
     }
   }
-  // R05: catálogo estável não equivale a estoque. Recuperar apenas a FAQ
-  // exata quando o cliente pede sabores de trufa e disponibilidade atual.
+  // R05 / CRM18: catálogo e saldo vêm das fontes atuais, não de FAQ estática.
   if (salesContext && unsupportedLiveData?.kind === 'current_stock') {
     const pending: string[] = [];
     for (let i = context.messages.length - 1; i >= 0; i--) {
       const m = context.messages[i];
-      if (m.direction !== 'inbound') break;
-      pending.unshift(m.content);
+      if (m.direction === 'outbound') break;
+      if (m.direction === 'inbound') pending.unshift(m.content);
     }
     const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-    // Availability only for the pending stock request; keep other outstanding commercial needs intact.
     if (!isCrmCurrentPriceQuestion(question)
-      && !/\b(pix|pagamento|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question)) {
-      const live = await (options?.availabilityLookup ?? lookupRegisteredAvailability)(pending.join(' '));
-      if (live) {
-        return {reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
-          tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'};
-      }
-    }
-    if (/\btrufas?\b/.test(question) && /\bsabores?\b/.test(question)
-      && !isCrmCurrentPriceQuestion(question)
-      && !/\b(pix|pagamento|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question)) {
+      && !/\b(pix|pagamento|pago|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question)) {
       try {
-        const platform = context.conversation?.platformId ?? null;
-        const faq = 'Quais sabores de trufa vocês trabalham?';
-        let answers: string[];
-        if (options?.knowledgeFetcher) {
-          answers = (await options.knowledgeFetcher(platform))
-            .filter(row => (row.platformId === null || row.platformId === platform) && row.question.trim() === faq)
-            .map(row => row.answer);
-        } else {
-          // Consulta exata: não depender do limite de 40 FAQs genéricas.
-          let query = supabase.from('digital_knowledge_base').select('answer')
-            .eq('is_active', true).eq('question', faq).limit(2);
-          query = platform ? query.or(`platform_id.is.null,platform_id.eq.${platform}`) : query.is('platform_id', null);
-          const {data,error} = await query;
-          if (error) throw error;
-          answers = (data ?? []).map(row => row.answer);
+        const live = await (options?.availabilityLookup ?? lookupRegisteredAvailability)(pending.join(' '));
+        if (live) {
+          return {reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
+            tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'};
         }
-        const answer = answers.length === 1 ? answers[0]?.trim() ?? '' : '';
-        if (answer && !/R\$|\b(?:estoque|dispon[ií]ve(?:l|is)|pronta entrega|hoje|agora)\b/i.test(answer)
-          && !hasUnverifiedPaymentCredentials(answer)) {
-          const reply = answer + ' Esses são os sabores do catálogo; preciso conferir quais estão disponíveis no momento.';
-          return { reply, message: reply, reason: 'Sabores da FAQ oficial ativa; disponibilidade atual não confirmada.',
-            rationale: 'Catálogo estável, sem afirmação de estoque.', tone: 'objetivo', intent: 'answer', length: 'medium' };
-        }
-      } catch { /* Sem fonte única, manter abstenção original. */ }
+      } catch { /* Ausência/falha na fonte não autoriza FAQ ou geração de saldo. */ }
     }
   }
   if (unsupportedLiveData) {

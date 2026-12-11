@@ -44,6 +44,11 @@ async function run(){
  assert((await prepareRegisteredAvailability('Tem trufa 30g disponível?',reader))?.reason.includes('não identificado de forma única'),'ambiguous product not substituted');
  const failed=await prepareRegisteredAvailability(question,{...reader,snapshot:async()=>{throw Error('read failure')}});
  assert(failed?.reply===null&&failed.reason.includes('Não foi possível'),'read failure distinguished');
+ const catalogFirst=await prepareRegisteredAvailability('Quais sabores de trufa artesanal 30g estão disponíveis?',reader);
+ assert(catalogFirst?.reply?.includes('Brigadeiro')&&catalogFirst.reply.includes('Beijinho')&&!catalogFirst.reply.includes('Morango')&&catalogFirst.reply.includes('Preciso conferir'),'active catalog not FAQ, no promise');
+ variants=variants.map(v=>v.id==='b'?{...v,is_active:false}:v);
+ const catalogSecond=await prepareRegisteredAvailability('Quais sabores de trufa artesanal 30g estão disponíveis?',reader);
+ assert(catalogSecond?.reply?.includes('Brigadeiro')&&!catalogSecond.reply.includes('Beijinho'),'catalog update reflected without cache');
  const before=reads;
  assert((await suggestCrmReplyFromContext(context(question+' Qual o preço?'),options)).reply===null&&reads===before,'mixed price/stock not silently answered');
  assert((await suggestCrmReplyFromContext(context(question),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null&&reads===before,'operator decision preserved');
