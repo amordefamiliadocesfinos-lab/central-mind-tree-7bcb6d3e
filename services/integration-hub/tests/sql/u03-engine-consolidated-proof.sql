@@ -192,7 +192,7 @@ END $$;
 -- R1.11 actual function-only migration in a disposable savepoint.
 SAVEPOINT r111;
 \ir ../../../../drizzle/migrations/0060_sho_f12_r111_terminal_candidate.sql
-DO $
+DO $r111$
 DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; b uuid:='f81cb160-badf-4382-863e-b8fd78bdfe7a';
  l uuid; x jsonb; sn text; st text; ph text; payload jsonb; t timestamptz; cut bigint; shop bigint; n bigint;
 BEGIN
@@ -222,7 +222,7 @@ BEGIN
  ASSERT public.record_shopee_cycle_observation(a,l,1,shop,sn,ph,payload,'fresh_'||sn,t,clock_timestamp())->>'status'<>'terminal_closed';
  END LOOP;
  ASSERT (SELECT count(*) FROM public.orders)=n;
-END $;
+END $r111$;
 ROLLBACK TO SAVEPOINT r111;
 \echo SHO_F12_R111_TERMINAL_CANDIDATE_PASS
 
