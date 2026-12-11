@@ -626,21 +626,22 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
         && deterministicRecommendation.candidates.length > 1;
       let recommendation: CrmNextActionRecommendation | null;
       let reply;
+      let decision: ReturnType<typeof buildCrmCommunicationDecision>;
 
       if (needsAiDisambiguation) {
         recommendation = await recommendCrmNextAction(context, suggestion.code!, { explain: true });
-        const decision = buildCrmCommunicationDecision(context, suggestion, recommendation);
+        decision = buildCrmCommunicationDecision(context, suggestion, recommendation);
         reply = await suggestCrmReplyFromContext(context, { result, nextAction: recommendation, decision, profile: DEFAULT_BUILDING_COMMUNICATION_PROFILE });
       } else {
         recommendation = suggestion.code
           ? await recommendCrmNextAction(context, suggestion.code, { explain: true })
           : null;
-        const decision = buildCrmCommunicationDecision(context, suggestion, recommendation ?? deterministicRecommendation);
+        decision = buildCrmCommunicationDecision(context, suggestion, recommendation ?? deterministicRecommendation);
         reply = await suggestCrmReplyFromContext(context, { result, nextAction: recommendation ?? deterministicRecommendation, decision, profile: DEFAULT_BUILDING_COMMUNICATION_PROFILE });
       }
 
       if (!isCurrent()) return;
-      setAnalysis({ simpleConfirmationCandidate: Boolean(reply && isCrmSimpleConfirmationCandidate({
+      setAnalysis({ decision, simpleConfirmationCandidate: Boolean(reply && isCrmSimpleConfirmationCandidate({
         inbound: context.messages.at(-1)?.direction==='inbound' ? context.messages.at(-1)!.content : '',
         previousOutbound: context.messages.at(-2)?.direction==='outbound' ? context.messages.at(-2)!.content : '',
         noReplySuggested: reply.reply===null && reply.intent==='none',

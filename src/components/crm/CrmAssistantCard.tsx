@@ -1,3 +1,4 @@
+import { describeCrmDemandDecision, type CrmCommunicationDecision } from '@/lib/crm/communication';
 import { describeCrmDocumentContext, summarizeCrmDocumentItems, structureCrmDocumentFields, type CrmDocumentContextMessage, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { Button } from '@/components/ui/button';
 import type { CrmAudioEvidence } from '@/lib/crm/audioReview';
@@ -20,6 +21,7 @@ import type { RepurchaseSignal } from '@/lib/crm/repurchase';
  * Estados tratados: analisando, sugestão pronta, sem sugestão suficiente, erro controlado.
  */
 export interface CrmAssistantAnalysis {
+  decision?: CrmCommunicationDecision;
   simpleConfirmationCandidate?: boolean;
   result: CrmResultSuggestion | null;
   nextAction: CrmNextActionRecommendation | null;
@@ -186,6 +188,17 @@ export function CrmAssistantCard({
           <Button size="sm" variant="outline" className="h-7 text-sm" onClick={onRetry}>Tentar de novo</Button>
         </div>
       )}
+
+      {!analyzing && !error && !invalidated && analysis?.decision && (() => {
+        const demand = describeCrmDemandDecision(analysis.decision);
+        return <section aria-label="Leitura da demanda" className="rounded border bg-background/60 px-2 py-1.5 text-xs space-y-1">
+          <p className="font-medium">Leitura da demanda · consultiva</p>
+          <p>{demand.intent} · {demand.direction}</p>
+          <p>{demand.responsibility} · {demand.state}</p>
+          {demand.reviewRequired && <p className="text-muted-foreground">Contexto inconclusivo ou com ressalvas: confira antes de decidir.</p>}
+          <p className="text-muted-foreground">Não confirma Resultado, pagamento, tarefa ou execução.</p>
+        </section>;
+      })()}
 
       {!analyzing && !error && analysis && replyPresentation?.continuitySummary && (
         <details className="rounded border bg-background/60 px-2 py-1.5 text-xs text-muted-foreground">
