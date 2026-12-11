@@ -18,6 +18,7 @@ import {
 } from '@/components/financial';
 import { ShopeeReceiptAssistDialog } from '@/components/financial/ShopeeReceiptAssistDialog';
 import { GlobalFinancialSearchDialog } from '@/components/financial/GlobalFinancialSearchDialog';
+import { CreditCardsManagement } from '@/components/financial/CreditCardsManagement';
 import { MobileFinancialView } from '@/components/financial/MobileFinancialView';
 import { useFinancial, EntryStatus } from '@/hooks/useFinancial';
 import { Users, DollarSign, FileText, Upload } from 'lucide-react';
@@ -119,6 +120,7 @@ export default function Financeiro() {
         <Button variant="outline" className="w-full justify-start" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
         {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={() => {fetchEntries();fetchAccounts();}}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
+        <CreditCardsManagement/>
         <Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
         {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
         <section aria-label="Operações rápidas" className="grid grid-cols-2 lg:grid-cols-4 gap-2">
