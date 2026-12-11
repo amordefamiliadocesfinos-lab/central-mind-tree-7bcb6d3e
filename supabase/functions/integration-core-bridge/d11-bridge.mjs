@@ -202,8 +202,8 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
     p_revision:scope.revision,p_shop:profile.shop,p_order:v.candidate_order_sn,p_hash:p.payload_hash,p_payload:p.payload,
     p_request:p.official_request_id,p_started:p.request_started_at,p_received:p.response_received_at});
    if(r.error)return unavailable();
-   if(r.data?.status!=='observation_recorded'||!id(r.data.observation_id)||!id(r.data.raw_id))return blocked('d11_observation_refused');
-   return {status:200,body:{status:'observation_recorded',observation_id:r.data.observation_id,raw_id:r.data.raw_id}};
+   if(!['observation_recorded','terminal_closed'].includes(r.data?.status)||!id(r.data.observation_id)||!id(r.data.raw_id))return blocked('d11_observation_refused');
+   return {status:200,body:{status:r.data.status,observation_id:r.data.observation_id,raw_id:r.data.raw_id}};
   }
   const r=await core.rpc('claim_shopee_cycle_effect',{p_channel_account_id:scope.accountId,p_lease_id:scope.leaseId,
    p_revision:scope.revision,p_action:p.effect,p_shop_id:profile.shop,p_order_sn:v.candidate_order_sn,
