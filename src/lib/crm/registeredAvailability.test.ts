@@ -12,18 +12,19 @@ let variants=[variant,{...variant,id:'b',variant_name:'Beijinho',sku:'TRF-030-BE
 let snapshot:AvailabilitySnapshot={balances:[{id:'i',product_id:'p',variant_id:'v',quantity:150,updated_at:'2026-12-11T12:00:00Z'},{id:'i2',product_id:'p',variant_id:'b',quantity:900,updated_at:null}],demand:[{id:'d',product_id:'p',variant_id:'v',quantity:20,order:{status:'pendente',operational_status:'todo',deleted_at:null}},{id:'closed',product_id:'p',variant_id:'v',quantity:800,order:{status:'pendente',operational_status:'finalized',deleted_at:null}}],incidents:[],readAt:'2026-12-11T12:01:00Z'};
 let reads=0;
 const reader:AvailabilityReader={catalog:async()=>catalog,variants:async()=>variants,snapshot:async()=>{reads++;return snapshot}};
-const question='Tem 100 trufas artesanais 30g de Brigadeiro disponíveis?'.replace('artesanais','artesanal');
+const question='Tem 100 trufas artesanais 30g de Brigadeiro disponíveis?';
 const context=(text:string)=>({generatedAt:'2026-12-11T12:00:00Z',contact:{id:'c',name:'Synthetic',relationshipType:'cliente',optOut:false},conversation:{id:'conv',state:'em_atendimento',status:'open',needsReply:true,platformId:null},messages:[{direction:'inbound',sender:'customer',content:text,createdAt:'2026-12-11T12:00:00Z'}],history:[],lastResult:null,lastResultAt:null,nextAction:null,tasks:[],purchases:{paidOrdersCount:0,lifetimeValue:null,lastOrders:[]},tags:[],campaign:null,catalogs:{results:[],nextActions:[]},limits:{messages:15,historyEvents:8,tasks:3,orders:3}} as unknown as CrmAiContext);
 async function run(){
  assert(!isPendingOperationalDemand({status:'pendente',operational_status:'finalized'}),'finished excluded even when financial status pending');
  assert(resolveAvailabilityProduct(catalog,'Tem trufa 30g?').length===2,'30g lines not interchangeable');
  assert(resolveAvailabilityProduct(catalog,'Tem trufa doce essência 30g?')[0]?.id==='de','line explicit');
+ assert(resolveAvailabilityProduct([...catalog,{...product,id:'a',name:'ALFAJOR ARTESANAL 60G',sku:'ALF-060-M'}],'Tem TRUFA ARTESANAL 30G e alfajor?').length===2,'multiple families cannot silently collapse');
  const options={availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,reader),knowledgeFetcher:async()=>{throw Error('no FAQ for live fact')},invoke:async()=>{throw Error('no model for live fact')}};
  let result=await suggestCrmReplyFromContext(context(question),options);
- assert(result.reply?.includes('comporta as 100 unidades')&&result.reason.includes('saldo após demanda 130')&&reads===1,'actual source + pending demand, variant-specific');
+ assert(result.reply?.includes('comporta as 100 unidades')&&result.reason.includes('saldo após demanda 130')&&Number(reads)===1,'actual source + pending demand, variant-specific');
  snapshot={...snapshot,balances:[{...snapshot.balances[0],quantity:80},snapshot.balances[1]],readAt:'2026-12-11T12:02:00Z'};
  result=await suggestCrmReplyFromContext(context(question),options);
- assert(result.reply?.includes('conferir a reposição')&&result.reason.includes('saldo após demanda 60')&&reads===2,'new live balance changes response, no cache');
+ assert(result.reply?.includes('conferir a reposição')&&result.reason.includes('saldo após demanda 60')&&Number(reads)===2,'new live balance changes response, no cache');
  snapshot={...snapshot,incidents:[{id:'incident',product_id:'p',variant_id:'v'}]};
  result=await suggestCrmReplyFromContext(context(question),options);
  assert(result.reply===null&&result.reason.includes('ocorrências abertas'),'unresolved shortage not concealed');

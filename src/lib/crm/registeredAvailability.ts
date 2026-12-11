@@ -8,7 +8,7 @@ export type AvailabilityReader = {
   variants:(productId:string)=>Promise<AvailabilityVariant[]>;
   snapshot:(productId:string)=>Promise<AvailabilitySnapshot>;
 };
-const normalize=(s:string)=>normalizeSaleSearch(s).replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor').replace(/\b(\d+)\s*g\b/g,'$1g');
+const normalize=(s:string)=>normalizeSaleSearch(s).replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor').replace(/\bartesanais\b/g,'artesanal').replace(/\b(\d+)\s*g\b/g,'$1g');
 const words=(s:string)=>normalize(s).replace(/[^a-z0-9]+/g,' ').trim();
 const contains=(haystack:string,needle:string)=>Boolean(needle)&&(' '+haystack+' ').includes(' '+needle+' ');
 const reason=(message:string):AvailabilityLookupResult=>({reply:null,reason:message});
@@ -19,7 +19,6 @@ export function resolveAvailabilityProduct(products:AvailabilityProduct[],questi
   const text=words(question);
   const active=products.filter(isFinishedAvailabilityProduct);
   const exact=active.filter(p=>contains(text,words(p.name))||contains(text,words(p.sku)));
-  if(exact.length)return exact;
   const requestedWeights=[...new Set(text.match(/\b\d+g\b/g)??[])];
   const candidates=active.filter(p=>{
     const name=words(p.name);
@@ -30,7 +29,12 @@ export function resolveAvailabilityProduct(products:AvailabilityProduct[],questi
     if(contains(text,'artesanal')&&!contains(name,'artesanal'))return false;
     return true;
   });
-  return candidates;
+  // Explicit SKU/full name disambiguates only when no distinct family is also mentioned.
+  if(exact.length===1){
+    const first=(p:AvailabilityProduct)=>words(p.name).split(' ')[0];
+    if(candidates.every(p=>first(p)===first(exact[0])))return exact;
+  }
+  return [...new Map([...exact,...candidates].map(p=>[p.id,p])).values()];
 }
 function requestedPieces(question:string):number|null {
   const text=normalize(question);
@@ -61,7 +65,7 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     const label=product.name+(variant?' — '+variant.variant_name:'');
     const value=projectRegisteredAvailability(product,variant,await reader.snapshot(product.id));
     if(value.kind==='unknown')return reason(label+': '+value.reason+' Confira o estoque oficial.');
-    const detail=label+' · leitura '+value.readAt+' · saldo físico registrado '+value.physical+' un. · demanda pendente (regra MRP) '+value.committed+' un. · saldo após demanda '+value.planningBalance+' un. · última atualização de saldo '+(value.latestMovementAt??'não informada')+'.';
+    const detail=label+' · leitura '+value.readAt+' · saldo físico registrado '+value.physical+' un. · demanda pendente (regra MRP) '+value.committed+' un. · saldo após demanda '+value.planningBalance+' un. · última atualização de saldo '+(value.latestBalanceAt??'não informada')+'.';
     if(value.openIncidents)return reason(detail+' Existem ocorrências abertas de falta associadas à identidade. Conferir com Operações; não assumir disponibilidade.');
     const qty=requestedPieces(question);
     if(qty===null)return reason(detail+' Confirme a quantidade física solicitada. Leitura consultiva, não reserva.');

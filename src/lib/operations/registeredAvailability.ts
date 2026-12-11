@@ -12,7 +12,7 @@ export type IncidentRow = {id:string;product_id:string;variant_id:string|null};
 export type AvailabilitySnapshot = {balances:BalanceRow[]; demand:DemandRow[]; incidents:IncidentRow[]; readAt:string};
 export type RegisteredAvailability =
   | {kind:'unknown';reason:string}
-  | {kind:'observed';physical:number;committed:number;planningBalance:number;openIncidents:number;readAt:string;latestMovementAt:string|null};
+  | {kind:'observed';physical:number;committed:number;planningBalance:number;openIncidents:number;readAt:string;latestBalanceAt:string|null};
 const plain=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const pieces=(s:string)=>['un','und','unidade','unidades','pc','peca','pecas'].includes(plain(s));
 function count(value:number|string|null):number|null {
@@ -38,5 +38,5 @@ export function projectRegisteredAvailability(product:AvailabilityProduct,varian
   const committed=demand.filter(r=>r.order&&!r.order.deleted_at&&isPendingOperationalDemand(r.order)).reduce((n,r)=>n+count(r.quantity)!,0);
   if(!Number.isSafeInteger(physical)||!Number.isSafeInteger(committed))return {kind:'unknown',reason:'Quantidade fora do contrato físico.'};
   const openIncidents=snapshot.incidents.filter(r=>r.product_id===product.id&&(r.variant_id===null||r.variant_id===(variant?.id??null))).length;
-  return {kind:'observed',physical,committed,planningBalance:physical-committed,openIncidents,readAt:snapshot.readAt,latestMovementAt:balances.map(r=>r.updated_at).filter((x):x is string=>Boolean(x)).sort().at(-1)??null};
+  return {kind:'observed',physical,committed,planningBalance:physical-committed,openIncidents,readAt:snapshot.readAt,latestBalanceAt:balances.map(r=>r.updated_at).filter((x):x is string=>Boolean(x)).sort().at(-1)??null};
 }
