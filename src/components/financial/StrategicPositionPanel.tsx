@@ -8,8 +8,9 @@ import {Button} from '@/components/ui/button';
 import {Link} from 'react-router-dom';
 import {financialOriginLinks} from '@/lib/financial/originLinks';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
-import {formatCurrency} from '@/lib/utils';
+import {formatCurrency as sharedFormatCurrency} from '@/lib/utils';
 import {strategicPosition,type PositionAccount} from '@/lib/financial/strategicPosition';
+const formatCurrency=(value:number)=>sharedFormatCurrency(value,{maxDecimals:2});
 export function StrategicPositionPanel({refreshToken}:{refreshToken:unknown}){
  const [revision,setRevision]=useState(0);
  const [report,setReport]=useState<ReturnType<typeof strategicPosition>|null>(null);
