@@ -188,6 +188,44 @@ BEGIN
  ASSERT public.finish_shopee_d11_discovery(a,l,1,repeat('a',64),h)->>'status' IS DISTINCT FROM 'finished';
 END $$;
 \echo SHO_F12_R109_TERMINAL_DISCOVERY_PASS
+
+-- R1.11 actual function-only migration in a disposable savepoint.
+SAVEPOINT r111;
+\ir ../../../../drizzle/migrations/0061_sho_f12_r111_terminal_candidate.sql
+DO $r111$
+DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; b uuid:='f81cb160-badf-4382-863e-b8fd78bdfe7a';
+ l uuid; x jsonb; sn text; st text; ph text; payload jsonb; t timestamptz; cut bigint; shop bigint; n bigint;
+BEGIN
+ UPDATE public.shopee_cycle_orders SET state='complete' WHERE channel_account_id=a AND state='pending';
+ SELECT (p->>'history_cutoff')::bigint,(p->>'shop_id')::bigint INTO cut,shop FROM (SELECT public.admit_shopee_cycle_policy(a,'intake') p) v;
+ SELECT count(*) INTO n FROM public.orders;
+ FOR sn,st,ph IN SELECT * FROM (VALUES
+ ('R111SHIPPED','SHIPPED',repeat('1',64)),('R111CONFIRM','TO_CONFIRM_RECEIVE',repeat('2',64)),
+ ('R111COMPLETE','COMPLETED',repeat('3',64)),('R111CANCELLED','CANCELLED',repeat('4',64))) v LOOP
+ INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state) VALUES(a,sn,'pending'),(b,sn,'pending');
+ x:=public.acquire_shopee_engine_preflight(a);
+ ASSERT x->>'status'='acquired' AND x->>'candidate_order_sn'=sn,x::text;
+ l:=(x->>'lease_id')::uuid;
+ t:=clock_timestamp();
+ payload:=jsonb_build_object('response',jsonb_build_object('order_list',jsonb_build_array(jsonb_build_object('order_sn',sn,'order_status',st,'create_time',cut+1))));
+ INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
+ VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,t,payload);
+ ASSERT public.record_shopee_cycle_observation(a,l,1,shop,sn,ph,payload,'old_'||sn,t-interval '1 hour',t)->>'status'='observation_time_refused';
+ ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn=sn)='pending';
+ x:=public.record_shopee_cycle_observation(a,l,1,shop,sn,ph,payload,'fresh_'||sn,t,clock_timestamp());
+ ASSERT x->>'status'='terminal_closed',x::text;
+ ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn=sn)='complete';
+ ASSERT (SELECT last_code FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn=sn)='external_order_terminal';
+ ASSERT (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=b AND order_sn=sn)='pending';
+ ASSERT (SELECT lease_id FROM public.shopee_cycle_state WHERE channel_account_id=a) IS NULL;
+ ASSERT public.read_shopee_cycle_observation(a,l,1,'intake') IS NULL;
+ ASSERT public.record_shopee_cycle_observation(a,l,1,shop,sn,ph,payload,'fresh_'||sn,t,clock_timestamp())->>'status'<>'terminal_closed';
+ END LOOP;
+ ASSERT (SELECT count(*) FROM public.orders)=n;
+END $r111$;
+ROLLBACK TO SAVEPOINT r111;
+\echo SHO_F12_R111_TERMINAL_CANDIDATE_PASS
+
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; r jsonb; q uuid:=gen_random_uuid(); cfg jsonb; BEGIN
