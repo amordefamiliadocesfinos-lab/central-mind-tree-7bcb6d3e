@@ -91,3 +91,9 @@ test('G655 optional shadow failure preserves canonical discovery and skips other
   assert.equal((await run({accountId:account,discoveryTurn:true})).ok,true);assert.deepEqual(calls,expected);
  }
 });
+
+test('R1.11 atomically closed terminal candidate neither finishes again nor performs an effect',async()=>{
+ const f=fixture();f.proof={ok:true,code:'external_order_terminal',accountId:A,orderSn:S,observationId:I,rawId:L,ordersWritten:0,effects:0,leaseReleased:true};
+ const r=await f.run({accountId:A});assert.equal(r.queueOutcome,'complete');assert.equal(r.physicalHandoffConfirmed,false);
+ assert.deepEqual(f.calls,['acquire','preflight']);
+});
