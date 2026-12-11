@@ -102,3 +102,12 @@ test('D11 distinguishes projection and verify refusal without leaking order data
  assert.ok(g.diagnostics.some(x=>x.stage==='projection'&&x.reason==='reconciliation_not_verified'&&x.mode==='reconcile'&&x.blockers.includes('item_0:mapping_needs_mapping')));
  assert.ok([...f.diagnostics,...g.diagnostics].every(x=>!JSON.stringify(x).includes(S)));
 });
+
+test('R1.11 confirmed terminal closure stops before commercial pipeline',async()=>{
+ const run=createD11RecurringPreflight({enabled:true,intakeCommitEnabled:true,now:()=>N,
+  adapters:{readScope:async()=>({ok:true,...scope,partnerId:2047685,shopId:123,orderSn:S,expiresAt:iso(N+60000),workBudgetMs:48000,maxActionsPerCycle:1,pageSize:5}),
+  readIntake:async()=>assert.fail('terminal must not import')},
+  observe:async()=>({ok:true,code:'observation_terminal_closed',orderSn:S,shopId:123,observationId:I,rawId:R,ordersWritten:0,leaseReleased:true}),
+  intakeFactory:()=>assert.fail('terminal must not project')});
+ const r=await run(scope);assert.equal(r.code,'external_order_terminal');assert.equal(r.leaseReleased,true);assert.equal(r.effects,0);
+});
