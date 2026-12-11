@@ -51,7 +51,7 @@ export const generalKnowledge = [
     "title": "Migration Drizzle administrativa sem Builder",
     "status": "Procedimento comprovado no caso — FM-10 V5",
     "scope": "Engenharia / banco",
-    "summary": "Via editor SQL administrativo pelo proprietário: conferir arquivo original, hash, predecessor e ledger, transação e readback. Apenas SQL compatível, sem reaplicar scripts de outros casos; sem presumir homologação pelo fornecedor.",
+    "summary": "Migration / migração / DDL: editor SQL administrativo pelo proprietário (0036); Work autorizado comprovado em MT (M05, ledger experimental). Conferir arquivo original, hash, predecessor, ledger, transação e readback. Apenas SQL compatível; não reaplicar scripts de outros casos. Não executar DDL por query_database em projeto Drizzle. Suporte Lovable não homologou registro manual no ledger; não confundir prova própria com suporte oficial.",
     "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1037#issuecomment-7498568389"
   },
   {
@@ -204,7 +204,7 @@ export const generalKnowledge = [
     "title": "Recuperar conhecimento antes da decisão técnica",
     "status": "Complemento operacional autorizado — efetividade em validação",
     "scope": "Todos",
-    "summary": "Diante de necessidade técnica material nova, consultar o KDG e a fonte aplicável antes de escolher ferramenta. Reutilizar leitura atual e soluções comprovadas; verificar compatibilidade e autoridade. Builder somente por necessidade demonstrada; registrar exceções e créditos observados no checkpoint existente. Sem novos ritos.",
+    "summary": "Antes de qualquer implantação, inclusive rotineira: migration Drizzle → editor SQL administrativo autorizado (0036; M05 Work experimental); Edge Function → NUC-EF e efeitos cruzados; frontend → deploy_project direto. Conferir fonte, compatibilidade, autoridade e estado real; reutilizar leitura atual. Antes de Builder, demonstrar impedimento concreto da rota suficiente; registrar exceção e créditos no checkpoint existente. Sem novos ritos.",
     "source": "https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/blob/14c047fa66577ae33781df6b8f1d530b8555c38b/docs/architecture/NUC_KDG_EFETIVIDADE_V1_0_2026-12-09.md"
   }
 ] as const;
