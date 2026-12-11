@@ -38,6 +38,8 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
    if(!within())return fail('d11_preflight_budget_exhausted');
    // One selected candidate, at most one observation. No loop or implicit retry.
    const observed=await observe({...scope,deadline});
+   if(observed?.ok===true&&observed.code==='observation_terminal_closed'&&observed.leaseReleased===true&&observed.orderSn===s.orderSn&&observed.shopId===s.shopId&&id(observed.observationId)&&id(observed.rawId)&&observed.ordersWritten===0)
+    return {ok:true,code:'external_order_terminal',accountId,orderSn:s.orderSn,observationId:observed.observationId,rawId:observed.rawId,ordersWritten:0,effects:0,leaseReleased:true};
    if(!within())return fail('d11_preflight_budget_exhausted');
    if(observed?.ok!==true||observed.code!=='observation_recorded'||observed.orderSn!==s.orderSn
     ||observed.shopId!==s.shopId||!id(observed.observationId)||!id(observed.rawId)||observed.ordersWritten!==0)
