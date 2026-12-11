@@ -3020,6 +3020,60 @@ export type Database = {
           },
         ]
       }
+      fin_credit_card_observations: {
+        Row: {
+          account_id: string
+          available_limit: number | null
+          closing_date: string | null
+          due_date: string | null
+          id: string
+          invoice_state: string
+          observed_invoice_amount: number | null
+          observed_on: string
+          recorded_at: string
+          recorded_by: string
+          source: string
+          total_limit: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          account_id: string
+          available_limit?: number | null
+          closing_date?: string | null
+          due_date?: string | null
+          id?: string
+          invoice_state?: string
+          observed_invoice_amount?: number | null
+          observed_on: string
+          recorded_at?: string
+          recorded_by: string
+          source: string
+          total_limit?: number | null
+        }
+        Update: {
+          account_id?: string
+          available_limit?: number | null
+          closing_date?: string | null
+          due_date?: string | null
+          id?: string
+          invoice_state?: string
+          observed_invoice_amount?: number | null
+          observed_on?: string
+          recorded_at?: string
+          recorded_by?: string
+          source?: string
+          total_limit?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fin_credit_card_observations_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       financial_accounts: {
         Row: {
           account_number: string | null
@@ -3394,6 +3448,45 @@ export type Database = {
             columns: ["order_id"]
             isOneToOne: true
             referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      financial_salary_terms: {
+        Row: {
+          contact_id: string
+          effective_from: string | null
+          mode: string
+          monthly_amount: number | null
+          recorded_at: string
+          recorded_by: string | null
+          revision: number
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id: string
+          effective_from?: string | null
+          mode: string
+          monthly_amount?: number | null
+          recorded_at?: string
+          recorded_by?: string | null
+          revision: number
+        }
+        Update: {
+          contact_id?: string
+          effective_from?: string | null
+          mode?: string
+          monthly_amount?: number | null
+          recorded_at?: string
+          recorded_by?: string | null
+          revision?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "financial_salary_terms_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
             referencedColumns: ["id"]
           },
         ]
@@ -12287,6 +12380,8 @@ export type Database = {
           employee_name: string
           financial_entry_id: string
           id: string
+          salary_attributed_value: number | null
+          salary_attribution_kind: string | null
         }
         ComputedFields: never
         Insert: {
@@ -12295,6 +12390,8 @@ export type Database = {
           employee_name: string
           financial_entry_id: string
           id?: string
+          salary_attributed_value?: number | null
+          salary_attribution_kind?: string | null
         }
         Update: {
           closing_id?: string
@@ -12302,6 +12399,8 @@ export type Database = {
           employee_name?: string
           financial_entry_id?: string
           id?: string
+          salary_attributed_value?: number | null
+          salary_attribution_kind?: string | null
         }
         Relationships: [
           {
@@ -12451,6 +12550,8 @@ export type Database = {
           end_date: string
           id: string
           notes: string | null
+          salary_complemented: boolean
+          salary_only: boolean
           start_date: string
           status: string
           total_value: number
@@ -12462,6 +12563,8 @@ export type Database = {
           end_date: string
           id?: string
           notes?: string | null
+          salary_complemented?: boolean
+          salary_only?: boolean
           start_date: string
           status?: string
           total_value?: number
@@ -12472,6 +12575,8 @@ export type Database = {
           end_date?: string
           id?: string
           notes?: string | null
+          salary_complemented?: boolean
+          salary_only?: boolean
           start_date?: string
           status?: string
           total_value?: number
@@ -13086,6 +13191,140 @@ export type Database = {
             columns: ["variant_id"]
             isOneToOne: false
             referencedRelation: "product_variants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      production_salary_assessments: {
+        Row: {
+          closing_id: string
+          competence_start: string
+          complements: NonNullable<Json>
+          confirmed_at: string
+          confirmed_by: string
+          plan: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          closing_id: string
+          competence_start: string
+          complements?: NonNullable<Json>
+          confirmed_at?: string
+          confirmed_by: string
+          plan: NonNullable<Json>
+        }
+        Update: {
+          closing_id?: string
+          competence_start?: string
+          complements?: NonNullable<Json>
+          confirmed_at?: string
+          confirmed_by?: string
+          plan?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "production_salary_assessments_closing_id_fkey"
+            columns: ["closing_id"]
+            isOneToOne: true
+            referencedRelation: "production_closings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      production_salary_card_allocations: {
+        Row: {
+          amount: number
+          created_at: string
+          created_by: string
+          id: string
+          reason: string
+          reversal_reason: string | null
+          reversed_at: string | null
+          reversed_by: string | null
+          source_entry_id: string
+          source_kind: string
+          source_use_date: string
+          target_entry_id: string
+          target_gross: number
+        }
+        ComputedFields: never
+        Insert: {
+          amount: number
+          created_at?: string
+          created_by: string
+          id: string
+          reason: string
+          reversal_reason?: string | null
+          reversed_at?: string | null
+          reversed_by?: string | null
+          source_entry_id: string
+          source_kind?: string
+          source_use_date: string
+          target_entry_id: string
+          target_gross: number
+        }
+        Update: {
+          amount?: number
+          created_at?: string
+          created_by?: string
+          id?: string
+          reason?: string
+          reversal_reason?: string | null
+          reversed_at?: string | null
+          reversed_by?: string | null
+          source_entry_id?: string
+          source_kind?: string
+          source_use_date?: string
+          target_entry_id?: string
+          target_gross?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "production_salary_card_allocations_source_entry_id_fkey"
+            columns: ["source_entry_id"]
+            isOneToOne: false
+            referencedRelation: "financial_entries"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "production_salary_card_allocations_target_entry_id_fkey"
+            columns: ["target_entry_id"]
+            isOneToOne: false
+            referencedRelation: "financial_entries"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      production_salary_contact_links: {
+        Row: {
+          contact_id: string
+          created_at: string
+          employee_user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          contact_id: string
+          created_at?: string
+          employee_user_id: string
+        }
+        Update: {
+          contact_id?: string
+          created_at?: string
+          employee_user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "production_salary_contact_links_contact_id_fkey"
+            columns: ["contact_id"]
+            isOneToOne: true
+            referencedRelation: "contacts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "production_salary_contact_links_employee_user_id_fkey"
+            columns: ["employee_user_id"]
+            isOneToOne: true
+            referencedRelation: "app_users"
             referencedColumns: ["id"]
           },
         ]
@@ -16237,8 +16476,6 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      crm_acknowledge_simple_confirmation: { Args: { p_conversation: string; p_message: string }; Returns: string }
-
       accept_shopee_push_shadow_event: {
         Args: {
           p_delivery: number
@@ -16325,6 +16562,16 @@ export type Database = {
       }
       apply_product_catalog_import: {
         Args: { p_products?: Json; p_variants?: Json }
+        Returns: Json
+      }
+      apply_salary_card_allocation: {
+        Args: {
+          p_amount: number
+          p_id: string
+          p_reason: string
+          p_source: string
+          p_target: string
+        }
         Returns: Json
       }
       approve_campaign: {
@@ -16505,6 +16752,15 @@ export type Database = {
         }
         Returns: Json
       }
+      complement_salary_only_closing: {
+        Args: {
+          p_closing_id: string
+          p_due_date: string
+          p_expected?: Json
+          p_request_id: string
+        }
+        Returns: Json
+      }
       complete_campaign: {
         Args: { _campaign_id: string }
         Returns: {
@@ -16664,6 +16920,10 @@ export type Database = {
       create_unified_sale_unguarded_01b: {
         Args: { p_items: Json; p_order: Json }
         Returns: Json
+      }
+      crm_acknowledge_simple_confirmation: {
+        Args: { p_conversation: string; p_message: string }
+        Returns: string
       }
       crm_private_document_activate_contact: {
         Args: {
@@ -17835,6 +18095,16 @@ export type Database = {
         Args: { p_items: Json; p_order: Json }
         Returns: Json
       }
+      integrated_salary_closing: {
+        Args: {
+          p_closing_id: string
+          p_due_date: string
+          p_expected?: Json
+          p_first: Json
+          p_prior: string[]
+        }
+        Returns: Json
+      }
       link_order_to_existing_financial_entry: {
         Args: {
           p_description: string
@@ -17854,6 +18124,32 @@ export type Database = {
           p_sales_channel: string
         }
         Returns: string
+      }
+      list_fin_credit_card_management: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      list_financial_salary_terms: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          contact_id: string
+          contact_name: string
+          currently_effective: boolean
+          effective_from: string
+          employee_name: string
+          employee_user_id: string
+          mode: string
+          monthly_amount: number
+          revision: number
+        }[]
+      }
+      list_salary_card_allocations: {
+        Args: { p_target: string }
+        Returns: Json
+      }
+      list_salary_closing_candidates: {
+        Args: { p_end: string; p_start: string }
+        Returns: Json
       }
       maltodextrina_convert_physical_stock: {
         Args: {
@@ -18075,6 +18371,30 @@ export type Database = {
         Args: { p_production_fact_id: string }
         Returns: Json
       }
+      record_fin_credit_card_observation: {
+        Args: {
+          p_account_id: string
+          p_available_limit?: number
+          p_closing_date?: string
+          p_due_date?: string
+          p_invoice_state?: string
+          p_observed_invoice_amount?: number
+          p_observed_on: string
+          p_source: string
+          p_total_limit?: number
+        }
+        Returns: string
+      }
+      record_financial_salary_terms: {
+        Args: {
+          p_contact_id: string
+          p_effective_from: string
+          p_expected_revision: number
+          p_mode: string
+          p_monthly_amount: number
+        }
+        Returns: Json
+      }
       record_manual_inventory_movement: {
         Args: {
           p_event_key: string
@@ -18252,6 +18572,31 @@ export type Database = {
         Args: { p_production_fact_id: string; p_reason: string }
         Returns: Json
       }
+      reverse_salary_card_allocation: {
+        Args: { p_id: string; p_reason: string }
+        Returns: Json
+      }
+      salary_allocation_source_evidence: {
+        Args: { p_id: string }
+        Returns: {
+          actual_date: string
+          budget: number
+          legacy_cash: boolean
+          source_kind: string
+        }[]
+      }
+      salary_closing_prior_eligibility: {
+        Args: { p_end: string; p_entry: string; p_start: string }
+        Returns: string
+      }
+      salary_only_has_fixed_terms: {
+        Args: { p_competence: string }
+        Returns: boolean
+      }
+      salary_only_period_has_production: {
+        Args: { p_end: string; p_start: string }
+        Returns: boolean
+      }
       select_shopee_d11_account: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -18370,6 +18715,20 @@ export type Database = {
           v_variant: string
         }
         Returns: undefined
+      }
+      unclosed_production_sources: {
+        Args: { p_end_date: string; p_start_date: string }
+        Returns: {
+          employee_name: string
+          employee_user_id: string
+          process_id: string
+          process_name_snapshot: string
+          quantity: number
+          source_date: string
+          source_id: string
+          source_type: string
+          total_value: number
+        }[]
       }
       upsert_purchase_replenishment_policy: {
         Args: {
