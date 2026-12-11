@@ -1,3 +1,4 @@
+import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -121,6 +122,7 @@ export default function Financeiro() {
         {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={() => {fetchEntries();fetchAccounts();}}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
         <CreditCardsManagement/>
+        <BankAccountsManagement/>
         <Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
         {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
         <section aria-label="Operações rápidas" className="grid grid-cols-2 lg:grid-cols-4 gap-2">
