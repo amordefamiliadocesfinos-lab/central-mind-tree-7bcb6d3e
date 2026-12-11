@@ -1,3 +1,4 @@
+// SHO-F12 R1.10.7: read the order and its items together during reconciliation.
 const CYCLE_ACCOUNTS = Object.freeze({
   '8a8ad166-0317-4597-8be6-e43fb46b4d1b': 531736366, // Viviane
   'b4027369-5abf-4ac1-ab24-862334fae892': 1156446003, // Adão
