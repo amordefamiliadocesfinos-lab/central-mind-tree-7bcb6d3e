@@ -27,7 +27,10 @@ export function prepareD11Observation(detail,scope,nowMs){
  const terminal=['SHIPPED','TO_CONFIRM_RECEIVE','COMPLETED','CANCELLED'].includes(o?.order_status);
  if(terminal){
   if(o.order_sn!==scope.orderSn||!Number.isSafeInteger(o.create_time)||o.create_time<=scope.historyCutoff||o.create_time>Math.floor(nowMs/1000))return fail('observation_official_order_refused');
-  const payload={response:{order_list:[pick(o,['order_sn','order_status','create_time','update_time'])]}};
+  const order={...pick(o,orderFields)};
+  if(Array.isArray(o.item_list))order.item_list=o.item_list.map(i=>pick(i,fields));
+  if(Array.isArray(o.package_list))order.package_list=o.package_list.map(p=>pick(p,['package_number','logistics_status']));
+  const payload={response:{order_list:[order]}};
   return {ok:true,terminal:true,payload,requestId:body.request_id,hash:sha256Hex(JSON.stringify(payload))};
  }
  if(o?.order_sn!==scope.orderSn||!Number.isSafeInteger(o.create_time)||o.create_time<=scope.historyCutoff
