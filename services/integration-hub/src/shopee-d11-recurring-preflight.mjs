@@ -25,7 +25,7 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
   const started=now();
   let commitAttempted=false, confirmedWrite=null;
   let diagnosticStage='scope';
-  const diagnostic=(stage,reason)=>{try{logDiagnostic({event:'d11_reconciliation_diagnostic',stage,reason});}catch{ /* diagnostics never affect processing */ }};
+  const diagnostic=(stage,reason,details={})=>{try{logDiagnostic({event:'d11_reconciliation_diagnostic',stage,reason,...details});}catch{ /* diagnostics never affect processing */ }};
   try{
    const s=await adapters.readScope(scope);
    if(s?.ok!==true||s.accountId!==accountId||s.leaseId!==leaseId||s.revision!==revision
@@ -109,7 +109,14 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
    if(!within())return fail('d11_preflight_budget_exhausted');
    if(!verified||result?.ok!==true||result.selected!==1||result.written!==0||result.results?.length!==1
     ||result.results[0]?.status!=='verified_existing'||result.results[0]?.orderSn!==s.orderSn||result.results[0]?.orderId!==orderId)
-    {diagnostic(diagnosticStage,'reconciliation_not_verified');return fail('d11_preflight_reconciliation_refused');}
+    {
+     // Use only bounded machine codes produced by the existing commercial pipeline.
+     // No raw payload, title, order identifiers, customer data or exception message.
+     const blockers=Array.isArray(result?.results?.[0]?.blockers)?result.results[0].blockers
+       .filter(b=>typeof b==='string'&&/^[a-z][a-z0-9_:]{0,95}$/.test(b)).slice(0,8):[];
+     diagnostic(diagnosticStage,'reconciliation_not_verified',{mode:newOrder?'commit':'reconcile',blockers});
+     return fail('d11_preflight_reconciliation_refused');
+    }
    return {ok:true,code:'d11_preflight_verified_existing',accountId,orderSn:s.orderSn,orderId,
     observationId:observed.observationId,rawId:observed.rawId,ordersWritten:0,effects:0,
     outcome:'pending',effectAuthorized:false};
