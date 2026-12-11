@@ -90,11 +90,7 @@ async function run(){
   const mixed=await suggestCrmReplyFromContext(context([incoming('Qual o valor da trufa 30g e os sabores?')]),{...options,catalogLookup:async()=> 'Opções cadastradas atualmente: Brigadeiro.'});
   assert(mixed.reply?.includes('Brigadeiro')&&mixed.reply.includes('R$ 1,40')&&faqCalls===0,'preço e catálogo consultados sem FAQ antiga');
   const unknown=await suggestCrmReplyFromContext(context([incoming('Qual o valor da trufa 30g e os sabores?')]),{...options,priceLookup:async()=>null,catalogLookup:async()=> 'Opções cadastradas atualmente: Brigadeiro.'});
-  assert(unknown.reply?.includes('Brigadeiro')&&unknown.reply.includes('preciso confirmar a tabela')&&!unknown.reply.includes('R
-  console.log('commercialQuestionRouting.test: OK');
-}
-run();
-),'catálogo sem preço não inventa valor');
+  assert(unknown.reply?.includes('Brigadeiro')&&unknown.reply.includes('preciso confirmar a tabela')&&!unknown.reply.includes('R$'),'catálogo sem preço não inventa valor');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
