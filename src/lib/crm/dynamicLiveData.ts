@@ -28,7 +28,7 @@ export function isCrmCurrentStockQuestion(message: string | null | undefined): b
 export function isCrmProductionQuestion(message:string|null|undefined):boolean{
   const text=normalize(String(message??''));
   return /\b(?:consegue[m]?|conseguiria[m]?|pode[m]?|podem|podemos|daria para|da para)\s+(?:produzir|fabricar)\b|\b(?:producao programada|prazo de producao|quando (?:fica|ficam|estara|estarao) pronto[s]?)\b/.test(text)
-    || /\b(?:tem|teria|terao|disponiveis?)\b[\s\S]*\b(?:amanha|semana que vem|proxima semana|para (?:segunda|terca|quarta|quinta|sexta|sabado|domingo))\b/.test(text);
+    || /\b(?:tem|teria|terao|disponiveis?)\b[\s\S]*\b(?:amanha|semana que vem|proxima semana|para (?:segunda|terca|quarta|quinta|sexta|sabado|domingo|(?:o )?dia \d{1,2}|\d{1,2}[/-]\d{1,2}))\b/.test(text);
 }
 
 /**

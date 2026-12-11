@@ -95,7 +95,7 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
       const answer=shortage===0
         ? 'O saldo registrado comporta as '+qty+' unidades de '+label+'. Vou confirmar a disponibilidade e o prazo antes de assumir o compromisso.'
         : plan.scheduled>0&&value.planningBalance+plan.scheduled>=qty
-          ? 'Há produção programada para '+label+' que, na projeção atual, pode atender à quantidade solicitada. Vou confirmar a execução e o prazo antes de assumir o compromisso.'
+          ? 'Há produção programada para '+label+'. O volume planejado pode cobrir a quantidade solicitada, mas não confirma atendimento na data desejada. Vou conferir a execução e o prazo antes de assumir o compromisso.'
           : 'Para as '+qty+' unidades de '+label+', preciso conferir a programação de reposição e a capacidade de produção antes de confirmar o prazo.';
       return {reply:answer,reason:detail+planningDetail+' Planejamento não é estoque, reserva ou prazo confirmado. '+(plan.componentCount===0?'Sem componentes cadastrados para esta identidade. ':'Componentes cadastrados não comprovam disponibilidade de insumos. ')+'Capacidade produtiva não calculada.'};
     }

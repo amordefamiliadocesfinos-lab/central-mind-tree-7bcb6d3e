@@ -25,10 +25,11 @@ async function run(){
  assert(observeProductionPlan('p','v',{...snapshot,orders:[{...op,items:[{product_id:'p',variant_id:'v',planned_quantity:null}]}]},today).kind==='unknown','invalid quantity is unknown');
  assert(route(question)?.kind==='current_production'&&isDynamicCrmKnowledgeQuestion(question),'production asks use live guard');
  assert(route('Tem 100 trufas 30g para amanhã?')?.kind==='current_production','future demand not present stock');
+ assert(route('Tem 100 trufas 30g para dia 15?')?.kind==='current_production','explicit day not present stock');
  assert(route('Qual o prazo de entrega?')?.kind==='current_delivery_eta','logistics unchanged');
  const options={availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,reader),knowledgeFetcher:async()=>{throw Error('no FAQ')},invoke:async()=>{throw Error('no model')}};
  let result=await suggestCrmReplyFromContext(context(question),options);
- assert(result.reply?.includes('Há produção programada')&&result.reply.includes('confirmar')&&result.reason.includes('saldo projetado após demanda 120')&&result.reason.includes('saldo físico registrado 60'),'planning separated from stock and demand');
+ assert(result.reply?.includes('Há produção programada')&&result.reply.includes('não confirma atendimento na data desejada')&&result.reason.includes('saldo projetado após demanda 120')&&result.reason.includes('saldo físico registrado 60'),'planning separated from stock and demand');
  snapshot={...snapshot,orders:[]};
  result=await suggestCrmReplyFromContext(context(question),options);
  assert(result.reply?.includes('capacidade de produção')&&result.reason.includes('saldo restante das OPs 0')&&result.reason.includes('Capacidade produtiva não calculada'),'no OP not inability to produce');
