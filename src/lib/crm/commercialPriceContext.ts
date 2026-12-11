@@ -1,9 +1,10 @@
 import { supabase } from '@/integrations/supabase/client';
-import { validateDirectPriceTable, resolveDirectPriceReference, type DirectPriceTier, type DirectPriceTable } from '@/lib/operations/commercialPricing';
+import { validateDirectPriceTable, resolveDirectPriceReference, matchesDirectCommercialUnit, directCommercialDate, type DirectPriceTier, type DirectPriceTable } from '@/lib/operations/commercialPricing';
 
 type Tier = DirectPriceTier;
 type OfficialTable = DirectPriceTable;
 export interface CrmCommercialPriceRow {
+  id?: string;
   name: string;
   is_active: boolean;
   deleted_at?: string | null;
@@ -20,20 +21,27 @@ const FAMILIES = [
   { name: 'Torrão Artesanal 70g Amendoim – Embalagem Flowpack', label: 'Torrão 70g', terms: ['torrao'] },
 ] as const;
 
-export const OFFICIAL_WHATSAPP_PRODUCT_NAMES = FAMILIES.map(family => family.name);
-
 const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const currency = (value: number) => 'R$ ' + value.toFixed(2).replace('.', ',');
 
 function requestedFamilies(message: string) {
-  const text = normalize(message).replace(/\btrufas\b/g,'trufa');
-  const named = FAMILIES.filter(f => f.terms.some(term => text.includes(term)));
-  if (/\btrufa\b/.test(text) && !named.some(f=>f.name.includes('TRUFA'))) return [...FAMILIES.slice(0,2),...named];
-  return named;
+  const text = normalize(message).replace(/\btrufas\b/g,'trufa').replace(/\bartesanais\b/g,'artesanal');
+  // The approved table is for the artisan line, not Doce Essência.
+  // A named but unpriced line must not be replaced by a different product.
+  if (/\bdoce essencia\b/.test(text)) return [];
+  const named = FAMILIES.filter(f => !f.name.includes('TRUFA') && f.terms.some(term => text.includes(term)));
+  if (!/\btrufa\b/.test(text)) return named;
+  const weights=[...new Set([...text.matchAll(/\b(\d+)\s*g\b/g)].map(m=>m[1]))];
+  // More than one weight can be an alternative, not a single quantity.
+  if(weights.length && weights.some(w=>!['30','40'].includes(w))) return [];
+  const trufas=FAMILIES.slice(0,2).filter(f=>!weights.length||weights.some(w=>f.label.endsWith(w+'g')));
+  return [...trufas,...named];
 }
 
 export function requestedQuantity(message: string): number | null {
   const text = normalize(message);
+  // Fractional quantities and thousands separators cannot be truncated to a suffix.
+  if(/\d[.,]\d/.test(text))return null;
   const matches = [...text.matchAll(/\b(\d{1,6})\s*(unidades?|un\.?|trufas?|bandejas?|alfajor(?:es)?|chocoim)\b/g)]
     .map(m => Number(m[1])).filter(n => Number.isSafeInteger(n) && n > 0);
   return matches.length === 1 ? matches[0] : null;
@@ -51,7 +59,7 @@ function validateTable(table: OfficialTable | undefined, qty: number | null, uni
  */
 export function getOfficialWhatsappTierPrice(
   rows: CrmCommercialPriceRow[], productName: string, commercialQuantity: number,
-  today = new Date().toISOString().slice(0, 10),
+  today = directCommercialDate(),
 ): number | null {
   if (!Number.isSafeInteger(commercialQuantity) || commercialQuantity < 1) return null;
   const family = FAMILIES.find(item => item.name === productName);
@@ -64,8 +72,10 @@ export function getOfficialWhatsappTierPrice(
 }
 
 /** Consulta somente os níveis oficialmente aprovados no próprio produto. */
+export type PricePresentation = {product_id:string;is_active:boolean;commercial_unit_label:string;conversion_factor:number};
 export function getOfficialWhatsappPriceQuote(
-  rows: CrmCommercialPriceRow[], message: string, today = new Date().toISOString().slice(0, 10),
+  rows: CrmCommercialPriceRow[], message: string, today = directCommercialDate(),
+  presentations?: PricePresentation[],
 ): string | null {
   const families = requestedFamilies(message);
   if (!families.length) return null;
@@ -73,14 +83,22 @@ export function getOfficialWhatsappPriceQuote(
   const text = normalize(message);
   const wholesale = /\b(?:atacado|revenda|pedido minimo|quantidade minima|tabela)\b/.test(text);
   const mixedFamilies = families.length>1 && !families.every(f=>f.name.includes('TRUFA'));
-  const ambiguousPresentation = /\b\d+\s*(?:caixas?|kits?|pacotes?|displays?)\b/.test(text);
+  const ambiguousPresentation = /\b(?:caixas?|kits?|pacotes?|displays?)\b/.test(text) || /\d[.,]\d/.test(text);
   const lines: string[] = [];
+  let needsPresentationCheck=false;
   for (const family of families) {
     const matching = rows.filter(r => r.name === family.name && r.is_active && !r.deleted_at);
     if (matching.length !== 1) return null;
     const table = matching[0].attributes?.crm_direct_whatsapp_price_table;
     const unit = family.name.includes('TRUFA') || family.name.includes('CHOCOIM') ? 'unit' : 'bandeja';
-    const quantity = mixedFamilies || ambiguousPresentation || (unit==='bandeja' && !/\b\d+\s*bandejas?\b/.test(text)) || (unit==='unit' && /\b\d+\s*bandejas?\b/.test(text)) ? null : qty;
+    // PR #453 approved only the matching commercial shape, never a caixa/display equivalence.
+    // Without live presentation evidence only the historic Alfajor rule is known.
+    const compatibleBandeja = unit !== 'bandeja' || (family.label === 'Alfajor 60g' &&
+      (presentations === undefined || (Boolean(matching[0].id) && presentations.some(p =>
+        p.product_id === matching[0].id && p.is_active &&
+        matchesDirectCommercialUnit({product_id:p.product_id,commercial_quantity:1,commercial_presentation:p},'bandeja')))));
+    if (!compatibleBandeja) needsPresentationCheck=true;
+    const quantity = !compatibleBandeja || mixedFamilies || ambiguousPresentation || (unit==='bandeja' && !/\b\d+\s*bandejas?\b/.test(text)) || (unit==='unit' && /\b\d+\s*bandejas?\b/.test(text)) ? null : qty;
     const tier = validateTable(table, quantity, unit, today);
     if (!tier) return null;
     if(wholesale && quantity===null && table){
@@ -93,16 +111,28 @@ export function getOfficialWhatsappPriceQuote(
       : quantity + ' ' + (unit === 'unit' ? 'unidades' : 'bandejas') + ' · ' + (tier.level === 'varejo' ? 'varejo' : tier.level.replace('_', ' '));
     lines.push(family.label + ': ' + currency(tier.price_brl) + ' por ' + (unit === 'unit' ? 'unidade' : 'bandeja') + ' — ' + description);
   }
-  return lines.join('; ')+(mixedFamilies || ambiguousPresentation || (qty!==null && families.some(f=>!f.name.includes('TRUFA')&&!f.name.includes('CHOCOIM')) && !/\b\d+\s*bandejas?\b/.test(text)) ? '. Valores de referência: confirme a quantidade por produto e a apresentação comercial antes de calcular o total' : '');
+  return lines.join('; ')+(needsPresentationCheck ? '. Unidade comercial da tabela: bandeja; equivalência com a apresentação cadastrada ainda precisa ser confirmada' : '')+(mixedFamilies || ambiguousPresentation || (qty!==null && families.some(f=>!f.name.includes('TRUFA')&&!f.name.includes('CHOCOIM')) && !/\b\d+\s*bandejas?\b/.test(text)) ? '. Valores de referência: confirme a quantidade por produto e a apresentação comercial antes de calcular o total' : '');
+}
+
+/** Leitura compartilhada para sugestão e formulário; sem preço em cache como autoridade. */
+export async function readOfficialWhatsappPriceRows():Promise<CrmCommercialPriceRow[]> {
+  const {data,error,count}=await supabase.from('products')
+    .select('id,name,is_active,deleted_at,attributes',{count:'exact'})
+    .eq('is_active',true).is('deleted_at',null).order('id').limit(1000);
+  if(error||!data||count!==data.length)throw Error('Leitura incompleta da tabela comercial oficial');
+  return data as unknown as CrmCommercialPriceRow[];
 }
 
 /** Consulta o banco ao gerar a sugestão; jamais usa preços históricos/cache. */
 export async function lookupOfficialWhatsappPriceQuote(message: string): Promise<string | null> {
   const names = requestedFamilies(message).map(f => f.name);
   if (!names.length) return null;
-  const { data, error } = await supabase.from('products')
-    .select('name,is_active,deleted_at,attributes')
-    .in('name', names).eq('is_active', true).is('deleted_at', null);
-  if (error) throw error;
-  return getOfficialWhatsappPriceQuote((data ?? []) as CrmCommercialPriceRow[], message);
+  const rows=await readOfficialWhatsappPriceRows();
+  const ids=rows.filter(r=>names.some(n=>n===r.name)&&r.id).map(r=>r.id!);
+  if(!ids.length)return null;
+  const {data,error,count}=await (supabase as any).from('commercial_presentations')
+    .select('id,product_id,is_active,commercial_unit_label,conversion_factor',{count:'exact'})
+    .in('product_id',ids).eq('is_active',true).order('id').limit(1000);
+  if(error||!data||count!==data.length)throw Error('Leitura incompleta das apresentações oficiais');
+  return getOfficialWhatsappPriceQuote(rows,message,undefined,data as PricePresentation[]);
 }

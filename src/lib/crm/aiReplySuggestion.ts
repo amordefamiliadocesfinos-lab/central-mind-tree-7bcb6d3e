@@ -20,7 +20,7 @@ import {
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
-import { lookupRegisteredAvailability } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
@@ -42,6 +42,7 @@ export interface SuggestCrmReplyOptions {
   invoke?: (payload: unknown) => Promise<any>;
   priceLookup?: typeof lookupOfficialWhatsappPriceQuote;
   availabilityLookup?: typeof lookupRegisteredAvailability;
+  catalogLookup?: typeof lookupRegisteredCatalogOptions;
 }
 
 const PASSIVE_OBJECTION_CLOSE = /\b(?:aguard(?:amos|o) (?:o )?seu retorno|fic(?:o|amos) no aguardo(?: do seu retorno)?|quando tiver novidades|quando puder(?:,)? (?:me )?cham[ae]|quando conseguir(?:,)? (?:me )?avis[ae])\b/i;
@@ -404,10 +405,10 @@ async function suggestCrmReplyCore(
         if (quote) {
           let productText = '';
           if (/\btrufas?\b/.test(normalized) && /\bsabores?\b/.test(normalized)) {
-            const { data } = await supabase.from('digital_knowledge_base')
-              .select('question,answer').eq('is_active', true).is('platform_id', null)
-              .eq('question', 'Quais sabores de trufa vocês trabalham?').maybeSingle();
-            if (data?.answer && !/R\$/.test(data.answer)) productText = ' ' + data.answer.trim();
+            try {
+              const optionsText=await (options?.catalogLookup??lookupRegisteredCatalogOptions)(question);
+              productText=optionsText?' '+optionsText:' Preciso conferir as opções cadastradas.';
+            } catch { productText=' Preciso conferir as opções cadastradas.'; }
           }
           const reply = 'Olá! ' + quote + '.' + productText
             + ' Os valores são para atendimento direto pelo WhatsApp, sujeitos à confirmação da disponibilidade.'
@@ -421,27 +422,15 @@ async function suggestCrmReplyCore(
         }
       } catch { /* Sem tabela comercial verificável, manter bloqueio de preços. */ }
     }
-    // Sem preço vigente, recuperar apenas fatos estáveis da KB para pergunta
-    // composta de trufas: não deixar o preço desconhecido apagar os sabores.
+    // Preserve the catalog answer without inventing a price or using stale flavor FAQ.
     if (/\btrufas?\b/.test(normalized) && /\bsabores?\b/.test(normalized)) {
       try {
-        const { data, error } = await supabase.from('digital_knowledge_base')
-          .select('question, answer').eq('is_active', true).is('platform_id', null)
-          .in('question', ['Quais tipos de trufa vocês trabalham?', 'Quais sabores de trufa vocês trabalham?']);
-        if (error) throw error;
-        const types = data?.find(row => row.question === 'Quais tipos de trufa vocês trabalham?')?.answer;
-        const flavors = data?.find(row => row.question === 'Quais sabores de trufa vocês trabalham?')?.answer;
-        if (types && flavors && !/R\$/.test(types + flavors)) {
-          const reply = 'Olá! ' + types + ' ' + flavors
-            + ' Para informar os valores, preciso confirmar a tabela comercial vigente. Você procura para consumo ou revenda?';
-          return {
-            reply, message: reply,
-            reason: 'Linhas e sabores da Base de Conhecimento; preço indisponível na fonte comercial.',
-            rationale: 'Informação estável recuperada sem inventar preço.',
-            tone: 'consultivo', intent: 'answer', length: 'medium',
-          };
+        const optionsText=await (options?.catalogLookup??lookupRegisteredCatalogOptions)(question);
+        if(optionsText){
+          const reply='Olá! '+optionsText+' Para informar os valores, preciso confirmar a tabela comercial vigente.';
+          return {reply,message:reply,reason:'Variantes ativas no cadastro; preço não confirmado.',rationale:'Fonte canônica de catálogo, sem inventar preço.',tone:'consultivo',intent:'answer',length:'medium'};
         }
-      } catch { /* Manter o bloqueio original. */ }
+      }catch{ /* No verified source, keep the live-data guard. */ }
     }
   }
   // R05 / CRM18: catálogo e saldo vêm das fontes atuais, não de FAQ estática.

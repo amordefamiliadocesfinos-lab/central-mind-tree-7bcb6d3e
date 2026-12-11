@@ -102,6 +102,20 @@ async function allRows<T>(query:()=>any):Promise<T[]> {
   }
   throw Error('canonical read exceeded bound');
 }
+/** Catalog-only read: no demand/stock access or claim of availability. */
+export async function lookupRegisteredCatalogOptions(question:string):Promise<string|null>{
+  const products=await allRows<AvailabilityProduct>(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('category','Doces').eq('is_manufactured',true).eq('is_intermediate',false));
+  const matches=resolveAvailabilityProduct(products,question);
+  if(!matches.length)return null;
+  const descriptions=await Promise.all(matches.map(async p=>{
+    if(p.variation_mode!=='variacoes_fisicas')return null;
+    const variants=await allRows<AvailabilityVariant>(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('product_id',p.id).eq('is_active',true));
+    if(!variants.length||variants.some(v=>!v.variant_name.trim()))return null;
+    return p.name+': '+variants.map(v=>v.variant_name).join(', ');
+  }));
+  const text=descriptions.filter(Boolean).join('; ');
+  return text?'Opções cadastradas atualmente: '+text+'. A disponibilidade de cada opção precisa ser confirmada.':null;
+}
 export const lookupRegisteredAvailability=async(question:string):Promise<AvailabilityLookupResult|null>=>{
   const reader:AvailabilityReader={
     catalog:async()=>{

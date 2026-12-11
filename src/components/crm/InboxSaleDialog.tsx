@@ -31,11 +31,11 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
 import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
-import { OFFICIAL_WHATSAPP_PRODUCT_NAMES, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
+import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
-import { resolveDirectSalePriceAdvice } from '@/lib/operations/commercialPricing';
+import { resolveDirectSalePriceAdvice, directCommercialDate } from '@/lib/operations/commercialPricing';
 
 interface SaleItem {
   product_id: string;
@@ -131,7 +131,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   },[products,searchMatches,items]);
   const subtotal = useMemo(() => items.reduce((acc, item) => acc + getOrderItemLineTotal(item), 0), [items]);
   const total = Math.max(0, subtotal - discount + shipping);
-  const getOfficialPriceAdvice = (item: SaleItem): { amount: number; totalQuantity: number; unitLabel: string } | null => {
+  const getOfficialPriceAdvice = (item: SaleItem, rows=officialPriceRows, today=directCommercialDate()): { amount: number; totalQuantity: number; unitLabel: string } | null => {
     if (channel !== 'whatsapp' || !item.product_id) return null;
     const product = products.find(candidate => candidate.id === item.product_id);
     if (!product) return null;
@@ -140,7 +140,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
       && item.commercial_presentation?.composition_mode !== 'composite')
       || !Number.isFinite(item.commercial_quantity) || item.commercial_quantity <= 0) return null;
     const quote = resolveDirectSalePriceAdvice(
-      officialPriceRows, product, item, items,
+      rows, product, item, items, today,
     );
     return quote ? {
       amount: quote.unitPrice,
@@ -183,11 +183,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
       .then(({ data, error }: any) => setMaltoSealedSacks(error ? null :
         (data ?? []).reduce((sum: number, row: { sacks: number })=>sum+Number(row.sacks),0)));
     // Consulta de leitura da tabela aprovada. Não reescreve preços ou pedidos.
-    void supabase.from('products')
-      .select('name,is_active,deleted_at,attributes')
-      .in('name', OFFICIAL_WHATSAPP_PRODUCT_NAMES)
-      .eq('is_active', true).is('deleted_at', null)
-      .then(({ data, error }) => setOfficialPriceRows(error ? [] : (data ?? []) as unknown as CrmCommercialPriceRow[]));
+    setOfficialPriceRows([]);
+    void readOfficialWhatsappPriceRows().then(setOfficialPriceRows,()=>setOfficialPriceRows([]));
     saleRequestKeyRef.current = crypto.randomUUID();
   }, [open]);
 
@@ -203,20 +200,62 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   // Somente altera valores na tela após um clique explícito. Fonte de preço: Operações.
   // A referência de cada linha considera o mix inteiro antes da aplicação em lote.
-  const applyOfficialPricesToAll = () => {
-    if (channel !== 'whatsapp') return;
-    let changed = 0;
-    const nextItems = items.map(item => {
-      const advice = getOfficialPriceAdvice(item);
-      if (!advice || !Number.isFinite(advice.amount) || advice.amount <= 0
-        || Math.abs(Number(item.unit_price) - advice.amount) <= 0.005) return item;
-      changed++;
-      return { ...item, unit_price: advice.amount, _unit_price_text: undefined };
-    });
-    if (!changed) return toast.info('Nenhuma linha elegível com diferença de preço oficial.');
-    setItems(nextItems);
-    toast.success(`Tabela oficial aplicada em ${changed} item(ns). Confira o total negociado.`);
+  const [checkingOfficialPrices,setCheckingOfficialPrices]=useState(false);
+  const officialPriceCheckRef=useRef(false);
+  const priceDraftRef=useRef({open,channel,items,contactId,conversationId});
+  priceDraftRef.current={open,channel,items,contactId,conversationId};
+  // Refresh before an explicit application. If the displayed reference changed,
+  // show the new reference instead of silently applying a different amount.
+  const applyOfficialPrices=async(index?:number)=>{
+    if(channel!=='whatsapp'||officialPriceCheckRef.current)return;
+    officialPriceCheckRef.current=true;setCheckingOfficialPrices(true);
+    const draft=priceDraftRef.current;
+    const today=directCommercialDate();
+    const target=(i:number)=>index===undefined||index===i;
+    try{
+      const rows=await readOfficialWhatsappPriceRows();
+      const presentationIds=[...new Set(draft.items.flatMap(item=>item.commercial_presentation?.id?[item.commercial_presentation.id]:[]))];
+      if(presentationIds.length){
+        const {data,error}=await (supabase as any).from('commercial_presentations')
+          .select('id,product_id,variant_id,is_active,commercial_unit_label,conversion_factor,composition_mode')
+          .in('id',presentationIds);
+        if(error||!Array.isArray(data))throw Error('apresentações indisponíveis');
+        const mismatch=draft.items.some(item=>{
+          const selected=item.commercial_presentation;
+          if(!selected)return false;
+          const live=data.find((p:any)=>p.id===selected.id);
+          return !live||!live.is_active||live.product_id!==item.product_id||live.variant_id!==selected.variant_id||
+            live.commercial_unit_label!==selected.commercial_unit_label||
+            Number(live.conversion_factor)!==Number(selected.conversion_factor)||live.composition_mode!==selected.composition_mode;
+        });
+        if(mismatch){toast.info('A apresentação cadastrada mudou. Selecione a apresentação atual antes de aplicar preços.');return;}
+      }
+      const current=priceDraftRef.current;
+      if(!current.open||current.items!==draft.items||current.channel!==draft.channel||
+        current.contactId!==draft.contactId||current.conversationId!==draft.conversationId)return;
+      setOfficialPriceRows(rows);
+      const before=items.map((item,i)=>target(i)?getOfficialPriceAdvice(item,officialPriceRows,today):null);
+      const after=items.map((item,i)=>target(i)?getOfficialPriceAdvice(item,rows,directCommercialDate()):null);
+      if(JSON.stringify(before)!==JSON.stringify(after)){
+        toast.info('A referência oficial mudou. Confira os novos valores antes de aplicar.');
+        return;
+      }
+      let changed=0;
+      const next=items.map((item,i)=>{
+        const advice=after[i];
+        if(!advice||!Number.isFinite(advice.amount)||advice.amount<=0||Math.abs(Number(item.unit_price)-advice.amount)<=0.005)return item;
+        changed++;return {...item,unit_price:advice.amount,_unit_price_text:undefined};
+      });
+      if(!changed){toast.info('Nenhuma linha elegível com diferença de preço oficial.');return;}
+      setItems(previous=>previous===draft.items?next:previous);
+      toast.success('Tabela oficial aplicada em '+changed+' item(ns). Confira o total negociado.');
+    }catch{
+      if(priceDraftRef.current.open&&priceDraftRef.current.contactId===draft.contactId&&priceDraftRef.current.conversationId===draft.conversationId){
+        setOfficialPriceRows([]);toast.error('Não foi possível atualizar a tabela oficial. Valores negociados preservados.');
+      }
+    }finally{officialPriceCheckRef.current=false;setCheckingOfficialPrices(false);}
   };
+  const applyOfficialPricesToAll=()=>void applyOfficialPrices();
 
   const updateItem = (index: number, patch: Partial<SaleItem>) => {
     setItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -445,7 +484,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             <h3 className="text-sm font-semibold">Itens</h3>
             <div className="flex flex-wrap gap-2">
               {channel === 'whatsapp' && items.length > 0 && (
-                <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={applyOfficialPricesToAll}
+                <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={applyOfficialPricesToAll} disabled={checkingOfficialPrices}
                   title="Substitui os valores negociados das linhas elegíveis pela tabela oficial de Operações">
                   Aplicar tabela aos itens
                 </Button>
@@ -555,7 +594,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                     {Math.abs(Number(item.unit_price) - getOfficialPriceAdvice(item)!.amount) > 0.005 && (
                       <>
                         <span className="font-medium text-amber-700 dark:text-amber-300">Preço diferente da tabela: confirme condição negociada.</span>
-                        <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => updateItem(index, { unit_price: getOfficialPriceAdvice(item)!.amount, _unit_price_text: undefined })}>
+                        <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={checkingOfficialPrices} onClick={() => void applyOfficialPrices(index)}>
                           Aplicar preço oficial
                         </Button>
                       </>
