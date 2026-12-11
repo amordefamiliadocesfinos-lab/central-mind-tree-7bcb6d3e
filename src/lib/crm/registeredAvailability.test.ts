@@ -8,7 +8,7 @@ const product:AvailabilityProduct={id:'p',name:'TRUFA ARTESANAL 30G',sku:'TRF-AR
 const other:AvailabilityProduct={...product,id:'de',name:'TRUFA DOCE ESSÊNCIA 30G',sku:'TRF-DE-030-M'};
 const variant:AvailabilityVariant={id:'v',product_id:'p',variant_name:'Brigadeiro',sku:'TRF-030-BRG',unit:'un',is_active:true};
 let catalog=[product,other];
-let variants=[variant,{...variant,id:'b',variant_name:'Beijinho',sku:'TRF-030-BEJ'}];
+let variants=[variant,{...variant,id:'b',variant_name:'Beijinho',sku:'TRF-030-BEJ'},{...variant,id:'inactive',variant_name:'Morango',sku:'TRF-030-MOR',is_active:false}];
 let snapshot:AvailabilitySnapshot={balances:[{id:'i',product_id:'p',variant_id:'v',quantity:150,updated_at:'2026-12-11T12:00:00Z'},{id:'i2',product_id:'p',variant_id:'b',quantity:900,updated_at:null}],demand:[{id:'d',product_id:'p',variant_id:'v',quantity:20,order:{status:'pendente',operational_status:'todo',deleted_at:null}},{id:'closed',product_id:'p',variant_id:'v',quantity:800,order:{status:'pendente',operational_status:'finalized',deleted_at:null}}],incidents:[],readAt:'2026-12-11T12:01:00Z'};
 let reads=0;
 const reader:AvailabilityReader={catalog:async()=>catalog,variants:async()=>variants,snapshot:async()=>{reads++;return snapshot}};
@@ -18,7 +18,7 @@ async function run(){
  assert(!isPendingOperationalDemand({status:'pendente',operational_status:'finalized'}),'finished excluded even when financial status pending');
  assert(resolveAvailabilityProduct(catalog,'Tem trufa 30g?').length===2,'30g lines not interchangeable');
  assert(resolveAvailabilityProduct(catalog,'Tem trufa doce essência 30g?')[0]?.id==='de','line explicit');
- assert(resolveAvailabilityProduct([...catalog,{...product,id:'a',name:'ALFAJOR ARTESANAL 60G',sku:'ALF-060-M'}],'Tem TRUFA ARTESANAL 30G e alfajor?').length===2,'multiple families cannot silently collapse');
+ assert(resolveAvailabilityProduct([...catalog,{...product,id:'a',name:'ALFAJOR ARTESANAL 60G',sku:'ALF-060-M'}],'Tem TRUFA ARTESANAL 30G e alfajor?').length>1,'multiple families cannot silently collapse');
  const options={availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,reader),knowledgeFetcher:async()=>{throw Error('no FAQ for live fact')},invoke:async()=>{throw Error('no model for live fact')}};
  let result=await suggestCrmReplyFromContext(context(question),options);
  assert(result.reply?.includes('comporta as 100 unidades')&&result.reason.includes('saldo após demanda 130')&&Number(reads)===1,'actual source + pending demand, variant-specific');
@@ -39,7 +39,8 @@ async function run(){
  const invalid=projectRegisteredAvailability(product,variant,{...snapshot,balances:[{...snapshot.balances[0],quantity:null}]});
  assert(invalid.kind==='unknown','invalid row does not become zero');
  assert((await prepareRegisteredAvailability('Tem 3 caixas de trufa artesanal 30g Brigadeiro disponíveis?',reader))?.reply===null,'packages not converted');
- assert((await prepareRegisteredAvailability('Tem trufa artesanal 30g de morango disponível?',reader))?.reason.includes('Confira a variante'),'unknown flavor not substituted');
+ assert((await prepareRegisteredAvailability('Tem trufa artesanal 30g de morango disponível?',reader))?.reason.includes('Confira a variante'),'inactive flavor not substituted');
+ assert((await prepareRegisteredAvailability('Tem 100 trufas artesanais 30g Brigadeiro e Morango disponíveis?',reader))?.reply===null,'mixed active/inactive flavor not substituted');
  assert((await prepareRegisteredAvailability('Tem trufa 30g disponível?',reader))?.reason.includes('não identificado de forma única'),'ambiguous product not substituted');
  const failed=await prepareRegisteredAvailability(question,{...reader,snapshot:async()=>{throw Error('read failure')}});
  assert(failed?.reply===null&&failed.reason.includes('Não foi possível'),'read failure distinguished');

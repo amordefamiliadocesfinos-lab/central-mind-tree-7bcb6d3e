@@ -18,22 +18,23 @@ const reason=(message:string):AvailabilityLookupResult=>({reply:null,reason:mess
 export function resolveAvailabilityProduct(products:AvailabilityProduct[],question:string):AvailabilityProduct[] {
   const text=words(question);
   const active=products.filter(isFinishedAvailabilityProduct);
-  const exact=active.filter(p=>contains(text,words(p.name))||contains(text,words(p.sku)));
-  const requestedWeights=[...new Set(text.match(/\b\d+g\b/g)??[])];
-  const candidates=active.filter(p=>{
+  const familyKey=(p:AvailabilityProduct)=>{
     const name=words(p.name);
-    const family=name.startsWith('pe de moca ')?'pe de moca':name.startsWith('ovo de pascoa')?'ovo de pascoa':name.split(' ')[0];
-    if(!contains(text,family))return false;
+    return name.startsWith('pe de moca ')?'pe de moca':name.startsWith('ovo de pascoa')?'ovo de pascoa':name.split(' ')[0];
+  };
+  const exact=active.filter(p=>contains(text,words(p.name))||contains(text,words(p.sku)));
+  const named=active.filter(p=>contains(text,familyKey(p)));
+  const mentioned=[...new Map([...exact,...named].map(p=>[p.id,p])).values()];
+  if(new Set(mentioned.map(familyKey)).size>1)return mentioned;
+  const requestedWeights=[...new Set(text.match(/\b\d+g\b/g)??[])];
+  const candidates=named.filter(p=>{
+    const name=words(p.name);
     if(requestedWeights.length&&!requestedWeights.some(w=>contains(name,w)))return false;
     if(contains(text,'doce essencia')&&!contains(name,'doce essencia'))return false;
     if(contains(text,'artesanal')&&!contains(name,'artesanal'))return false;
     return true;
   });
-  // Explicit SKU/full name disambiguates only when no distinct family is also mentioned.
-  if(exact.length===1){
-    const first=(p:AvailabilityProduct)=>words(p.name).split(' ')[0];
-    if(candidates.every(p=>first(p)===first(exact[0])))return exact;
-  }
+  if(exact.length===1&&requestedWeights.length<=1&&candidates.every(p=>familyKey(p)===familyKey(exact[0])))return exact;
   return [...new Map([...exact,...candidates].map(p=>[p.id,p])).values()];
 }
 function requestedPieces(question:string):number|null {
@@ -53,11 +54,12 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     if(!products.length)return null;
     if(products.length!==1)return reason('Produto não identificado de forma única. Confira no cadastro: '+products.map(p=>p.name).join('; ')+'.');
     const product=products[0];
-    const variants=(await reader.variants(product.id)).filter(v=>v.product_id===product.id&&v.is_active===true);
+    const registeredVariants=(await reader.variants(product.id)).filter(v=>v.product_id===product.id);
+    const variants=registeredVariants.filter(v=>v.is_active===true);
     let variant:AvailabilityVariant|null=null;
     if(product.variation_mode==='variacoes_fisicas'){
-      const matches=variants.filter(v=>contains(text,words(v.variant_name))||contains(text,words(v.sku)));
-      if(matches.length!==1){
+      const matches=registeredVariants.filter(v=>contains(text,words(v.variant_name))||contains(text,words(v.sku)));
+      if(matches.length!==1||matches[0].is_active!==true){
         return reason('Confira a variante de '+product.name+'. Variantes ativas no cadastro: '+(variants.map(v=>v.variant_name).join(', ')||'nenhuma')+'. Catálogo não comprova disponibilidade.');
       }
       variant=matches[0];
@@ -100,7 +102,7 @@ export const lookupRegisteredAvailability=async(question:string):Promise<Availab
       if(error||!['Administrador','VENDA','LIDER PRODUÇÃO'].includes(role))throw Error('incomplete demand visibility');
       return allRows(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('category','Doces').eq('is_manufactured',true).eq('is_intermediate',false));
     },
-    variants:productId=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('product_id',productId).eq('is_active',true)),
+    variants:productId=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('product_id',productId)),
     snapshot:async(productId)=>{
       const [balances,demand,incidents]=await Promise.all([
         allRows<AvailabilitySnapshot['balances'][number]>(()=>db.from('inventory').select('id,product_id,variant_id,quantity,updated_at',{count:'exact'}).eq('product_id',productId)),
