@@ -164,11 +164,13 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
     order_id:r.data.order_id,separation_id:r.data.separation_id,observation_id:p.observation_id}};
   }
   if(p.action===D11_ACTIONS[3]||p.action===D11_ACTIONS[4]||p.action===D11_ACTIONS[9]){
-   const reader=await prepareReconciliation(core,{now,readPolicy,checkLease,universalAdmission})({...scope,expectedObservationId:p.observation_id});
+   const reader=await prepareReconciliation(core,{now,readPolicy,checkLease,universalAdmission})({...scope,expectedObservationId:p.observation_id,verificationOnly:p.action===D11_ACTIONS[4]});
    if(reader?.ok!==true||reader.orderSn!==v.candidate_order_sn||reader.shopId!==profile.shop
     ||reader.observationId!==p.observation_id||!id(reader.rawId))return blocked('d11_reconciliation_refused');
-   const b=await reader.readExistingBatch({channel_account_id:scope.accountId,order_sn:v.candidate_order_sn,limit:1});
-   if(b?.ok!==true)return blocked('d11_reconciliation_refused');
+   // Verify-only already revalidates the live receipt and candidate inside
+   // the reader. The batch is used only by the two read actions.
+   const b=p.action===D11_ACTIONS[4]?null:await reader.readExistingBatch({channel_account_id:scope.accountId,order_sn:v.candidate_order_sn,limit:1});
+   if(p.action!==D11_ACTIONS[4]&&b?.ok!==true)return blocked('d11_reconciliation_refused');
    if(p.action===D11_ACTIONS[9]){
     const found=await core.from('orders').select('id,channel_account_id,channel,order_number,sale_origin,deleted_at,status,operational_status')
      .eq('channel_account_id',scope.accountId).eq('channel','shopee').eq('order_number',v.candidate_order_sn).limit(2);
