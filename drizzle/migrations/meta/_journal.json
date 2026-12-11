@@ -400,6 +400,13 @@
       "when": 1796918400009,
       "tag": "0056_fin_salary_late_production",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796918400010,
+      "tag": "0057_fin_op03_credit_card_management",
+      "breakpoints": true
     }
   ]
 }
