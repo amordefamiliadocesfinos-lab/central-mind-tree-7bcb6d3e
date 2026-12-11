@@ -15,7 +15,8 @@ const fail=code=>({ok:false,code,ordersWritten:0,effects:0});
 export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=false,now=Date.now,call,
  adapters=createD11BridgeAdapters({enabled,call}),
  observe=createD11BridgeObservation({enabled,call,now}),
- intakeFactory=createShopeeControlledAutoIntake}={}){
+ intakeFactory=createShopeeControlledAutoIntake,
+ logDiagnostic=entry=>console.info(JSON.stringify(entry))}={}){
  return async function preflight({accountId,leaseId,revision,deadline:outerDeadline=Infinity,expectedOrderSn=null}={}){
   if(enabled!==true)return fail('d11_preflight_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!cap(revision,2147483647))
@@ -23,6 +24,8 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
   const scope={accountId,leaseId,revision};
   const started=now();
   let commitAttempted=false, confirmedWrite=null;
+  let diagnosticStage='scope';
+  const diagnostic=(stage,reason)=>{try{logDiagnostic({event:'d11_reconciliation_diagnostic',stage,reason});}catch{ /* diagnostics never affect processing */ }};
   try{
    const s=await adapters.readScope(scope);
    if(s?.ok!==true||s.accountId!==accountId||s.leaseId!==leaseId||s.revision!==revision
@@ -43,12 +46,13 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
    let delivered=false, verified=false, orderId=null, prepared=null, newOrder=false;
    if(intakeCommitEnabled===true){
     // Reserve the existing 5s write/verify and 5s finish allowances.
+    diagnosticStage='intake_read';
     prepared=await adapters.readIntake({...pinned,remainingMs:deadline-now()-10000});
     if(!within()||prepared?.status!=='intake_batch'||prepared.channel_account_id!==accountId||prepared.order_sn!==s.orderSn
      ||prepared.observation_id!==observed.observationId||prepared.raw_id!==observed.rawId
      ||!['existing','absent'].includes(prepared.canonical_state)||prepared.batch?.channel_account_id!==accountId
      ||prepared.batch?.snapshots?.length!==1||prepared.batch.snapshots[0]?.channel_account_id!==accountId
-     ||prepared.batch.snapshots[0]?.external_entity_id!==s.orderSn)return fail('d11_preflight_reconciliation_refused');
+     ||prepared.batch.snapshots[0]?.external_entity_id!==s.orderSn){diagnostic('intake_read',prepared===null?'bridge_unavailable':'batch_contract_refused');return fail('d11_preflight_reconciliation_refused');}
     newOrder=prepared.canonical_state==='absent';
    }
    const intake=intakeFactory({
@@ -80,12 +84,14 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
     },
     verifyCanonicalOrder:async r=>{
      if(!delivered||verified||!within()||r?.channel_account_id!==accountId||r?.order_number!==s.orderSn)return {ok:false};
-     const p=await adapters.verifyReconciliation(pinned,r);
+     diagnosticStage='verify';
+     const p=await adapters.verifyReconciliation({...pinned,remainingMs:deadline-now()-5000},r);
      if(!within()||p?.ok!==true||p.status!=='verified_existing'||p.channel_account_id!==accountId||p.order_number!==s.orderSn
-      ||p.observation_id!==observed.observationId||p.raw_id!==observed.rawId||!id(p.order_id))return {ok:false};
+      ||p.observation_id!==observed.observationId||p.raw_id!==observed.rawId||!id(p.order_id)){diagnostic('verify',p===null?'bridge_unavailable':'proof_contract_refused');return {ok:false};}
      verified=true;orderId=p.order_id;return p;
     }
    });
+   diagnosticStage='projection';
    const result=await intake({channelAccountId:accountId,expectedOrderSn:s.orderSn,limit:1,mode:newOrder?'commit':'reconcile'});
    // A late ACK still proves a write. It does NOT authorize further work.
    // Unknown ACK is a reconciliation obligation, never an automatic retry.
@@ -103,11 +109,12 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
    if(!within())return fail('d11_preflight_budget_exhausted');
    if(!verified||result?.ok!==true||result.selected!==1||result.written!==0||result.results?.length!==1
     ||result.results[0]?.status!=='verified_existing'||result.results[0]?.orderSn!==s.orderSn||result.results[0]?.orderId!==orderId)
-    return fail('d11_preflight_reconciliation_refused');
+    {diagnostic(diagnosticStage,'reconciliation_not_verified');return fail('d11_preflight_reconciliation_refused');}
    return {ok:true,code:'d11_preflight_verified_existing',accountId,orderSn:s.orderSn,orderId,
     observationId:observed.observationId,rawId:observed.rawId,ordersWritten:0,effects:0,
     outcome:'pending',effectAuthorized:false};
   }catch{
+   diagnostic(diagnosticStage,'exception');
    if(commitAttempted)return {ok:false,code:confirmedWrite?'d11_intake_written_requires_reconciliation':'d11_intake_commit_unconfirmed',
     ordersWritten:confirmedWrite?1:null,effects:0,reconciliationRequired:true,effectAuthorized:false};
    return fail('d11_preflight_unavailable');
