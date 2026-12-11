@@ -556,3 +556,26 @@ test('D11 reconcile rejects changed mapping and cannot invoke canonical verifier
   const result=await run({channelAccountId:CHANNEL_ACCOUNT_ID,mode:'reconcile',limit:1,expectedOrderSn:target});
   assert.equal(result.written,0);assert.equal(result.results[0].status,'blocked');
 });
+
+test('R1.10.9 replay of observed Viviane GR projection reaches only mock writer with exact 400g and R$18.99', async () => {
+  const target='SYNTHETICGR400', s=snapshot(target);
+  Object.assign(s.payload.response.order_list[0],{create_time:1796998678,total_amount:18.99});
+  Object.assign(s.payload.response.order_list[0].item_list[0],{
+    item_id:'23594623634',model_id:'199613598768',
+    item_name:'Chocolate Cobertura Diehl Branco ou Meio Amargo | 400 g a 2 kg',
+    model_name:'400 GR,COBERTURA MEIO AMARGO', model_sku:'AF-CHOCD-400G-MA',
+    model_quantity_purchased:1,model_original_price:18.99,model_discounted_price:18.99
+  });
+  const m={id:'4a85c4cc-b43d-4e59-ab27-75fcc204c4c7',marketplace:'shopee',marketplace_account:'SHOPEE VIVIANE',
+    channel_account_id:CHANNEL_ACCOUNT_ID,external_item_id:'23594623634',external_model_id:'199613598768',
+    product_id:'c70dd4b4-bc59-4d88-81ef-1a8c47315560',variant_id:'1a3d59a6-4712-4afd-811a-5a72aad76fa9',
+    physical_multiplier:400,physical_identity:{active:true,unit:'g',presentation_factors:[400,1000,1]},components:[]};
+  let written;
+  const run=createShopeeControlledAutoIntake({readBatch:async()=>({ok:true,payload:batchPayload({snapshots:[s],mappings:[m]})}),
+    persistOrder:async c=>{written=c;return {ok:true,payload:{order_id:'synthetic'}};}});
+  const r=await run({channelAccountId:CHANNEL_ACCOUNT_ID,expectedOrderSn:target,limit:1,mode:'commit'});
+  assert.equal(r.written,1);
+  assert.equal(written.items[0].quantity,400);
+  assert.equal(written.items[0].commercialQuantity,1);
+  assert.equal(written.items[0].unitPrice,18.99);
+});
