@@ -3020,6 +3020,141 @@ export type Database = {
           },
         ]
       }
+      fin_bank_account_observations: {
+        Row: {
+          account_id: string
+          cutoff_kind: string
+          id: string
+          observed_balance: number
+          observed_on: string
+          recorded_at: string
+          recorded_by: string
+          source: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_id: string
+          cutoff_kind: string
+          id?: string
+          observed_balance: number
+          observed_on: string
+          recorded_at?: string
+          recorded_by: string
+          source: string
+        }
+        Update: {
+          account_id?: string
+          cutoff_kind?: string
+          id?: string
+          observed_balance?: number
+          observed_on?: string
+          recorded_at?: string
+          recorded_by?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fin_bank_account_observations_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      fin_bank_statement_evidence_groups: {
+        Row: {
+          account_id: string
+          bank_rows: NonNullable<Json>
+          created_at: string
+          created_by: string
+          file_name: string
+          file_type: string
+          id: string
+          movement_date: string
+          movement_snapshot: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          account_id: string
+          bank_rows: NonNullable<Json>
+          created_at?: string
+          created_by: string
+          file_name: string
+          file_type: string
+          id?: string
+          movement_date: string
+          movement_snapshot: NonNullable<Json>
+        }
+        Update: {
+          account_id?: string
+          bank_rows?: NonNullable<Json>
+          created_at?: string
+          created_by?: string
+          file_name?: string
+          file_type?: string
+          id?: string
+          movement_date?: string
+          movement_snapshot?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fin_bank_statement_evidence_groups_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      fin_bank_statement_evidence_movements: {
+        Row: {
+          group_id: string
+          movement_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          group_id: string
+          movement_id: string
+        }
+        Update: {
+          group_id?: string
+          movement_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fin_bank_statement_evidence_movements_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "fin_bank_statement_evidence_groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      fin_bank_statement_evidence_rows: {
+        Row: {
+          group_id: string
+          hash: string
+        }
+        ComputedFields: never
+        Insert: {
+          group_id: string
+          hash: string
+        }
+        Update: {
+          group_id?: string
+          hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fin_bank_statement_evidence_rows_group_id_fkey"
+            columns: ["group_id"]
+            isOneToOne: false
+            referencedRelation: "fin_bank_statement_evidence_groups"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       fin_credit_card_observations: {
         Row: {
           account_id: string
@@ -3370,6 +3505,13 @@ export type Database = {
           created_by: string | null
           entry_id: string
           id: string
+          import_external_id: string | null
+          import_file_name: string | null
+          import_file_type: string | null
+          import_hash: string | null
+          import_source: string | null
+          imported_at: string | null
+          imported_by: string | null
           movement_date: string
           notes: string | null
           value: number
@@ -3381,6 +3523,13 @@ export type Database = {
           created_by?: string | null
           entry_id: string
           id?: string
+          import_external_id?: string | null
+          import_file_name?: string | null
+          import_file_type?: string | null
+          import_hash?: string | null
+          import_source?: string | null
+          imported_at?: string | null
+          imported_by?: string | null
           movement_date?: string
           notes?: string | null
           value: number
@@ -3391,6 +3540,13 @@ export type Database = {
           created_by?: string | null
           entry_id?: string
           id?: string
+          import_external_id?: string | null
+          import_file_name?: string | null
+          import_file_type?: string | null
+          import_hash?: string | null
+          import_source?: string | null
+          imported_at?: string | null
+          imported_by?: string | null
           movement_date?: string
           notes?: string | null
           value?: number
@@ -17118,6 +17274,24 @@ export type Database = {
         }
         Returns: undefined
       }
+      fin_e3_associate_statement_evidence_v1: {
+        Args: {
+          p_account: string
+          p_file_name: string
+          p_file_type: string
+          p_groups: Json
+        }
+        Returns: Json
+      }
+      fin_e3_bank_statement_batch_internal: {
+        Args: {
+          p_account: string
+          p_file_name: string
+          p_file_type: string
+          p_rows: Json
+        }
+        Returns: Json
+      }
       fin_e3_card_writer_status_v1: {
         Args: { p_account: string }
         Returns: Json
@@ -17126,8 +17300,71 @@ export type Database = {
         Args: { p_account: string; p_file_name: string; p_rows: Json }
         Returns: Json
       }
+      fin_e3_import_new_candidate: {
+        Args: {
+          p_account: string
+          p_category: string
+          p_contact: string
+          p_date: string
+          p_description: string
+          p_external: string
+          p_file_name: string
+          p_file_type: string
+          p_hash: string
+          p_type: string
+          p_value: number
+        }
+        Returns: Json
+      }
+      fin_e3_import_statement_batch_legacy_v1: {
+        Args: {
+          p_account: string
+          p_file_name: string
+          p_file_type: string
+          p_rows: Json
+        }
+        Returns: Json
+      }
+      fin_e3_import_statement_batch_v1: {
+        Args: {
+          p_account: string
+          p_file_name: string
+          p_file_type: string
+          p_rows: Json
+        }
+        Returns: Json
+      }
+      fin_e3_reconcile_candidate: {
+        Args: {
+          p_account: string
+          p_date: string
+          p_entry: string
+          p_external: string
+          p_file_name: string
+          p_file_type: string
+          p_hash: string
+          p_mode: string
+          p_movement: string
+          p_type: string
+          p_value: number
+        }
+        Returns: Json
+      }
       fin_e3_request_card_authorization_v1: {
         Args: { p_account: string }
+        Returns: Json
+      }
+      fin_e3_statement_evidence_state_v1: {
+        Args: {
+          p_account: string
+          p_end: string
+          p_hashes: string[]
+          p_start: string
+        }
+        Returns: Json
+      }
+      fin_e3_statement_writer_status_v1: {
+        Args: Record<PropertyKey, never>
         Returns: Json
       }
       fin_g3_prepare_owner_residual_v1: {
@@ -18125,6 +18362,10 @@ export type Database = {
         }
         Returns: string
       }
+      list_fin_bank_account_management: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
       list_fin_credit_card_management: {
         Args: Record<PropertyKey, never>
         Returns: Json
@@ -18214,6 +18455,7 @@ export type Database = {
         Args: { p_grant_id: string }
         Returns: boolean
       }
+      nucleo_exp04_scope_active: { Args: { p_front: string }; Returns: boolean }
       nucleo_exp04_stage_options: { Args: { p_front: string }; Returns: Json }
       nucleo_identity_assignments_read: {
         Args: { module_id: string }
@@ -18370,6 +18612,16 @@ export type Database = {
       reconcile_production_fact_materials: {
         Args: { p_production_fact_id: string }
         Returns: Json
+      }
+      record_fin_bank_account_observation: {
+        Args: {
+          p_account_id: string
+          p_cutoff_kind: string
+          p_observed_balance: number
+          p_observed_on: string
+          p_source: string
+        }
+        Returns: string
       }
       record_fin_credit_card_observation: {
         Args: {
