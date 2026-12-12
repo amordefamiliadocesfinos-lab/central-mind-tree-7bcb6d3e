@@ -1,5 +1,5 @@
 import { executeCrmContextualConfirmation, CRM_PERSISTENT_CONFIRMATION_ENABLED, classifyCrmConfirmationContext, classifyCrmQueueConfirmation, isCrmSimpleConfirmationCandidate } from './consultativeTriage';
-import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
+import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, resolveCrmLinkedOrderReference, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
 import { isVerifiedCrmContinuityConversation, selectCrmContinuityMessages, describeCrmWaitingReferences } from './contextContinuity';
@@ -350,6 +350,26 @@ async function run() {
   } catch { blockedCrossContact = true; }
   assert(blockedCrossContact, 'conversa de outro contato deve ser rejeitada antes de montar a IA.');
 
+
+  // CRM19: a registered order is linked by authoritative identity, never recency.
+  const linkedEvent={event_code:'contact_attempted',interaction_date:'2026-12-12T12:00:00Z',event_metadata:{result_code:'CRM-RES-021',conversation_id:'conv1',order_id:'o1'}};
+  const linkedRow={id:'o1',contact_id:'c1',order_number:'legacy100',internal_order_number:'PED-12345',channel:'whatsapp',status:'pendente',operational_status:'preparing'};
+  const linkedOrders=[{...linkedRow,id:'o2',internal_order_number:'PED-12346'},linkedRow];
+  const linked=await buildCrmAiContext('c1','conv1',sources({
+    loadOperationalSignals:async()=>({lastResultEvent:linkedEvent,lastReviewedAt:null,officialTasks:[]}),
+    loadOrders:async()=>linkedOrders
+  }));
+  assert(linked.linkedOrderReference?.number==='PED-12345'&&linked.linkedOrderReference.orderId==='o1','exact canonical order, not the first recent order or external display number');
+  assert(!('linkedOrderReference' in buildCrmAiRequestContext(linked,'reply')),'verified reference stays in local source routing');
+  assert(resolveCrmLinkedOrderReference('c1','conv2',linkedEvent,linkedOrders)===null,'other conversation not reused');
+  assert(resolveCrmLinkedOrderReference('c2','conv1',linkedEvent,linkedOrders)===null,'other contact excluded');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',linkedEvent,[linkedOrders[0]])===null,'missing exact order does not substitute newest');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',linkedEvent,[{...linkedRow,operational_status:'cancelled'}])===null,'cancelled order does not become active reference');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',linkedEvent,[{...linkedRow,internal_order_number:null}])===null,'display number is not canonical PED');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',{...linkedEvent,event_metadata:{...linkedEvent.event_metadata,result_code:'CRM-RES-007'}},linkedOrders)===null,'proposal accepted is not recorded order');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',{...linkedEvent,event_metadata:{...linkedEvent.event_metadata,result_code:'CRM-RES-020'}},linkedOrders)?.number==='PED-12345','verified payment result retains the exact order reference, not receipt proof');
+  const historicalOnly=await buildCrmAiContext('c1','conv1',sources({loadHistory:async()=>[linkedEvent],loadOrders:async()=>linkedOrders,loadOperationalSignals:async()=>{throw Error('unavailable')}}));
+  assert(!historicalOnly.linkedOrderReference,'failed authoritative read does not promote historical guess');
   // G. nenhum efeito colateral: apenas leituras
   const calls: string[] = [];
   const base = sources();
