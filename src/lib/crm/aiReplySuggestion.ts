@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
-import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion } from './commercialFulfillmentIntent';
+import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
@@ -394,6 +394,25 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // Explicit follow-up on the value already communicated: acknowledge both
+  // pending needs without replacing the proposal or promising credit.
+  if(salesContext && unsupportedLiveData?.kind==='current_payment_terms'){
+    const clauses=pendingCommercial.flatMap(message=>message.split(/(?<=[?!.])\s+|\n+/)).map(s=>s.trim()).filter(Boolean);
+    const normalize=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+    const packaging=(s:string)=>/^(?:e\s+)?(?:a\s+)?embalagem\s+e\s+individual(?:\s*,?\s*certo)?\s*[?.!]*$/.test(normalize(s));
+    const installment=clauses.filter(isQuotedValueInstallmentQuestion);
+    const packing=clauses.filter(packaging);
+    const previous=context.messages[context.messages.length-pendingCommercial.length-1];
+    const quotedTotal=previous?.direction==='outbound'&&previous.contentAvailability!=='audio_untranscribed'
+      && /\b(?:total|orcamento|valor)\b/.test(normalize(previous.content))
+      && /(?:R\$\s*\d|\b\d+[.,]\d{2}\b)/i.test(previous.content);
+    if(quotedTotal&&installment.length===1&&packing.length<=1&&clauses.length===installment.length+packing.length){
+      const reply=packing.length
+        ? 'Vou confirmar se a embalagem é individual e verificar a possibilidade de parcelamento do valor já informado, incluindo as condições.'
+        : 'Vou verificar a possibilidade de parcelamento do valor já informado e as condições.';
+      return commercialResult({reply,reason:'A conversa contém um valor total comunicado pelo operador. Preservar esse orçamento como referência; conferir a condição de parcelamento vigente'+(packing.length?' e a apresentação individual do produto':'')+' antes de confirmar. Não recalcular preço, presumir crédito ou afirmar embalagem sem fonte.'});
+    }
+  }
   if(unsupportedLiveData?.kind==='current_order'){
     if((salesContext||deriveCrmCommercialDirection(context)==='other')&&context.contact?.relationshipType!=='fornecedor'
       && !isCrmPaymentTermsQuestion(commercialQuestion)&&!isPaymentMethodsQuestion(commercialQuestion)
