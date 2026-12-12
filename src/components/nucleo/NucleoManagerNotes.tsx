@@ -10,8 +10,8 @@ export default function NucleoManagerNotes({uid,moduleId,fronts}:{uid:string;mod
  const [notes,setNotes]=useState<Note[]>([]),[body,setBody]=useState(""),[scope,setScope]=useState(""),[error,setError]=useState(""),[ready,setReady]=useState(false),[busy,setBusy]=useState(false);
  const live=useRef(false),lock=useRef(false),request=useRef<string|null>(null);
  const load=async()=>{
- const q=await db.from("nucleo_manager_expectations").select("id,original_text,created_at,created_by").eq("module_id",moduleId).order("created_at",{ascending:false});
- if(q.error)throw Error("Não foi possível consultar as observações.");
+ const q=await db.from("nucleo_manager_expectations").select("id,original_text,created_at,created_by").eq("module_id",moduleId).order("created_at",{ascending:false}).limit(1000);
+ if(q.error||q.data?.length===1000)throw Error("Consulta incompleta ou indisponível. Atualize as observações.");
  if(live.current){setNotes((q.data||[]) as Note[]);setReady(true);}
  };
  useEffect(()=>{live.current=true;void load().catch(e=>{if(live.current)setError(e.message)});return()=>{live.current=false}},[uid,moduleId]);
@@ -23,7 +23,7 @@ export default function NucleoManagerNotes({uid,moduleId,fronts}:{uid:string;mod
  try{
  const auth=await supabase.auth.getUser();if(auth.data.user?.id!==uid||!live.current)throw Error("Sessão alterada.");
  const id=request.current??crypto.randomUUID();request.current=id;
- const original_text="Observação consultiva do gestor — "+(target?target.code+" — "+target.title:"Módulo geral")+"\n\n"+body.trim();
+ const original_text="Observação consultiva do gestor — "+(target?target.code:"Módulo geral")+"\n\n"+body.trim();
  const row={id,module_id:moduleId,original_text,priority:"normal"};
  const old=await db.from("nucleo_manager_expectations").select("*").eq("id",id).maybeSingle();
  if(old.error||!live.current)throw Error("Não foi possível conferir o registro.");
