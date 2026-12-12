@@ -31,7 +31,7 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
 import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
-import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
+import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
@@ -151,6 +151,28 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
     }finally{
       if(sequence===proposalReadRef.current&&scope===proposalScopeRef.current)setProposalReading(false);
     }
+  };
+  const preparedProposalItems=proposalReference&&channel==='whatsapp'&&!items.length
+    ?prepareAcceptedProposalItems(proposalReference,products,variants):null;
+  const proposalDraftItems=items.length?items:preparedProposalItems??[];
+  const integratedProposal=proposalReference&&channel==='whatsapp'
+    ?buildAcceptedProposalDraftPatch(proposalReference,proposalDraftItems,products,variants,{discount,shipping,paymentMethod,paymentStatus}):null;
+  const applyIntegratedProposal=()=>{
+    if(!proposalReference||!integratedProposal?.ok||saving||proposalReading)return;
+    setItems(integratedProposal.items);
+    if(integratedProposal.discount!==undefined)setDiscount(integratedProposal.discount);
+    if(integratedProposal.shipping!==undefined)setShipping(integratedProposal.shipping);
+    if(integratedProposal.paymentMethod!==undefined)setPaymentMethod(integratedProposal.paymentMethod);
+    if(integratedProposal.negotiatedTotal!==undefined)setNegotiatedTotal(integratedProposal.negotiatedTotal);
+    const used=proposalReference.lines.map((_,i)=>i);
+    proposalUsedRef.current={scope:proposalScope,proposalId:proposalReference.proposalId,lines:used};
+    setProposalUsed(used);setProposalSelection(null);setQuoteSelection(null);
+    toast.success('Proposta aproveitada no formulário. Confira o total, a disponibilidade e o pagamento antes de registrar.');
+  };
+  const prepareIntegratedProposal=()=>{
+    if(!preparedProposalItems?.length||items.length||saving||proposalReading)return;
+    setItems(preparedProposalItems);setProposalSelection(null);setQuoteSelection(null);
+    toast.info('Itens preparados. Complete as variantes e apresentações indicadas e aplique a proposta.');
   };
   const proposalPatchFor=(item:SaleItem)=>{
     if(!selectedProposalLine||channel!=='whatsapp')return null;
@@ -486,13 +508,22 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             {proposalRead?.scope===proposalScope&&!proposalReference&&<p>Não foi identificada proposta imediatamente anterior com aceite explícito e envio verificável.</p>}
             {proposalReference&&<>
               <details className="rounded border p-2"><summary className="cursor-pointer font-medium">Conferir proposta e aceite originais</summary><p className="whitespace-pre-wrap break-words">{proposalReference.original}</p><p className="mt-1 font-medium">Cliente: {proposalReference.accepted}</p></details>
+              {!!proposalReference.lines.length&&channel==='whatsapp'&&<div className="space-y-2 rounded-md border p-2">
+                <p className="font-medium">Aproveitamento integrado da proposta</p>
+                <p>Aplica quantidades, preços e condições expressas aos itens correspondentes. Valores já preenchidos nesses campos serão substituídos; condições não informadas e situação do pagamento serão preservadas.</p>
+                {integratedProposal?.ok?<><p>Subtotal: {formatCurrency(integratedProposal.subtotalCents/100)} · Total previsto no formulário: {formatCurrency(integratedProposal.totalCents/100)}</p><Button type="button" size="sm" variant="default" disabled={saving||proposalReading} onClick={applyIntegratedProposal}>Aplicar proposta ao formulário</Button></>:<>
+                  {integratedProposal&&!integratedProposal.ok&&<p className="text-muted-foreground">{integratedProposal.reason}</p>}
+                  {preparedProposalItems?.length&&!items.length&&<Button type="button" size="sm" variant="outline" disabled={saving||proposalReading} onClick={prepareIntegratedProposal}>Preparar itens da proposta</Button>}
+                </>}
+                <p className="text-muted-foreground">Não registra venda, não confirma recebimento e não altera conta bancária ou custo logístico.</p>
+              </div>}
               {proposalReference.terms&&<div className="space-y-1 rounded border p-2">
                 <p className="font-medium">Condições expressas na proposta — confira antes de preencher</p>
                 <p>{proposalReference.terms.productsOnly?'Total dos produtos':'Total informado'}: {formatCurrency(proposalReference.terms.totalCents/100)}</p>
                 {proposalReference.terms.shippingCents!==undefined&&<p>Frete cobrado informado: {formatCurrency(proposalReference.terms.shippingCents/100)}</p>}
                 {proposalReference.terms.discountCents!==undefined&&<p>Desconto informado: {formatCurrency(proposalReference.terms.discountCents/100)}</p>}
                 {proposalReference.terms.paymentMethod&&<p>Forma indicada: {proposalReference.terms.paymentMethod}. Não comprova recebimento.</p>}
-                <p className="text-muted-foreground">Preencha as condições nos campos existentes após conferência; nenhum valor financeiro será aplicado automaticamente.</p>
+                <p className="text-muted-foreground">Condições disponíveis para aproveitamento integrado após conferência; o registro e a situação do pagamento continuam sob decisão do operador.</p>
               </div>}
               {!proposalReference.lines.length?<p>O texto não contém linhas inequívocas de produto, quantidade, valor unitário e total. Confira a referência e preencha manualmente.</p>:proposalReference.lines.map((line,index)=><div key={index} className="flex flex-wrap items-center gap-2 border-t pt-2">
                 <span className="flex-1">{line.label}{line.variantLabel?' · sabor '+line.variantLabel:''} · {line.quantity} {line.unit==='bandeja'?'bandeja(s)':'un.'} × {formatCurrency(line.unitCents/100)}</span>
