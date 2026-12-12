@@ -127,14 +127,15 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const [proposalRead,setProposalRead]=useState<{scope:string;reference:AcceptedCrmProposalReference|null}|null>(null);
   const [proposalSelection,setProposalSelection]=useState<number|null>(null);
   const [proposalUsed,setProposalUsed]=useState<number[]>([]);
-  useEffect(()=>{proposalReadRef.current++;setProposalRead(null);setProposalReading(false);setProposalSelection(null);setProposalUsed([])},[proposalScope]);
+  const proposalUsedRef=useRef<{scope:string;proposalId:string;lines:number[]}|null>(null);
+  useEffect(()=>{proposalReadRef.current++;proposalUsedRef.current=null;setProposalRead(null);setProposalReading(false);setProposalSelection(null);setProposalUsed([])},[proposalScope]);
   const proposalReference=proposalRead?.scope===proposalScope?proposalRead.reference:null;
   const selectedProposalLine=proposalSelection!==null&&!proposalUsed.includes(proposalSelection)?proposalReference?.lines[proposalSelection]:undefined;
   const readAcceptedProposal=async()=>{
     if(!open||!conversationId||proposalReading)return;
     const sequence=++proposalReadRef.current;
     const scope=proposalScope;
-    setProposalReading(true);setProposalRead(null);setProposalSelection(null);setProposalUsed([]);
+    setProposalReading(true);setProposalRead(null);setProposalSelection(null);
     try{
       const {data,error}=await supabase.from('service_messages')
         .select('id,conversation_id,direction,sender,message_type,delivery_status,source,content,created_at')
@@ -143,6 +144,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
       if(error)throw error;
       const reference=getAcceptedCrmProposalReference([...(data??[])].reverse(),conversationId);
       setProposalRead({scope,reference});
+      const used=proposalUsedRef.current;
+      setProposalUsed(used&&reference&&used.scope===scope&&used.proposalId===reference.proposalId?used.lines:[]);
     }catch{
       if(sequence===proposalReadRef.current&&scope===proposalScopeRef.current)toast.error('Não foi possível consultar a proposta nesta conversa.');
     }finally{
@@ -619,7 +622,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                 {selectedProposalLine&&item.product_id&&<div className="text-xs space-y-1">{proposalPatchFor(item)?<Button type="button" variant="outline" size="sm" disabled={saving} onClick={()=>{
                   const patch=proposalPatchFor(item);
                   if(!patch||proposalSelection===null)return;
-                  updateItem(index,patch);setProposalUsed(current=>[...current,proposalSelection]);setProposalSelection(null);
+                  updateItem(index,patch);const used=[...proposalUsed,proposalSelection];proposalUsedRef.current={scope:proposalScope,proposalId:proposalReference!.proposalId,lines:used};setProposalUsed(used);setProposalSelection(null);
                 }}>Usar {selectedProposalLine.quantity} · {formatCurrency(selectedProposalLine.unitCents/100)} negociado</Button>:<p>Selecione o produto, a variante e a unidade comercial correspondentes à proposta.</p>}</div>}
                 {selectedQuoteRow&&item.product_id&&<div className="text-xs">{quoteQuantityFor(item)!==null?<Button type="button" size="sm" variant="outline" onClick={()=>{const q=quoteQuantityFor(item);if(q!==null){updateItem(index,{commercial_quantity:q,quantity:q});setQuoteSelection(null);}}}>Usar {selectedQuoteRow.quantity} {selectedQuoteRow.unit} nesta linha</Button>:<p>Confira variante e unidade comercial; quantidade da lista não reaproveitável diretamente.</p>}</div>}
                 <CurrencyInput
