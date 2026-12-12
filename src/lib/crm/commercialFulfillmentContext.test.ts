@@ -55,6 +55,23 @@ async function run(){
  const combined=await suggestCrmReplyFromContext(ctx('Qual o valor de 100 trufas 30g e quais são as formas de pagamento?'),{...options,priceLookup:async()=> 'Trufa 30g: referência oficial',knowledgeFetcher:fetcher});
  assert(combined.reply?.includes('referência oficial')&&combined.reply.includes(faq[1].answer),'price plus payment methods preserved');
  assert((await suggestCrmReplyFromContext(ctx(q),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null,'operator decision');
+
+ // Contextual follow-up: preserve the already communicated total, not a new quote.
+ assert(route('Esse valor parcela?')?.kind==='current_payment_terms','natural installment question routes to terms, not new price');
+ assert(route('A embalagem é individual, certo?\nEsse valor parcela?')?.kind==='current_payment_terms','combined needs recognized across messages');
+ assert(route('A parcela chegou')===null,'noun mention does not establish a request for terms');
+ const mixedContext=ctx('Esse valor parcela?');
+ const msg=(direction:'inbound'|'outbound',content:string)=>({direction,sender:direction==='inbound'?'customer':'agent',content,createdAt:'2026-12-11T12:00:00Z'});
+ mixedContext.messages=[msg('outbound','R$ 240,00 total informado.'),msg('inbound','A embalagem é individual, certo?'),msg('inbound','Esse valor parcela?')];
+ const contextualOptions={...options,priceLookup:async()=>{throw Error('must not recalculate')},knowledgeFetcher:async()=>{throw Error('must not use payment methods as terms')}};
+ const composed=await suggestCrmReplyFromContext(mixedContext,contextualOptions);
+ assert(composed.reply?.includes('confirmar se a embalagem é individual')&&composed.reply.includes('valor já informado')&&!composed.reply.includes('240')&&composed.reason.includes('Não recalcular'),'acknowledge both needs; no promise or new quote');
+ const justTerms=await suggestCrmReplyFromContext({...mixedContext,messages:[mixedContext.messages[0],mixedContext.messages[2]]},contextualOptions);
+ assert(justTerms.reply?.includes('valor já informado')&&!justTerms.reply.includes('embalagem'),'single terms question does not add another need');
+ assert((await suggestCrmReplyFromContext(ctx('Esse valor parcela?'),contextualOptions)).reply===null,'no prior quote: do not infer total');
+ assert((await suggestCrmReplyFromContext({...mixedContext,messages:[...mixedContext.messages,msg('inbound','Qual o frete?')]},contextualOptions)).reply===null,'third unresolved dynamic need not omitted');
+ assert((await suggestCrmReplyFromContext({...mixedContext,contact:{...mixedContext.contact,relationshipType:'fornecedor'}},contextualOptions)).reply===null,'supplier context not treated as sale');
+ assert((await suggestCrmReplyFromContext(mixedContext,{...contextualOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null,'operator decision preserved');
  console.log('commercialFulfillmentContext.test: OK');
 }
 run();
