@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
+import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,legacyEvidenceState,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
 import {suggestExactMovements,isTransferDescription,needsTransferReview} from '@/lib/financial/statementExactMatches';
 import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -26,7 +26,7 @@ import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {moneyCents as exactMoneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {readCardOfxHeader,reviewCardStatement,prepareCardPurchases,groupCardPayments,type CardEntry,type CardPaymentGroup,type CardPaymentMovement,type CardNearbyEntry} from '@/lib/financial/cardStatementReview';
 
-export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'ignorada' | 'erro';
+export type RowStatus = 'nova' | 'duplicada' | 'ja_importada' | 'legado' | 'ignorada' | 'erro';
 
 type StatementCandidate={id:string;entryId:string;mode:'entry'|'movement';description:string;date:string;value:string;accountId:string|null;eligible:boolean;reason:string};
 const decimalSource=(v:unknown)=>String(v).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
@@ -566,7 +566,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       minDate && maxDate && !isCreditCard
         ? paged((supabase as any)
             .from('financial_movements')
-            .select('id,entry_id,account_id,value:value::text,movement_date,notes,import_hash,entry:financial_entries!inner(id,type,description,lifecycle_status,account_id,is_conciliated,value:value::text,value_paid:value_paid::text)', {count:'exact'})
+            .select('id,entry_id,account_id,value:value::text,movement_date,notes,import_hash,entry:financial_entries!inner(id,type,description,lifecycle_status,account_id,is_conciliated,value:value::text,value_paid:value_paid::text,import_hash,import_transaction_date,import_source)', {count:'exact'})
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('movement_date', rangeStart!)
             .lte('movement_date', rangeEnd!))
@@ -679,10 +679,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     const existingList = (existingByRange.data || []) as any[];
     const movementList = (movementByRange.data || []) as any[];
     const linkedIds=new Set(evidenceIds);
-    const pool:EvidenceMovement[]=movementList.flatMap(m=>{
+    const rawPool:EvidenceMovement[]=movementList.flatMap(m=>{
       const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
-      return e&&['receber','pagar'].includes(e.type)?[{id:m.id,entryId:m.entry_id,date:m.movement_date,description:e.description||'Movimento existente',type:e.type==='receber'?'entrada' as const:'saida' as const,value:String(m.value),accountId:m.account_id,eligible:!m.import_hash&&!linkedIds.has(m.id)&&m.account_id===accountId&&e.lifecycle_status==='active'}]:[];
+      return e&&['receber','pagar'].includes(e.type)?[{id:m.id,entryId:m.entry_id,date:m.movement_date,description:e.description||'Movimento existente',type:e.type==='receber'?'entrada' as const:'saida' as const,value:String(m.value),accountId:m.account_id,eligible:!m.import_hash&&!linkedIds.has(m.id)&&m.account_id===accountId&&e.lifecycle_status==='active',legacyHash:e.import_hash,legacyDate:e.import_transaction_date,legacyValue:String(e.value),legacySource:e.import_source,notes:m.notes}]:[];
     });
+    const legacy=advanced?legacyEvidenceState(rowsWithHash,rawPool,accountId):{reserved:new Set<string>(),reviewRows:new Set<string>()};
+    const pool=rawPool.map(m=>legacy.reserved.has(m.id)?{...m,eligible:false}:m);
     setEvidenceMovements(advanced?pool:[]);
     const classified:ParsedRow[]=rowsWithHash.map(r => {
       let status: RowStatus = 'nova';
@@ -695,6 +697,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         statusMessage = !r.date||!isValid(parseISO(r.date)) ? 'Data inválida' : 'Valor inválido ou fora de centavos';
       } else if ((frequency.get(r.hash)||0)>1) {
         status='erro';statusMessage='Linhas idênticas no arquivo: confira a origem e separe transações legítimas antes de importar.';
+      } else if (legacy.reviewRows.has(r.id)) {
+        status='legado';statusMessage='Realocação legada documentada no movimento, com FITID correspondente. Preservar o vínculo anterior; não criar nova associação.';
       } else if (importedHashSet.has(r.hash)) {
         status = 'ja_importada';
         statusMessage = 'Já importada anteriormente';
@@ -722,7 +726,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         for(const m of movementCandidates){
           const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
           const remaining=remainingCents(decimalSource(e?.value),decimalSource(e?.value_paid));
-          const eligible=!isCreditCard&&!m.import_hash&&!linkedIds.has(m.id)&&m.account_id===accountId&&m.movement_date===r.date&&amount!==null&&exactMoneyCents(decimalSource(m.value))===amount&&e?.lifecycle_status==='active'&&(!e?.account_id||e.account_id===accountId)&&remaining!==null;
+          const eligible=!isCreditCard&&!m.import_hash&&!linkedIds.has(m.id)&&!legacy.reserved.has(m.id)&&m.account_id===accountId&&m.movement_date===r.date&&amount!==null&&exactMoneyCents(decimalSource(m.value))===amount&&e?.lifecycle_status==='active'&&(!e?.account_id||e.account_id===accountId)&&remaining!==null;
           candidates.push({id:m.id,entryId:m.entry_id,mode:'movement',description:e?.description||'Movimento existente',date:m.movement_date,value:String(m.value),accountId:m.account_id,eligible,reason:eligible?'Associar evidência ao movimento, sem criar nova movimentação.':m.import_hash?'Movimento já possui identificador de importação.':'Data, conta, valor ou estado incompatível com associação.'});
         }
         candidateCount=candidates.length;
@@ -971,7 +975,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         acc[r.status]++;
         return acc;
       },
-      { nova: 0, duplicada: 0, ja_importada: 0, ignorada: 0, erro: 0 } as Record<RowStatus, number>
+      { nova: 0, duplicada: 0, ja_importada: 0, legado: 0, ignorada: 0, erro: 0 } as Record<RowStatus, number>
     );
   }, [rows]);
 
@@ -1052,7 +1056,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     const targets=linked.map(r=>r.candidates?.find(c=>c.eligible&&c.id===r.chosenCandidate&&c.mode===r.reconciliationMode)?.entryId);
     if(targets.some(t=>!t)||new Set(targets).size!==targets.length){toast({title:'Confira os vínculos: uma obrigação por lote, sem repetir o mesmo destino.',variant:'destructive'});return;}
     if(!selected.length||selected.length>300){toast({title:'Selecione de 1 a 300 linhas',variant:'destructive'});return;}
-    if(selected.some(r=>['erro','ja_importada','ignorada'].includes(r.status)||(r.status==='duplicada'&&(!r.reconciliationMode||r.reconciliationMode==='new')))){
+    if(selected.some(r=>['erro','ja_importada','legado','ignorada'].includes(r.status)||(r.status==='duplicada'&&(!r.reconciliationMode||r.reconciliationMode==='new')))){
       toast({title:'Revise as correspondências antes de importar',variant:'destructive'});return;
     }
     if(!isCreditCard&&selected.some((a,i)=>selected.slice(i+1).some(b=>(a.reconciliationMode!=='movement'||b.reconciliationMode!=='movement')&&a.type===b.type&&exactMoneyCents(a.value)===exactMoneyCents(b.value)&&b.date>=format(addDays(parseISO(a.date),-7),'yyyy-MM-dd')&&b.date<=format(addDays(parseISO(a.date),7),'yyyy-MM-dd')))){
@@ -1100,6 +1104,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         return <Badge variant="outline" className="gap-1 border-amber-500 text-amber-600" title={r.statusMessage}><AlertTriangle className="h-3 w-3" /> Possível duplicada</Badge>;
       case 'ja_importada':
         return <Badge variant="outline" className="gap-1 text-muted-foreground" title={r.statusMessage}><CheckCircle2 className="h-3 w-3" /> Já importada</Badge>;
+      case 'legado':
+        return <Badge variant="outline" className="gap-1 text-blue-600" title={r.statusMessage}><Info className="h-3 w-3" /> Realocação legada — conferir</Badge>;
       case 'ignorada':
         return <Badge variant="outline" className="gap-1 text-blue-600" title={r.statusMessage}><Info className="h-3 w-3" /> Crédito/pagamento</Badge>;
       case 'erro':
@@ -1278,6 +1284,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               <Badge variant="secondary" className="gap-1"><CheckCircle2 className="h-3 w-3" /> {counters.nova} novas</Badge>
               <Badge variant="outline" className="gap-1 border-amber-500 text-amber-600"><AlertTriangle className="h-3 w-3" /> {counters.duplicada} possíveis duplicadas</Badge>
               <Badge variant="outline" className="gap-1 text-muted-foreground"><CheckCircle2 className="h-3 w-3" /> {counters.ja_importada} já importadas</Badge>
+              {counters.legado>0&&<Badge variant="outline" className="text-blue-600">{counters.legado} realocação(ões) legada(s) a conferir</Badge>}
               {counters.ignorada > 0 && <Badge variant="outline" className="gap-1 text-blue-600">{counters.ignorada} créditos/pagamentos ignorados</Badge>}
               {counters.erro > 0 && (
                 <Badge variant="destructive" className="gap-1"><XCircle className="h-3 w-3" /> {counters.erro} com erro</Badge>
@@ -1303,9 +1310,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                   {g.movements.map(m=><p className="text-xs break-all border-t py-1" key={m.id}>Core: {m.description} · {m.type} · {m.value} · {m.id}</p>)}
                 </details>
               </div>)}
-              {rows.filter(r=>['nova','duplicada'].includes(r.status)&&!evidenceGroups.some(g=>g.rows.some(x=>x.id===r.id))).map(r=><details key={r.id} className="border rounded p-2 text-sm">
-                <summary className="cursor-pointer">Revisar vínculo: {r.date} · {r.description} · {r.value.toFixed(2)}</summary>
-                <p className="text-xs">Selecione somente os movimentos comprovados da mesma data; o valor líquido deve coincidir.</p>
+              {rows.filter(r=>['nova','duplicada'].includes(r.status)&&!evidenceGroups.some(g=>g.rows.some(x=>x.id===r.id))).map(r=><details open key={r.id} className="border rounded p-2 text-sm">
+                <summary className="cursor-pointer font-medium">Compor manualmente: {r.date} · {r.description} · {r.value.toFixed(2)}</summary>
+                <p className="text-xs">Selecione somente os movimentos comprovados da mesma data; o valor líquido deve coincidir. Movimentos já identificados no extrato legado ou associados não são oferecidos.</p><p className="text-sm font-medium">Selecionados: {(manualEvidence[r.id]||[]).length} · líquido {moneyCents(evidenceMovements.filter(m=>(manualEvidence[r.id]||[]).includes(m.id)).reduce((n,m)=>n+(m.type==='entrada'?1:-1)*Math.round(Number(m.value)*100),0))}</p>
                 {evidenceMovements.filter(m=>m.eligible&&m.date===r.date&&m.accountId===accountId).map(m=><label key={m.id} className="flex gap-2 py-1 border-t"><Checkbox checked={(manualEvidence[r.id]||[]).includes(m.id)} disabled={importing||reviewRequired} onCheckedChange={v=>{setEvidenceSelected([]);setManualEvidence(prev=>({...prev,[r.id]:v?[...new Set([...(prev[r.id]||[]),m.id])]:(prev[r.id]||[]).filter(id=>id!==m.id)}));}}/><span>{m.description} · {m.type} · {m.value}</span></label>)}
               </details>)}
               <p className="text-xs">{selectedEvidenceGroups.reduce((n,g)=>n+g.rows.length,0)} linha(s) selecionada(s) para associação · Impacto de caixa: R$ 0,00.</p>
@@ -1320,7 +1327,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 const locked=importing||reviewRequired;
                 return <section key={r.id} className={'min-w-0 rounded-md border p-3 space-y-2 '+(r.status==='erro'?'bg-destructive/5':r.status==='duplicada'?'bg-amber-50 dark:bg-amber-950/20':r.status==='ja_importada'?'opacity-80':'')}>
                   <div className="flex items-start gap-3">
-                    <Checkbox className="mt-1 shrink-0" aria-label={'Selecionar '+r.description+' '+r.value} checked={r.selected} disabled={locked||['erro','ja_importada','ignorada'].includes(r.status)||(r.status==='duplicada'&&!chosen)} onCheckedChange={v=>updateRow(r.id,{selected:!!v})}/>
+                    <Checkbox className="mt-1 shrink-0" aria-label={'Selecionar '+r.description+' '+r.value} checked={r.selected} disabled={locked||['erro','ja_importada','legado','ignorada'].includes(r.status)||(r.status==='duplicada'&&!chosen)} onCheckedChange={v=>updateRow(r.id,{selected:!!v})}/>
                     <div className="flex-1 min-w-0">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <p className="font-medium break-words min-w-0 flex-1">{r.description}</p>
