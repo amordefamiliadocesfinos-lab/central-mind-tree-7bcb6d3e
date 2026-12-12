@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import NucleoManagerNotes from "./NucleoManagerNotes";
 import NucleoExpectedResult from "@/components/nucleo/NucleoExpectedResult";
 import { ArrowLeft, ChevronRight, RefreshCw, CheckCircle2, Circle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -68,7 +69,7 @@ function FrontContext({item,parent}:{item:DevelopmentWorkstream;parent?:Developm
   </article>;
 }
 
-export default function NucleoManagerView({items,lastReadAt,onRefresh}:{items:readonly DevelopmentWorkstream[];lastReadAt:string|null;onRefresh:()=>void}){
+export default function NucleoManagerView({items,lastReadAt,onRefresh,uid}:{items:readonly DevelopmentWorkstream[];lastReadAt:string|null;onRefresh:()=>void;uid:string}){
   const [selectedId,setSelectedId]=useState("");
   const [selectedFrontId,setSelectedFrontId]=useState("");
   const heading=useRef<HTMLHeadingElement>(null);
@@ -112,9 +113,9 @@ export default function NucleoManagerView({items,lastReadAt,onRefresh}:{items:re
       {board.modules.length===0&&<p className="text-sm text-slate-600">Nenhum módulo disponível nesta consulta.</p>}
       {board.unassigned.length>0&&<details className="rounded-xl border border-amber-200 bg-amber-50 p-3"><summary className="cursor-pointer text-sm font-semibold">Frentes sem módulo identificado ({board.unassigned.length})</summary><div className="mt-3 space-y-2">{board.unassigned.map(item=><FrontCard key={item.id} item={item} onOpenContext={openContext}/>)}</div></details>}
     </>:<>
-      <div className="space-y-2 min-w-0" aria-label="Quadro de frentes">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(250px,1fr)]"><div className="space-y-2 min-w-0" aria-label="Quadro de frentes">
         <FrontTree items={selected.fronts} onOpenContext={openContext}/>
-      </div>
+      </div><NucleoManagerNotes key={uid+selected.module.id} uid={uid} moduleId={selected.module.id} fronts={selected.fronts}/></div>
       {selected.fronts.length===0&&<p className="text-sm text-slate-600">Nenhuma frente cadastrada para este módulo na consulta. O módulo pode ter trabalho em andamento fora deste registro.</p>}
     </>}
     </div>
