@@ -72,6 +72,8 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
   try{
    if(!within())return finish('d11_preflight_budget_exhausted',result(false,'d11_round_budget_exhausted'));
    const p=await preflight({...scope,deadline,expectedOrderSn:scope.orderSn});
+   if(p?.ok===true&&p.code==='external_order_terminal'&&p.accountId===accountId&&p.orderSn===scope.orderSn&&id(p.observationId)&&id(p.rawId)&&p.ordersWritten===0&&p.effects===0&&p.leaseReleased===true)
+    return result(true,p.code,{orderSn:scope.orderSn,leaseReleased:true,queueOutcome:'complete'});
    if(p?.reconciliationRequired||p?.ordersWritten===null){
     writes=p.ordersWritten===1?1:null;
     return finish('d11_effect_requires_review',result(false,'d11_intake_requires_review',{ordersWritten:writes,reconciliationRequired:true}));
