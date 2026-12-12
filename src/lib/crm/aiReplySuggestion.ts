@@ -20,6 +20,7 @@ import {
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
+import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
@@ -554,6 +555,15 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // Explicit linked customer feedback can use the existing human-reviewed
+  // response path. Mixed live-data requests remain with their official reader.
+  if(!unsupportedLiveData&&(!options?.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))){
+    const feedback=recognizeLinkedPostSaleFeedback(context);
+    const selected=options?.result?.code??options?.decision?.suggestedResult?.code;
+    if(feedback&&(!selected||selected===feedback.code)){
+      return {reply:feedback.reply,message:feedback.reply,reason:feedback.reason,rationale:feedback.reason,tone:'consultivo',intent:'acknowledge',length:'medium'};
+    }
+  }
   // A proposal decision is not a completed order or a financial confirmation.
   if(salesContext&&context.conversation?.id&&lastIsInbound&&!context.contact?.optOut&&pendingCommercial.length===1
     &&(!unsupportedLiveData||unsupportedLiveData.kind==='current_price')
