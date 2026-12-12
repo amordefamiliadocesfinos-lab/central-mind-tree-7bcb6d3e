@@ -114,6 +114,11 @@ export async function executeExternalCrmFact(input: CrmNewFact): Promise<Externa
     conversationId: conversation.id,
     resultCode: plan.resultCode,
     scheduledFor: plan.scheduledFor,
+    // Only a fact explicitly scoped to this conversation may carry an order
+    // link; the canonical writer verifies the actual order before storing it.
+    referencedOrderId: fact.conversationId===conversation.id
+      && ['order_confirmed','payment_confirmed'].includes(fact.eventType)
+      && typeof fact.metadata?.orderId==='string' ? fact.metadata.orderId : null,
   });
 
   return {
