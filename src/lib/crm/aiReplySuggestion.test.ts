@@ -294,7 +294,7 @@ async function run() {
 
   lastPayload = null;
   await suggestCrmReplyFromContext(
-    context({}, [inbound('Não consegui juntar o valor inteiro.')]),
+    context({}, [inbound('O pedido inicial ficou grande demais para mim.')]),
     {
       result: { code: 'CRM-RES-010', label: 'Objeção identificada' },
       nextAction: { nextActionCode: 'CRM-PA-009', nextActionLabel: 'Tratar objeção' },
@@ -305,6 +305,38 @@ async function run() {
   assert(Array.isArray(lastPayload.communicationProfile.approvedExamples) && lastPayload.communicationProfile.approvedExamples.length >= 3,
     'F5: exemplos supervisionados devem chegar ao modelo como perfil de comunicação, não como fato canônico.');
 
+
+  // CRM19: explicit objections use a consultative alternative rather than
+  // converting the word "valor" into a new official-price query.
+  let objectionQuoteCalls=0;
+  let objectionModelCalls=0;
+  const objectionOptions={
+    decision:objectionDecision,
+    priceLookup:async()=>{objectionQuoteCalls++;return null;},
+    knowledgeFetcher:async()=>[],
+    invoke:async()=>{objectionModelCalls++;return {suggested_reply:'Vou conferir.'};},
+  };
+  for(const statement of ['Muito caro','Não consegui juntar o valor inteiro.','Não consigo investir esse valor agora.']){
+    const alternative=await suggestCrmReplyFromContext(context({},[inbound(statement)]),objectionOptions);
+    assert(alternative.reply?.includes('valor mais viável')&&alternative.reply.includes('pedido inicial menor')&&alternative.reason.includes('faixas oficiais'),'objeção explícita recebe alternativa sem promessa: '+statement);
+  }
+  const budget=await suggestCrmReplyFromContext(context({},[inbound('Só posso investir R$ 100,00')]),objectionOptions);
+  assert(budget.reply?.includes('investimento que você informou')&&!budget.reply.includes('?')&&budget.reason.includes('sem perguntar novamente'),'limite informado não é perguntado de novo');
+  const terms=await suggestCrmReplyFromContext(context({},[inbound('Não consigo pagar à vista')]),objectionOptions);
+  assert(terms.reply?.includes('conferir quais condições')&&!terms.reply.includes('sem juros'),'alternativa de pagamento depende de conferência');
+  assert(objectionQuoteCalls===0&&objectionModelCalls===0,'objeção simples não recalcula nem chama geração livre');
+  const mixedObjection=await suggestCrmReplyFromContext(context({},[inbound('Muito caro'),inbound('Qual o frete?')]),objectionOptions);
+  assert(mixedObjection.reply===null&&mixedObjection.reason.includes('Frete'),'pergunta combinada preserva rota oficial');
+  const refusedObjection=await suggestCrmReplyFromContext(context({},[inbound('Muito caro')]),{...objectionOptions,decision:{...objectionDecision,shouldReply:false}});
+  assert(refusedObjection.reply===null,'decisão de não responder prevalece');
+  const deferredObjection=await suggestCrmReplyFromContext(context({},[inbound('Muito caro. Vou pensar.')]),{...objectionOptions,decision:{...objectionDecision,commercialIntent:'deferred_decision'}});
+  assert(!deferredObjection.reply?.includes('pedido inicial menor'),'decisão adiada não recebe alternativa automática');
+  const supplierObjection=await suggestCrmReplyFromContext(context({contact:{...context().contact,relationshipType:'fornecedor'} as any},[inbound('Muito caro')]),objectionOptions);
+  assert(!supplierObjection.reply?.includes('pedido inicial menor'),'fornecedor não recebe estratégia de venda indevida');
+  const closedObjection=await suggestCrmReplyFromContext(context({},[inbound('Muito caro'),outbound('Já respondi.'),inbound('Obrigado')]),objectionOptions);
+  assert(!closedObjection.reply?.includes('pedido inicial menor'),'não reativar objeção já respondida');
+  const normalQuestion=await suggestCrmReplyFromContext(context({},[inbound('Qual o valor de 100 trufas 30g?')]),objectionOptions);
+  assert(normalQuestion.reply===null&&Number(objectionQuoteCalls)===1,'pergunta de preço ainda consulta fonte oficial');
   // F5 — uso real 09/10: estoque atual sem fonte viva não vira sabor inventado.
   let stockCalled = false;
   const currentStock = await suggestCrmReplyFromContext(context({}, [

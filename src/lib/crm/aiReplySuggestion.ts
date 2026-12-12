@@ -474,6 +474,31 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // A standalone explicit objection is not a new price inquiry. Reuse the
+  // supervised commercial approach, only for an active operator decision.
+  // Mixed requests continue through the official fact routes below.
+  if(salesContext && !context.contact?.optOut && lastIsInbound
+      && lastMessage?.contentAvailability!=='audio_untranscribed'
+      && pendingCommercial.length===1 && options?.decision?.shouldReply
+      && options.decision.commercialIntent==='objection'
+      && options.decision.decisionState==='action_required'
+      && options.decision.responsibility==='operator'){
+    const statement=commercialText.trim().replace(/[.!]+$/,'').trim();
+    const budgetKnown=/^(?:so posso investir|meu orcamento e de|consigo investir ate|tenho ate)\s+r\$\s*\d+(?:[.,]\d{1,2})?(?:\s+agora)?$/.test(statement);
+    const budgetBarrier=/^(?:nao consigo (?:pagar|investir) (?:esse|este|o) valor(?: inteiro)?(?: agora)?|nao consegui juntar o valor inteiro|esta fora do meu orcamento)$/.test(statement);
+    const priceBarrier=/^(?:(?:achei|ficou|esta)\s+)?(?:muito\s+)?car[oa]s?$/.test(statement);
+    const paymentBarrier=/^nao consigo pagar (?:a vista|tudo de uma vez)(?: agora)?$/.test(statement);
+    if(budgetKnown||budgetBarrier||priceBarrier||paymentBarrier){
+      const reply=budgetKnown
+        ? 'Entendi. Vou conferir se conseguimos ajustar a composição e a quantidade do pedido ao investimento que você informou, considerando os valores vigentes.'
+        : paymentBarrier
+          ? 'Entendi. Vou conferir quais condições de pagamento estão disponíveis para essa compra. Podemos avaliar também um pedido inicial menor.'
+          : 'Entendi. Qual seria um valor mais viável para você agora? Podemos avaliar um pedido inicial menor ou ajustar a composição.';
+      const reason='Objeção comercial explícita em atendimento ativo. '+(budgetKnown?'Aproveitar o limite de investimento já informado, sem perguntar novamente. ':paymentBarrier?'Conferir as condições oficiais antes de apresentar alternativas. ':'Explorar a capacidade de investimento e a composição do pedido, sem pressão. ')
+        +'Preservar a proposta anterior como referência; conferir apresentação, faixas oficiais, disponibilidade e valor total antes de propor nova condição. Não conceder desconto, crédito ou parcelamento por inferência.';
+      return {reply,message:reply,reason,rationale:reason,tone:'consultivo',intent:'clarify',length:'medium'};
+    }
+  }
   // Explicit follow-up on the value already communicated: acknowledge both
   // pending needs without replacing the proposal or promising credit.
   if(salesContext && unsupportedLiveData?.kind==='current_payment_terms'){
