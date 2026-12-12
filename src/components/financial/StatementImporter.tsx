@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
+import {suggestExactMovements,isTransferDescription,needsTransferReview} from '@/lib/financial/statementExactMatches';
 import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -713,8 +714,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         }
       }
 
-      const historical = suggestFor(r.description, r.type);
-      const categoryId = activeCategories.some(c=>c.id===historical.categoryId && (c.type==='ambos'||c.type===(r.type==='entrada'?'receber':'pagar'))) ? historical.categoryId : findCategoryByKeyword(r.description, r.type);
+      const classificationAllowed=status==='nova'&&!needsTransferReview(r.description);
+      const historical = classificationAllowed?suggestFor(r.description, r.type):{};
+      const categoryId = classificationAllowed?(activeCategories.some(c=>c.id===historical.categoryId && (c.type==='ambos'||c.type===(r.type==='entrada'?'receber':'pagar'))) ? historical.categoryId : findCategoryByKeyword(r.description, r.type)):undefined;
 
       return {
         ...r,
@@ -883,10 +885,21 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
   const removeRow = (id: string) => setRows(prev => prev.filter(r => r.id !== id));
 
+  const exactSuggestions=useMemo(()=>isCreditCard?new Map():suggestExactMovements(rows,accountId),[rows,accountId,isCreditCard]);
+  const selectExactBatch=()=>{
+    if(importing||reviewRequired||!writerReady||isCreditCard)return;
+    setRows(prev=>{
+      const suggested=suggestExactMovements(prev,accountId);
+      return prev.map(r=>{
+        const c=suggested.get(r.id);
+        return c?{...r,chosenCandidate:c.id,reconciliationMode:'movement',selected:true,categoryId:undefined,contactId:undefined,contactName:undefined,orderId:undefined,orderNumber:undefined}:{...r,selected:false};
+      });
+    });
+  };
   const selectableRows = rows.filter(r => r.status === 'nova');
   const allSelected = selectableRows.length > 0 && selectableRows.every(r => r.selected);
   const toggleAll = (checked: boolean) =>
-    setRows(prev => prev.map(r => (r.status === 'nova' ? { ...r, selected: checked } : {...r,selected:false})));
+    setRows(prev => prev.map(r => r.status === 'nova' ? {...r,selected:checked}:r));
 
   const selectedSummary=useMemo(()=>rows.filter(r=>r.selected).reduce((a,r)=>{
     a.count++;const v=exactMoneyCents(r.value);
@@ -1003,7 +1016,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         if(mode!=='new'&&!candidate)throw Error('Correspondência indisponível. Releia o arquivo.');
         if(isCreditCard&&(mode!=='new'||r.type!=='saida'))throw Error('Cartão: somente nova obrigação de compra.');
         return {mode,type:r.type==='entrada'?'receber':'pagar',value:r.value.toFixed(2),movement_date:r.date,hash:await sha256(computeHashKey(accountId,r)),
-          description:r.description||'Importado do extrato',category_id:r.categoryId||null,contact_id:r.contactId||null,external_id:r.externalId||null,
+          description:r.description||'Importado do extrato',category_id:mode==='new'?r.categoryId||null:null,contact_id:mode==='new'?r.contactId||null:null,external_id:r.externalId||null,
           entry_id:mode==='entry'?candidate!.id:null,movement_id:mode==='movement'?candidate!.id:null,order_id:null};
       }));
       if(new Set(payload.map(r=>r.hash)).size!==payload.length)throw Error('Linhas repetidas na seleção.');
@@ -1039,7 +1052,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
   return (
     <Dialog open={open} onOpenChange={(v) => (v ? onOpenChange(v) : handleClose())}>
-      <DialogContent className="max-w-[95vw] xl:max-w-[1400px] max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[95vw] max-w-[95vw] xl:max-w-[1400px] max-h-[90dvh] overflow-y-auto overflow-x-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Upload className="h-5 w-5" /> Importar Extrato
@@ -1216,130 +1229,74 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <Sparkles className="h-3 w-3" /> Categorias sugeridas por palavras-chave
               </span>
             </div>
-            <div className="border rounded-md overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-10">
-                      <Checkbox checked={allSelected} onCheckedChange={(v) => toggleAll(!!v)} />
-                    </TableHead>
-                    <TableHead className="min-w-[380px] w-[40%]">Descrição</TableHead>
-                    <TableHead>Data</TableHead>
-                    <TableHead>Tipo</TableHead>
-                    <TableHead>Valor</TableHead>
-                    <TableHead>Categoria</TableHead>
-                    <TableHead className="min-w-[200px]">Cliente / Fornecedor</TableHead>
-                    <TableHead className="min-w-[180px]">Pedido</TableHead>
-                    <TableHead className="min-w-[250px]">Conciliação</TableHead>
-                    <TableHead>Situação</TableHead>
-                    <TableHead className="w-10"></TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map(r => (
-                    <TableRow key={r.id} className={r.status === 'erro' ? 'bg-destructive/5' : r.status === 'duplicada' ? 'bg-amber-50 dark:bg-amber-950/20' : r.status === 'ja_importada' ? 'opacity-70' : ''}>
-                      <TableCell>
-                        <Checkbox
-                          checked={r.selected}
-                          disabled={importing || reviewRequired || ['erro','ja_importada','ignorada'].includes(r.status) || (r.status==='duplicada' && r.reconciliationMode==='new')}
-                          onCheckedChange={(v) => updateRow(r.id, { selected: !!v })}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Input
-                          value={r.description}
-                          readOnly
-                          className="w-full min-w-[360px] font-medium"
-                          title={r.description}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Input type="date" value={r.date} readOnly className="w-36" />
-                      </TableCell>
-                      <TableCell>
-                        <Select value={r.type} disabled>
-                          <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="entrada">Entrada</SelectItem>
-                            <SelectItem value="saida">Saída</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </TableCell>
-                      <TableCell>
-                        <Input
-                          type="number"
-                          step="0.01"
-                          value={r.value}
-                          readOnly
-                          className="w-28"
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <Select value={r.categoryId || ''} onValueChange={(v) => updateRow(r.id, { categoryId: v })}>
-                          <SelectTrigger className="w-44">
-                            <SelectValue placeholder="Não definida" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {activeCategories
-                              .filter(c => c.type === 'ambos' || (r.type === 'entrada' ? c.type === 'receber' : c.type === 'pagar'))
-                              .map(c => (
-                                <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                              ))}
-                          </SelectContent>
-                        </Select>
-                      </TableCell>
-                      <TableCell>
-                        <ContactCell
-                          value={r.contactId ? { id: r.contactId, name: r.contactName || '' } : undefined}
-                          onChange={(c) => updateRow(r.id, { contactId: c?.id, contactName: c?.name, ...(c ? {} : { orderId: undefined, orderNumber: undefined }) })}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <OrderCell
-                          value={r.orderId ? { id: r.orderId, number: r.orderNumber || '' } : undefined}
-                          contactId={r.contactId}
-                          onChange={(o) => updateRow(r.id, { orderId: o?.id, orderNumber: o?.number })}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        {r.status==='duplicada' ? (
-                          <div className="space-y-2 min-w-[260px]">
-                            <p className="text-xs font-medium">{r.candidateCount} possível(is) correspondência(s)</p>
-                            <Select disabled={importing||reviewRequired||!r.candidates?.some(c=>c.eligible)} value={r.chosenCandidate||'none'} onValueChange={id=>{
-                              const c=r.candidates?.find(x=>x.id===id&&x.eligible);
-                              updateRow(r.id,{chosenCandidate:c?.id,reconciliationMode:c?.mode||'new',selected:false});
-                            }}>
-                              <SelectTrigger><SelectValue placeholder="Escolher após conferir"/></SelectTrigger>
-                              <SelectContent><SelectItem value="none">Não conciliar ainda</SelectItem>
-                                {r.candidates?.filter(c=>c.eligible).map(c=><SelectItem key={c.id} value={c.id}>{c.mode==='entry'?'Obrigação':'Movimento'} · {c.description} · {c.date}</SelectItem>)}
-                              </SelectContent>
-                            </Select>
-                            <details className="text-xs"><summary className="cursor-pointer">Ver registros e motivos de bloqueio</summary>
-                              {r.candidates?.map(c=><div key={c.id} className="border-t py-1 break-words"><p>{c.mode==='entry'?'Obrigação':'Movimento'} · {c.description}</p><p>{c.date} · R$ {c.value} · {accounts.find(a=>a.id===c.accountId)?.name||'Conta não identificada'}</p><p>{c.reason}</p><p className="break-all text-muted-foreground">Ref. {c.id}</p></div>)}
-                            </details>
-                            <p className="text-xs text-muted-foreground">Escolha explicitamente e marque a linha. O Core ainda revalida toda a operação.</p>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">{r.status==='nova'?'Criar novo lançamento':r.statusMessage||'Não disponível'}</span>
-                        )}
-                      </TableCell>
-                      <TableCell>{statusBadge(r)}</TableCell>
-                      <TableCell>
-                        <Button variant="ghost" size="icon" onClick={() => removeRow(r.id)}>
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+            {!isCreditCard&&exactSuggestions.size>0&&<div className="rounded-md border p-3 space-y-2">
+              <p className="text-sm font-medium">{exactSuggestions.size} correspondência(s) exata(s) de movimentos existentes</p>
+              <p className="text-xs text-muted-foreground">Mesma conta, data, valor e direção, sem destino repetido. A seleção não grava nada; confira o lote antes de confirmar.</p>
+              <Button className="whitespace-normal h-auto min-h-9" variant="outline" disabled={importing||reviewRequired||!writerReady} onClick={selectExactBatch}>Selecionar somente as {exactSuggestions.size} correspondências exatas</Button>
+            </div>}
+            {selectableRows.length>0&&<div className="flex items-center gap-2 text-sm"><Checkbox aria-label="Selecionar todos os novos" disabled={importing||reviewRequired} checked={allSelected} onCheckedChange={v=>toggleAll(!!v)}/><span>Selecionar novos lançamentos ({selectableRows.length})</span></div>}
+            <div className="space-y-2">
+              {rows.map(r=>{
+                const suggested=exactSuggestions.get(r.id);
+                const chosen=r.candidates?.find(c=>c.eligible&&c.id===r.chosenCandidate);
+                const eligible=(r.candidates||[]).filter(c=>c.eligible).sort((a,b)=>Number(b.mode==='movement')-Number(a.mode==='movement')||Number(b.id===suggested?.id)-Number(a.id===suggested?.id));
+                const locked=importing||reviewRequired;
+                return <section key={r.id} className={'min-w-0 rounded-md border p-3 space-y-2 '+(r.status==='erro'?'bg-destructive/5':r.status==='duplicada'?'bg-amber-50 dark:bg-amber-950/20':r.status==='ja_importada'?'opacity-80':'')}>
+                  <div className="flex items-start gap-3">
+                    <Checkbox className="mt-1 shrink-0" aria-label={'Selecionar '+r.description+' '+r.value} checked={r.selected} disabled={locked||['erro','ja_importada','ignorada'].includes(r.status)||(r.status==='duplicada'&&!chosen)} onCheckedChange={v=>updateRow(r.id,{selected:!!v})}/>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <p className="font-medium break-words min-w-0 flex-1">{r.description}</p>
+                        <strong className="text-sm shrink-0">{r.type==='entrada'?'+':'−'} {moneyCents(exactMoneyCents(r.value))}</strong>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <span>{r.date?r.date.split('-').reverse().join('/'):'Data inválida'}</span><span>{r.type==='entrada'?'Entrada':'Saída'}</span>{statusBadge(r)}
+                      </div>
+                    </div>
+                    <Button aria-label="Remover linha da prévia" variant="ghost" size="icon" className="shrink-0" disabled={locked} onClick={()=>removeRow(r.id)}><Trash2 className="h-4 w-4"/></Button>
+                  </div>
+                  {r.status==='duplicada'?<div className="pl-0 sm:pl-8 space-y-2 min-w-0">
+                    {suggested&&<div className="rounded border bg-background p-2 text-sm break-words">
+                      <p className="font-medium">{isTransferDescription(suggested.description)?'Transferência registrada — sugestão exata':'Movimento existente — sugestão exata'}</p>
+                      <p>{suggested.description} · {moneyCents(exactMoneyCents(decimalSource(suggested.value)))}</p>
+                      <p className="text-xs text-muted-foreground">Associar o extrato, sem nova movimentação ou alteração de classificação.</p>
+                      <Button size="sm" variant="outline" className="mt-2" disabled={locked||!writerReady} onClick={()=>updateRow(r.id,{chosenCandidate:suggested.id,reconciliationMode:'movement',selected:true,categoryId:undefined,contactId:undefined,contactName:undefined,orderId:undefined,orderNumber:undefined})}>Usar sugestão e selecionar</Button>
+                    </div>}
+                    {chosen&&<p className="text-sm font-medium break-words">Selecionado: {chosen.description} · {chosen.mode==='movement'?'movimento existente':'baixa de obrigação'}</p>}
+                    <Select disabled={locked||!eligible.length} value={r.chosenCandidate||'none'} onValueChange={id=>{
+                      const c=eligible.find(x=>x.id===id);
+                      updateRow(r.id,{chosenCandidate:c?.id,reconciliationMode:c?.mode||'new',selected:false,categoryId:undefined,contactId:undefined,contactName:undefined,orderId:undefined,orderNumber:undefined});
+                    }}>
+                      <SelectTrigger className="w-full min-w-0"><SelectValue placeholder="Escolher após conferir"/></SelectTrigger>
+                      <SelectContent className="max-w-[85vw]"><SelectItem value="none">Não conciliar ainda</SelectItem>
+                        {eligible.map(c=><SelectItem key={c.id} value={c.id}>{c.mode==='movement'?'Movimento':'Obrigação'} · {c.description} · {c.date} · R$ {c.value}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    <details className="text-xs"><summary className="cursor-pointer">{eligible.length} opção(ões) utilizável(is) · Ver demais registros e motivos de bloqueio ({r.candidateCount||0})</summary>
+                      {[...(r.candidates||[])].sort((a,b)=>Number(b.eligible)-Number(a.eligible)||Number(b.mode==='movement')-Number(a.mode==='movement')).map(c=><div key={c.id} className="border-t py-2 break-words"><p>{c.mode==='entry'?'Obrigação':'Movimento'} · {c.description}</p><p>{c.date} · R$ {c.value} · {accounts.find(a=>a.id===c.accountId)?.name||'Conta não identificada'}</p><p>{c.reason}</p><p className="break-all text-muted-foreground">Ref. {c.id}</p></div>)}
+                    </details>
+                    {!eligible.length&&<p className="text-xs">Nenhuma correspondência disponível para gravação neste escritor. Confira os registros existentes.</p>}
+                  </div>:r.status==='nova'?<div className="space-y-2 pl-0 sm:pl-8">
+                    {needsTransferReview(r.description)&&<p className="text-xs text-muted-foreground">Pix ou transferência: confira a contraparte e a classificação; não foi sugerido fornecedor. Se for entre contas próprias, utilize a ferramenta Transferir e depois concilie o movimento.</p>}
+                    <p className="text-xs text-muted-foreground">Novo lançamento · confira a classificação.</p>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 min-w-0">
+                      <Select disabled={locked} value={r.categoryId||''} onValueChange={v=>updateRow(r.id,{categoryId:v})}>
+                        <SelectTrigger className="w-full min-w-0"><SelectValue placeholder="Categoria não definida"/></SelectTrigger>
+                        <SelectContent>{activeCategories.filter(c=>c.type==='ambos'||(r.type==='entrada'?c.type==='receber':c.type==='pagar')).map(c=><SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                      </Select>
+                      <div className="min-w-0"><ContactCell value={r.contactId?{id:r.contactId,name:r.contactName||''}:undefined} onChange={c=>{if(!locked)updateRow(r.id,{contactId:c?.id,contactName:c?.name,...(c?{}:{orderId:undefined,orderNumber:undefined})})}}/></div>
+                      <div className="min-w-0"><OrderCell value={r.orderId?{id:r.orderId,number:r.orderNumber||''}:undefined} contactId={r.contactId} onChange={o=>{if(!locked)updateRow(r.id,{orderId:o?.id,orderNumber:o?.number})}}/></div>
+                    </div>
+                  </div>:<p className="text-xs text-muted-foreground pl-0 sm:pl-8">{r.statusMessage||'Não disponível'}</p>}
+                </section>;
+              })}
             </div>
 
             {!writerReady&&<div role="status" className="text-sm text-muted-foreground">Gravação bancária disponível ao proprietário em conta bancária ativa. Cartões utilizam a ferramenta OFX específica; caixa físico permanece em conferência. <Button size="sm" variant="outline" disabled={importing} onClick={()=>setWriterRefresh(n=>n+1)}>Verificar liberação</Button></div>}
             <div className="rounded border p-2 text-sm space-y-1"><strong>{selectedSummary.count} linha(s) selecionada(s)</strong>{selectedSummary.valid&&<p>{isCreditCard?'Compras em aberto':'Entradas a registrar'}: {moneyCents(isCreditCard?selectedSummary.outgoing:selectedSummary.incoming)}{!isCreditCard&&<> · Saídas a registrar: {moneyCents(selectedSummary.outgoing)} · Movimentos existentes (sem nova movimentação): {moneyCents(selectedSummary.existing)}</>}</p>}<p className="text-xs text-muted-foreground">Prévia da seleção, não é saldo bancário nem confirmação de gravação.</p></div>
             <p className="text-xs text-muted-foreground">Seleção de até 300 linhas por lote. Conciliação não reclassifica categoria/contato da obrigação existente. Vínculo direto a pedido permanece em revisão.</p>
             {reviewRequired && <p role="alert" className="text-sm text-destructive">Resultado não confirmado. Confira o Financeiro antes de fechar e reler o arquivo.</p>}
-            <div className="flex justify-end gap-2">
+            <div className="sticky bottom-0 bg-background border-t pt-2 pb-1 flex flex-wrap justify-end gap-2">
               <Button variant="outline" disabled={importing} onClick={handleClose}>Cancelar</Button>
               <Button onClick={handleImport} disabled={importing || reviewRequired || !writerReady || !selectedSummary.count || !selectedSummary.valid}>
                 {importing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
