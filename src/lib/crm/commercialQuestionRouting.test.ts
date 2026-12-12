@@ -1,6 +1,6 @@
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, getAcceptedCrmProposalReference, acceptedProposalSalePatch, type CrmCommercialPriceRow } from './commercialPriceContext';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 
@@ -193,6 +193,39 @@ async function run(){
   assert(mixedQualified.reply===null&&mixedQualified.reason.includes('Frete')&&qualifiedCalls===beforeQualified,'freight request keeps official route');
   const noQualified=await suggestCrmReplyFromContext(context(qualifiedMessages),{...qualifiedOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
   assert(noQualified.reply===null&&qualifiedCalls===beforeQualified,'no-reply decision remains sovereign');
+
+  // CRM19: reuse literal accepted commercial terms, not the current price table.
+  const originalQuote='Proposta: Trufa 30g: 50 unidades a R$ 1,25 = R$ 62,50; Alfajor 60g: 1 bandeja a R$ 35,00 = R$ 35,00; Total dos produtos R$ 97,50.';
+  const proposalMessages=(quote=originalQuote,acceptance='Pode fechar o pedido')=>[
+    {id:'q1',conversation_id:'conv1',direction:'outbound',sender:'agent',message_type:'text',source:'crm',delivery_status:'delivered',content:quote,created_at:'2026-12-12T12:00:00Z'},
+    {id:'a1',conversation_id:'conv1',direction:'inbound',sender:'customer',message_type:'text',source:'provider',delivery_status:'received',content:acceptance,created_at:'2026-12-12T12:01:00Z'}
+  ];
+  const reference=getAcceptedCrmProposalReference(proposalMessages(),'conv1');
+  assert(reference?.lines.length===2&&reference.lines[0].unitCents===125&&reference.lines[1].quantity===1,'literal negotiated prices and quantities from accepted proposal');
+  assert(reference?.original===originalQuote&&reference.accepted==='Pode fechar o pedido','original source and acceptance retained');
+  assert(getAcceptedCrmProposalReference(proposalMessages(),'another')===null,'no cross-conversation source');
+  assert(getAcceptedCrmProposalReference(proposalMessages(originalQuote,'Sim'),'conv1')===null,'ambiguous acknowledgement not an acceptance');
+  assert(getAcceptedCrmProposalReference(proposalMessages(originalQuote,'Consegue fazer por R$ 90,00?'),'conv1')===null,'counteroffer not an acceptance');
+  const unsent=proposalMessages();unsent[0].delivery_status='failed';
+  assert(getAcceptedCrmProposalReference(unsent,'conv1')===null,'failed outbound is not accepted proposal evidence');
+  assert(getAcceptedCrmProposalReference(proposalMessages(originalQuote.replace('97,50','98,50')),'conv1')?.lines.length===0,'inconsistent total remains literal reference only');
+  assert(getAcceptedCrmProposalReference(proposalMessages(originalQuote.replace('62,50','63,50')),'conv1')?.lines.length===0,'inconsistent line total cannot import');
+  assert(getAcceptedCrmProposalReference(proposalMessages(originalQuote.replace('Trufa 30g','Trufa')),'conv1')?.lines.length===0,'ambiguous product cannot import');
+  assert(getAcceptedCrmProposalReference(proposalMessages(originalQuote.replace('Total dos produtos','Frete R$ 10,00; Total')),'conv1')?.lines.length===0,'mixed freight and terms retained for manual review');
+  assert(getAcceptedCrmProposalReference(proposalMessages(originalQuote.replace('50 unidades','50 caixas')),'conv1')?.lines.length===0,'no box conversion inferred');
+  const product={id:'trufa',name:'TRUFA ARTESANAL 30G',unit:'un',variation_mode:'variacoes_fisicas'};
+  const variant={id:'brg',product_id:'trufa',unit:'un'};
+  const item={product_id:'trufa',variant_id:'brg',commercial_quantity:1,commercial_presentation:null};
+  const applied=acceptedProposalSalePatch(reference!.lines[0],product,variant,item);
+  assert(applied?.commercial_quantity===50&&applied.unit_price===1.25,'reuse negotiated price even if different from official table');
+  assert(acceptedProposalSalePatch(reference!.lines[0],product,undefined,{...item,variant_id:null})===null,'physical variant must be selected first');
+  assert(acceptedProposalSalePatch(reference!.lines[0],{...product,name:'TRUFA ARTESANAL 40G'},variant,item)===null,'different physical family not substituted');
+  assert(acceptedProposalSalePatch(reference!.lines[0],product,{...variant,unit:'kg'},item)===null,'physical unit must match');
+  const alfProduct={id:'alfajor',name:'ALFAJOR ARTESANAL 60G DOCE DE LEITE',unit:'un',variation_mode:'variacoes_fisicas'};
+  const alfItem={product_id:'alfajor',variant_id:null,commercial_quantity:1,commercial_presentation:{product_id:'alfajor',variant_id:null,is_active:true,commercial_unit_label:'bandeja',conversion_factor:18,composition_mode:'composite'}};
+  assert(acceptedProposalSalePatch(reference!.lines[1],alfProduct,undefined,alfItem)?.unit_price===35,'registered compatible composite bandeja retains price per presentation');
+  assert(acceptedProposalSalePatch(reference!.lines[1],alfProduct,undefined,{...alfItem,commercial_presentation:{...alfItem.commercial_presentation,conversion_factor:12}})===null,'presentation factor cannot be inferred');
+  assert(acceptedProposalSalePatch(reference!.lines[1],alfProduct,undefined,{...alfItem,commercial_presentation:{...alfItem.commercial_presentation,is_active:false}})===null,'inactive presentation excluded');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }

@@ -31,7 +31,7 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
 import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
-import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
+import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
@@ -117,7 +117,51 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const [quoteSelection,setQuoteSelection]=useState<{messageId:string;line:number}|null>(null);
   const selectedQuoteRow=documentReference?.messageId===quoteSelection?.messageId?documentReference?.quoteRows.find(row=>row.line===quoteSelection?.line):undefined;
   useEffect(()=>{setQuoteSelection(null)},[contactId,conversationId,open,documentReference?.messageId]);
-  const searchQuoteLine = (row: {description:string;line:number}) => {if(!documentReference)return;setQuoteSelection({messageId:documentReference.messageId,line:row.line});setProductSearch(row.description);setOnlyFinishedProducts(false);searchInputRef.current?.focus();};
+  const searchQuoteLine = (row: {description:string;line:number}) => {if(!documentReference)return;setQuoteSelection({messageId:documentReference.messageId,line:row.line});setProposalSelection(null);setProductSearch(row.description);setOnlyFinishedProducts(false);searchInputRef.current?.focus();};
+  // Reference loaded on demand, bound to this open dialog and conversation.
+  const proposalScope=JSON.stringify([open,contactId,conversationId]);
+  const proposalScopeRef=useRef(proposalScope);
+  proposalScopeRef.current=proposalScope;
+  const proposalReadRef=useRef(0);
+  const [proposalReading,setProposalReading]=useState(false);
+  const [proposalRead,setProposalRead]=useState<{scope:string;reference:AcceptedCrmProposalReference|null}|null>(null);
+  const [proposalSelection,setProposalSelection]=useState<number|null>(null);
+  const [proposalUsed,setProposalUsed]=useState<number[]>([]);
+  const proposalUsedRef=useRef<{scope:string;proposalId:string;lines:number[]}|null>(null);
+  useEffect(()=>{proposalReadRef.current++;proposalUsedRef.current=null;setProposalRead(null);setProposalReading(false);setProposalSelection(null);setProposalUsed([])},[proposalScope]);
+  const proposalReference=proposalRead?.scope===proposalScope?proposalRead.reference:null;
+  const selectedProposalLine=proposalSelection!==null&&!proposalUsed.includes(proposalSelection)?proposalReference?.lines[proposalSelection]:undefined;
+  const readAcceptedProposal=async()=>{
+    if(!open||!conversationId||proposalReading)return;
+    const sequence=++proposalReadRef.current;
+    const scope=proposalScope;
+    setProposalReading(true);setProposalRead(null);setProposalSelection(null);
+    try{
+      const {data,error}=await supabase.from('service_messages')
+        .select('id,conversation_id,direction,sender,message_type,delivery_status,source,content,created_at')
+        .eq('conversation_id',conversationId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(2);
+      if(sequence!==proposalReadRef.current||scope!==proposalScopeRef.current)return;
+      if(error)throw error;
+      const reference=getAcceptedCrmProposalReference([...(data??[])].reverse(),conversationId);
+      setProposalRead({scope,reference});
+      const used=proposalUsedRef.current;
+      setProposalUsed(used&&reference&&used.scope===scope&&used.proposalId===reference.proposalId?used.lines:[]);
+    }catch{
+      if(sequence===proposalReadRef.current&&scope===proposalScopeRef.current)toast.error('Não foi possível consultar a proposta nesta conversa.');
+    }finally{
+      if(sequence===proposalReadRef.current&&scope===proposalScopeRef.current)setProposalReading(false);
+    }
+  };
+  const proposalPatchFor=(item:SaleItem)=>{
+    if(!selectedProposalLine||channel!=='whatsapp')return null;
+    const product=products.find(p=>p.id===item.product_id);
+    const variant=variants.find(v=>v.id===item.variant_id&&v.product_id===item.product_id);
+    return acceptedProposalSalePatch(selectedProposalLine,product,variant,item);
+  };
+  const searchProposalLine=(index:number)=>{
+    if(!proposalReference?.lines[index]||proposalUsed.includes(index))return;
+    setQuoteSelection(null);setProposalSelection(index);setProductSearch(proposalReference.lines[index].productName);setOnlyFinishedProducts(false);searchInputRef.current?.focus();
+  };
   const approximateMatches=useMemo(()=>productSearch.trim()&&searchMatches.length===0?approximateSaleCandidates(products.filter(p=>!onlyFinishedProducts||p.category==='Doces'),variants,productSearch):[],[products,variants,productSearch,onlyFinishedProducts,searchMatches]);
   const quoteQuantityFor=(item:SaleItem)=>{
     if(!selectedQuoteRow||!item.product_id)return null;
@@ -433,6 +477,21 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-6">
         <div className="space-y-5 pb-4">
+          {conversationId&&<section className="space-y-2 rounded-xl border p-3 text-xs" aria-label="Proposta aceita na conversa">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Aproveitar proposta aceita</h3>
+              <Button type="button" size="sm" variant="outline" disabled={proposalReading||saving} onClick={()=>void readAcceptedProposal()}>{proposalReading?'Consultando…':'Consultar proposta na conversa'}</Button>
+            </div>
+            <p className="text-muted-foreground">Use os valores negociados nas linhas correspondentes, após conferir o produto, a variante e a apresentação. Não registra a venda nem confirma pagamento.</p>
+            {proposalRead?.scope===proposalScope&&!proposalReference&&<p>Não foi identificada proposta imediatamente anterior com aceite explícito e envio verificável.</p>}
+            {proposalReference&&<>
+              <details className="rounded border p-2"><summary className="cursor-pointer font-medium">Conferir proposta e aceite originais</summary><p className="whitespace-pre-wrap break-words">{proposalReference.original}</p><p className="mt-1 font-medium">Cliente: {proposalReference.accepted}</p></details>
+              {!proposalReference.lines.length?<p>O texto não contém linhas inequívocas de produto, quantidade, valor unitário e total. Confira a referência e preencha manualmente.</p>:proposalReference.lines.map((line,index)=><div key={index} className="flex flex-wrap items-center gap-2 border-t pt-2">
+                <span className="flex-1">{line.label} · {line.quantity} {line.unit==='bandeja'?'bandeja(s)':'un.'} × {formatCurrency(line.unitCents/100)}</span>
+                <Button type="button" variant="outline" size="sm" disabled={proposalUsed.includes(index)} onClick={()=>searchProposalLine(index)}>{proposalUsed.includes(index)?'Reaproveitada':'Buscar produto'}</Button>
+              </div>)}
+            </>}
+          </section>}
           {documentReference && (
             <details className="rounded-xl border bg-muted/20 p-3 text-xs" open>
               <summary className="cursor-pointer font-semibold">{documentReference.operatorPurpose??documentReference.kind} conferido nesta conversa · referência para a venda</summary>
@@ -560,6 +619,11 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                   type="number" inputMode="decimal" className="h-8 text-xs" value={item.commercial_quantity}
                   onChange={(e) => updateItem(index, { commercial_quantity: Number(e.target.value) })}
                 />
+                {selectedProposalLine&&item.product_id&&<div className="text-xs space-y-1">{proposalPatchFor(item)?<Button type="button" variant="outline" size="sm" disabled={saving} onClick={()=>{
+                  const patch=proposalPatchFor(item);
+                  if(!patch||proposalSelection===null)return;
+                  updateItem(index,patch);const used=[...proposalUsed,proposalSelection];proposalUsedRef.current={scope:proposalScope,proposalId:proposalReference!.proposalId,lines:used};setProposalUsed(used);setProposalSelection(null);
+                }}>Usar {selectedProposalLine.quantity} · {formatCurrency(selectedProposalLine.unitCents/100)} negociado</Button>:<p>Selecione o produto, a variante e a unidade comercial correspondentes à proposta.</p>}</div>}
                 {selectedQuoteRow&&item.product_id&&<div className="text-xs">{quoteQuantityFor(item)!==null?<Button type="button" size="sm" variant="outline" onClick={()=>{const q=quoteQuantityFor(item);if(q!==null){updateItem(index,{commercial_quantity:q,quantity:q});setQuoteSelection(null);}}}>Usar {selectedQuoteRow.quantity} {selectedQuoteRow.unit} nesta linha</Button>:<p>Confira variante e unidade comercial; quantidade da lista não reaproveitável diretamente.</p>}</div>}
                 <CurrencyInput
                   className="h-8 w-full min-w-0 text-right text-xs tabular-nums"
