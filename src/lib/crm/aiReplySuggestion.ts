@@ -19,7 +19,7 @@ import {
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
-import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
+import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion } from './commercialFulfillmentIntent';
@@ -406,7 +406,7 @@ export function withCommercialContinuationGuidance(
 /** Read-only qualification for explicit resale statements. The active conversation
  * supplies facts; verified older conversations are references, not a current budget.
  */
-export function qualifyCrmResaleConversation(context:CrmAiContext):CrmReplySuggestion|null{
+export function qualifyCrmResaleConversation(context:CrmAiContext):(CrmReplySuggestion & {budgetReference?:string})|null{
   const last=context.messages.at(-1);
   if(!last||last.direction!=='inbound'||last.contentAvailability==='audio_untranscribed'
       ||!context.conversation?.id||context.contact?.optOut||!canUseCrmSalesContext(context)
@@ -422,7 +422,8 @@ export function qualifyCrmResaleConversation(context:CrmAiContext):CrmReplySugge
   };
   const budget=(t:string)=>{
     const m=/^(?:so posso investir|posso investir|consigo investir|tenho ate|meu orcamento e de)\s+r\$\s*(\d{1,7})(?:,(\d{1,2}))?(?: agora)?$/.exec(t);
-    return Boolean(m&&(Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'))>0));
+    const cents=m?Number(m[1])*100+Number((m[2]??'').padEnd(2,'0')):0;
+    return cents>0?cents:null;
   };
   const preference=(t:string)=>/^(?:prefiro|tenho interesse em|quero trabalhar com|ja vendo|ja revendo)\s+(?:(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)(?:\s*(?:,| e )\s*(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)*$/.test(t);
   const audience=(t:string)=>/^(?:vendo|revendo|pretendo vender|vou vender)\s+(?:em|no|na|para)\s+(?:uma? )?(?:escola|empresa|trabalho|loja|mercado|comercio|faculdade|amigos|colegas|clientes)(?:\s+[\p{L} ]{1,40})?$/u.test(t);
@@ -469,7 +470,15 @@ export function qualifyCrmResaleConversation(context:CrmAiContext):CrmReplySugge
     +(knownAudience?'Público/local informado; preservar. ':'')
     +(historic?'Há referências de qualificação no histórico verificado; conferir se continuam aplicáveis, sem assumir orçamento ou preferência atuais. ':'')
     +'Próximo ponto: '+missing+'. Não presumir preço, margem, disponibilidade ou fechamento.';
-  return {reply,message:reply,reason,rationale:reason,tone:'consultivo',intent:'clarify',length:'short'};
+  // Build a reference only from explicit current purchase preferences, never
+  // from products the customer merely says they already sell. No assumed fixed
+  // quantities or overwritten negotiated facts from an unrecognized statement.
+  const explicitPreference=[...active].reverse().find(t=>preference(t)&&/^(?:prefiro|tenho interesse em|quero trabalhar com)\s+/.test(t));
+  const latestBudget=[...active].reverse().map(budget).find(v=>v!==null);
+  const reference=latestBudget&&explicitPreference&&active.every(t=>purpose(t)||budget(t)||preference(t)||audience(t)||/^(?:oi|ola|bom dia|boa tarde|boa noite|ok|sim|obrigad[oa])$/.test(t))
+    ? buildCrmQualifiedBudgetReference(latestBudget,explicitPreference.replace(/^(?:prefiro|tenho interesse em|quero trabalhar com)\s+/,'').split(/\s*,\s*(?:e\s+)?|\s+e\s+/))
+    :null;
+  return {reply,message:reply,reason,rationale:reason,tone:'consultivo',intent:'clarify',length:'short',...(reference?{budgetReference:reference}:{})};
 }
 
 async function suggestCrmReplyCore(
@@ -562,7 +571,18 @@ async function suggestCrmReplyCore(
       && (!options?.decision || (options.decision.shouldReply && options.decision.decisionState==='action_required'
         && ['interest','information_request','unknown'].includes(options.decision.commercialIntent)))){
     const qualification=qualifyCrmResaleConversation(context);
-    if(qualification)return qualification;
+    if(qualification){
+      const {budgetReference,...draft}=qualification;
+      if(budgetReference){
+        try{
+          const proposal=await (options?.budgetLookup??lookupOfficialWhatsappBudgetAlternatives)(budgetReference);
+          if(proposal)return commercialResult({reply:null,reason:'Alternativas para avaliação do operador a partir da qualificação atual, sem exigir perguntas adicionais: '+proposal+' A unidade comercial é referência da tabela vigente, não preferência de embalagem confirmada. Preserve as condições anteriormente negociadas; não substituir a proposta existente automaticamente.'});
+        }catch{/* preserve qualification and no guessed price */}
+        const reason=draft.reason+' Não foi possível confirmar a proposta pelas fontes oficiais; conferir antes de cotar.';
+        return {...draft,reason,rationale:reason};
+      }
+      return draft;
+    }
   }
   // A standalone explicit objection is not a new price inquiry. Reuse the
   // supervised commercial approach, only for an active operator decision.

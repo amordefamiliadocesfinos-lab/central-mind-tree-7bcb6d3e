@@ -1,6 +1,6 @@
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, type CrmCommercialPriceRow } from './commercialPriceContext';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 
@@ -164,6 +164,35 @@ async function run(){
   assert(resaleInternal.reply===null&&resaleInternal.reason.includes('R$ 149,40')&&resaleInternal.reason.includes('Preserve as condições'),'resale reference remains operator-only');
   assert((await suggestCrmReplyFromContext(context([incoming(resaleQuestion)],'fornecedor'),resaleOptions)).reply===null&&resaleCalls===1,'supplier remains outside sales proposal route');
   assert((await suggestCrmReplyFromContext(context([incoming(resaleQuestion)]),{...resaleOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null&&Number(resaleCalls)===1,'no-reply decision remains sovereign');
+
+  // CRM19: bridge qualification to the same official budget resolver.
+  const qualifiedRef=buildCrmQualifiedBudgetReference(15000,['trufas 30g','alfajor 60g']);
+  assert(qualifiedRef!==null&&parseCrmResaleBudgetQuestion(qualifiedRef)?.products.length===2,'exact preferences become internal canonical reference');
+  assert(buildCrmQualifiedBudgetReference(15000,['trufas','alfajor 60g'])===null,'ambiguous family cannot be chosen');
+  assert(buildCrmQualifiedBudgetReference(15000,['trufa 30g','trufas 30g'])===null,'duplicate family is not a mix');
+  assert(buildCrmQualifiedBudgetReference(0,['trufa 30g'])===null,'nonpositive budget excluded');
+  const singleRef=buildCrmQualifiedBudgetReference(10000,['trufa 30g']);
+  assert(singleRef!==null&&getOfficialWhatsappBudgetAlternatives(rows,singleRef,'2026-12-11')?.includes('76 unidades'),'single preference uses existing single-product resolver');
+  let qualifiedCalls=0;
+  const qualifiedOptions={...options,budgetLookup:async(message:string)=>{qualifiedCalls++;return getOfficialWhatsappBudgetAlternatives(resaleRows,message,'2026-12-11',presentations)}};
+  const qualifiedMessages=[incoming('Quero começar a revender'),outgoing('Quanto pretende investir?'),incoming('Posso investir R$ 150,00'),outgoing('Quais produtos prefere?'),incoming('Prefiro trufas 30g e alfajor 60g')];
+  const qualifiedProposal=await suggestCrmReplyFromContext(context(qualifiedMessages),qualifiedOptions);
+  assert(qualifiedProposal.reply===null&&qualifiedProposal.reason.includes('Alternativas para avaliação do operador a partir da qualificação atual')&&qualifiedProposal.reason.includes('Trufa 30g:')&&qualifiedProposal.reason.includes('Alfajor 60g:')&&qualifiedProposal.reason.includes('não preferência de embalagem confirmada'),'budget and product preference already suffice; no audience requirement');
+  const changedBudget=await suggestCrmReplyFromContext(context([...qualifiedMessages,outgoing('Vou conferir.'),incoming('Posso investir R$ 100,00')]),qualifiedOptions);
+  assert(changedBudget.reason.includes('total dos produtos')&&!changedBudget.reason.includes('R$ 149,30'),'latest recognized budget replaces earlier amount');
+  const beforeQualified=qualifiedCalls;
+  const existingOnly=await suggestCrmReplyFromContext(context([...qualifiedMessages.slice(0,4),incoming('Já vendo trufas 30g')]),qualifiedOptions);
+  assert(qualifiedCalls===beforeQualified&&!existingOnly.reason.includes('Alternativas para avaliação'),'existing product sold does not establish purchase preference');
+  const ambiguousQualified=await suggestCrmReplyFromContext(context([...qualifiedMessages.slice(0,4),incoming('Prefiro trufas e alfajor 60g')]),qualifiedOptions);
+  assert(qualifiedCalls===beforeQualified&&!ambiguousQualified.reason.includes('Alternativas para avaliação'),'ambiguous preference cannot trigger calculation');
+  const fixedQualified=await suggestCrmReplyFromContext(context([incoming('Quero 30 unidades de trufa 30g'),...qualifiedMessages]),qualifiedOptions);
+  assert(qualifiedCalls===beforeQualified&&!fixedQualified.reason.includes('Alternativas para avaliação'),'unrecognized fixed quantity not overwritten by free composition');
+  const sourceUnavailable=await suggestCrmReplyFromContext(context(qualifiedMessages),{...qualifiedOptions,budgetLookup:async()=>null});
+  assert(sourceUnavailable.reason.includes('Não foi possível confirmar a proposta pelas fontes oficiais')&&!sourceUnavailable.reason.includes('R$ 149,30'),'missing source no estimated price');
+  const mixedQualified=await suggestCrmReplyFromContext(context([...qualifiedMessages,incoming('Qual o frete?')]),qualifiedOptions);
+  assert(mixedQualified.reply===null&&mixedQualified.reason.includes('Frete')&&qualifiedCalls===beforeQualified,'freight request keeps official route');
+  const noQualified=await suggestCrmReplyFromContext(context(qualifiedMessages),{...qualifiedOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+  assert(noQualified.reply===null&&qualifiedCalls===beforeQualified,'no-reply decision remains sovereign');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
