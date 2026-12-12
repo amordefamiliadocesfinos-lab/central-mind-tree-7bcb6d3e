@@ -327,6 +327,72 @@ END $r113_queue$;
 ROLLBACK TO SAVEPOINT r113;
 \echo SHO_F12_R113_DEMAND_SELECTOR_PASS
 
+-- R1.13.2: exact migration, synthetic clock ages without sleeping.
+SAVEPOINT r1132;
+\ir ../../../../drizzle/migrations/0066_sho_f12_r1132_label_observation_window.sql
+SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
+DO $r1132$
+DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; l uuid; x jsonb;
+ sn text:='R1132LABEL1'; ph text:=repeat('9',64); shop bigint; cut bigint;
+ payload jsonb; t timestamptz; raw uuid; obs uuid; cfg jsonb;
+BEGIN
+ cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',true,'label',true,'refresh',false),
+ 'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-120,
+ 'expires_at','infinity','fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff',
+ 'shipping_evidence_ref','fixture/logistics','document_type','NORMAL_AIR_WAYBILL');
+ SET LOCAL ROLE authenticated;
+ x:=public.append_shopee_cycle_policy_revision(a,1,gen_random_uuid(),'configure',cfg,'fixture/r1132');
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'policy failed %',x; END IF;
+ UPDATE public.shopee_cycle_orders SET state='complete' WHERE channel_account_id=a AND state='pending';
+ UPDATE public.shopee_cycle_state SET d11_next_discovery=false WHERE channel_account_id=a;
+ INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state) VALUES(a,sn,'pending');
+ SET LOCAL ROLE service_role;
+ x:=public.acquire_shopee_engine_preflight(a);
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'acquired' OR x->>'candidate_order_sn' IS DISTINCT FROM sn
+ THEN RAISE EXCEPTION 'lease failed %',x; END IF;
+ l:=(x->>'lease_id')::uuid;
+ SELECT (p->>'shop_id')::bigint,(p->>'history_cutoff')::bigint INTO shop,cut
+ FROM (SELECT public.admit_shopee_cycle_policy(a,'label') p)v;
+ IF shop IS NULL THEN RAISE EXCEPTION 'label capability missing'; END IF;
+ t:=clock_timestamp();
+ -- Disposable fixture only: simulate elapsed time since an otherwise valid observation.
+ UPDATE public.shopee_cycle_state SET updated_at=t-interval '55 seconds' WHERE channel_account_id=a;
+ payload:=jsonb_build_object('response',jsonb_build_object('order_list',jsonb_build_array(jsonb_build_object(
+ 'order_sn',sn,'order_status','PROCESSED','create_time',cut+1,'split_up',false,
+ 'package_list',jsonb_build_array(jsonb_build_object('package_number','PKG1','logistics_status','LOGISTICS_REQUEST_CREATED'))))));
+ INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
+ VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,t-interval '55 seconds',payload) RETURNING id INTO raw;
+ x:=public.record_shopee_cycle_observation(a,l,2,shop,sn,ph,payload,'r1132_old',t-interval '54 seconds',t-interval '31 seconds');
+ IF x->>'status' IS DISTINCT FROM 'observation_time_refused' THEN RAISE EXCEPTION 'record freshness widened %',x; END IF;
+ x:=public.record_shopee_cycle_observation(a,l,2,shop,sn,ph,payload,'r1132_fresh',t-interval '54 seconds',t-interval '20 seconds');
+ IF x->>'status' IS DISTINCT FROM 'observation_recorded' THEN RAISE EXCEPTION 'record failed %',x; END IF;
+ obs:=(x->>'observation_id')::uuid;
+ SET LOCAL ROLE service_role;
+ IF public.read_shopee_cycle_observation(a,l,2,'label') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'intake') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'ship') IS NULL
+ THEN RAISE EXCEPTION 'fresh observation unavailable'; END IF;
+ RESET ROLE;
+ UPDATE public.shopee_cycle_observations SET response_received_at=clock_timestamp()-interval '35 seconds' WHERE id=obs;
+ SET LOCAL ROLE service_role;
+ IF public.read_shopee_cycle_observation(a,l,2,'label')->>'observation_id' IS DISTINCT FROM obs::text
+ OR public.read_shopee_cycle_observation(a,l,2,'intake') IS NOT NULL OR public.read_shopee_cycle_observation(a,l,2,'ship') IS NOT NULL
+ OR public.read_shopee_cycle_observation(a,gen_random_uuid(),2,'label') IS NOT NULL
+ THEN RAISE EXCEPTION '35s label-only/lease boundary failed'; END IF;
+ RESET ROLE;
+ UPDATE public.shopee_cycle_observations SET response_received_at=clock_timestamp()-interval '49 seconds' WHERE id=obs;
+ SET LOCAL ROLE service_role;
+ IF public.read_shopee_cycle_observation(a,l,2,'label') IS NOT NULL THEN RAISE EXCEPTION 'expired label admitted'; END IF;
+ RESET ROLE;
+ IF NOT has_function_privilege('service_role','public.read_shopee_cycle_observation(uuid,uuid,integer,text)','EXECUTE')
+ OR has_function_privilege('anon','public.read_shopee_cycle_observation(uuid,uuid,integer,text)','EXECUTE')
+ OR has_function_privilege('authenticated','public.read_shopee_cycle_observation(uuid,uuid,integer,text)','EXECUTE')
+ THEN RAISE EXCEPTION 'observation ACL changed'; END IF;
+END $r1132$;
+ROLLBACK TO SAVEPOINT r1132;
+\echo SHO_F12_R1132_LABEL_WINDOW_PASS
+
+
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; r jsonb; q uuid:=gen_random_uuid(); cfg jsonb; BEGIN
