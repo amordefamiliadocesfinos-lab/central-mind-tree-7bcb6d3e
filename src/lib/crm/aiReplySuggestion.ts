@@ -420,7 +420,10 @@ export function qualifyCrmResaleConversation(context:CrmAiContext):CrmReplySugge
     if(/^(?:ja (?:vendo|revendo|trabalho com revenda)|quero ampliar (?:minha|a) revenda)$/.test(t))return 'existing';
     return null;
   };
-  const budget=(t:string)=>/^(?:so posso investir|posso investir|consigo investir|tenho ate|meu orcamento e de)\s+r\$\s*\d{1,7}(?:,\d{1,2})?(?: agora)?$/.test(t);
+  const budget=(t:string)=>{
+    const m=/^(?:so posso investir|posso investir|consigo investir|tenho ate|meu orcamento e de)\s+r\$\s*(\d{1,7})(?:,(\d{1,2}))?(?: agora)?$/.exec(t);
+    return Boolean(m&&(Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'))>0));
+  };
   const preference=(t:string)=>/^(?:prefiro|tenho interesse em|quero trabalhar com|ja vendo|ja revendo)\s+(?:(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)(?:\s*(?:,| e )\s*(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)*$/.test(t);
   const audience=(t:string)=>/^(?:vendo|revendo|pretendo vender|vou vender)\s+(?:em|no|na|para)\s+(?:uma? )?(?:escola|empresa|trabalho|loja|mercado|comercio|faculdade|amigos|colegas|clientes)(?:\s+[\p{L} ]{1,40})?$/.test(t);
   const current=normalize(last.content);
@@ -430,13 +433,14 @@ export function qualifyCrmResaleConversation(context:CrmAiContext):CrmReplySugge
   const inbound=context.messages.filter(m=>m.direction==='inbound'&&m.contentAvailability!=='audio_untranscribed'
     &&Number.isFinite(Date.parse(m.createdAt))&&Date.parse(m.createdAt)>=anchor-30*86400000&&Date.parse(m.createdAt)<=anchor)
     .map(m=>normalize(m.content));
-  const latestPurpose=[...inbound].reverse().map(purpose).find(Boolean);
+  // A correction ends the earlier qualification; never carry its budget or
+  // preferences into a newly stated purpose after that boundary.
+  const boundary=inbound.reduce((index,t,i)=>purpose(t)==='consumption'||/\b(?:nao quero revender|nao e para revenda|mudei de ideia|nao quero mais|outro pedido|novo pedido)\b/.test(t)?i:index,-1);
+  const active=inbound.slice(boundary+1);
+  const latestPurpose=[...active].reverse().map(purpose).find(Boolean);
   if(!latestPurpose||latestPurpose==='consumption')return null;
-  // Explicit correction or ambiguous change in current context is not a fact
-  // to carry forward. Only use tightly recognized declarations.
-  if(inbound.some(t=>/\b(?:nao quero revender|nao e para revenda|mudei de ideia|nao quero mais)\b/.test(t))&&!purpose(current))return null;
-  const knownStage=[...inbound].reverse().map(purpose).find(p=>p==='start'||p==='restart'||p==='existing');
-  const knownBudget=inbound.some(budget),knownPreference=inbound.some(preference),knownAudience=inbound.some(audience);
+  const knownStage=[...active].reverse().map(t=>purpose(t)??(preference(t)&&/^ja (?:vendo|revendo)\b/.test(t)?'existing':null)).find(p=>p==='start'||p==='restart'||p==='existing');
+  const knownBudget=active.some(budget),knownPreference=active.some(preference),knownAudience=active.some(audience);
   const history=(context.continuity??[]).filter(m=>m.direction==='inbound'&&Number.isFinite(Date.parse(m.createdAt))
     &&Date.parse(m.createdAt)<anchor&&Date.parse(m.createdAt)>=anchor-30*86400000).map(m=>normalize(m.content));
   const historic=history.some(t=>Boolean(purpose(t))||budget(t)||preference(t)||audience(t));
