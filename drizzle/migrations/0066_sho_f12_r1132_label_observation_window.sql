@@ -25,7 +25,7 @@ BEGIN
    OR e.request_started_at<v.updated_at OR e.response_received_at>clock_timestamp()
    -- Label read/download/private storage confirmation fits the existing 48s work budget.
    -- Keep ship and intake observation freshness at 30s; all lease/identity checks remain.
-   OR clock_timestamp()-e.response_received_at>CASE WHEN p_action='label' THEN interval '48 seconds' ELSE interval '30 seconds' END
+   OR clock_timestamp()-e.response_received_at>(CASE WHEN p_action='label' THEN interval '48 seconds' ELSE interval '30 seconds' END)
    OR NOT EXISTS(SELECT 1 FROM public.shopee_cycle_orders WHERE channel_account_id=p_account AND order_sn=e.order_sn AND state='pending')
  THEN RETURN NULL; END IF;
  SELECT * INTO r FROM public.marketplace_raw_snapshots WHERE id=e.raw_id AND channel_account_id=p_account
