@@ -336,7 +336,7 @@ async function run() {
   const closedObjection=await suggestCrmReplyFromContext(context({},[inbound('Muito caro'),outbound('Já respondi.'),inbound('Obrigado')]),objectionOptions);
   assert(!closedObjection.reply?.includes('pedido inicial menor'),'não reativar objeção já respondida');
   const normalQuestion=await suggestCrmReplyFromContext(context({},[inbound('Qual o valor de 100 trufas 30g?')]),objectionOptions);
-  assert(normalQuestion.reply===null&&objectionQuoteCalls===1,'pergunta de preço ainda consulta fonte oficial');
+  assert(normalQuestion.reply===null&&Number(objectionQuoteCalls)===1,'pergunta de preço ainda consulta fonte oficial');
   // F5 — uso real 09/10: estoque atual sem fonte viva não vira sabor inventado.
   let stockCalled = false;
   const currentStock = await suggestCrmReplyFromContext(context({}, [
