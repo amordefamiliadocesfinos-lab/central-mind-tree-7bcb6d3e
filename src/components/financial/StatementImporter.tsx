@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
+import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -129,6 +130,8 @@ function makeRow(date: string, description: string, value: number): Omit<ParsedR
 }
 
 function parseCSVLike(text: string, delimiter?: string): Omit<ParsedRow, 'hash' | 'status'>[] {
+  const mp=parseMercadoPagoText(text,delimiter);
+  if(mp!==null)return mp.map(row=>({...row,id:uid(),selected:true}));
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
   const delim = delimiter || (lines[0].includes(';') ? ';' : lines[0].includes('\t') ? '\t' : ',');
@@ -176,7 +179,10 @@ async function parseXLSX(file: File): Promise<Omit<ParsedRow, 'hash' | 'status'>
   const wb = XLSX.read(buf, { type: 'array', cellDates: true });
   const sheet = wb.Sheets[wb.SheetNames[0]];
   const aoa: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, dateNF: 'yyyy-mm-dd' });
-  const csv = aoa.map(r => (r || []).map(c => (c == null ? '' : String(c))).join(';')).join('\n');
+  const cells=aoa.map(r=>(r||[]).map(c=>c==null?'':String(c)));
+  const mp=parseMercadoPagoCells(cells);
+  if(mp!==null)return mp.map(row=>({...row,id:uid(),selected:true}));
+  const csv = cells.map(r=>r.join(';')).join('\n');
   return parseCSVLike(csv, ';');
 }
 
@@ -205,6 +211,7 @@ async function parsePDF(file: File): Promise<Omit<ParsedRow, 'hash' | 'status'>[
     for (const y of ys) text += linesMap.get(y)!.join(' ') + '\n';
   }
   const rows: Omit<ParsedRow, 'hash' | 'status'>[] = [];
+  if(/\b(?:TRANSACTION_TYPE|TRANSACTION_NET_AMOUNT|INITIAL_BALANCE)\b/i.test(text))throw Error('Extrato Mercado Pago: utilize o CSV ou Excel original para conferir colunas e saldos.');
   const re = /(\d{2}\/\d{2}\/\d{2,4})\s+(.+?)\s+(-?\(?R?\$?\s?[\d\.,]+\)?)\s*$/;
   for (const line of text.split(/\n/)) {
     const m = line.trim().match(re);
