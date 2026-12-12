@@ -35,7 +35,7 @@ import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
 import { buildCrmCommunicationDecision, DEFAULT_BUILDING_COMMUNICATION_PROFILE } from '@/lib/crm/communication';
 import { calculateRepurchaseSignal, hasFutureCrmReactivation, loadRepurchaseOrders } from '@/lib/crm/repurchase';
 import { loadPostSaleEligibility } from '@/lib/crm/postSale';
-import { evaluatePostSaleApproach, getPostSaleDeliveryReview } from '@/lib/crm/postSaleApproach';
+import { evaluatePostSaleApproach, getPostSaleDeliveryReview, getPostSaleScheduledReview, withExistingPostSaleObligation, preparePostSaleCheckIn } from '@/lib/crm/postSaleApproach';
 import { resolveCrmLifecycleOpportunity } from '@/lib/crm/lifecycleOpportunity';
 import { clearPostSaleOrderContext, setPostSaleOrderContext } from '@/lib/crm/postSaleOrderContext';
 import { CRM_EXTERNAL_WHATSAPP_NOTICE, getWhatsAppContactUrl, isMetaCustomerServiceWindowOpen, getMetaWindowPresentation, hasMetaWindowEvidenceMismatch } from '@/lib/crm/whatsappOperational';
@@ -594,7 +594,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       const [suggestion, repurchaseOrders, postSale] = await Promise.all([
         suggestCrmResultFromContext(context),
         loadRepurchaseOrders(contactId),
-        loadPostSaleEligibility(contactId),
+        loadPostSaleEligibility(contactId,new Date(),context.linkedOrderReference?.orderId),
       ]);
       if (!isCurrent()) return;
       const repurchase = calculateRepurchaseSignal(context, repurchaseOrders);
@@ -603,11 +603,11 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       const eligibleRepurchase = hasFutureCrmReactivation(context) ? null : repurchase.status === 'none' ? null : repurchase;
       // F3-C — aplica a precedência já congelada na F3-B antes da apresentação:
       // recompra explícita > pós-venda elegível > recompra provável > nenhum sinal.
-      const postSaleReview = getPostSaleDeliveryReview(postSale, context.messages);
+      const postSaleReview = getPostSaleDeliveryReview(postSale, context.messages)??getPostSaleScheduledReview(postSale,context.operational?.obligation);
       // Uma ocorrência de entrega exige conferência antes de sugerir abordagem
       // proativa; recompra explícita ainda pertence ao fluxo iniciado pelo cliente.
       const lifecycle = resolveCrmLifecycleOpportunity(
-        postSaleReview ? null : postSale,
+        postSaleReview ? null : withExistingPostSaleObligation(postSale,context.operational?.obligation),
         postSaleReview && eligibleRepurchase?.status !== 'explicit' ? null : eligibleRepurchase,
       );
       const visiblePostSale = lifecycle.kind === 'post_sale' ? lifecycle.postSale : null;
@@ -873,7 +873,15 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             try {
               const context = await buildCrmAiContext(contactId, conversationId);
               if (!isCurrent()) return;
-              const authorization = evaluatePostSaleApproach(analysis?.postSale ?? null, {
+              const fresh=await loadPostSaleEligibility(contactId,new Date(),context.linkedOrderReference?.orderId);
+              if(!isCurrent())return;
+              if(!fresh.eligible||fresh.orderId!==analysis?.postSale?.orderId){
+                toast.message('O pedido ou a elegibilidade mudou. Atualize a análise antes de preparar o pós-venda.');
+                return;
+              }
+              const scheduledReview=getPostSaleScheduledReview(fresh,context.operational?.obligation);
+              if(scheduledReview){toast.message(scheduledReview);return;}
+              const authorization = evaluatePostSaleApproach(fresh, {
                 optOut: context.contact.optOut,
                 conversationState: context.conversation?.state ?? null,
                 needsReply: context.conversation?.needsReply ?? false,
@@ -885,22 +893,10 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
                 toast.message(authorization.reason);
                 return;
               }
-              const decision = {
-                ...buildCrmCommunicationDecision(context, null, null),
-                commercialIntent: 'post_sale' as const,
-                responsibility: 'operator' as const,
-                decisionState: 'action_required' as const,
-                shouldReply: true,
-                reason: analysis?.postSale?.reason ?? authorization.reason,
-              };
-              const reply = await suggestCrmReplyFromContext(context, { decision, profile: DEFAULT_BUILDING_COMMUNICATION_PROFILE });
-              if (!reply.reply) {
-                toast.message('Não há uma mensagem adequada para sugerir agora.');
-                return;
-              }
-              if (!isCurrent()) return;
-              if(!prepareSuggestedDraft(reply.reply,requestedEpoch))return;
-              const postSaleOrderId = analysis?.postSale?.orderId?.trim();
+              const reply=preparePostSaleCheckIn(fresh,context.linkedOrderReference);
+              if(!reply){toast.message('Não há uma mensagem adequada para sugerir agora.');return;}
+              if(!isCurrent()||!prepareSuggestedDraft(reply,requestedEpoch))return;
+              const postSaleOrderId = fresh.orderId?.trim();
               if (postSaleOrderId && conversationId) {
                 setPostSaleOrderContext({ contactId, conversationId, orderId: postSaleOrderId });
               }
