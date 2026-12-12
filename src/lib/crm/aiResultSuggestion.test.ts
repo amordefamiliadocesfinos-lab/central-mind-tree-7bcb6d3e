@@ -1,5 +1,6 @@
 import { guardCrmResultFactualCoherence, guardShortConfirmationStrongResult, normalizeSuggestionResponse, normalizeSuggestionTemporalReason, suggestCrmResult, suggestCrmResultFromContext } from './aiResultSuggestion';
-import type { CrmAiContextSources } from './aiContext';
+import type { CrmAiContext, CrmAiContextSources } from './aiContext';
+import { recommendCrmNextAction } from './aiNextActionRecommendation';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.2 — sugestão de Resultado: ${message}`);
@@ -183,6 +184,42 @@ async function run() {
   );
   assert(endToEndInterest.code === 'CRM-RES-001',
     'C3 integração: pedido explícito mantém Resultado acionável.');
+
+
+  // CRM19: an explicit decision on one proposal uses the existing catalog,
+  // not a strong operational or financial result.
+  const quote='Proposta: 50 trufas 30g e 1 bandeja de alfajor 60g. Total R$ 100,00.';
+  const proposalContext=(request:string,previous=quote):CrmAiContext=>({
+    contact:{id:'c1',stage:'negociacao',optOut:false},
+    conversation:{id:'conv1',status:'open',state:'em_atendimento',needsReply:true},
+    messages:[{direction:'outbound',content:previous,createdAt:'2026-12-12T12:00:00Z'},{direction:'inbound',content:request,createdAt:'2026-12-12T12:01:00Z'}],
+    tasks:[],purchases:{paidOrdersCount:0,lastOrders:[]},lastResult:null
+  } as CrmAiContext);
+  let proposalModelCalls=0;
+  const classify=async(ctx:CrmAiContext)=>suggestCrmResultFromContext(ctx,async()=>{proposalModelCalls++;return {suggested_result_code:null,confidence:0,reason:'Ambíguo'};});
+  const accepted=await classify(proposalContext('Pode fechar o pedido'));
+  assert(accepted.code==='CRM-RES-007'&&accepted.reason.includes('não comprova pedido registrado')&&accepted.evidenceQuotes.includes('Pode fechar o pedido'),'explicit acceptance is proposal accepted, not registered sale');
+  const action=await recommendCrmNextAction(proposalContext('Pode fechar o pedido'),accepted.code!);
+  assert(action?.resultCode==='CRM-RES-007'&&action.candidates.some(c=>c.code==='CRM-PA-010')&&!action.chosenByAi,'reuse sovereign transition candidates for closing');
+  const counter=await classify(proposalContext('Consegue fazer por R$ 90,00?'));
+  assert(counter.code==='CRM-RES-009'&&counter.reason.includes('não conceder desconto'),'counteroffer is requested alteration');
+  assert((await recommendCrmNextAction(proposalContext('Consegue fazer por R$ 90,00?'),counter.code!))?.nextActionCode==='CRM-PA-007','counteroffer uses canonical proposal revision');
+  const review=await classify(proposalContext('Vou analisar a proposta'));
+  assert(review.code==='CRM-RES-008'&&(await recommendCrmNextAction(proposalContext('Vou analisar a proposta'),review.code!))?.nextActionCode===null,'review without automatically scheduling follow-up');
+  const deferred=await classify(proposalContext('Vou pensar melhor'));
+  assert(deferred.code==='CRM-RES-013'&&(await recommendCrmNextAction(proposalContext('Vou pensar melhor'),deferred.code!))?.nextActionCode===null,'deferred decision without inferred date');
+  assert(proposalModelCalls===0,'unambiguous decision needs no free classification');
+  for(const request of ['Sim','Pode fechar?','Pode fechar se tiver frete grátis','Não quero fechar','Já paguei','Consegue fazer por R$ 0,00?']){
+    assert((await classify(proposalContext(request))).code===null,'ambiguous or distinct manifestation uses existing route: '+request);
+  }
+  assert((await classify(proposalContext('Pode fechar','Opção 1: '+quote+' ou opção 2: 100 trufas. Total R$ 130,00.'))).code===null,'multiple alternatives require selection');
+  assert((await classify(proposalContext('Pode fechar','Pedido confirmado. '+quote))).code===null,'confirmed order is not proposal');
+  const supplier=proposalContext('Pode fechar');supplier.contact.relationshipType='fornecedor';
+  assert((await classify(supplier)).code===null,'supplier does not trigger sale acceptance');
+  const restricted=proposalContext('Pode fechar');restricted.contact.optOut=true;
+  assert((await classify(restricted)).code===null,'opt-out excluded');
+  const occurrence=proposalContext('Pode fechar');occurrence.lastResult={code:'CRM-RES-024'} as any;
+  assert((await classify(occurrence)).code===null,'existing occurrence keeps its route');
 
   // Fluxo completo com invoke simulado
   const suggestion = await suggestCrmResult('c1', 'conv1', {

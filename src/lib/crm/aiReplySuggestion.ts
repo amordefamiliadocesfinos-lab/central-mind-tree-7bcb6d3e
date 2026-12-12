@@ -19,7 +19,7 @@ import {
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
-import { currentCrmProposalRevision } from './recentCommercialReference';
+import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
@@ -554,6 +554,30 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // A proposal decision is not a completed order or a financial confirmation.
+  if(salesContext&&context.conversation?.id&&lastIsInbound&&!context.contact?.optOut&&pendingCommercial.length===1
+    &&(!unsupportedLiveData||unsupportedLiveData.kind==='current_price')
+    &&!['CRM-RES-019','CRM-RES-020','CRM-RES-021','CRM-RES-024','CRM-RES-028','CRM-RES-033'].includes(context.lastResult?.code??'')
+    &&(!options?.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))){
+    const proposal=currentCrmProposalDecision(context.messages);
+    if(proposal){
+      const code=proposal.kind==='accepted'?'CRM-RES-007':proposal.kind==='reviewing'?'CRM-RES-008':proposal.kind==='deferred'?'CRM-RES-013':'CRM-RES-009';
+      const selected=options?.result?.code??options?.decision?.suggestedResult?.code;
+      if(!selected||selected===code){
+        const reply=proposal.kind==='accepted'
+          ?'Perfeito! Vou conferir a composição, a disponibilidade e o valor combinado para dar continuidade ao pedido.'
+          :proposal.kind==='counteroffer'
+            ?'Vou verificar se conseguimos atender esse valor, considerando a composição e as condições da proposta.'
+            :'Tudo bem! Quando decidir, podemos retomar a proposta.';
+        const reason='Decisão explícita sobre a proposta anterior: '+proposal.previous.slice(0,500)+' | Cliente: '+proposal.requested.slice(0,180)+'. '
+          +(proposal.kind==='accepted'?'Proposta aceita, não pedido ou pagamento confirmado. Após conferir os dados necessários, use Registrar venda na Inbox, pelo fluxo oficial de Operações e Financeiro. '
+          :proposal.kind==='counteroffer'?'Contraproposta para revisão do operador, sem aprovar desconto ou substituir a condição original. '
+          :'Respeitar o tempo do cliente; sem retorno agendado ou nova cobrança por inferência. ')
+          +'Preserve os Resultados e a Próxima Ação canônicos.';
+        return {reply,message:reply,reason,rationale:reason,tone:'consultivo',intent:proposal.kind==='accepted'||proposal.kind==='counteroffer'?'clarify':'acknowledge',length:'medium'};
+      }
+    }
+  }
   // Preserve an immediately preceding proposal when the customer requests a
   // revision; don't silently replace negotiated values with default pricing.
   if(salesContext&&lastIsInbound&&!context.contact?.optOut&&pendingCommercial.length===1

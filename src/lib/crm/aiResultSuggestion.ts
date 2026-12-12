@@ -12,6 +12,7 @@ import { getCanonicalResult } from './canonical/results';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isCrmPixKeyRequest } from './aiReplySuggestion';
 import { deriveCrmCommercialDirection, canUseCrmSalesContext } from './commercialDirection';
+import { currentCrmProposalDecision } from './recentCommercialReference';
 
 /**
  * Limiar operacional já usado pela decisão de comunicação para marcar
@@ -250,11 +251,33 @@ export function normalizeSuggestionResponse(raw: any): CrmResultSuggestion {
   };
 }
 
+/** The existing Result catalog expresses a decision, not the execution of a sale. */
+export function suggestExplicitCrmProposalResult(context:CrmAiContext):CrmResultSuggestion|null{
+  if(!context.conversation?.id||!context.contact||context.contact.optOut||!canUseCrmSalesContext(context))return null;
+  const decision=currentCrmProposalDecision(context.messages);
+  if(!decision)return null;
+  // Keep a current occurrence/payment verification on its existing path.
+  if(['CRM-RES-019','CRM-RES-020','CRM-RES-021','CRM-RES-024','CRM-RES-028','CRM-RES-033'].includes(context.lastResult?.code??''))return null;
+  const code=decision.kind==='accepted'?'CRM-RES-007':decision.kind==='reviewing'?'CRM-RES-008':decision.kind==='deferred'?'CRM-RES-013':'CRM-RES-009';
+  const canonical=getCanonicalResult(code);
+  if(!canonical)return null;
+  const reason=decision.kind==='accepted'
+    ? 'O cliente aceitou explicitamente a proposta imediatamente anterior. Isso não comprova pedido registrado nem pagamento. Confira a composição, disponibilidade, total e condições antes de usar Registrar venda.'
+    : decision.kind==='counteroffer'
+      ? 'O cliente apresentou uma condição alternativa para a proposta anterior. Preserve a proposta e confira a viabilidade da alteração; não conceder desconto automaticamente.'
+      : decision.kind==='reviewing'
+        ? 'O cliente informou que está analisando a proposta; não há aceite nem retorno combinado.'
+        : 'O cliente adiou a decisão; não há novo aceite nem data de retorno combinada.';
+  return {code:canonical.code,label:canonical.label,confidence:0.9,reason,evidenceQuotes:[decision.requested.slice(0,180),decision.previous.slice(0,180)]};
+}
+
 /** Sugere o Resultado a partir de um contexto já montado (reuso na F4.3). */
 export async function suggestCrmResultFromContext(
   context: CrmAiContext,
   invokeFn?: (context: CrmAiContext) => Promise<any>,
 ): Promise<CrmResultSuggestion> {
+  const explicitProposal=suggestExplicitCrmProposalResult(context);
+  if(explicitProposal)return explicitProposal;
   const invoke = invokeFn ?? (async (ctx: CrmAiContext) => {
     const startedAt = performance.now();
     const requestContext = buildCrmAiRequestContext(ctx, 'result');

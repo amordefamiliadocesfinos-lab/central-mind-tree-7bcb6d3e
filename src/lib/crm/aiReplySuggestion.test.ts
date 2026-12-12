@@ -622,6 +622,21 @@ run().then(() => console.log('aiReplySuggestion.test: OK'));
   assert(noRevision.reply===null&&!noRevision.reason.includes('Revisão de proposta'),'canonical no reply remains sovereign');
   const supplierRevision=await suggestCrmReplyFromContext(context({contact:{...context().contact,relationshipType:'fornecedor'}},revisionContext('Pode mudar para 60 trufas 30g?').messages),revisionOptions);
   assert(!supplierRevision.reason.includes('Revisão de proposta'),'supplier context not treated as customer sale');
+
+  // CRM19: explicit decision on proposal is neither sale nor payment proof.
+  const acceptedDraft=await suggestCrmReplyFromContext(revisionContext('Pode fechar o pedido'),revisionOptions);
+  assert(acceptedDraft.reply?.includes('conferir a composição')&&acceptedDraft.reason.includes('Registrar venda na Inbox')&&acceptedDraft.reason.includes('não pedido ou pagamento confirmado'),'accepted proposal points to existing operator-confirmed sale flow');
+  const counterDraft=await suggestCrmReplyFromContext(revisionContext('Consegue fazer por R$ 90,00?'),revisionOptions);
+  assert(counterDraft.reply?.includes('verificar se conseguimos')&&counterDraft.reason.includes('sem aprovar desconto')&&counterDraft.reason.includes(previousQuote),'counteroffer preserves the original and requires review');
+  for(const request of ['Vou analisar a proposta','Vou pensar melhor']){
+    const draft=await suggestCrmReplyFromContext(revisionContext(request),revisionOptions);
+    assert(draft.reply?.includes('Quando decidir')&&draft.reason.includes('sem retorno agendado'),'review and postponement respect customer timing');
+  }
+  const differentResult=await suggestCrmReplyFromContext(revisionContext('Pode fechar'),{...revisionOptions,result:{code:'CRM-RES-021',label:'Pedido confirmado'},decision:{...objectionDecision,commercialIntent:'unknown',decisionState:'handoff'}});
+  assert(!differentResult.reason.includes('Decisão explícita sobre a proposta anterior'),'do not replace existing canonical handoff');
+  const noClosing=await suggestCrmReplyFromContext(revisionContext('Pode fechar'),{...revisionOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+  assert(noClosing.reply===null,'no reply remains sovereign');
+  assert(revisionPriceCalls===0,'closing decision does not trigger automatic repricing');
   // M. Normalização nunca envia mensagem nem inventa texto.
   const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
   assert(empty.reply === null, 'H/I: resposta vazia vira null; nada é enviado automaticamente.');
