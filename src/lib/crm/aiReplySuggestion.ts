@@ -319,7 +319,42 @@ export async function suggestCrmReplyFromContext(
   options?: SuggestCrmReplyOptions,
 ): Promise<CrmReplySuggestion> {
   const suggestion = await suggestCrmReplyCore(context, options);
-  return withOpenOccurrenceGuidance(context, suggestion);
+  const reviewed = withOpenOccurrenceGuidance(context, suggestion);
+  return options?.decision?.shouldReply === false ? reviewed : withCommercialContinuationGuidance(context, reviewed);
+}
+
+/**
+ * References to a previous purchase or resend need the old context, but do not
+ * determine whether this is a new sale, replacement or correction. Reuse the
+ * verified continuity window and recent official orders for operator review.
+ * No new read, writer, result, outbound text or automatic order selection.
+ */
+export function withCommercialContinuationGuidance(
+  context: CrmAiContext,
+  suggestion: CrmReplySuggestion,
+): CrmReplySuggestion {
+  const last = context.messages.at(-1);
+  if (!last || last.direction !== 'inbound' || last.contentAvailability === 'audio_untranscribed'
+    || !context.conversation?.id || !canUseCrmSalesContext(context)) return suggestion;
+  const pending: string[] = [];
+  for (let i = context.messages.length - 1; i >= 0; i--) {
+    const message = context.messages[i];
+    if (message.direction === 'outbound') break;
+    if (message.direction === 'inbound' && message.contentAvailability !== 'audio_untranscribed') pending.unshift(message.content);
+  }
+  const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const priorOrder = /\b(?:mesm[oa]|anterior|ultim[oa])\s+(?:pedido|encomenda|quantidade)\b|\b(?:pedido|encomenda|quantidade)\s+(?:mesm[oa]|anterior|ultim[oa])\b|\brepetir\s+(?:(?:o|a)\s+)?(?:pedido|encomenda)\b/.test(question);
+  const resend = /\b(?:mandar|enviar|manda|envia)\s+(?:de novo|novamente)\b|\breenviar\b/.test(question)
+    && /\b(?:pedido|encomenda|trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca|quantidade|unidades?|bandejas?|caixas?)\b/.test(question);
+  if (!priorOrder && !resend) return suggestion;
+  const references = describeCrmWaitingReferences(context.conversation.id, context.messages, context.continuity ?? []);
+  const orders = (context.purchases?.lastOrders ?? []).filter(order => Boolean(order.orderNumber?.trim())).slice(0, 2)
+    .map(order => order.orderNumber + (order.orderDate ? ' (' + order.orderDate.slice(0,10) + ')' : ''));
+  const note = 'Continuidade comercial: o cliente faz referência a um pedido ou envio anterior. Confira se é nova compra, repetição, reposição ou correção do atendimento anterior antes de definir a Próxima Ação. '
+    + (orders.length ? 'Pedidos recentes do contato para conferência, sem vínculo presumido: ' + orders.join('; ') + '. ' : 'Nenhum número de pedido recente está disponível neste contexto. ')
+    + (references || 'Nenhuma referência comercial relevante retornada na janela de continuidade; confira a conversa original.')
+    + ' Preserve as informações já fornecidas; não confirme condição, quantidade, entrega ou cobrança por inferência.';
+  return { ...suggestion, reason: [suggestion.reason, note].filter(Boolean).join(' '), rationale: [suggestion.rationale, note].filter(Boolean).join(' ') };
 }
 
 async function suggestCrmReplyCore(
