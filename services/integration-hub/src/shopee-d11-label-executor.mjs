@@ -13,6 +13,8 @@ const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1
 const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
 const fail=(code,extra={})=>({ok:false,code,ordersWritten:0,effects:0,reconciliationRequired:false,physicalHandoffConfirmed:false,...extra});
 const validHash=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+const labelStages=new Set(["configuration","oauth_read","oauth_decrypt","order_detail","document_parameter","document_status","tracking","document_claim","document_create","document_resolve","pdf_download","pdf_read","storage_prepare","storage_upload","storage_commit"]);
+const failureKind=e=>e?.name==='TimeoutError'?'timeout':e?.name==='AbortError'?'aborted':e?.name==='TypeError'?'type_error':'exception';
 export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCoreBridgeAction,getEnv=k=>process.env[k],
  adapters=createD11BridgeAdapters({enabled,call}),reconcile=createD11RecurringPreflight({enabled,now,call,adapters}),
  makeLabel=createShopeeLabelSynchronizer,readConnection=readLiveShopeeOauthConnection,
@@ -21,6 +23,7 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
   if(enabled!==true||getEnv('SHOPEE_D11_LABEL_EXECUTOR_ENABLED')!=='true')return fail('d11_label_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_label_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
+  let stage='scope';
   let attempted=false,attemptId=null,resolved=null,commitAttempted=false,documentId=null;
   const result=(code,extra={})=>fail(code,{effects:attemptId?1:attempted?null:0,
    reconciliationRequired:(attempted&&resolved!=='succeeded')||(commitAttempted&&!documentId),...extra});
@@ -32,11 +35,13 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
    const deadline=Math.min(outerDeadline,started+base.workBudgetMs,Date.parse(base.expiresAt)-1000);
    const within=()=>Number.isFinite(deadline)&&now()>=started&&now()<deadline;
    if(!within())return result('d11_label_budget_exhausted');
+   stage='reconciliation';
    const proof=await reconcile({...scope,deadline,expectedOrderSn:base.orderSn});
    if(!within()||proof?.ok!==true||proof.code!=='d11_preflight_verified_existing'||proof.accountId!==accountId
     ||proof.orderSn!==base.orderSn||!id(proof.orderId)||!id(proof.observationId)||proof.ordersWritten!==0
     ||proof.effects!==0||proof.effectAuthorized!==false)return result('d11_label_reconciliation_refused');
    const pin={...scope,observationId:proof.observationId,effect:'label'};
+   stage='effect_scope';
    const s=await adapters.readEffectScope(pin);
    if(!within()||s?.status!=='effect_scope'||s.effect!=='label'||s.accountId!==accountId||s.leaseId!==leaseId
     ||s.revision!==revision||s.observationId!==proof.observationId||s.shopId!==base.shopId||s.orderSn!==base.orderSn
@@ -107,7 +112,9 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     if(u.pathname==='/api/v2/logistics/create_shipping_document'&&!attemptId)throw Error('d11_label_claim_required');
     return fetchImpl(url,{...opts,redirect:'error',signal:AbortSignal.timeout(timeout())});
    };
+   stage='synchronizer';
    const sync=makeLabel({...labelOptions,getEnv:env,now,prepareMissingDocument:true,callCore:scopedCore,
+    onStage:value=>{if(labelStages.has(value))stage=value;},
     readConnection:async d=>{
      if(d?.channel_account_id!==accountId||!within())return {ok:false};
      const r=await readConnection(d,{timeoutMs:timeout()});
@@ -130,6 +137,6 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
    if(r?.ok===true&&['already_available','label_attached'].includes(r.code)&&id(documentId)&&r.document_id===documentId)
     return {ok:true,code:r.code,documentId,ordersWritten:0,effects:attemptId?1:0,physicalHandoffConfirmed:false};
    return result(r?.code??'d11_label_unconfirmed',{attemptId});
-  }catch{return result('d11_label_unavailable',{attemptId});}
+  }catch(e){return result(`d11_label_${stage}_${failureKind(e)}`,{attemptId});}
  };
 }
