@@ -1,6 +1,6 @@
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, type CrmCommercialPriceRow } from './commercialPriceContext';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 
@@ -140,6 +140,30 @@ async function run(){
   assert(parseCrmMixedBudgetQuestion(mixedQuestion.replace('30g.','30g com frete.'))===null,'mixed freight remains outside goods budget calculation');
   const mixedInternal=await suggestCrmReplyFromContext(context([incoming(mixedQuestion)]),{...options,budgetLookup:async message=>getOfficialWhatsappBudgetAlternatives(mixedRows,message,'2026-12-11',presentations)});
   assert(mixedInternal.reply===null&&mixedInternal.reason.includes('total dos produtos R$ 100,00')&&mixedInternal.reason.includes('Preserve as condições'),'mixed composition remains operator-only');
+
+  const chocoimRows:CrmCommercialPriceRow[]=[{...rows[0],id:'chocoim',name:'CHOCOIM ARTESANAL 34G AMENDOIM - EMBALAGEM FLOWPACK'}];
+  const resaleRows=[...mixedRows,...chocoimRows];
+  const resaleQuestion='Com R$ 150,00, quero um pedido diversificado para revenda com unidades de trufa 30g, unidades de chocoim e bandejas de alfajor 60g.';
+  const mix=getOfficialWhatsappBudgetAlternatives(resaleRows,resaleQuestion,'2026-12-11',presentations);
+  assert(mix?.includes('Trufa 30g: 38 unidades a R$ 1,30 = R$ 49,40')&&mix.includes('Chocoim 34g: 38 unidades a R$ 1,30 = R$ 49,40')&&mix.includes('Alfajor 60g: 1 bandeja a R$ 35,00 = R$ 35,00')&&mix.includes('total dos produtos R$ 133,80; saldo R$ 16,20'),'balanced investment reference includes every requested family');
+  assert(mix?.includes('Alternativa de aproveitamento do saldo na ordem informada')&&mix.includes('50 unidades a R$ 1,30 = R$ 65,00')&&mix.includes('total dos produtos R$ 149,40; saldo R$ 0,60'),'residual allocation stays within cap');
+  assert(mix?.includes('Rentabilidade não estimada')&&mix.includes('critério de referência, não preferência presumida'),'no unsupported profitability or preference claims');
+  const lowBudget=getOfficialWhatsappBudgetAlternatives(resaleRows,resaleQuestion.replace('150,00','40,00'),'2026-12-11',presentations);
+  assert(lowBudget?.includes('Alfajor 60g: 1 bandeja')&&lowBudget.includes('Trufa 30g: 1 unidade')&&lowBudget.includes('Chocoim 34g: 1 unidade'),'reserve expensive presentation before sharing remaining budget');
+  assert(getOfficialWhatsappBudgetAlternatives(resaleRows,resaleQuestion.replace('150,00','35,00'),'2026-12-11',presentations)?.includes('não cobre a referência inicial'),'insufficient budget does not drop family');
+  assert(getOfficialWhatsappBudgetAlternatives(resaleRows,resaleQuestion,'2026-12-11')===null,'unconfirmed bandeja prevents proposal');
+  assert(getOfficialWhatsappBudgetAlternatives(resaleRows,resaleQuestion.replace('chocoim','trufa 30g'),'2026-12-11',presentations)===null,'duplicate family cannot split quantity tiers');
+  assert(getOfficialWhatsappBudgetAlternatives(resaleRows,resaleQuestion.replace('chocoim','trufa'),'2026-12-11',presentations)===null,'ambiguous family not silently substituted');
+  assert(getOfficialWhatsappBudgetAlternatives(resaleRows,resaleQuestion,'2026-11-03',presentations)===null,'not-yet-valid official table rejects composition');
+  assert(parseCrmResaleBudgetQuestion(resaleQuestion.replace('60g.','60g com frete.'))===null,'freight is not part of goods budget');
+  assert(parseCrmResaleBudgetQuestion(resaleQuestion.replace('60g.','60g e qual o lucro?'))===null,'profit query does not silently become acquisition proposal');
+  assert(parseCrmResaleBudgetQuestion(resaleQuestion.replace('150,00','0,00'))===null,'zero investment excluded');
+  let resaleCalls=0;
+  const resaleOptions={...options,budgetLookup:async(message:string)=>{resaleCalls++;return getOfficialWhatsappBudgetAlternatives(resaleRows,message,'2026-12-11',presentations)}};
+  const resaleInternal=await suggestCrmReplyFromContext(context([incoming(resaleQuestion)]),resaleOptions);
+  assert(resaleInternal.reply===null&&resaleInternal.reason.includes('R$ 149,40')&&resaleInternal.reason.includes('Preserve as condições'),'resale reference remains operator-only');
+  assert((await suggestCrmReplyFromContext(context([incoming(resaleQuestion)],'fornecedor'),resaleOptions)).reply===null&&resaleCalls===1,'supplier remains outside sales proposal route');
+  assert((await suggestCrmReplyFromContext(context([incoming(resaleQuestion)]),{...resaleOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null&&Number(resaleCalls)===1,'no-reply decision remains sovereign');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
