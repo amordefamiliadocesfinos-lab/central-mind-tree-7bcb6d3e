@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
+import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
 import {suggestExactMovements,isTransferDescription,needsTransferReview} from '@/lib/financial/statementExactMatches';
 import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -449,6 +450,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const [accountId, setAccountId] = useState<string>('');
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<ParsedRow[]>([]);
+  const [evidenceMovements,setEvidenceMovements]=useState<EvidenceMovement[]>([]);
+  const [evidenceReady,setEvidenceReady]=useState(false);
+  const [evidenceSelected,setEvidenceSelected]=useState<string[]>([]);
+  const [manualEvidence,setManualEvidence]=useState<Record<string,string[]>>({});
   const [reading, setReading] = useState(false);
   const readingRef=useRef(false);
   const [blockedPreview,setBlockedPreview]=useState<ReturnType<typeof buildUnverifiedStatementPreview>|null>(null);
@@ -514,7 +519,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     setOriginType('banco');
     setAccountId('');
     setFile(null);
-    setRows([]);setReviewRequired(false);setBlockedPreview(null);setCardReview(null);setCardDraft(null);setCardChoices({});
+    setRows([]);setEvidenceMovements([]);setEvidenceReady(false);setEvidenceSelected([]);setManualEvidence({});setReviewRequired(false);setBlockedPreview(null);setCardReview(null);setCardDraft(null);setCardChoices({});
   };
 
   const handleClose = () => {
@@ -659,14 +664,27 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       return out;
     };
 
+    let evidenceHashes:string[]=[],evidenceIds:string[]=[],advanced=false;
+    if(!isCreditCard&&minDate&&maxDate){
+      const {data,error}=await (supabase.rpc as any)('fin_e3_statement_evidence_state_v1',{p_account:accountId,p_hashes:[...new Set(hashes)],p_start:rangeStart,p_end:rangeEnd});
+      if(error&&!['PGRST202','42883'].includes(error.code))throw Error(error.message||'Não foi possível conferir as associações documentais.');
+      if(!error){if(data?.contract!=='fin-e3-evidence-v1'||!Array.isArray(data.hashes)||!Array.isArray(data.movement_ids))throw Error('Retorno da conferência documental inválido.');advanced=true;evidenceHashes=data.hashes;evidenceIds=data.movement_ids;}
+    }
+    setEvidenceReady(advanced);setEvidenceSelected([]);setManualEvidence({});
     const importedHashSet = new Set([
+      ...evidenceHashes,
       ...(existingByHash.data || []).map((e: any) => e.import_hash),
       ...(movementByHash.data || []).map((e: any) => e.import_hash),
     ].filter(Boolean));
     const existingList = (existingByRange.data || []) as any[];
     const movementList = (movementByRange.data || []) as any[];
-
-    return rowsWithHash.map(r => {
+    const linkedIds=new Set(evidenceIds);
+    const pool:EvidenceMovement[]=movementList.flatMap(m=>{
+      const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
+      return e&&['receber','pagar'].includes(e.type)?[{id:m.id,entryId:m.entry_id,date:m.movement_date,description:e.description||'Movimento existente',type:e.type==='receber'?'entrada' as const:'saida' as const,value:String(m.value),accountId:m.account_id,eligible:!m.import_hash&&!linkedIds.has(m.id)&&m.account_id===accountId&&e.lifecycle_status==='active'}]:[];
+    });
+    setEvidenceMovements(advanced?pool:[]);
+    const classified:ParsedRow[]=rowsWithHash.map(r => {
       let status: RowStatus = 'nova';
       let statusMessage: string | undefined;
       let candidateCount = 0;
@@ -704,7 +722,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         for(const m of movementCandidates){
           const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
           const remaining=remainingCents(decimalSource(e?.value),decimalSource(e?.value_paid));
-          const eligible=!isCreditCard&&!m.import_hash&&m.account_id===accountId&&m.movement_date===r.date&&amount!==null&&exactMoneyCents(decimalSource(m.value))===amount&&e?.lifecycle_status==='active'&&(!e?.account_id||e.account_id===accountId)&&remaining!==null;
+          const eligible=!isCreditCard&&!m.import_hash&&!linkedIds.has(m.id)&&m.account_id===accountId&&m.movement_date===r.date&&amount!==null&&exactMoneyCents(decimalSource(m.value))===amount&&e?.lifecycle_status==='active'&&(!e?.account_id||e.account_id===accountId)&&remaining!==null;
           candidates.push({id:m.id,entryId:m.entry_id,mode:'movement',description:e?.description||'Movimento existente',date:m.movement_date,value:String(m.value),accountId:m.account_id,eligible,reason:eligible?'Associar evidência ao movimento, sem criar nova movimentação.':m.import_hash?'Movimento já possui identificador de importação.':'Data, conta, valor ou estado incompatível com associação.'});
         }
         candidateCount=candidates.length;
@@ -726,11 +744,14 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         categoryId,
         contactId: historical.contactId,
         contactName: historical.contactName,
-        selected: status === 'nova',
+        selected: status === 'nova'&&!advanced,
         reconciliationMode: 'new',
         ...(status === 'ja_importada' || status === 'erro' ? { selected: false } : {}),
       };
     });
+    if(!advanced)return classified;
+    const proposed=new Set(proposeEvidenceGroups(classified,pool,accountId).flatMap(g=>g.rows.map(r=>r.id)));
+    return classified.map(r=>proposed.has(r.id)&&r.status==='nova'?{...r,status:'duplicada',statusMessage:'Possível composição de movimentos existentes — confira a associação documental.',selected:false}:r);
   };
 
   const handleRead = async () => {
@@ -896,6 +917,41 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       });
     });
   };
+  const evidenceGroups=useMemo(()=>{
+    if(!evidenceReady||isCreditCard)return [];
+    const manual:EvidenceGroup[]=[];
+    const reserved=new Set<string>();
+    for(const [id,ids] of Object.entries(manualEvidence)){
+      const row=rows.find(r=>r.id===id);
+      const ms=evidenceMovements.filter(m=>ids.includes(m.id));
+      if(row&&ids.length===ms.length&&validEvidenceGroup([row],ms,accountId)&&!ms.some(m=>reserved.has(m.id))){
+        manual.push({id:'manual:'+row.hash,rows:[row],movements:ms,kind:ms.length===1?'single':'composite'});
+        ms.forEach(m=>reserved.add(m.id));
+      }
+    }
+    const excluded=new Set(manual.flatMap(g=>g.rows.map(r=>r.id)));
+    return [...manual,...proposeEvidenceGroups(rows.filter(r=>!excluded.has(r.id)),evidenceMovements.filter(m=>!reserved.has(m.id)),accountId)];
+  },[rows,evidenceMovements,evidenceReady,isCreditCard,accountId,manualEvidence]);
+  const selectedEvidenceGroups=evidenceGroups.filter(g=>evidenceSelected.includes(g.id));
+  const applyEvidence=async()=>{
+    if(!evidenceReady||!writerReady||!file||submitting.current||readingRef.current||reviewRequired||!selectedEvidenceGroups.length)return;
+    submitting.current=true;setImporting(true);let submitted=false;
+    try{
+      const payload=buildEvidencePayload(selectedEvidenceGroups,accountId);
+      submitted=true;
+      const {data,error}=await (supabase.rpc as any)('fin_e3_associate_statement_evidence_v1',{p_account:accountId,p_file_name:file.name,p_file_type:fileExtension(file.name),p_groups:payload});
+      if(error)throw error;
+      if(data?.contract!=='fin-e3-evidence-v1'||data.count!==payload.length||!Array.isArray(data.groups)||data.groups.length!==payload.length||payload.some(g=>!data.groups.some((x:any)=>typeof x.group_id==='string'&&typeof x.replayed==='boolean'&&Array.isArray(x.hashes)&&Array.isArray(x.movement_ids)&&x.hashes.length===g.bank_rows.length&&x.movement_ids.length===g.movement_ids.length&&g.bank_rows.every(r=>x.hashes.includes(r.hash))&&g.movement_ids.every(id=>x.movement_ids.includes(id)))))throw Error('Retorno da associação não confirmado.');
+      const linkedRows=new Set(selectedEvidenceGroups.flatMap(g=>g.rows.map(r=>r.id)));
+      const linkedMovements=new Set(selectedEvidenceGroups.flatMap(g=>g.movements.map(m=>m.id)));
+      setRows(prev=>prev.map(r=>linkedRows.has(r.id)?{...r,status:'ja_importada',selected:false,statusMessage:'Evidência bancária associada',candidates:[]}:({...r,selected:false,chosenCandidate:undefined,reconciliationMode:'new',candidates:r.candidates?.map(c=>linkedMovements.has(c.id)?{...c,eligible:false,reason:'Evidência já associada'}:c)})));
+      setEvidenceMovements(prev=>prev.map(m=>linkedMovements.has(m.id)?{...m,eligible:false}:m));
+      setEvidenceSelected([]);setManualEvidence({});
+      toast({title:'Associações documentais confirmadas',description:linkedRows.size+' linha(s) bancária(s), '+linkedMovements.size+' movimento(s) existentes. Sem nova movimentação.'});
+      onImported?.();
+    }catch(e:any){if(submitted){setReviewRequired(true);onImported?.();}toast({title:'Associação não confirmada',description:(e?.message||String(e))+' Releia o extrato antes de repetir.',variant:'destructive'});}
+    finally{submitting.current=false;setImporting(false);}
+  };
   const selectableRows = rows.filter(r => r.status === 'nova');
   const allSelected = selectableRows.length > 0 && selectableRows.every(r => r.selected);
   const toggleAll = (checked: boolean) =>
@@ -991,6 +1047,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   const handleImport = async () => {
     if(isCreditCard||!accounts.some(a=>a.id===accountId&&a.type==='banco'&&a.is_active)||submitting.current||readingRef.current||reviewRequired||blockedPreview||!writerReady)return;
     const selected=rows.filter(r=>r.selected);
+    if(evidenceReady&&selected.some(r=>r.reconciliationMode==='movement')){toast({title:'Use a conciliação documental para movimentos existentes.',variant:'destructive'});return;}
     const linked=selected.filter(r=>r.reconciliationMode==='entry'||r.reconciliationMode==='movement');
     const targets=linked.map(r=>r.candidates?.find(c=>c.eligible&&c.id===r.chosenCandidate&&c.mode===r.reconciliationMode)?.entryId);
     if(targets.some(t=>!t)||new Set(targets).size!==targets.length){toast({title:'Confira os vínculos: uma obrigação por lote, sem repetir o mesmo destino.',variant:'destructive'});return;}
@@ -1229,17 +1286,37 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <Sparkles className="h-3 w-3" /> Categorias sugeridas por palavras-chave
               </span>
             </div>
-            {!isCreditCard&&exactSuggestions.size>0&&<div className="rounded-md border p-3 space-y-2">
+            {!isCreditCard&&!evidenceReady&&exactSuggestions.size>0&&<div className="rounded-md border p-3 space-y-2">
               <p className="text-sm font-medium">{exactSuggestions.size} correspondência(s) exata(s) de movimentos existentes</p>
               <p className="text-xs text-muted-foreground">Mesma conta, data, valor e direção, sem destino repetido. A seleção não grava nada; confira o lote antes de confirmar.</p>
               <Button className="whitespace-normal h-auto min-h-9" variant="outline" disabled={importing||reviewRequired||!writerReady} onClick={selectExactBatch}>Selecionar somente as {exactSuggestions.size} correspondências exatas</Button>
             </div>}
+            {evidenceReady&&!isCreditCard&&<section className="rounded-md border p-3 space-y-3">
+              <p className="font-medium">Conciliação documental de movimentos existentes</p>
+              <p className="text-xs text-muted-foreground">Confira as sugestões por conta, data, direção e valores. Grupos repetidos são associados como conjunto, sem inventar a ordem individual. Composições usam o valor líquido. Nenhum lançamento, origem, classificação ou saldo é alterado.</p>
+              {!!evidenceGroups.length&&<div className="flex flex-wrap gap-2"><Button variant="outline" disabled={importing||reviewRequired||!writerReady} onClick={()=>{setEvidenceSelected(evidenceGroups.map(g=>g.id));setRows(prev=>prev.map(r=>({...r,selected:false})));}}>Selecionar todas as sugestões ({evidenceGroups.reduce((n,g)=>n+g.rows.length,0)} linhas)</Button><Button variant="ghost" disabled={importing} onClick={()=>setEvidenceSelected([])}>Limpar seleção</Button></div>}
+              {evidenceGroups.map(g=><div key={g.id} className="rounded border p-2 space-y-1 text-sm">
+                <div className="flex items-start gap-2"><Checkbox checked={evidenceSelected.includes(g.id)} disabled={importing||reviewRequired||!writerReady} onCheckedChange={v=>{setEvidenceSelected(prev=>v?[...new Set([...prev,g.id])]:prev.filter(id=>id!==g.id));setRows(prev=>prev.map(r=>({...r,selected:false})));}}/><div className="min-w-0 flex-1"><strong>{g.kind==='repeated'?'Grupo de transações repetidas':g.kind==='composite'?'Composição líquida — confira':'Correspondência individual'}</strong><p>{g.rows[0].date} · {g.rows.length} linha(s) → {g.movements.length} movimento(s) · {moneyCents(g.rows.reduce((n,r)=>n+(r.type==='entrada'?1:-1)*Math.round(r.value*100),0))}</p><p className="break-words">{g.rows[0].description}</p></div></div>
+                {g.id.startsWith('manual:')&&<Button size="sm" variant="ghost" disabled={importing||reviewRequired} onClick={()=>{setEvidenceSelected([]);setManualEvidence(prev=>{const next={...prev};delete next[g.rows[0].id];return next;});}}>Revisar seleção manual</Button>}
+                <details open={g.kind==='composite'}><summary className="cursor-pointer text-xs">Conferir registros e identificadores</summary>
+                  {g.rows.map(r=><p className="text-xs break-all" key={r.id}>Extrato: {r.description} · {r.type} · {r.value.toFixed(2)} · {r.externalId||r.hash}</p>)}
+                  {g.movements.map(m=><p className="text-xs break-all border-t py-1" key={m.id}>Core: {m.description} · {m.type} · {m.value} · {m.id}</p>)}
+                </details>
+              </div>)}
+              {rows.filter(r=>['nova','duplicada'].includes(r.status)&&!evidenceGroups.some(g=>g.rows.some(x=>x.id===r.id))).map(r=><details key={r.id} className="border rounded p-2 text-sm">
+                <summary className="cursor-pointer">Revisar vínculo: {r.date} · {r.description} · {r.value.toFixed(2)}</summary>
+                <p className="text-xs">Selecione somente os movimentos comprovados da mesma data; o valor líquido deve coincidir.</p>
+                {evidenceMovements.filter(m=>m.eligible&&m.date===r.date&&m.accountId===accountId).map(m=><label key={m.id} className="flex gap-2 py-1 border-t"><Checkbox checked={(manualEvidence[r.id]||[]).includes(m.id)} disabled={importing||reviewRequired} onCheckedChange={v=>{setEvidenceSelected([]);setManualEvidence(prev=>({...prev,[r.id]:v?[...new Set([...(prev[r.id]||[]),m.id])]:(prev[r.id]||[]).filter(id=>id!==m.id)}));}}/><span>{m.description} · {m.type} · {m.value}</span></label>)}
+              </details>)}
+              <p className="text-xs">{selectedEvidenceGroups.reduce((n,g)=>n+g.rows.length,0)} linha(s) selecionada(s) para associação · Impacto de caixa: R$ 0,00.</p>
+              <Button disabled={importing||reviewRequired||!writerReady||!selectedEvidenceGroups.length} onClick={applyEvidence}>{importing?'Processando…':'Confirmar associações selecionadas'}</Button>
+            </section>}
             {selectableRows.length>0&&<div className="flex items-center gap-2 text-sm"><Checkbox aria-label="Selecionar todos os novos" disabled={importing||reviewRequired} checked={allSelected} onCheckedChange={v=>toggleAll(!!v)}/><span>Selecionar novos lançamentos ({selectableRows.length})</span></div>}
             <div className="space-y-2">
               {rows.map(r=>{
                 const suggested=exactSuggestions.get(r.id);
                 const chosen=r.candidates?.find(c=>c.eligible&&c.id===r.chosenCandidate);
-                const eligible=(r.candidates||[]).filter(c=>c.eligible).sort((a,b)=>Number(b.mode==='movement')-Number(a.mode==='movement')||Number(b.id===suggested?.id)-Number(a.id===suggested?.id));
+                const eligible=(r.candidates||[]).filter(c=>c.eligible&&(!evidenceReady||c.mode!=='movement')).sort((a,b)=>Number(b.mode==='movement')-Number(a.mode==='movement')||Number(b.id===suggested?.id)-Number(a.id===suggested?.id));
                 const locked=importing||reviewRequired;
                 return <section key={r.id} className={'min-w-0 rounded-md border p-3 space-y-2 '+(r.status==='erro'?'bg-destructive/5':r.status==='duplicada'?'bg-amber-50 dark:bg-amber-950/20':r.status==='ja_importada'?'opacity-80':'')}>
                   <div className="flex items-start gap-3">
@@ -1256,7 +1333,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                     <Button aria-label="Remover linha da prévia" variant="ghost" size="icon" className="shrink-0" disabled={locked} onClick={()=>removeRow(r.id)}><Trash2 className="h-4 w-4"/></Button>
                   </div>
                   {r.status==='duplicada'?<div className="pl-0 sm:pl-8 space-y-2 min-w-0">
-                    {suggested&&<div className="rounded border bg-background p-2 text-sm break-words">
+                    {suggested&&!evidenceReady&&<div className="rounded border bg-background p-2 text-sm break-words">
                       <p className="font-medium">{isTransferDescription(suggested.description)?'Transferência registrada — sugestão exata':'Movimento existente — sugestão exata'}</p>
                       <p>{suggested.description} · {moneyCents(exactMoneyCents(decimalSource(suggested.value)))}</p>
                       <p className="text-xs text-muted-foreground">Associar o extrato, sem nova movimentação ou alteração de classificação.</p>
@@ -1275,7 +1352,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                     <details className="text-xs"><summary className="cursor-pointer">{eligible.length} opção(ões) utilizável(is) · Ver demais registros e motivos de bloqueio ({r.candidateCount||0})</summary>
                       {[...(r.candidates||[])].sort((a,b)=>Number(b.eligible)-Number(a.eligible)||Number(b.mode==='movement')-Number(a.mode==='movement')).map(c=><div key={c.id} className="border-t py-2 break-words"><p>{c.mode==='entry'?'Obrigação':'Movimento'} · {c.description}</p><p>{c.date} · R$ {c.value} · {accounts.find(a=>a.id===c.accountId)?.name||'Conta não identificada'}</p><p>{c.reason}</p><p className="break-all text-muted-foreground">Ref. {c.id}</p></div>)}
                     </details>
-                    {!eligible.length&&<p className="text-xs">Nenhuma correspondência disponível para gravação neste escritor. Confira os registros existentes.</p>}
+                    {!eligible.length&&<p className="text-xs">{evidenceReady?'Para movimentos existentes, use a conciliação documental acima.':'Nenhuma correspondência disponível para gravação neste escritor. Confira os registros existentes.'}</p>}
                   </div>:r.status==='nova'?<div className="space-y-2 pl-0 sm:pl-8">
                     {needsTransferReview(r.description)&&<p className="text-xs text-muted-foreground">Pix ou transferência: confira a contraparte e a classificação; não foi sugerido fornecedor. Se for entre contas próprias, utilize a ferramenta Transferir e depois concilie o movimento.</p>}
                     <p className="text-xs text-muted-foreground">Novo lançamento · confira a classificação.</p>
