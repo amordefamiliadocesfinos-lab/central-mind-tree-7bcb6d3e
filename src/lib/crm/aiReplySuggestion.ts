@@ -159,7 +159,7 @@ export function guardShippingDataRepeat(
   const plain = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   const field = /^(nome completo|telefone|e-?mail|cpf|endereco completo|cep)\s*:\s*(.*)$/;
   const supplied = new Set<string>();
-  for (const line of pending.join('\n').split(/\r?\n/)) {
+  for (const line of pending.join('\n').split(/\r?\n|(?<=[.!?])\s+(?=nome completo\s*:)/i)) {
     const m = plain(line.trim()).match(field);
     if (!m) continue;
     const key = m[1].replace(/^email$/, 'e-mail');
@@ -183,13 +183,12 @@ export function guardShippingDataRepeat(
   const standaloneForm = formHeader >= 0 && lines.every((line,index) => !line.trim() || index === formHeader
     || blankField(line) !== null || /^(?:complemento \(se houver\):|alguma observacao na sua entrega\?)$/.test(plain(line.trim())));
   if (standaloneForm && blankKeys.length >= 3 && blankKeys.some(key => supplied.has(key!))) {
-    const remaining = lines.filter(line => !supplied.has(blankField(line) ?? ''));
+    const remaining = lines.map((line,index) => index === formHeader ? 'Para completar os dados de envio, faltam:' : line).filter(line => !supplied.has(blankField(line) ?? ''));
     const missing = remaining.map(blankField).filter(Boolean);
     if (!missing.length) {
       const reason = 'O cliente já forneceu os campos principais solicitados no atendimento. Confira os dados recebidos antes de prosseguir.';
       return { ...suggestion, reply: null, message: null, reason, rationale: reason, intent: 'none' };
     }
-    remaining[formHeader] = 'Para completar os dados de envio, faltam:';
     const reply = remaining.join('\n').trim();
     const note = 'Campos explicitamente preenchidos nesta solicitação foram omitidos do formulário; confira os dados recebidos.';
     return { ...suggestion, reply, message: reply, reason: [suggestion.reason,note].filter(Boolean).join(' '), rationale: [suggestion.rationale,note].filter(Boolean).join(' ') };
