@@ -1,7 +1,11 @@
+import { requestedOrderFacts,isCrmPaymentTermsQuestion } from './commercialFulfillmentIntent';
+
 export type CrmUnsupportedLiveDataKind =
   | 'current_price'
   | 'current_stock'
   | 'current_production'
+  | 'current_order'
+  | 'current_payment_terms'
   | 'current_discount'
   | 'current_freight'
   | 'current_delivery_eta';
@@ -43,6 +47,7 @@ export function getUnsupportedCrmLiveDataRequirement(
   const text = normalize(String(message ?? '').trim());
   if (!text) return null;
 
+  if(requestedOrderFacts(text).length)return {kind:'current_order',reason:'Situação comercial do pedido exige leitura atual e identificação inequívoca do pedido.'};
   // Casos específicos vêm antes de termos genéricos como "valor".
   if (/\b(frete|valor do frete|custo do frete|quanto fica o frete|quanto sai o frete)\b/.test(text)) {
     return { kind: 'current_freight', reason: 'Frete atual depende da cotação/fonte logística viva.' };
@@ -59,6 +64,7 @@ export function getUnsupportedCrmLiveDataRequirement(
   if (/\b(desconto|promocao|oferta|condicao especial)\b/.test(text)) {
     return { kind: 'current_discount', reason: 'Desconto/condição comercial atual deve vir da fonte comercial viva.' };
   }
+  if (isCrmPaymentTermsQuestion(text)) return {kind:'current_payment_terms',reason:'Condição de parcelamento, crédito ou vencimento exige aprovação vigente; formas de pagamento não estabelecem prazo ou juros.'};
   if (isCrmCurrentPriceQuestion(text)) {
     return { kind: 'current_price', reason: 'Preço/valor vigente deve vir da fonte comercial viva.' };
   }

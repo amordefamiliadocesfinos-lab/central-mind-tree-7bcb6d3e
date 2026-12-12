@@ -123,6 +123,7 @@ jobs:
             src/lib/crm/commercialQuestionRouting.test.ts \
             src/lib/crm/registeredAvailability.test.ts \
             src/lib/crm/productionPlanningContext.test.ts \
+            src/lib/crm/commercialFulfillmentContext.test.ts \
             src/lib/crm/commercialDirection.test.ts \
             supabase/functions/_shared/crm/relationship-context.test.ts \
             src/lib/crm/crmPaymentSafety.test.ts \

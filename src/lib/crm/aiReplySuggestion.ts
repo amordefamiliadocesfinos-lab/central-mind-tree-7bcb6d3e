@@ -21,6 +21,8 @@ import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type C
 import { describeCrmWaitingReferences } from './contextContinuity';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
+import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
+import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
@@ -43,6 +45,7 @@ export interface SuggestCrmReplyOptions {
   priceLookup?: typeof lookupOfficialWhatsappPriceQuote;
   availabilityLookup?: typeof lookupRegisteredAvailability;
   catalogLookup?: typeof lookupRegisteredCatalogOptions;
+  orderFactsLookup?: typeof lookupExistingOrderFacts;
 }
 
 const PASSIVE_OBJECTION_CLOSE = /\b(?:aguard(?:amos|o) (?:o )?seu retorno|fic(?:o|amos) no aguardo(?: do seu retorno)?|quando tiver novidades|quando puder(?:,)? (?:me )?cham[ae]|quando conseguir(?:,)? (?:me )?avis[ae])\b/i;
@@ -380,6 +383,35 @@ async function suggestCrmReplyCore(
   const unsupportedLiveData = lastIsInbound
     ? pendingUnsupportedLiveData(context.messages)
     : null;
+  const pendingCommercial:string[]=[];
+  if(lastIsInbound)for(let i=context.messages.length-1;i>=0;i--){
+    const m=context.messages[i];if(m.direction==='outbound')break;
+    if(m.direction==='inbound')pendingCommercial.unshift(m.content);
+  }
+  const commercialQuestion=pendingCommercial.join(' ');
+  const commercialText=commercialQuestion.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+  const commercialResult=(live:{reply:string|null;reason:string}):CrmReplySuggestion=>({
+    reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
+    tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
+  });
+  if(unsupportedLiveData?.kind==='current_order'){
+    if((salesContext||deriveCrmCommercialDirection(context)==='other')&&context.contact?.relationshipType!=='fornecedor'
+      && !isCrmPaymentTermsQuestion(commercialQuestion)&&!isPaymentMethodsQuestion(commercialQuestion)
+      && !/\b(?:estoque|disponibilidade|disponiveis|produzir|fabricar|precos?|quanto (?:custa|custaria|fica|ficaria|sai|sairia)|promocao|condicao especial|chave pix)\b/.test(commercialText)){
+      try{return commercialResult(await (options?.orderFactsLookup??lookupExistingOrderFacts)(context.contact.id,commercialQuestion));}
+      catch{/* no invented financial/logistics fact */}
+    }
+    return commercialResult({reply:null,reason:'Pedido ou necessidade comercial combinada exige conferência específica; não presumir pagamento, entrega, frete ou desconto.'});
+  }
+  if(salesContext&&lastIsInbound&&(
+    (unsupportedLiveData?.kind==='current_freight'&&isFreightPreparationQuestion(commercialQuestion)&&!requestedOrderFacts(commercialQuestion).length
+      && !/\b(?:preco|quanto custa|quanto fica|desconto|estoque|disponibilidade|prazo|pix|pagamento)\b/.test(commercialText))||
+    (!unsupportedLiveData&&isPaymentMethodsQuestion(commercialQuestion)&&!isCrmPixKeyRequest(context.messages))
+  )){
+    const instruction=await lookupCommercialInstructions(commercialQuestion,context.conversation?.platformId??null,options?.knowledgeFetcher??defaultCrmKnowledgeFetcher);
+    if(instruction&&!hasUnverifiedPaymentCredentials(instruction.reply??''))return commercialResult(instruction);
+    return commercialResult({reply:null,reason:'Orientação comercial oficial não confirmada.'});
+  }
   if (salesContext && unsupportedLiveData?.kind === 'current_price') {
     // Valores somente da tabela vigente aprovada para WhatsApp direto.
     // Uma mensagem pode perguntar preço e sabores no mesmo bloco inbound.
@@ -409,6 +441,10 @@ async function suggestCrmReplyCore(
               const optionsText=await (options?.catalogLookup??lookupRegisteredCatalogOptions)(question);
               productText=optionsText?' '+optionsText:' Preciso conferir as opções cadastradas.';
             } catch { productText=' Preciso conferir as opções cadastradas.'; }
+          }
+          if(isPaymentMethodsQuestion(question)){
+            const methods=await lookupCommercialInstructions(question,context.conversation?.platformId??null,options?.knowledgeFetcher??defaultCrmKnowledgeFetcher);
+            productText+=' '+(methods?.reply&&!hasUnverifiedPaymentCredentials(methods.reply)?methods.reply:'Preciso conferir as formas de pagamento vigentes.');
           }
           const reply = 'Olá! ' + quote + '.' + productText
             + ' Os valores são para atendimento direto pelo WhatsApp, sujeitos à confirmação da disponibilidade.'
@@ -442,7 +478,7 @@ async function suggestCrmReplyCore(
       if (m.direction === 'inbound') pending.unshift(m.content);
     }
     const question = pending.join(' ').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-    if (!isCrmCurrentPriceQuestion(question)
+    if (!isCrmCurrentPriceQuestion(question) && !isCrmPaymentTermsQuestion(question)
       && !/\b(pix|pagamento|pago|frete|prazo|desconto|promocao|oferta|condicao especial)\b/.test(question.replace(/\bprazo de producao\b/g,''))) {
       try {
         const live = await (options?.availabilityLookup ?? lookupRegisteredAvailability)(pending.join(' '));
@@ -454,7 +490,7 @@ async function suggestCrmReplyCore(
     }
   }
   if (unsupportedLiveData) {
-    const reason = `${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
+    const reason = unsupportedLiveData.kind==='current_discount'?specialConditionGuidance():unsupportedLiveData.kind==='current_payment_terms'?unsupportedLiveData.reason+' Confira a condição específica antes de assumir compromisso.':unsupportedLiveData.kind==='current_freight'?unsupportedLiveData.reason+' Confira produtos, quantidades, apresentação e CEP de destino antes de solicitar cotação; não reutilizar custo ou frete histórico.':`${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
     return {
       reply: null,
       message: null,
