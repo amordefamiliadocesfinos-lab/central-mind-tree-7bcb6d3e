@@ -51,6 +51,23 @@ export default function NucleoExpectationStages({uid,frontId}:{uid:string;frontI
   }catch(e){setError(e instanceof Error?e.message:"Decisão não confirmada.");}finally{lock.current=false;setBusy(false);}
  };
  if(frontId!==pilot)return <NucleoMapStageDecisions uid={uid} frontId={frontId}/>;
+ // Once the initial decisions exist, use the same map as all later stages.
+ // The exact legacy evidence remains accessible; no authority is derived from this view.
+ if(ready&&implantation&&!error)return <section className="min-w-0 space-y-3" aria-label="Etapas do desenvolvimento">
+ <NucleoMapStageDecisions uid={uid} frontId={frontId}/>
+ <details className="rounded-lg border bg-card p-3">
+ <summary className="cursor-pointer text-sm font-medium">Evidências e pendências históricas de S0 e S1</summary>
+ <div className="mt-3 space-y-3 text-sm">
+ <h6 className="font-medium">S0 — Diagnóstico funcional</h6>
+ {delivery?<div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] space-y-2"><p>{delivery.after_state.achieved_result}</p><p>{delivery.after_state.result_evidence}</p></div>:<p>Entrega original indisponível nesta consulta. As decisões continuam no histórico.</p>}
+ <h6 className="font-medium">S1 — Atendimento assistido</h6>
+ {s1?<><p>PR #1519 · 66/66 contraprovas relatadas · 6/6 CI verificadas na entrega.</p><p className="break-all text-xs">Revisão vinculada: {s1Head}</p></>:<p>Entrega original indisponível nesta consulta.</p>}
+ <p>Controlador, envio e persistência sintéticos; sem homologação de produção.</p>
+ <a className="underline" href="https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/pull/1519#issuecomment-7390584557" target="_blank" rel="noreferrer">Parecer técnico original</a>
+ <p>S1 técnica atendida; provas operacionais residuais adiadas conforme decisão do gestor.</p>
+ <p>Investigação de dependências em paralelo: 37 alertas relatados (2 críticos), impacto ainda não qualificado nesse registro histórico. <a className="underline" href="https://github.com/amordefamiliadocesfinos-lab/central-mind-tree-7bcb6d3e/issues/1524" target="_blank" rel="noreferrer">Encaminhamento à Estabilidade</a>.</p>
+ </div></details>
+ </section>;
  return <section className="rounded-xl border border-[#d2e3fc] bg-[#edf4ff] p-3 sm:p-4 space-y-3 dark:bg-slate-800 dark:border-slate-700" aria-label="Etapas do desenvolvimento">
  <h5 className="font-semibold text-[#174ea6] dark:text-blue-200">Etapas do desenvolvimento</h5>
  <p className="text-xs text-muted-foreground">Decisões históricas S0/S1 e continuidade pelo mapa aprovado. Não altera a avaliação global da frente.</p>
