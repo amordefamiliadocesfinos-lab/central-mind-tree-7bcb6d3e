@@ -19,6 +19,7 @@ import {
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
+import { currentCrmProposalRevision } from './recentCommercialReference';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
@@ -553,6 +554,23 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // Preserve an immediately preceding proposal when the customer requests a
+  // revision; don't silently replace negotiated values with default pricing.
+  if(salesContext&&lastIsInbound&&!context.contact?.optOut&&pendingCommercial.length===1
+    &&(!unsupportedLiveData||unsupportedLiveData.kind==='current_price')
+    &&(!options?.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'
+      &&['interest','information_request','unknown','objection'].includes(options.decision.commercialIntent)))){
+    const revision=currentCrmProposalRevision(context.messages);
+    if(revision){
+      const reply=revision.kind==='retain_value'
+        ?'Vou conferir se conseguimos manter o valor informado nessa proposta.'
+        :'Vou conferir essa alteração na proposta e atualizar o valor, considerando as condições já conversadas.';
+      const reason='Revisão de proposta na conversa atual. Referência anterior (não comprova aceite): '+revision.previous.slice(0,500)
+        +' | Alteração solicitada: '+revision.requested.slice(0,240)
+        +'. Preserve os demais itens e condições; confira a composição, quantidade, apresentação, disponibilidade e total atualizado antes de confirmar. Não substituir automaticamente o valor negociado pela tabela padrão.';
+      return {reply,message:reply,reason,rationale:reason,tone:'consultivo',intent:'clarify',length:'medium'};
+    }
+  }
   // Explicit budget request: surface computed alternatives for
   // operator review, not a confirmed customer-facing quote.
   if(lastIsInbound && pendingCommercial.length===1 && lastMessage?.contentAvailability!=='audio_untranscribed'
