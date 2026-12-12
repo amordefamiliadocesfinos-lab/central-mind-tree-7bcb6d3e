@@ -1,3 +1,4 @@
+// SHO-F12 R1.11: terminal observations close only the integration queue.
 // SHO-F12 R1.10: verify existing orders without a redundant catalog read.
 // D11 protected bridge candidate. Default-off at the authenticated dispatcher.
 // No new public Hub route. Core policy and lease remain the authority.
