@@ -111,6 +111,21 @@ export interface CrmAiOrder {
   logisticsMode?: string | null;
 }
 
+/** The authoritative result must identify this conversation and exact order.
+ * The existing contact-scoped order read provides the canonical PED reference.
+ * If the referenced order is outside the available window, remain unknown.
+ */
+export function resolveCrmLinkedOrderReference(contactId:string,conversationId:string|null,event:any,orders:readonly any[]):{orderId:string;number:string;resultAt:string}|null{
+  const m=event?.event_metadata;
+  if(!contactId||!conversationId||m?.conversation_id!==conversationId||!['CRM-RES-020','CRM-RES-021'].includes(m?.result_code)
+    ||typeof m.order_id!=='string'||!m.order_id||!Number.isFinite(Date.parse(event.interaction_date)))return null;
+  const matches=orders.filter(o=>o.id===m.order_id&&o.contact_id===contactId);
+  if(matches.length!==1)return null;
+  const order=matches[0];
+  if(order.deleted_at||order.status==='cancelado'||order.operational_status==='cancelled'||!['whatsapp','direto'].includes(order.channel)||!/^PED-\d{5,12}$/.test(order.internal_order_number??''))return null;
+  return {orderId:order.id,number:order.internal_order_number,resultAt:event.interaction_date};
+}
+
 export interface CrmContinuityRead {
   status: 'ok' | 'partial' | 'failed' | 'not_attempted';
   candidates: number | null;
@@ -135,6 +150,8 @@ export interface CrmAiContext {
   history: CrmAiHistoryEvent[];
   lastResult: CrmAiCatalogItem | null;
   lastResultAt: string | null;
+  /** Local reference from the authoritative Result in this conversation, not a recent-order guess. */
+  linkedOrderReference?: {orderId:string;number:string;resultAt:string};
   nextAction: (CrmAiCatalogItem & { dueAt: string | null }) | null;
   tasks: CrmAiTask[];
   purchases: { paidOrdersCount: number; lifetimeValue: number | null; lastOrders: CrmAiOrder[] };
@@ -196,7 +213,7 @@ export function buildCrmAiRequestContext(
   context: CrmAiContext,
   mode: 'result' | 'next_action' | 'reply',
 ): CrmAiRequestContext {
-  const { catalogs, continuityRead: _localContinuityRead, ...shared } = context;
+  const { catalogs, continuityRead: _localContinuityRead, linkedOrderReference: _localLinkedOrderReference, ...shared } = context;
   // Compilador de transporte: mantém autoridade canônica e a janela recente,
   // mas evita reenviar memória histórica extensa ou campos redundantes.
   const compactShared = {
@@ -351,7 +368,7 @@ export const defaultCrmAiContextSources: CrmAiContextSources = {
   },
   async loadOrders(contactId, limit) {
     const { data } = await db.from('orders')
-      .select('id, order_number, status, payment_status, total_value, order_date, operational_status, delivery_date, logistics_mode')
+      .select('id, contact_id, internal_order_number, channel, order_number, status, payment_status, total_value, order_date, operational_status, delivery_date, logistics_mode')
       .eq('contact_id', contactId)
       .is('deleted_at', null)
       .order('order_date', { ascending: false })
@@ -643,6 +660,7 @@ export async function buildCrmAiContext(
     history,
     lastResult: derived.result,
     lastResultAt: derived.at,
+    linkedOrderReference: resolveCrmLinkedOrderReference(contactId,conversation?.id??null,operationalSignals?.lastResultEvent,orderRows??[])??undefined,
     nextAction,
     operational,
     tasks,
