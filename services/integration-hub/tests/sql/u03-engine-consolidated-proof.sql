@@ -270,6 +270,60 @@ BEGIN
  IF x->>'account_id' IS DISTINCT FROM ids[3]::text THEN RAISE EXCEPTION 'blocked/lease/halt exclusion failed %',x; END IF;
  RAISE NOTICE 'R1.13 24-round distribution %',cnt;
 END $r113$;
+
+-- R1.13 queue fairness: discovery never consumes the processing candidate.
+-- Four persistent pending orders and alternating exact official discovery
+-- checkpoints must all receive a processing lease (not just odd positions).
+DO $r113_queue$
+DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689';
+ l uuid; x jsonb; w text; h text; i integer; sn text; seen text[]:='{}';
+ before_queue jsonb; after_queue jsonb; base timestamptz:=clock_timestamp()-interval '1 hour';
+BEGIN
+ UPDATE public.shopee_cycle_state SET d11_next_discovery=true WHERE channel_account_id=a;
+ UPDATE public.shopee_cycle_orders SET state='complete' WHERE channel_account_id=a AND state='pending';
+ FOR i IN 1..4 LOOP
+  INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state,last_checked_at,last_code)
+  VALUES(a,'R113QUEUE'||i,'pending',base+i*interval '1 second','fixture_waiting');
+ END LOOP;
+ FOR i IN 1..4 LOOP
+  SELECT jsonb_agg(jsonb_build_array(order_sn,last_checked_at,last_code) ORDER BY order_sn)
+    INTO before_queue FROM public.shopee_cycle_orders WHERE channel_account_id=a AND state='pending';
+  SET LOCAL ROLE service_role;
+  x:=public.acquire_shopee_engine_preflight(a);
+  RESET ROLE;
+  IF x->>'status' IS DISTINCT FROM 'acquired' OR x->>'candidate_order_sn' IS NOT NULL
+    THEN RAISE EXCEPTION 'discovery reserved processing candidate %',x; END IF;
+  l:=(x->>'lease_id')::uuid;
+  SELECT 'update_time:'||time_from||'-'||time_to||':cursor:'||coalesce(cursor,'root') INTO w
+   FROM public.shopee_cycle_state WHERE channel_account_id=a;
+  h:=lpad(to_hex(i+200),64,'0');
+  INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
+   VALUES(a,'shopee_open_platform','live','order_list','/api/v2/order/get_order_list',w,h,clock_timestamp(),
+   '{"response":{"more":false,"order_list":[]}}');
+  SET LOCAL ROLE service_role;
+  x:=public.finish_shopee_d11_discovery(a,l,1,h,'{}'::jsonb);
+  RESET ROLE;
+  IF x->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'discovery failed %',x; END IF;
+  SELECT jsonb_agg(jsonb_build_array(order_sn,last_checked_at,last_code) ORDER BY order_sn)
+    INTO after_queue FROM public.shopee_cycle_orders WHERE channel_account_id=a AND state='pending';
+  IF before_queue IS DISTINCT FROM after_queue THEN RAISE EXCEPTION 'discovery moved pending queue'; END IF;
+  SET LOCAL ROLE service_role;
+  x:=public.acquire_shopee_engine_preflight(a);
+  RESET ROLE;
+  sn:=x->>'candidate_order_sn'; l:=(x->>'lease_id')::uuid;
+  IF x->>'status' IS DISTINCT FROM 'acquired' OR sn IS DISTINCT FROM 'R113QUEUE'||i
+    THEN RAISE EXCEPTION 'processing fairness failed % at %',x,i; END IF;
+  seen:=array_append(seen,sn);
+  SET LOCAL ROLE service_role;
+  x:=public.finish_shopee_d11_preflight(a,l,1,sn,'d11_effect_pending');
+  RESET ROLE;
+  IF x->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'processing release failed %',x; END IF;
+ END LOOP;
+ IF cardinality(seen)<>4 OR (SELECT count(*) FROM public.shopee_cycle_orders WHERE channel_account_id=a AND state='pending')<>4
+   THEN RAISE EXCEPTION 'queue preservation failed %',seen; END IF;
+ RAISE NOTICE 'R1.13 distinct processing candidates %',seen;
+END $r113_queue$;
+\echo SHO_F12_R113_QUEUE_FAIRNESS_PASS
 ROLLBACK TO SAVEPOINT r113;
 \echo SHO_F12_R113_DEMAND_SELECTOR_PASS
 
