@@ -207,7 +207,7 @@ BEGIN
  END LOOP;
  groups:=groups||jsonb_build_array(jsonb_build_object('bank_rows',rows,'movement_ids',to_jsonb(ids)));
  SELECT count(*) INTO ne FROM financial_entries;SELECT count(*) INTO nm FROM financial_movements;SELECT current_balance INTO bal FROM financial_accounts WHERE id=b;
- SELECT jsonb_agg(to_jsonb(e)-'updated_at' ORDER BY e.id) INTO origins FROM financial_entries e;
+ SELECT jsonb_agg(to_jsonb(fe)-'updated_at' ORDER BY fe.id) INTO origins FROM financial_entries fe;
  PERFORM set_config('fixture.uid',other::text,true);
  BEGIN PERFORM public.fin_e3_associate_statement_evidence_v1(b,'fixture.ofx','ofx',groups);RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
  PERFORM set_config('fixture.uid',actor::text,true);
@@ -219,7 +219,7 @@ BEGIN
  IF EXISTS(SELECT 1 FROM fin_bank_statement_evidence_groups) THEN RAISE EXCEPTION 'partial documentary batch';END IF;
  result:=public.fin_e3_associate_statement_evidence_v1(b,'fixture.ofx','ofx',groups);
  IF (result->>'count')::int<>4 OR (SELECT count(*) FROM fin_bank_statement_evidence_rows)<>7 OR (SELECT count(*) FROM fin_bank_statement_evidence_movements)<>8 THEN RAISE EXCEPTION 'evidence counts'; END IF;
- IF (SELECT count(*) FROM financial_entries)<>ne OR (SELECT count(*) FROM financial_movements)<>nm OR (SELECT current_balance FROM financial_accounts WHERE id=b)<>bal OR (SELECT jsonb_agg(to_jsonb(e)-'updated_at' ORDER BY e.id) FROM financial_entries e) IS DISTINCT FROM origins THEN RAISE EXCEPTION 'evidence changed origins or cash'; END IF;
+ IF (SELECT count(*) FROM financial_entries)<>ne OR (SELECT count(*) FROM financial_movements)<>nm OR (SELECT current_balance FROM financial_accounts WHERE id=b)<>bal OR (SELECT jsonb_agg(to_jsonb(fe)-'updated_at' ORDER BY fe.id) FROM financial_entries fe) IS DISTINCT FROM origins THEN RAISE EXCEPTION 'evidence changed origins or cash'; END IF;
  IF (SELECT count(*) FROM financial_movements WHERE id=ANY(ids) AND import_hash IS NOT NULL)<>0 THEN RAISE EXCEPTION 'invented individual identity'; END IF;
  result:=public.fin_e3_associate_statement_evidence_v1(b,'fixture.ofx','ofx',groups);
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(result->'groups') x WHERE (x->>'replayed')::boolean IS DISTINCT FROM true) THEN RAISE EXCEPTION 'replay not idempotent'; END IF;
