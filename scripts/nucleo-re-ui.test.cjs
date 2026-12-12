@@ -2,7 +2,7 @@
 const fs=require("node:fs"),assert=require("node:assert/strict"),ts=require("typescript"),vm=require("node:vm");
 const read=p=>fs.readFileSync(p,"utf8");
 const board=read("src/components/nucleo/NucleoManagerView.tsx"),center=read("src/components/nucleo/NucleoDevelopmentCenter.tsx"),component=read("src/components/nucleo/NucleoExpectedResult.tsx");
-assert(board.includes("<NucleoExpectedResult item={item} compact/>")&&board.includes("<NucleoExpectedResult item={item}/>"));
+assert(board.includes("item.description.trim()")&&board.includes("item.expected_result")&&board.includes("<NucleoExpectedResult item={item}/>"));
 assert(center.includes("<NucleoExpectedResult item={selected}/>")&&center.includes("...resultKeys")&&center.includes("resultSchemaAvailable(selected)"));
 assert(component.includes("Resultado esperado ainda não definido")&&component.includes("Estrutura de resultado indisponível"));
 assert(component.includes("item.achieved_result")&&component.includes("item.result_evidence")&&component.includes("item.result_source"));

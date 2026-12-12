@@ -4095,7 +4095,8 @@ export default function Nucleo() {
   };
 
   const [developmentMode, setDevelopmentMode] = useState(true);
-  const [managerMode, setManagerMode] = useState(false);
+  const [managerMode, setManagerMode] = useState(true);
+  const [knowledgeMode, setKnowledgeMode] = useState(false);
   const [coordinationMode, setCoordinationMode] = useState(false);
   // Acompanhamento abre primeiro. As duas áreas permanecem montadas para preservar
   // filtros, seleção e minutas ao alternar, sem mudar os contratos de acesso.
@@ -4152,7 +4153,7 @@ export default function Nucleo() {
               <p className="truncate text-xs text-[#5f6368]">Painel Central · Gestão e conhecimento</p>
             </div>
           </div>
-          <div className={cn("min-w-0 flex-1",developmentMode && "sr-only")}>
+          <div className={cn("min-w-0 flex-1",(developmentMode||knowledgeMode) && "sr-only")}>
             {developmentMode ? (
               <div className="sr-only">
                 <LayoutDashboard className="h-4 w-4 shrink-0" />
@@ -4175,29 +4176,29 @@ export default function Nucleo() {
             )}
           </div>
           <nav className="flex flex-wrap items-center gap-2" aria-label="Ambientes do Núcleo">
-            <Button type="button" size="sm" variant={developmentMode && !managerMode && !coordinationMode ? "default" : "outline"}
-              aria-pressed={developmentMode && !managerMode && !coordinationMode}
-              className={cn("min-h-11 rounded-full px-4",developmentMode&&!managerMode&&!coordinationMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{setCoordinationMode(false);setManagerMode(false);if(!developmentMode) toggleDevelopmentMode();}}>
-              <LayoutDashboard className="mr-2 h-4 w-4" />
-              Acompanhar trabalho
-            </Button>
-            <Button type="button" size="sm" variant={!developmentMode ? "default" : "outline"}
-              aria-pressed={!developmentMode}
-              className={cn("min-h-11 rounded-full px-4",!developmentMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{setCoordinationMode(false);setManagerMode(false);if(developmentMode) toggleDevelopmentMode();}}>
-              Biblioteca local
-            </Button>
-            <Button type="button" size="sm" variant={managerMode?"default":"outline"} aria-pressed={managerMode}
-              className={cn("min-h-11 rounded-full px-4",managerMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{setCoordinationMode(false);setManagerMode(true);setDevelopmentVisited(true);setDevelopmentMode(true);}}>
+            <Button type="button" size="sm" variant={managerMode&&!knowledgeMode?"default":"outline"} aria-pressed={managerMode&&!knowledgeMode}
+              className={cn("min-h-11 rounded-full px-4",managerMode&&!knowledgeMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setKnowledgeMode(false);setCoordinationMode(false);setManagerMode(true);setDevelopmentVisited(true);setDevelopmentMode(true);}}>
               Visão do gestor
             </Button>
-            <Button type="button" size="sm" variant={coordinationMode?"default":"outline"} aria-pressed={coordinationMode}
-              className={cn("min-h-11 rounded-full px-4",coordinationMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
-              onClick={()=>{setManagerMode(false);setDevelopmentMode(true);setCoordinationMode(true);}}>Coordenação</Button>
-            <a href="#nucleo-conhecimento-geral" className="inline-flex min-h-11 items-center rounded-full border bg-white px-4 text-sm font-medium text-[#174ea6]">Conhecimento e Diretrizes Gerais</a>
-            {!developmentMode && <Button type="button" size="sm" variant="outline"
+            <Button type="button" size="sm" variant={coordinationMode&&!knowledgeMode?"default":"outline"} aria-pressed={coordinationMode&&!knowledgeMode}
+              className={cn("min-h-11 rounded-full px-4",coordinationMode&&!knowledgeMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setKnowledgeMode(false);setManagerMode(false);setDevelopmentMode(true);setCoordinationMode(true);}}>Coordenação</Button>
+            <Button type="button" size="sm" variant={!developmentMode && !knowledgeMode ? "default" : "outline"}
+              aria-pressed={!developmentMode && !knowledgeMode}
+              className={cn("min-h-11 rounded-full px-4",!developmentMode&&!knowledgeMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setKnowledgeMode(false);setCoordinationMode(false);setManagerMode(false);if(developmentMode) toggleDevelopmentMode();}}>
+              Biblioteca local
+            </Button>
+            <Button type="button" size="sm" variant={knowledgeMode?"default":"outline"} aria-pressed={knowledgeMode} className={cn("min-h-11 rounded-full px-4",knowledgeMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")} onClick={()=>setKnowledgeMode(true)}>Diretrizes</Button>
+            <Button type="button" size="sm" variant={developmentMode && !managerMode && !coordinationMode && !knowledgeMode ? "default" : "outline"}
+              aria-pressed={developmentMode && !managerMode && !coordinationMode && !knowledgeMode}
+              className={cn("min-h-11 rounded-full px-4",developmentMode&&!managerMode&&!coordinationMode&&!knowledgeMode?"bg-[#1a73e8] text-white hover:bg-[#185abc]":"border-[#d5dce7] bg-white text-[#174ea6] hover:bg-[#e8f0fe]")}
+              onClick={()=>{setKnowledgeMode(false);setCoordinationMode(false);setManagerMode(false);if(!developmentMode) toggleDevelopmentMode();}}>
+              <LayoutDashboard className="mr-2 h-4 w-4" />
+              Área técnica
+            </Button>
+            {!developmentMode && !knowledgeMode && <Button type="button" size="sm" variant="outline"
               className="min-h-11 rounded-full border-[#d5dce7] bg-white px-4 text-[#174ea6] hover:bg-[#e8f0fe]"
               disabled={backupInProgress} onClick={handleExportLegacy}
               title="Exportar cópia das páginas locais do navegador. Não modifica o Core.">
@@ -4207,9 +4208,9 @@ export default function Nucleo() {
           </nav>
         </div>
       </header>
-      <NucleoGeneralKnowledge />
+      <div hidden={!knowledgeMode} aria-hidden={!knowledgeMode}><NucleoGeneralKnowledge /></div>
 
-      <main className={cn("mx-auto grid max-w-[1580px] grid-cols-1 gap-4 px-3 py-3 sm:px-5 lg:gap-5", !developmentMode && "lg:grid-cols-[252px_minmax(0,1fr)]")}>
+      <main hidden={knowledgeMode} aria-hidden={knowledgeMode} className={knowledgeMode?"hidden":cn("mx-auto grid max-w-[1580px] grid-cols-1 gap-4 px-3 py-3 sm:px-5 lg:gap-5", !developmentMode && "lg:grid-cols-[252px_minmax(0,1fr)]")}>
         {/* Navegação lateral de áreas, como na referência; sem criar segunda Biblioteca. */}
         {!developmentMode && <aside className="space-y-3" aria-label="Navegação do Núcleo">
             <div className="space-y-3" aria-label="Áreas da Biblioteca local">
