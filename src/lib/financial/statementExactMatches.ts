@@ -34,3 +34,16 @@ export function isTransferDescription(description:string){
 export function needsTransferReview(description:string){
  return isTransferDescription(description)||/\bpix\s+(?:enviado|recebido)\b/i.test(description);
 }
+
+// Same duplicate predicate as the transactional bank writer (0060):
+// an obligation larger than the bank row is a possible partial settlement,
+// not evidence that the bank fact already exists.
+export function hasExistingStatementFact(value:number,entries:readonly {value:unknown;value_paid:unknown}[],movementCount:number):boolean{
+ const v=amount(value);
+ if(movementCount>0)return true;
+ if(v===null)return false;
+ return entries.some(e=>{
+  const total=amount(String(e.value)),paid=amount(String(e.value_paid??0));
+  return total===v||(total!==null&&paid!==null&&total-paid===v);
+ });
+}
