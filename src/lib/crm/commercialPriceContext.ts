@@ -134,42 +134,92 @@ export function parseCrmBudgetQuestion(message:string):{product:string;unit:'uni
   return {product,unit:match[1]==='unidades'?'unit':'bandeja',budgetCents};
 }
 
-/** Budget composition uses the existing canonical tier resolver for every candidate.
- * Goods subtotal only; not a commitment, stock reservation, freight or special price.
- */
-export function getOfficialWhatsappBudgetAlternatives(
-  rows:CrmCommercialPriceRow[],message:string,today=directCommercialDate(),presentations:PricePresentation[]=[],
-):string|null{
-  const request=parseCrmBudgetQuestion(message);
-  if(!request)return null;
+type BudgetProduct={product:string;unit:'unit'|'bandeja'};
+type BudgetCandidate={qty:number;unitCents:number;totalCents:number};
+type ResolvedBudgetProduct={family:typeof FAMILIES[number];table:OfficialTable;unit:'unit'|'bandeja'};
+
+/** Preserve an explicitly fixed line; allocate only the remaining goods budget. */
+export function parseCrmMixedBudgetQuestion(message:string):{fixed:BudgetProduct&{qty:number};flexible:BudgetProduct;budgetCents:number}|null{
+  const t=normalize(message).trim().replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor');
+  const m=/^com\s+r\$\s*(\d{1,7})(?:,(\d{1,2}))?,?\s+quero\s+(\d{1,6})\s+(unidades?|bandejas?)\s+de\s+([a-z0-9 ]+?)\s+e\s+o\s+restante\s+em\s+(unidades|bandejas)\s+de\s+([a-z0-9 ]+?)\s*[.?!]?$/.exec(t);
+  if(!m)return null;
+  const budgetCents=Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'));
+  const qty=Number(m[3]);
+  if(!Number.isSafeInteger(budgetCents)||budgetCents<=0||!Number.isSafeInteger(qty)||qty<=0)return null;
+  return {budgetCents,fixed:{qty,unit:m[4].startsWith('unidade')?'unit':'bandeja',product:m[5].trim()},
+    flexible:{unit:m[6]==='unidades'?'unit':'bandeja',product:m[7].trim()}};
+}
+
+function resolveBudgetProduct(rows:CrmCommercialPriceRow[],request:BudgetProduct,today:string,presentations:PricePresentation[]):ResolvedBudgetProduct|null{
   const family=FAMILIES.find(f=>f.terms.some(term=>term===request.product)||normalize(f.label)===request.product);
   if(!family)return null;
   const matches=rows.filter(row=>row.name===family.name&&row.is_active&&!row.deleted_at);
   if(matches.length!==1)return null;
   const row=matches[0],table=row.attributes?.crm_direct_whatsapp_price_table;
   if(!table||table.unit!==request.unit||!validateDirectPriceTable(table,1,today))return null;
-  // The direct-sale pricing contract already permits physical units and the
-  // registered 18-unit Alfajor bandeja; do not infer other presentations.
   if(request.unit==='bandeja'&&(family.label!=='Alfajor 60g'||!row.id||
     !presentations.some(p=>p.product_id===row.id&&p.is_active&&matchesDirectCommercialUnit({product_id:p.product_id,commercial_quantity:1,commercial_presentation:p},'bandeja'))))return null;
   if(getOfficialWhatsappTierPrice(rows,family.name,1,today)===null)return null;
-  const candidates:{qty:number;unitCents:number;totalCents:number}[]=[];
-  for(const tier of table.prices){
+  return {family,table,unit:request.unit};
+}
+
+function priceBudgetLine(rows:CrmCommercialPriceRow[],product:ResolvedBudgetProduct,qty:number,today:string):BudgetCandidate|null{
+  const price=getOfficialWhatsappTierPrice(rows,product.family.name,qty,today);
+  if(price===null)return null;
+  const unitCents=Math.round(price*100),totalCents=qty*unitCents;
+  if(!Number.isSafeInteger(unitCents)||unitCents<=0||Math.abs(price*100-unitCents)>1e-7||!Number.isSafeInteger(totalCents))return null;
+  return {qty,unitCents,totalCents};
+}
+
+/** Budget composition uses the existing canonical tier resolver for every candidate. */
+function budgetCandidates(rows:CrmCommercialPriceRow[],product:ResolvedBudgetProduct,budgetCents:number,today:string):BudgetCandidate[]|null{
+  const candidates:BudgetCandidate[]=[];
+  for(const tier of product.table.prices){
     const unitCents=Math.round(tier.price_brl*100);
     if(!Number.isSafeInteger(unitCents)||unitCents<=0||Math.abs(tier.price_brl*100-unitCents)>1e-7)return null;
-    const qty=Math.min(Math.floor(request.budgetCents/unitCents),tier.max_qty??Number.MAX_SAFE_INTEGER);
+    const qty=Math.min(Math.floor(budgetCents/unitCents),tier.max_qty??Number.MAX_SAFE_INTEGER);
     if(qty<tier.min_qty)continue;
-    const official=getOfficialWhatsappTierPrice(rows,family.name,qty,today);
-    if(official===null||Math.abs(official*100-unitCents)>1e-7)return null;
-    const totalCents=qty*unitCents;
-    if(!Number.isSafeInteger(totalCents)||totalCents>request.budgetCents)return null;
-    candidates.push({qty,unitCents,totalCents});
+    const line=priceBudgetLine(rows,product,qty,today);
+    if(!line||line.unitCents!==unitCents||line.totalCents>budgetCents)return null;
+    candidates.push(line);
   }
-  candidates.sort((a,b)=>b.qty-a.qty);
-  const unit=request.unit==='unit'?'unidades':'bandejas';
-  if(!candidates.length)return family.label+': não foi encontrada quantidade inteira que caiba no orçamento de produtos informado pela tabela vigente. Não significa recusa comercial.';
-  return family.label+' — '+candidates.slice(0,2).map(c=>c.qty+' '+unit+' a '+currency(c.unitCents/100)+' = '+currency(c.totalCents/100)).join('; ')
-    +'. Subtotais somente de produtos; confirmar composição, disponibilidade, frete e condição negociada antes de apresentar proposta.';
+  return candidates.sort((a,b)=>b.qty-a.qty);
+}
+const budgetLineText=(product:ResolvedBudgetProduct,line:BudgetCandidate)=>
+  line.qty+' '+(product.unit==='unit'?'unidades':'bandejas')+' a '+currency(line.unitCents/100)+' = '+currency(line.totalCents/100);
+const budgetCaveat='. Subtotais somente de produtos; confirmar composição, disponibilidade, frete e condição negociada antes de apresentar proposta.';
+
+/** Goods subtotal only; not a commitment, stock reservation, freight or special price. */
+export function getOfficialWhatsappBudgetAlternatives(
+  rows:CrmCommercialPriceRow[],message:string,today=directCommercialDate(),presentations:PricePresentation[]=[],
+):string|null{
+  const mixed=parseCrmMixedBudgetQuestion(message);
+  if(mixed){
+    const fixed=resolveBudgetProduct(rows,mixed.fixed,today,presentations);
+    const flexible=resolveBudgetProduct(rows,mixed.flexible,today,presentations);
+    // Never split the same product into separate tiers, or drop a requested line.
+    if(!fixed||!flexible||fixed.family.name===flexible.family.name)return null;
+    const fixedLine=priceBudgetLine(rows,fixed,mixed.fixed.qty,today);
+    if(!fixedLine)return null;
+    const fixedText=fixed.family.label+': '+budgetLineText(fixed,fixedLine);
+    const remaining=mixed.budgetCents-fixedLine.totalCents;
+    if(remaining<=0)return fixedText+'. A quantidade fixa não deixa orçamento para o outro produto; conferir com o cliente antes de alterar a composição.'+budgetCaveat;
+    const candidates=budgetCandidates(rows,flexible,remaining,today);
+    if(!candidates)return null;
+    if(!candidates.length)return fixedText+'. Não foi encontrada quantidade inteira do segundo produto dentro do saldo de '+currency(remaining/100)+'. Preserve a quantidade fixa e confira a composição com o cliente'+budgetCaveat;
+    return 'Quantidade fixa preservada — '+fixedText+'. Alternativas com '+flexible.family.label+': '+candidates.slice(0,2).map(line=>{
+      const total=fixedLine.totalCents+line.totalCents;
+      return budgetLineText(flexible,line)+'; total dos produtos '+currency(total/100)+'; saldo '+currency((mixed.budgetCents-total)/100);
+    }).join(' | ')+budgetCaveat;
+  }
+  const request=parseCrmBudgetQuestion(message);
+  if(!request)return null;
+  const product=resolveBudgetProduct(rows,request,today,presentations);
+  if(!product)return null;
+  const candidates=budgetCandidates(rows,product,request.budgetCents,today);
+  if(!candidates)return null;
+  if(!candidates.length)return product.family.label+': não foi encontrada quantidade inteira que caiba no orçamento de produtos informado pela tabela vigente. Não significa recusa comercial.';
+  return product.family.label+' — '+candidates.slice(0,2).map(c=>budgetLineText(product,c)).join('; ')+budgetCaveat;
 }
 
 async function readOfficialPricePresentations(ids:string[]):Promise<PricePresentation[]>{
@@ -182,7 +232,7 @@ async function readOfficialPricePresentations(ids:string[]):Promise<PricePresent
 }
 
 export async function lookupOfficialWhatsappBudgetAlternatives(message:string):Promise<string|null>{
-  if(!parseCrmBudgetQuestion(message))return null;
+  if(!parseCrmBudgetQuestion(message)&&!parseCrmMixedBudgetQuestion(message))return null;
   const rows=await readOfficialWhatsappPriceRows();
   const ids=rows.filter(row=>row.id&&row.attributes?.crm_direct_whatsapp_price_table).map(row=>row.id!);
   return getOfficialWhatsappBudgetAlternatives(rows,message,undefined,await readOfficialPricePresentations(ids));
