@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from "react";
-import NucleoExpectedResult, {resultAssessmentLabel,resultSchemaAvailable} from "@/components/nucleo/NucleoExpectedResult";
-import { ArrowLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import NucleoExpectedResult from "@/components/nucleo/NucleoExpectedResult";
+import { ArrowLeft, ChevronRight, RefreshCw, CheckCircle2, Circle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { humanWorkName, humanNucleusState } from "@/lib/nucleo/humanLanguageV1";
 import { explicitNextActionExcerpt } from "@/lib/nucleo/managerActionV13";
@@ -13,21 +13,33 @@ const dateLabel=(value:string)=>{const date=new Date(value);return Number.isNaN(
 function ContextField({label,value}:{label:string;value:string}){
   return <div><p className="text-xs font-semibold text-slate-600">{label}</p><p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-slate-800">{field(value)}</p></div>;
 }
-function FrontCard({item,onOpenContext}:{item:DevelopmentWorkstream;onOpenContext:(id:string)=>void}){
-  const defined=resultSchemaAvailable(item)&&!!item.expected_result?.trim();
-  return <button id={`manager-context-${item.id}`} type="button" onClick={()=>onOpenContext(item.id)}
-    className="w-full min-w-0 rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600">
-    <span className="flex items-start justify-between gap-3">
-      <span className="min-w-0">
-        <span className="block text-xs text-slate-500">{managerFrontCode(item)}</span>
-        <span className="block break-words font-semibold text-slate-900">{humanWorkName(item.code,item.title)}</span>
-      </span><ChevronRight aria-hidden="true" className="mt-1 h-4 w-4 shrink-0 text-slate-500"/>
-    </span>
-    <span className="mt-2 block text-sm text-slate-700"><span className="font-medium">Situação registrada:</span> <span className={item.status==="bloqueado"?"font-semibold text-rose-800":item.status==="em_validacao"?"font-medium text-amber-800":""}>{humanNucleusState(item.status)}</span></span>
-    <span className="mt-1 block text-sm text-slate-700">Atendimento da expectativa: {resultAssessmentLabel(item)}</span>
-    <span className="mt-2 block text-xs font-medium text-slate-500">Resultado esperado</span>
-    <span className="mt-1 block line-clamp-2 break-words text-sm text-slate-800">{defined?item.expected_result:"Expectativa não definida nesta consulta."}</span>
-  </button>;
+function FrontCard({item,onOpenContext,children}:{item:DevelopmentWorkstream;onOpenContext:(id:string)=>void;children?:ReactNode}){
+ const summary=item.description.trim()||item.expected_result?.trim()||"Resumo ainda não registrado.";
+ const done=item.status==="concluido"&&item.evidence_state==="comprovada";
+ return <div className="min-w-0">
+ <details className="rounded-lg border bg-white">
+ <summary id={`manager-context-${item.id}`} className="cursor-pointer min-h-11 px-3 py-3 flex items-center gap-2 list-none">
+ {done?<CheckCircle2 className="h-5 w-5 shrink-0 text-green-700" aria-label="Concluída com evidência"/>:<Circle className="h-5 w-5 shrink-0 text-slate-400" aria-hidden="true"/>}
+ <span className="min-w-0 flex-1 text-sm font-medium">{managerFrontCode(item)} — {humanWorkName(item.code,item.title)}</span>
+ {!done&&<span className="text-xs text-slate-600">{humanNucleusState(item.status)}</span>}
+ <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true"/>
+ </summary>
+ <div className="px-4 pb-3 space-y-2"><p className="text-sm whitespace-pre-wrap break-words line-clamp-4">{summary}</p><Button variant="ghost" size="sm" onClick={()=>onOpenContext(item.id)}>Contexto completo</Button></div>
+ </details>
+ {children&&<div className="ml-4 mt-2 space-y-2 border-l pl-3">{children}</div>}
+ </div>;
+}
+function FrontTree({items,onOpenContext}:{items:readonly DevelopmentWorkstream[];onOpenContext:(id:string)=>void}){
+ const ids=new Set(items.map(i=>i.id)),seen=new Set<string>();
+ const branch=(item:DevelopmentWorkstream):ReactNode=>{
+ if(seen.has(item.id))return null;
+ seen.add(item.id);
+ const children=items.filter(i=>i.parent_id===item.id&&!seen.has(i.id));
+ return <FrontCard key={item.id} item={item} onOpenContext={onOpenContext}>{children.length?children.map(branch):null}</FrontCard>;
+ };
+ const roots=items.filter(i=>!i.parent_id||!ids.has(i.parent_id)).map(branch);
+ const remaining=items.filter(i=>!seen.has(i.id)).map(branch);
+ return <>{roots}{remaining}</>;
 }
 function FrontContext({item,parent}:{item:DevelopmentWorkstream;parent?:DevelopmentWorkstream}){
   const original=item.next_action.trim(),excerpt=explicitNextActionExcerpt(original);
@@ -100,8 +112,8 @@ export default function NucleoManagerView({items,lastReadAt,onRefresh}:{items:re
       {board.modules.length===0&&<p className="text-sm text-slate-600">Nenhum módulo disponível nesta consulta.</p>}
       {board.unassigned.length>0&&<details className="rounded-xl border border-amber-200 bg-amber-50 p-3"><summary className="cursor-pointer text-sm font-semibold">Frentes sem módulo identificado ({board.unassigned.length})</summary><div className="mt-3 space-y-2">{board.unassigned.map(item=><FrontCard key={item.id} item={item} onOpenContext={openContext}/>)}</div></details>}
     </>:<>
-      <div className="grid min-w-0 gap-3 md:grid-cols-2" aria-label="Quadro de frentes">
-        {selected.fronts.map(item=><FrontCard key={item.id} item={item} onOpenContext={openContext}/>)}
+      <div className="space-y-2 min-w-0" aria-label="Quadro de frentes">
+        <FrontTree items={selected.fronts} onOpenContext={openContext}/>
       </div>
       {selected.fronts.length===0&&<p className="text-sm text-slate-600">Nenhuma frente cadastrada para este módulo na consulta. O módulo pode ter trabalho em andamento fora deste registro.</p>}
     </>}
