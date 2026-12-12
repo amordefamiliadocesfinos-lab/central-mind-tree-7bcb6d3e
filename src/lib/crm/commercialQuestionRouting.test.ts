@@ -1,6 +1,6 @@
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, getAcceptedCrmProposalReference, acceptedProposalSalePatch, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, type CrmCommercialPriceRow } from './commercialPriceContext';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 
@@ -249,6 +249,34 @@ async function run(){
   assert(getAcceptedCrmProposalReference(proposalMessages(naturalText,'Pode fechar se tiver desconto'),'conv1')===null,'conditional acceptance stays outside direct reuse');
   assert(getAcceptedCrmProposalReference(proposalMessages(withTerms.replace('Pagamento via Pix','Pagamento confirmado')),'conv1')===null,'confirmed payment is not proposal evidence');
   assert(getAcceptedCrmProposalReference(proposalMessages(naturalText.replace(' e uma bandeja',' ou uma bandeja')),'conv1')===null,'alternative products are not a single accepted composition');
+
+  // CRM19: integrated application to the existing editable form, no sale write.
+  const catalog=[product,alfProduct],flavors=[{...variant,variant_name:'Brigadeiro'}];
+  const pendingConditions={discount:0,shipping:0,paymentMethod:'',paymentStatus:'pendente'};
+  const prepared=prepareAcceptedProposalItems(termsRef!,catalog,flavors);
+  assert(prepared?.length===1&&prepared[0].variant_id==='brg'&&prepared[0].commercial_quantity===50&&prepared[0].unit_price===1.25,'empty draft uses exact named flavor and negotiated price');
+  const integrated=buildAcceptedProposalDraftPatch(termsRef!,prepared!,catalog,flavors,pendingConditions);
+  assert(integrated.ok&&integrated.discount===5&&integrated.shipping===10&&integrated.paymentMethod==='pix'&&integrated.negotiatedTotal==='67.50'&&integrated.totalCents===6750,'all explicit negotiated fields transferred together');
+  assert(integrated.ok&&!('paymentStatus' in integrated)&&!('accountId' in integrated)&&!('logisticsCost' in integrated),'no receipt, account or freight-cost inference');
+  const edited={...prepared![0],commercial_quantity:2,unit_price:9,_unit_price_text:'9,00'};
+  const replaced=buildAcceptedProposalDraftPatch(termsRef!,[edited],catalog,flavors,{...pendingConditions,shipping:99,discount:7,paymentMethod:'dinheiro'});
+  assert(replaced.ok&&replaced.items[0].commercial_quantity===50&&replaced.items[0].unit_price===1.25&&replaced.items[0]._unit_price_text===undefined&&replaced.shipping===10&&replaced.discount===5,'explicit application replaces only negotiated fields');
+  assert(edited.unit_price===9,'preview is pure, does not mutate draft');
+  const unresolved=prepareAcceptedProposalItems(natural!,catalog,flavors);
+  assert(unresolved?.length===2&&unresolved.every(i=>!i.variant_id&&!i.commercial_presentation&&i.unit_price===0),'do not guess flavor or bandeja presentation');
+  assert(!buildAcceptedProposalDraftPatch(natural!,unresolved!,catalog,flavors,pendingConditions).ok,'unresolved identities require selection');
+  const selected=[{...item,quantity:1,unit_price:0},{...alfItem,quantity:1,unit_price:0}];
+  const twoLines=buildAcceptedProposalDraftPatch(natural!,selected,catalog,flavors,pendingConditions);
+  assert(twoLines.ok&&twoLines.items[0].commercial_quantity===50&&twoLines.items[1].unit_price===35&&twoLines.totalCents===9750,'apply multiple selected identities together');
+  assert(twoLines.ok&&!('shipping' in twoLines)&&!('discount' in twoLines)&&!('paymentMethod' in twoLines),'missing conditions not replaced with invented zeros');
+  assert(!buildAcceptedProposalDraftPatch(natural!,selected,catalog,flavors,{...pendingConditions,shipping:10}).ok,'grand total conflicts with an unspecified existing charge');
+  const productOnly=buildAcceptedProposalDraftPatch(goodsRef!,[{...item,product_id:'trufa40',variant_id:'brg40',quantity:1,unit_price:0}], [{id:'trufa40',name:'TRUFA ARTESANAL 40G',unit:'un',variation_mode:'variacoes_fisicas'}],[{id:'brg40',product_id:'trufa40',unit:'un'}],{...pendingConditions,shipping:10,paymentMethod:'dinheiro'});
+  assert(productOnly.ok&&productOnly.subtotalCents===30000&&productOnly.totalCents===31000&&!('shipping' in productOnly)&&!('negotiatedTotal' in productOnly)&&!('paymentMethod' in productOnly),'product subtotal does not erase separately entered freight or method');
+  assert(!buildAcceptedProposalDraftPatch(termsRef!,prepared!,catalog,flavors,{...pendingConditions,paymentStatus:'pago',paymentMethod:'dinheiro'}).ok,'do not contradict an explicitly recorded receipt method');
+  assert(!buildAcceptedProposalDraftPatch(natural!,[selected[0],selected[0]],catalog,flavors,pendingConditions).ok,'duplicate item cannot consume another family');
+  assert(!buildAcceptedProposalDraftPatch(termsRef!,[...prepared!,selected[1]],catalog,flavors,pendingConditions).ok,'extra draft lines are not removed by application');
+  assert(prepareAcceptedProposalItems(termsRef!,catalog,[{...variant,variant_name:'Morango'}])===null,'declared flavor must exist');
+  assert(prepareAcceptedProposalItems(termsRef!,[...catalog,product],flavors)===null,'duplicate catalog family not selected');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
