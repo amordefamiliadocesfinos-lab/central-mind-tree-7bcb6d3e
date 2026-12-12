@@ -76,3 +76,29 @@ describe('calculatePostSaleEligibility', () => {
     expect(signal.orderId).toBe('order-new');
   });
 });
+
+describe('CRM19 — continuidade do pedido vinculado',()=>{
+  const now=new Date('2026-12-12T15:00:00Z');
+  const older={id:'linked',deliveryDate:'2026-12-10',operationalStatus:'finalized',status:'concluido'};
+  const newer={...older,id:'other',deliveryDate:'2026-12-11'};
+  it('prefere o pedido explicitamente vinculado em vez do mais recente',()=>{
+    expect(calculatePostSaleEligibility([newer,older],[],now,'linked').orderId).toBe('linked');
+  });
+  it('não substitui pedido vinculado ausente ou em preparação por outro',()=>{
+    expect(calculatePostSaleEligibility([newer],[],now,'linked').eligible).toBe(false);
+    expect(calculatePostSaleEligibility([newer,{...older,operationalStatus:'preparing'}],[],now,'linked').eligible).toBe(false);
+  });
+  it('exclui pedido cancelado e data civil inválida',()=>{
+    expect(calculatePostSaleEligibility([{...older,status:'cancelado'}],[],now,'linked').eligible).toBe(false);
+    expect(calculatePostSaleEligibility([{...older,deliveryDate:'2026-02-30'}],[],now,'linked').eligible).toBe(false);
+  });
+  it('respeita a data civil de São Paulo na virada UTC',()=>{
+    const midnight=new Date('2026-12-12T02:59:00Z');
+    expect(calculatePostSaleEligibility([{...older,deliveryDate:'2026-12-12'}],[],midnight,'linked').eligible).toBe(false);
+    expect(calculatePostSaleEligibility([{...older,deliveryDate:'2026-12-12'}],[],new Date('2026-12-12T03:00:00Z'),'linked').eligible).toBe(true);
+  });
+  it('resultado de outro pedido não encerra o acompanhamento vinculado',()=>{
+    expect(calculatePostSaleEligibility([older,newer],[{interactionDate:'2026-12-12T12:00:00Z',resultCode:'CRM-RES-026',postSaleOrderId:'other'}],now,'linked').eligible).toBe(true);
+    expect(calculatePostSaleEligibility([older,newer],[{interactionDate:'2026-12-12T12:00:00Z',resultCode:'CRM-RES-026',postSaleOrderId:'linked'}],now,'linked').eligible).toBe(false);
+  });
+});
