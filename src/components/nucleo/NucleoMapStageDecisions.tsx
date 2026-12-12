@@ -4,17 +4,17 @@ import {supabase} from "@/integrations/supabase/client";
 import {Button} from "@/components/ui/button";
 import {Textarea} from "@/components/ui/textarea";
 const db=supabase as unknown as SupabaseClient;
-type Option={act:string;code:string;kind:"authorize"|"evaluate"|"deploy";event_id:string;scope:string;evidence?:string;reference?:string};
+type Option={act:string;code:string;kind:"authorize"|"evaluate"|"deploy"|"scope"|"revoke_scope";event_id:string;scope:string;evidence?:string;reference?:string};
 type Stage={code:string;title:string;legacy:boolean};
 type Act={act:string;outcome:string;scope:string;note:string;decided_by:string;decided_at:string;delivery_event_id:string};
 type Projection={stages:Stage[];options:Option[];reason?:string};
 const labels:Record<string,string>={atendido:"Atendido",parcialmente_atendido:"Parcialmente atendido",nao_atendido:"Não atendido",autorizado:"Autorizado"};
-const label=(o:Option)=>o.kind==="authorize"?"Autorizar trabalho "+o.code:o.kind==="evaluate"?"Avaliar entrega "+o.code:"Autorizar publicação "+o.code;
+const label=(o:Option)=>o.kind==="scope"?"Autorizar continuidade dentro do escopo":o.kind==="revoke_scope"?"Revogar autorização de escopo":o.kind==="authorize"?"Autorizar trabalho "+o.code:o.kind==="evaluate"?"Avaliar entrega "+o.code:"Autorizar publicação "+o.code;
 const isDeployment=(a:Act)=>a.act==="autorizar_implantacao_s1"||a.act.startsWith("implantar_etapa:");
-const actLabel=(a:Act)=>isDeployment(a)?"Publicação":a.act.startsWith("autorizar_")?"Desenvolvimento":"Avaliação";
+const actLabel=(a:Act)=>a.act==="autorizar_escopo:S4"?"Escopo de continuidade":a.act==="revogar_escopo:S4"?"Revogação do escopo":isDeployment(a)?"Publicação":a.act.startsWith("autorizar_")?"Desenvolvimento":"Avaliação";
 export function stageActCode(a:Pick<Act,"act">){return a.act==="avaliar_s0"?"S0":["autorizar_s1","avaliar_s1","autorizar_implantacao_s1"].includes(a.act)?"S1":a.act.split(":")[1]||"";}
 export function stageSummary(stage:Stage,history:Act[],options:Option[]){
- const pending=options.filter(o=>o.code===stage.code);
+ const pending=options.filter(o=>o.code===stage.code&&o.kind!=="scope"&&o.kind!=="revoke_scope");
  if(pending.length)return {text:pending.map(label).join(" · "),attention:true};
  const assessment=history.find(a=>a.act==="avaliar_s0"||a.act==="avaliar_s1"||a.act.startsWith("avaliar_etapa:"));
  if(assessment&&assessment.outcome!=="atendido")return {text:"Última entrega: "+(labels[assessment.outcome]||assessment.outcome),attention:true};
@@ -35,7 +35,7 @@ export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontI
   setData(projection);setActs(history);return {projection,history};
  };
  useEffect(()=>{setData(null);setError("");void load().catch(e=>setError(e.message));},[uid,frontId]);
- const options=data?.options||[], option=options.find(o=>o.act===selected)||options[0];
+ const options=data?.options||[], routineOptions=options.filter(o=>o.kind!=="scope"&&o.kind!=="revoke_scope"), scopeOptions=options.filter(o=>o.kind==="scope"||o.kind==="revoke_scope"), option=options.find(o=>o.act===selected)||routineOptions[0];
  useEffect(()=>{setNote("");setChoice("");setConfirmed(false);},[uid,frontId,option?.act,option?.event_id,option?.scope]);
  const submit=async()=>{
   if(!option||lock.current||!confirmed||note.trim().length<10||note.length>4000||(option.kind==="evaluate"&&!choice))return;
@@ -60,10 +60,11 @@ export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontI
  {data&&<ol className="divide-y rounded-lg border" aria-label="Etapas do mapa aprovado">{data.stages.map(s=>{const related=acts.filter(a=>stageActCode(a)===s.code);const summary=stageSummary(s,related,options);return <li key={s.code} className="min-w-0 px-3 py-3"><div className="flex flex-wrap items-baseline justify-between gap-1"><p className="font-medium text-sm">{s.code} — {s.title}</p>{summary.attention&&<span className="text-xs font-medium text-amber-800 dark:text-amber-300">Requer atenção</span>}</div><p className="mt-1 text-sm text-muted-foreground">{summary.text}</p></li>})}</ol>}
  <p className="text-xs text-muted-foreground">O mapa mostra decisões registradas, não confirma publicação nem conclusão de uma etapa.</p>
  {data?.reason&&<p className="text-sm text-muted-foreground">{data.reason}</p>}
+ {scopeOptions.length>0&&!error&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Autonomia dentro do escopo aprovado</summary><p className="mt-2 text-sm">Uma decisão para as melhorias rotineiras abrangidas pelo escopo. Mudanças sensíveis continuam exigindo autorização específica.</p>{scopeOptions.map(o=><Button key={o.act} variant="outline" size="sm" disabled={busy} onClick={()=>setSelected(o.act)}>{label(o)}</Button>)}</details>}
  {!option&&!error&&<p className="text-xs text-muted-foreground">Nenhuma decisão disponível neste momento.</p>}
  {option&&!error&&<div className="space-y-3 rounded-lg border border-blue-200 p-3 dark:border-blue-800">
  <h6 className="font-semibold">Sua decisão agora</h6>
- {options.length>1&&<div className="flex flex-wrap gap-2">{options.map(o=><Button key={o.act} size="sm" disabled={busy} variant={option.act===o.act?"default":"outline"} onClick={()=>setSelected(o.act)}>{label(o)}</Button>)}</div>}
+ {routineOptions.length>0&&<div className="flex flex-wrap gap-2">{routineOptions.map(o=><Button key={o.act} size="sm" disabled={busy} variant={option.act===o.act?"default":"outline"} onClick={()=>setSelected(o.act)}>{label(o)}</Button>)}</div>}
  <p className="font-semibold text-sm">{label(option)}</p>
  {option.scope&&<p className="text-sm whitespace-pre-wrap break-words">{option.scope}</p>}
  {option.evidence&&<details><summary className="cursor-pointer text-sm">Ver entrega e evidências</summary><p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{option.evidence}</p>{option.reference&&<a className="underline text-sm" href={option.reference} target="_blank" rel="noreferrer">Fonte oficial</a>}</details>}
