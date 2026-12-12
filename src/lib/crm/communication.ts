@@ -5,6 +5,7 @@ import type { CrmResultSuggestion } from './aiResultSuggestion';
 import { getCrmOperationalResponsibility } from './canonical/operationalResponsibility';
 import type { CrmResultCode } from './canonical/types';
 import { isWaitingCustomerState } from './priority';
+import { isCrmPaymentTermsQuestion, isPaymentMethodsQuestion } from './commercialFulfillmentIntent';
 
 export type CrmCommercialIntent = 'interest' | 'information_request' | 'objection' | 'deferred_decision' | 'payment' | 'post_sale' | 'repurchase' | 'refusal' | 'restriction' | 'unknown';
 export type CrmDecisionState = 'action_required' | 'awaiting_counterparty' | 'verification_required' | 'handoff' | 'closed' | 'unknown';
@@ -84,7 +85,16 @@ export function deriveCommercialSignals(context: CrmAiContext, resultCode: strin
     : 'none';
   const postSaleCodes = new Set(['CRM-RES-023', 'CRM-RES-024', 'CRM-RES-025', 'CRM-RES-026', 'CRM-RES-027', 'CRM-RES-028', 'CRM-RES-029']);
   const repurchaseIntent = hasPriorPurchase && /\b(novo pedido|quero pedir|quero comprar|repor|reposicao|mais \d+)\b/.test(text);
-  const explicitInformationRequest = /\b(quanto custa|qual o preco|qual valor|tem disponivel|tem disponibilidade|como funciona|qual o prazo|qual prazo|quando entrega|quando chega)\b/.test(text);
+  // Topic words alone do not establish a commercial barrier. Reuse the
+  // payment-condition recognizer; distinguish a question from explicit resistance.
+  const explicitInformationRequest = /\b(?:quanto (?:custa|custaria|fica|ficaria|sai|sairia)|qual (?:o )?(?:preco|valor|prazo)|tem disponivel|tem disponibilidade|como funciona|quando entrega|quando chega)\b/.test(text)
+    || (/\b(?:qual|quais|quanto|quantas|quantos|como|quando|aceita[m]?|pode[m]?)\b/.test(text)
+      && /\b(?:preco|valor|prazo|quantidade|entrega|condicao|disponibilidade|embalagem|sabores?|catalogo)\b/.test(text))
+    || isCrmPaymentTermsQuestion(text) || isPaymentMethodsQuestion(text);
+  const explicitObjection = /\b(?:achei (?:muito )?car[oa]s?|esta (?:muito )?car[oa]s?|ficou (?:muito )?car[oa]s?|muito car[oa]s?|fora do (?:meu )?orcamento|nao (?:consigo|posso) pagar|nao consegui juntar|(?:preco|valor) (?:muito )?alt[oa]|nao (?:serve|atende|funciona) (?:para mim|pra mim)|(?:prazo|quantidade|condicao) (?:nao atende|nao serve|inviavel))\b/.test(text)
+    || /^\s*car[oa]s?\s*[.!]*\s*$/.test(text);
+  const explicitPurchaseInterest = /\b(?:quero fechar|vamos fechar|pode fechar|pode fazer o pedido|vou querer|quero comprar|vou comprar|me manda proposta|preciso de|tenho interesse)\b/.test(text)
+    && !/\bnao\s+(?:quero|vamos|pode|vou|preciso|tenho)\b/.test(text);
   const commercialIntent: CrmCommercialIntent = code === 'CRM-RES-033' ? 'restriction'
     : code === 'CRM-RES-002' || code === 'CRM-RES-015' ? 'refusal'
     : paymentState !== 'none' ? 'payment'
@@ -95,9 +105,9 @@ export function deriveCommercialSignals(context: CrmAiContext, resultCode: strin
     // explícitas de preço/prazo/disponibilidade são dúvidas informativas, não
     // objeções presumidas apenas por conterem palavras temáticas amplas.
     : code === 'CRM-RES-010' || code === 'CRM-RES-012' ? 'objection'
+    : explicitObjection ? 'objection'
     : explicitInformationRequest ? 'information_request'
-    : /\b(caro|preco|prazo|quantidade|entrega|condicao|disponibilidade)\b/.test(text) ? 'objection'
-    : code === 'CRM-RES-001' || /\b(quero fechar|quero comprar|me manda proposta|preciso de|tenho interesse)\b/.test(text) ? 'interest'
+    : code === 'CRM-RES-001' || explicitPurchaseInterest ? 'interest'
     : 'unknown';
   return { commercialIntent, paymentState, hasPriorPurchase };
 }
