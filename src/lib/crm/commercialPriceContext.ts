@@ -141,6 +141,7 @@ type ResolvedBudgetProduct={family:typeof FAMILIES[number];table:OfficialTable;u
 /** Preserve an explicitly fixed line; allocate only the remaining goods budget. */
 export function parseCrmMixedBudgetQuestion(message:string):{fixed:BudgetProduct&{qty:number};flexible:BudgetProduct;budgetCents:number}|null{
   const t=normalize(message).trim().replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor');
+  if(/\b(?:frete|desconto|parcelamento|estoque|entrega|disponibilidade|pagamento)\b/.test(t))return null;
   const m=/^com\s+r\$\s*(\d{1,7})(?:,(\d{1,2}))?,?\s+quero\s+(\d{1,6})\s+(unidades?|bandejas?)\s+de\s+([a-z0-9 ]+?)\s+e\s+o\s+restante\s+em\s+(unidades|bandejas)\s+de\s+([a-z0-9 ]+?)\s*[.?!]?$/.exec(t);
   if(!m)return null;
   const budgetCents=Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'));
@@ -186,7 +187,7 @@ function budgetCandidates(rows:CrmCommercialPriceRow[],product:ResolvedBudgetPro
   return candidates.sort((a,b)=>b.qty-a.qty);
 }
 const budgetLineText=(product:ResolvedBudgetProduct,line:BudgetCandidate)=>
-  line.qty+' '+(product.unit==='unit'?'unidades':'bandejas')+' a '+currency(line.unitCents/100)+' = '+currency(line.totalCents/100);
+  line.qty+' '+(product.unit==='unit'?(line.qty===1?'unidade':'unidades'):(line.qty===1?'bandeja':'bandejas'))+' a '+currency(line.unitCents/100)+' = '+currency(line.totalCents/100);
 const budgetCaveat='. Subtotais somente de produtos; confirmar composição, disponibilidade, frete e condição negociada antes de apresentar proposta.';
 
 /** Goods subtotal only; not a commitment, stock reservation, freight or special price. */
@@ -203,7 +204,8 @@ export function getOfficialWhatsappBudgetAlternatives(
     if(!fixedLine)return null;
     const fixedText=fixed.family.label+': '+budgetLineText(fixed,fixedLine);
     const remaining=mixed.budgetCents-fixedLine.totalCents;
-    if(remaining<=0)return fixedText+'. A quantidade fixa não deixa orçamento para o outro produto; conferir com o cliente antes de alterar a composição.'+budgetCaveat;
+    if(remaining<0)return fixedText+'. A quantidade fixa ultrapassa o orçamento informado em '+currency(-remaining/100)+' e não deixa orçamento para o outro produto; conferir com o cliente antes de alterar a composição'+budgetCaveat;
+    if(remaining===0)return fixedText+'. A quantidade fixa não deixa orçamento para o outro produto; conferir com o cliente antes de alterar a composição'+budgetCaveat;
     const candidates=budgetCandidates(rows,flexible,remaining,today);
     if(!candidates)return null;
     if(!candidates.length)return fixedText+'. Não foi encontrada quantidade inteira do segundo produto dentro do saldo de '+currency(remaining/100)+'. Preserve a quantidade fixa e confira a composição com o cliente'+budgetCaveat;
