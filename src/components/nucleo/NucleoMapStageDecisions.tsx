@@ -11,7 +11,7 @@ type Projection={stages:Stage[];options:Option[];reason?:string};
 const labels:Record<string,string>={atendido:"Atendido",parcialmente_atendido:"Parcialmente atendido",nao_atendido:"Não atendido",autorizado:"Autorizado"};
 const label=(o:Option)=>o.kind==="scope"?"Autorizar continuidade dentro do escopo":o.kind==="revoke_scope"?"Revogar autorização de escopo":o.kind==="authorize"?"Autorizar trabalho "+o.code:o.kind==="evaluate"?"Avaliar entrega "+o.code:"Autorizar publicação "+o.code;
 const isDeployment=(a:Act)=>a.act==="autorizar_implantacao_s1"||a.act.startsWith("implantar_etapa:");
-const actLabel=(a:Act)=>a.act==="autorizar_escopo:S4"?"Escopo de continuidade":a.act==="revogar_escopo:S4"?"Revogação do escopo":isDeployment(a)?"Publicação":a.act.startsWith("autorizar_")?"Desenvolvimento":"Avaliação";
+const actLabel=(a:Act)=>a.act.startsWith("autorizar_escopo:S4")?"Escopo de continuidade":a.act.startsWith("revogar_escopo:S4")?"Revogação do escopo":isDeployment(a)?"Publicação":a.act.startsWith("autorizar_")?"Desenvolvimento":"Avaliação";
 export function stageActCode(a:Pick<Act,"act">){return a.act==="avaliar_s0"?"S0":["autorizar_s1","avaliar_s1","autorizar_implantacao_s1"].includes(a.act)?"S1":a.act.split(":")[1]||"";}
 export function stageSummary(stage:Stage,history:Act[],options:Option[]){
  const pending=options.filter(o=>o.code===stage.code&&o.kind!=="scope"&&o.kind!=="revoke_scope");
@@ -76,7 +76,7 @@ export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontI
  <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo esta decisão e seus limites. Registro imutável.</label>
  <Button className="min-h-11 h-auto whitespace-normal w-full sm:w-auto rounded-full bg-[#1a73e8] text-white" disabled={busy||!confirmed||note.trim().length<10||(option.kind==="evaluate"&&!choice)} onClick={()=>void submit()}>{busy?"Registrando…":label(option)}</Button>
  </div>}
- {acts.some(a=>a.act.startsWith("revogar_escopo:S4"))&&!scopeOptions.length&&<p className="text-sm text-muted-foreground">Autorização de continuidade revogada. Permanecem as decisões por entrega.</p>}
+ {acts.find(a=>/^(autorizar|revogar)_escopo:S4/.test(a.act))?.act.startsWith("revogar_escopo:S4")&&<p className="text-sm text-muted-foreground">Autorização de continuidade revogada. Permanecem as decisões por entrega.</p>}
  {data&&acts.length>0&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Histórico de decisões ({acts.length})</summary><div className="mt-3 space-y-2">{acts.map(a=><details key={a.act} className="rounded-md border p-2"><summary className="cursor-pointer text-sm">{stageActCode(a)||a.act} · {actLabel(a)}: {labels[a.outcome]||a.outcome} · {new Date(a.decided_at).toLocaleString("pt-BR")}</summary><p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{a.scope}{"\n"}{a.note}</p></details>)}</div></details>}
  <Button variant="ghost" size="sm" disabled={busy} onClick={()=>{setError("");void load().catch(e=>setError(e.message));}}>Atualizar etapas</Button>
  </section>;
