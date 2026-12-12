@@ -221,6 +221,33 @@ async function run() {
   const occurrence=proposalContext('Pode fechar');occurrence.lastResult={code:'CRM-RES-024'} as any;
   assert((await classify(occurrence)).code===null,'existing occurrence keeps its route');
 
+
+  // CRM19: explicit manifestations about the verified order; no new writer.
+  const feedbackCtx=(text:string,code='CRM-RES-021',prior='Gostaria de saber se o pedido PED-12345 chegou direitinho e se está tudo certo com os produtos?'):CrmAiContext=>({
+    ...proposalContext(text,prior),lastResult:{code,label:'Resultado anterior',description:''},lastResultAt:'2026-12-12T11:00:00Z',
+    linkedOrderReference:{orderId:'o1',number:'PED-12345',resultAt:'2026-12-12T11:00:00Z'}
+  });
+  const received=await classify(feedbackCtx('Chegou direitinho!'));
+  assert(received.code==='CRM-RES-023'&&received.evidenceQuotes[0]==='Chegou direitinho!','literal receipt linked to previous question');
+  const issue=await classify(feedbackCtx('Ainda não recebi'));
+  assert(issue.code==='CRM-RES-024'&&issue.reason.includes('Operações'),'nonreceipt is an occurrence, not received');
+  assert((await recommendCrmNextAction(feedbackCtx('Ainda não recebi'),issue.code!))?.nextActionCode==='CRM-PA-017','reuse canonical occurrence follow-up');
+  assert((await classify(feedbackCtx('Adorei os produtos'))).code==='CRM-RES-026','positive experience distinct from receipt');
+  assert((await classify(feedbackCtx('Não gostei dos produtos'))).code==='CRM-RES-028','negative experience without invented cause');
+  assert((await classify(feedbackCtx('Quero reposição'))).code==='CRM-RES-032','explicit replacement request');
+  assert((await classify(feedbackCtx('Meu estoque está baixo'))).code==='CRM-RES-031','low stock does not imply purchase');
+  assert((await classify(feedbackCtx('O problema foi resolvido','CRM-RES-024','O problema do pedido PED-12345 foi resolvido?'))).code==='CRM-RES-025','explicit resolution after occurrence');
+  assert((await classify(feedbackCtx('O problema foi resolvido'))).code===null,'no closure without previous occurrence');
+  assert((await classify(feedbackCtx('Adorei os produtos','CRM-RES-024'))).code===null,'satisfaction does not close open issue');
+  assert((await classify(feedbackCtx('O pedido PED-98765 chegou direitinho'))).code===null,'different order not associated');
+  assert((await classify(feedbackCtx('Chegou direitinho','CRM-RES-021','Olá! Tudo bem?'))).code===null,'no generic reference inferred');
+  assert((await classify({...feedbackCtx('Chegou direitinho'),linkedOrderReference:undefined})).code===null,'no verified order, no local classification');
+  assert((await classify(feedbackCtx('Sim'))).code===null,'short ambiguous answer not upgraded');
+  assert((await classify(feedbackCtx('Chegou direitinho?'))).code===null,'question is not confirmation');
+  const audioFeedback=feedbackCtx('Chegou direitinho');audioFeedback.messages[1].contentAvailability='audio_untranscribed';
+  assert((await classify(audioFeedback)).code===null,'untranscribed audio not interpreted');
+  const staleFeedback=feedbackCtx('Chegou direitinho');staleFeedback.lastResultAt='2026-10-01T12:00:00Z';staleFeedback.linkedOrderReference!.resultAt=staleFeedback.lastResultAt;
+  assert((await classify(staleFeedback)).code===null,'stale reference not reused');
   // Fluxo completo com invoke simulado
   const suggestion = await suggestCrmResult('c1', 'conv1', {
     sources,

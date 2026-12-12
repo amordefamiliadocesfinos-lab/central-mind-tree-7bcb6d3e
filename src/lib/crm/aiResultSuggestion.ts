@@ -13,6 +13,7 @@ import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isCrmPixKeyRequest } from './aiReplySuggestion';
 import { deriveCrmCommercialDirection, canUseCrmSalesContext } from './commercialDirection';
 import { currentCrmProposalDecision } from './recentCommercialReference';
+import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 
 /**
  * Limiar operacional já usado pela decisão de comunicação para marcar
@@ -276,6 +277,11 @@ export async function suggestCrmResultFromContext(
   context: CrmAiContext,
   invokeFn?: (context: CrmAiContext) => Promise<any>,
 ): Promise<CrmResultSuggestion> {
+  const feedback=recognizeLinkedPostSaleFeedback(context);
+  if(feedback){
+    const canonical=getCanonicalResult(feedback.code);
+    if(canonical)return {code:canonical.code,label:canonical.label,confidence:0.9,reason:feedback.reason,evidenceQuotes:[feedback.evidence]};
+  }
   const explicitProposal=suggestExplicitCrmProposalResult(context);
   if(explicitProposal)return explicitProposal;
   const invoke = invokeFn ?? (async (ctx: CrmAiContext) => {
