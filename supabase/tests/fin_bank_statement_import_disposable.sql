@@ -171,4 +171,63 @@ BEGIN
  BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'fixture.csv','csv',rows); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid statement category' THEN RAISE; END IF; END;
  IF (SELECT count(*) FROM financial_entries)<>before_entries OR (SELECT count(*) FROM financial_movements)<>before_movements OR (SELECT current_balance FROM financial_accounts WHERE id=b)<>balance THEN RAISE EXCEPTION 'rejection changed facts'; END IF;
 END $test$;
+
+\ir ../../drizzle/migrations/0063_fin_op03_bank_statement_evidence.sql
+DO $evidence$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; actor uuid; other uuid; d date:=(now() AT TIME ZONE 'America/Sao_Paulo')::date-2; e uuid; m uuid; m2 uuid; gross uuid; fee uuid; ids uuid[]:=ARRAY[]::uuid[]; hs text[]:=ARRAY[]::text[]; br jsonb; rows jsonb:='[]'; groups jsonb:='[]'; result jsonb; bal numeric; ne int; nm int; origins jsonb; i int; v numeric; h text;
+BEGIN
+ SELECT auth_user_id INTO actor FROM app_admin_capabilities WHERE capability='finance_g3_owner';
+ SELECT id INTO other FROM auth.users WHERE id<>actor;
+ PERFORM set_config('fixture.uid',actor::text,true);
+ IF has_function_privilege('anon','public.fin_e3_associate_statement_evidence_v1(uuid,text,text,jsonb)','EXECUTE') OR has_table_privilege('authenticated','public.fin_bank_statement_evidence_groups','INSERT') OR has_function_privilege('authenticated','public.fin_e3_import_statement_batch_legacy_v1(uuid,text,text,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'evidence ACL leak'; END IF;
+ -- Existing purchase, two payments sharing the same origin. Documentary only.
+ INSERT INTO financial_entries(type,description,value,due_date,account_id,purchase_order_id) VALUES('pagar','Compra vinculada',1454.20,d,b,gen_random_uuid()) RETURNING id INTO e;
+ INSERT INTO financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,1335,d) RETURNING id INTO m;
+ INSERT INTO financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,119.20,d) RETURNING id INTO m2;
+ FOR i IN 1..2 LOOP
+  v:=CASE WHEN i=1 THEN 1335 ELSE 119.20 END;
+  h:=fin_e3_card_private.statement_hash(b,d,v,'pagar','Compra','purchase-'||i);
+  groups:=groups||jsonb_build_array(jsonb_build_object('bank_rows',jsonb_build_array(jsonb_build_object('hash',h,'movement_date',d,'value',v,'type','pagar','description','Compra','external_id','purchase-'||i)),'movement_ids',jsonb_build_array(CASE WHEN i=1 THEN m ELSE m2 END)));
+ END LOOP;
+ -- Net receipt, including opposite-direction retained fee.
+ INSERT INTO financial_entries(type,description,value,due_date,account_id,order_id) VALUES('receber','Venda vinculada',129.41,d,b,gen_random_uuid()) RETURNING id INTO e;
+ INSERT INTO financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,129.41,d) RETURNING id INTO gross;
+ INSERT INTO financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Taxa retida',5.16,d,b) RETURNING id INTO e;
+ INSERT INTO financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,5.16,d) RETURNING id INTO fee;
+ h:=fin_e3_card_private.statement_hash(b,d,124.25,'receber','Crédito líquido','net');
+ groups:=groups||jsonb_build_array(jsonb_build_object('bank_rows',jsonb_build_array(jsonb_build_object('hash',h,'movement_date',d,'value',124.25,'type','receber','description','Crédito líquido','external_id','net')),'movement_ids',jsonb_build_array(gross,fee)));
+ -- Equal-value distinct external IDs. No invented individual mapping.
+ FOR i IN 1..4 LOOP
+  INSERT INTO financial_entries(type,description,value,due_date,account_id) VALUES('pagar','Pix gestor',10,d,b) RETURNING id INTO e;
+  INSERT INTO financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,10,d) RETURNING id INTO m;
+  ids:=array_append(ids,m);
+  h:=fin_e3_card_private.statement_hash(b,d,10,'pagar','Pix gestor','pix-'||i);
+  hs:=array_append(hs,h);
+  rows:=rows||jsonb_build_array(jsonb_build_object('hash',h,'movement_date',d,'value',10,'type','pagar','description','Pix gestor','external_id','pix-'||i));
+ END LOOP;
+ groups:=groups||jsonb_build_array(jsonb_build_object('bank_rows',rows,'movement_ids',to_jsonb(ids)));
+ SELECT count(*) INTO ne FROM financial_entries;SELECT count(*) INTO nm FROM financial_movements;SELECT current_balance INTO bal FROM financial_accounts WHERE id=b;
+ SELECT jsonb_agg(to_jsonb(e)-'updated_at' ORDER BY e.id) INTO origins FROM financial_entries e;
+ PERFORM set_config('fixture.uid',other::text,true);
+ BEGIN PERFORM public.fin_e3_associate_statement_evidence_v1(b,'fixture.ofx','ofx',groups);RAISE EXCEPTION 'unexpected success';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ PERFORM set_config('fixture.uid',actor::text,true);
+ -- Malformed last group must roll back the earlier valid ones.
+ BEGIN
+  PERFORM public.fin_e3_associate_statement_evidence_v1(b,'fixture.ofx','ofx',jsonb_set(groups,'{3,movement_ids}',jsonb_build_array(ids[1])));
+  RAISE EXCEPTION 'unexpected success';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'invalid group cardinality' THEN RAISE; END IF;END;
+ IF EXISTS(SELECT 1 FROM fin_bank_statement_evidence_groups) THEN RAISE EXCEPTION 'partial documentary batch';END IF;
+ result:=public.fin_e3_associate_statement_evidence_v1(b,'fixture.ofx','ofx',groups);
+ IF (result->>'count')::int<>4 OR (SELECT count(*) FROM fin_bank_statement_evidence_rows)<>7 OR (SELECT count(*) FROM fin_bank_statement_evidence_movements)<>8 THEN RAISE EXCEPTION 'evidence counts'; END IF;
+ IF (SELECT count(*) FROM financial_entries)<>ne OR (SELECT count(*) FROM financial_movements)<>nm OR (SELECT current_balance FROM financial_accounts WHERE id=b)<>bal OR (SELECT jsonb_agg(to_jsonb(e)-'updated_at' ORDER BY e.id) FROM financial_entries e) IS DISTINCT FROM origins THEN RAISE EXCEPTION 'evidence changed origins or cash'; END IF;
+ IF (SELECT count(*) FROM financial_movements WHERE id=ANY(ids) AND import_hash IS NOT NULL)<>0 THEN RAISE EXCEPTION 'invented individual identity'; END IF;
+ result:=public.fin_e3_associate_statement_evidence_v1(b,'fixture.ofx','ofx',groups);
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(result->'groups') x WHERE (x->>'replayed')::boolean IS DISTINCT FROM true) THEN RAISE EXCEPTION 'replay not idempotent'; END IF;
+ IF jsonb_array_length(public.fin_e3_statement_evidence_state_v1(b,hs,d,d)->'hashes')<>4 THEN RAISE EXCEPTION 'evidence lookup mismatch'; END IF;
+ -- Old writer cannot duplicate grouped bank evidence.
+ BEGIN
+  PERFORM public.fin_e3_import_statement_batch_v1(b,'fixture.ofx','ofx',jsonb_build_array((rows->0)||jsonb_build_object('mode','new')));
+  RAISE EXCEPTION 'unexpected success';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'movimento ou documento já associado; releia o extrato' THEN RAISE;END IF;END;
+END $evidence$;
 ROLLBACK;
