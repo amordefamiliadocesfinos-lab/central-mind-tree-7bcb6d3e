@@ -31,7 +31,7 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
 import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
-import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
+import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
@@ -157,6 +157,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const proposalDraftItems=items.length?items:preparedProposalItems??[];
   const integratedProposal=proposalReference&&channel==='whatsapp'
     ?buildAcceptedProposalDraftPatch(proposalReference,proposalDraftItems,products,variants,{discount,shipping,paymentMethod,paymentStatus}):null;
+  const proposalReview=proposalReference&&channel==='whatsapp'
+    ?reviewAcceptedProposalDraft(proposalReference,items,products,variants,{discount,shipping,paymentMethod,paymentStatus}):null;
   const applyIntegratedProposal=()=>{
     if(!proposalReference||!integratedProposal?.ok||saving||proposalReading)return;
     setItems(integratedProposal.items);
@@ -827,6 +829,19 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           <PendingOrderDocumentsFields value={pendingDocuments} onChange={setPendingDocuments} />
           </section>
 
+          {proposalReview&&<section className="space-y-2 rounded-xl border p-3 sm:p-4" aria-label="Conferência da proposta aceita">
+            <h3 className="text-sm font-semibold">Conferência da proposta aceita</h3>
+            <p className="text-xs text-muted-foreground">Comparação com os campos atuais do formulário. Não altera valores, não confirma pagamento e não impede ajustes comerciais legítimos.</p>
+            <p className="text-xs font-medium" aria-live="polite">{proposalReview.differences?proposalReview.differences+' diferença(s) para conferir.':'Nenhuma diferença nos campos comparáveis.'} {proposalReview.unverified>0?proposalReview.unverified+' campo(s) sem confirmação ou referência comparável.':''}</p>
+            <div className="space-y-1 text-xs">
+              {proposalReview.rows.map((row,i)=><div key={i} className="grid grid-cols-1 gap-1 border-t py-2 sm:grid-cols-3 sm:gap-2">
+                <span className="font-medium break-words">{row.label}</span>
+                <span className="break-words"><span className="text-muted-foreground">Proposta: </span>{row.expected}</span>
+                <span className="break-words"><span className="text-muted-foreground">Venda: </span>{row.actual} <span className={row.status==='difference'?'font-medium text-amber-700 dark:text-amber-300':row.status==='match'?'text-emerald-700 dark:text-emerald-300':'text-muted-foreground'}>· {row.status==='difference'?'Diferença':row.status==='match'?'Igual':'A conferir'}</span></span>
+              </div>)}
+            </div>
+            <p className="text-xs text-muted-foreground">A situação financeira, a disponibilidade e a logística continuam sujeitas à conferência existente.</p>
+          </section>}
           <div className="flex items-center justify-between rounded-md border bg-muted/30 px-3 py-2 text-sm">
             <span>Subtotal {formatCurrency(subtotal)} · desconto {formatCurrency(discount)} · frete {formatCurrency(shipping)}</span>
             <strong>{formatCurrency(total)}</strong>
