@@ -456,3 +456,67 @@ export function acceptedProposalSalePatch(line:AcceptedCrmProposalLine,product:P
   if(line.unit==='unit'&&p?.composition_mode==='composite')return null;
   return {commercial_quantity:line.quantity,quantity:line.quantity,unit_price:line.unitCents/100,_unit_price_text:undefined};
 }
+
+
+type ProposalDraftItem={product_id:string;variant_id?:string|null;quantity:number;commercial_quantity:number;unit_price:number;commercial_presentation:ProposalSalePresentation|null;_unit_price_text?:string};
+type ProposalDraftConditions={discount:number;shipping:number;paymentMethod:string;paymentStatus:string};
+/** Create editable identities only in an empty form; never guess a flavor or
+ * a presentation. A named flavor must resolve uniquely in the active catalog. */
+export function prepareAcceptedProposalItems(reference:AcceptedCrmProposalReference,products:ProposalSaleIdentity[],variants:ProposalSaleVariant[]){
+  if(!reference.lines.length)return null;
+  const items:ProposalDraftItem[]=[];
+  for(const line of reference.lines){
+    const matches=products.filter(p=>p.name===line.productName);
+    if(matches.length!==1)return null;
+    const product=matches[0];
+    const matchingVariants=line.variantLabel?variants.filter(v=>v.product_id===product.id&&v.variant_name&&normalize(v.variant_name).trim()===line.variantLabel):[];
+    if(line.variantLabel&&matchingVariants.length!==1)return null;
+    const item:ProposalDraftItem={product_id:product.id,variant_id:matchingVariants[0]?.id??null,quantity:line.quantity,commercial_quantity:line.quantity,unit_price:0,commercial_presentation:null};
+    const variant=matchingVariants[0];
+    // A direct line whose identity is already complete may use the literal price.
+    const patch=acceptedProposalSalePatch(line,product,variant,item);
+    items.push(patch?{...item,...patch}:item);
+  }
+  return items;
+}
+
+/** Pure preview of a bulk application to the existing sale draft. Every
+ * negotiated line must correspond to one selected identity. No writer,
+ * default price, shipping-cost inference or receipt-status change. */
+export function buildAcceptedProposalDraftPatch<T extends ProposalDraftItem>(
+  reference:AcceptedCrmProposalReference,items:readonly T[],products:ProposalSaleIdentity[],variants:ProposalSaleVariant[],conditions:ProposalDraftConditions,
+):{ok:true;items:T[];discount?:number;shipping?:number;paymentMethod?:string;negotiatedTotal?:string;subtotalCents:number;totalCents:number}|{ok:false;reason:string}{
+  const fail=(reason:string)=>({ok:false as const,reason});
+  if(!reference.lines.length||items.length!==reference.lines.length)return fail('Confira uma linha do formulário para cada produto da proposta.');
+  const seen=new Set<string>();
+  const next:T[]=[];
+  for(const item of items){
+    const matchingProducts=products.filter(p=>p.id===item.product_id);
+    const product=matchingProducts.length===1?matchingProducts[0]:undefined;
+    const line=reference.lines.find(l=>l.productName===product?.name);
+    if(!line||seen.has(line.productName))return fail('Confira os produtos do formulário: não pode haver linha extra ou duplicada nesta aplicação.');
+    const matches=variants.filter(v=>v.id===item.variant_id&&v.product_id===item.product_id);
+    const patch=acceptedProposalSalePatch(line,product,matches.length===1?matches[0]:undefined,item);
+    if(!patch)return fail('Confira a variante e a apresentação de '+line.label+' antes de aplicar a proposta.');
+    seen.add(line.productName);next.push({...item,...patch});
+  }
+  const subtotalCents=reference.lines.reduce((sum,l)=>sum+l.quantity*l.unitCents,0);
+  if(!Number.isSafeInteger(subtotalCents)||reference.lines.some(l=>l.totalCents!==l.quantity*l.unitCents))return fail('Os valores dos itens não conciliam.');
+  const cents=(value:number)=>Number.isFinite(value)&&value>=0&&Number.isSafeInteger(Math.round(value*100))?Math.round(value*100):null;
+  const terms=reference.terms;
+  const shippingCents=terms?.shippingCents??cents(conditions.shipping);
+  const discountCents=terms?.discountCents??cents(conditions.discount);
+  if(shippingCents===null||discountCents===null||!Number.isSafeInteger(shippingCents)||!Number.isSafeInteger(discountCents)||shippingCents<0||discountCents<0)return fail('Confira frete e desconto do formulário.');
+  const totalCents=subtotalCents+shippingCents-discountCents;
+  if(!Number.isSafeInteger(totalCents)||totalCents<0)return fail('Confira o total da venda.');
+  if(terms&&(terms.productsOnly?subtotalCents:totalCents)!==terms.totalCents)return fail('O total da proposta não coincide com os campos atuais. Confira as condições não informadas antes de aplicar.');
+  const method=terms?.paymentMethod;
+  const paymentMethod=method==='cartao de credito'||method==='cartao de debito'?'cartao':method;
+  if(paymentMethod&&!['pix','dinheiro','cartao','boleto'].includes(paymentMethod))return fail('Confira a forma de pagamento.');
+  if(paymentMethod&&conditions.paymentStatus==='pago'&&conditions.paymentMethod!==paymentMethod)return fail('A forma indicada diverge do recebimento informado. Confira o pagamento antes de aplicar.');
+  return {ok:true,items:next,subtotalCents,totalCents,
+    ...(terms?.discountCents!==undefined?{discount:discountCents/100}:{}),
+    ...(terms?.shippingCents!==undefined?{shipping:shippingCents/100}:{}),
+    ...(paymentMethod?{paymentMethod}:{}),
+    ...(terms&&!terms.productsOnly?{negotiatedTotal:(terms.totalCents/100).toFixed(2)}:{})};
+}
