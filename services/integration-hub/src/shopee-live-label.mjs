@@ -95,6 +95,7 @@ export function createShopeeLabelSynchronizer({
   readTracking = getTrackingNumber,
   createDocument = createShippingDocument,
   prepareMissingDocument = false,
+  recoverUnconfirmedPrepare = false,
   onStage = () => {},
   uploadFetch = globalThis.fetch, fetchImpl = globalThis.fetch,
 } = {}) {
@@ -280,6 +281,21 @@ export function createShopeeLabelSynchronizer({
     onStage('storage_prepare');
     const stage = await callCore({ action: 'shopee.shipping_label.prepare', data: metadata });
     if (!stage?.ok || stage.payload?.status !== 'ok') {
+      // Storage can refuse a new signed upload URL for an existing immutable
+      // object. Reuse the existing commit: Core checks exact path, PDF bytes,
+      // size and SHA-256 before attaching. Never overwrite or create again.
+      if (recoverUnconfirmedPrepare && stage?.status === 503) {
+        onStage('storage_commit');
+        const recovered = await callCore({ action: 'shopee.shipping_label.commit', data: metadata });
+        if (recovered?.ok && recovered.payload?.status === 'ok') {
+          return {
+            ok: true, code: recovered.payload.already_exists ? 'already_available' : 'label_attached',
+            document_id: recovered.payload.document_id,
+            document_type: 'shipping_label', mime_type: 'application/pdf',
+          };
+        }
+        return { ok: false, code: 'core_label_prepare_recovery_failed' };
+      }
       return { ok: false, code: 'core_label_prepare_failed' };
     }
     if (stage.payload.already_exists === true) {
