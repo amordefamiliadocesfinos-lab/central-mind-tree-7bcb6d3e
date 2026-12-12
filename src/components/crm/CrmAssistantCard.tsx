@@ -7,7 +7,7 @@ import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect, useState } from 'react';
 import { canPrepareCrmNextActionReview, type CrmSuggestionReview } from '@/lib/crm/suggestionReview';
-import type { CrmResultSuggestion } from '@/lib/crm/aiResultSuggestion';
+import type { CrmResultSuggestion, CrmAnalysisFailure } from '@/lib/crm/aiResultSuggestion';
 import type { CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import type { CrmReplySuggestion } from '@/lib/crm/aiReplySuggestion';
 import type { CrmAssistantReplyPresentation } from '@/lib/crm/assistantReplyProvenance';
@@ -46,6 +46,7 @@ interface CrmAssistantCardProps {
   onPrepareReviewedReply?:()=>void;
   analysis: CrmAssistantAnalysis | null;
   error: boolean;
+  errorKind?: CrmAnalysisFailure;
   invalidated?: boolean;
   review?: CrmSuggestionReview;
   onRejectSuggestion?: (kind:keyof CrmSuggestionReview)=>void;
@@ -59,7 +60,7 @@ interface CrmAssistantCardProps {
 }
 
 export function CrmAssistantCard({
-  analyzing, analysis, error, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, reviewedGuidance, audioReviewPriority, onPrepareReviewedReply, onUseResult, onPrepareNextAction, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
+  analyzing, analysis, error, errorKind, invalidated, review, onRejectSuggestion, documentEvidence, documentContactType, documentMessages = [], onDismissDocumentEvidence, audioEvidence, onDismissAudioEvidence, videoEvidence, onDismissVideoEvidence, reviewedGuidance, audioReviewPriority, onPrepareReviewedReply, onUseResult, onPrepareNextAction, onUseReply, onDismiss, onRetry, onPreparePostSale, onPrepareRepurchase,
 }: CrmAssistantCardProps) {
   const [showProfileHelp, setShowProfileHelp] = useState(false);
   const [showRepurchaseDetails, setShowRepurchaseDetails] = useState(false);
@@ -182,9 +183,12 @@ export function CrmAssistantCard({
       )}
 
       {!analyzing && error && (
-        <div className="space-y-1.5">
-          <p className="text-muted-foreground">Não foi possível analisar o atendimento agora.</p>
-          <Button size="sm" variant="outline" className="h-7 text-sm" onClick={onRetry}>Tentar de novo</Button>
+        <div role="status" className="space-y-1.5">
+          {errorKind==='credits_exhausted'?<>
+            <p className="font-medium">Assistente indisponível — créditos de IA esgotados.</p>
+            <p className="text-muted-foreground">O gateway recusou a análise por falta de créditos (HTTP 402). Solicite ao responsável pelo workspace a regularização dos créditos. Você pode continuar o atendimento manualmente.</p>
+          </>:<p className="text-muted-foreground">Não foi possível analisar o atendimento agora.</p>}
+          <Button size="sm" variant="outline" className="h-7 text-sm" onClick={onRetry}>{errorKind==='credits_exhausted'?'Tentar após regularização':'Tentar de novo'}</Button>
         </div>
       )}
 
