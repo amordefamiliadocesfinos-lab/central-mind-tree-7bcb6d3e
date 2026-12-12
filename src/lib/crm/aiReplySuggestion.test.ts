@@ -2,7 +2,7 @@ import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeRepl
 import type { CrmAiContext } from './aiContext';
 import { isRecentIdenticalCrmOutbound } from './recentReplySimilarity';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
-import { recentCommercialReferences } from './recentCommercialReference';
+import { recentCommercialReferences, currentCrmProposalRevision } from './recentCommercialReference';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.4 — Resposta sugerida: ${message}`);
@@ -588,6 +588,40 @@ async function run() {
   assert(noQualification.reply===null,'canonical decision not overridden');
   const deferredQualification=await suggestCrmReplyFromContext(context({},[inbound('Revenda')]),{...qualificationOptions,decision:{...objectionDecision,commercialIntent:'deferred_decision'}});
   assert(deferredQualification.reply==='Vou conferir.','deferred decision not replaced with qualification');
+
+  // CRM19: explicit revision of the previous proposal preserves negotiated facts.
+  const previousQuote='Proposta: 50 trufas 30g e 1 bandeja de alfajor 60g. Total R$ 100,00.';
+  const revisionContext=(request:string)=>context({},[outbound(previousQuote),inbound(request)]);
+  for(const request of ['Pode mudar para 60 trufas 30g?','E se forem 60 trufas 30g, quanto fica?','Pode acrescentar 1 bandeja de alfajor 60g?','Pode retirar 1 bandeja de alfajor 60g da proposta?']){
+    const ref=currentCrmProposalRevision(revisionContext(request).messages);
+    assert(ref?.kind==='composition'&&ref.previous===previousQuote&&ref.requested===request,'explicit requested alteration retains original proposal');
+  }
+  assert(currentCrmProposalRevision(revisionContext('Mantém o mesmo valor?').messages)?.kind==='retain_value','explicit value continuity');
+  assert(currentCrmProposalRevision(context({},[outbound('Pedido confirmado. '+previousQuote),inbound('Pode mudar para 60 trufas 30g?')]).messages)===null,'confirmed order is not a proposal revision');
+  assert(currentCrmProposalRevision(context({},[outbound('Temos trufas 30g a R$ 1,30.'),inbound('Pode mudar para 60 trufas 30g?')]).messages)===null,'price mention without proposal reference not reused');
+  assert(currentCrmProposalRevision(context({},[outbound(previousQuote),inbound('Obrigado'),outbound('Bom dia!'),inbound('Pode mudar para 60 trufas 30g?')]).messages)===null,'do not resurrect a nonadjacent quote');
+  assert(currentCrmProposalRevision(context({},[{...outbound(previousQuote),createdAt:new Date(Date.now()-31*86400000).toISOString()},inbound('Pode mudar para 60 trufas 30g?')]).messages)===null,'old proposal outside current window');
+  assert(currentCrmProposalRevision(revisionContext('Pode retirar 1 bandeja de alfajor 60g?').messages)===null,'pickup ambiguity is not a removal');
+  assert(currentCrmProposalRevision(revisionContext('Pode mudar para 60 trufas 30g e qual o frete?').messages)===null,'mixed factual request not captured');
+  assert(currentCrmProposalRevision(context({},[outbound(previousQuote),{...inbound('Pode mudar para 60 trufas 30g?'),contentAvailability:'audio_untranscribed'}]).messages)===null,'untranscribed audio excluded');
+  let revisionPriceCalls=0,revisionModelCalls=0;
+  const revisionOptions={knowledgeFetcher:async()=>[],priceLookup:async()=>{revisionPriceCalls++;return 'Tabela';},invoke:async()=>{revisionModelCalls++;return {suggested_reply:'Vou conferir.',reason:'Conferir'};}};
+  const revisionDraft=await suggestCrmReplyFromContext(revisionContext('E se forem 60 trufas 30g, quanto fica?'),revisionOptions);
+  assert(revisionDraft.reply?.includes('alteração na proposta')&&revisionDraft.reason.includes(previousQuote)&&revisionDraft.reason.includes('Preserve os demais itens')&&!revisionDraft.reply.includes('R
+  const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
+  assert(empty.reply === null, 'H/I: resposta vazia vira null; nada é enviado automaticamente.');
+}
+
+run().then(() => console.log('aiReplySuggestion.test: OK'));
+)&&revisionPriceCalls===0&&revisionModelCalls===0,'preserve original terms, no automatic quote or commitment');
+  const retainDraft=await suggestCrmReplyFromContext(revisionContext('Mantém o mesmo valor?'),revisionOptions);
+  assert(retainDraft.reply?.includes('conferir se conseguimos manter')&&retainDraft.reason.includes(previousQuote),'maintain value request is not automatic approval');
+  const revisionFreight=await suggestCrmReplyFromContext(revisionContext('Pode mudar para 60 trufas 30g e qual o frete?'),revisionOptions);
+  assert(revisionFreight.reply===null&&!revisionFreight.reason.includes('Revisão de proposta'),'freight remains on its source route');
+  const noRevision=await suggestCrmReplyFromContext(revisionContext('Pode mudar para 60 trufas 30g?'),{...revisionOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+  assert(noRevision.reply===null&&!noRevision.reason.includes('Revisão de proposta'),'canonical no reply remains sovereign');
+  const supplierRevision=await suggestCrmReplyFromContext(context({contact:{...context().contact,relationshipType:'fornecedor'}},revisionContext('Pode mudar para 60 trufas 30g?').messages),revisionOptions);
+  assert(!supplierRevision.reason.includes('Revisão de proposta'),'supplier context not treated as customer sale');
   // M. Normalização nunca envia mensagem nem inventa texto.
   const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
   assert(empty.reply === null, 'H/I: resposta vazia vira null; nada é enviado automaticamente.');
