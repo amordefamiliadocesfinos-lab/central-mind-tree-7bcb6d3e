@@ -18,6 +18,9 @@ function fixture(){
  readConnection:async()=>({ok:true,payload:{shop_id:123,partner_id:2047685,access_token_expires_at:iso(N+120000),access_token_ciphertext:'fixture'}}),
  readDetail:async()=>success({order_list:[{order_sn:S,order_status:f.orderStatus,split_up:false,package_list:[{package_number:f.packageNumber,logistics_status:f.logistics}]}]}),
  call:async({action,data})=>{f.calls.push(action);assert.equal(data.channel_account_id,A);assert.equal(data.package_number,'PKG1');assert.equal(data.file_size,pdf.length);
+  if(action.endsWith('.prepare')&&f.prepareFailure){f.recoveryHash=data.sha256;if(f.pauseAfterPrepare)f.effect=null;return {ok:false,status:f.prepareFailure,payload:{error:'label_upload_prepare_failed'}};}
+  if(action.endsWith('.prepare'))f.preparedMetadata={...data};
+  else if(f.prepareFailure)assert.equal(data.sha256, f.recoveryHash);
   return action.endsWith('.prepare')?{ok:true,payload:{status:'ok',upload_url:'https://xkskyutmtlhivvpfxkjg.supabase.co/storage/v1/object/upload/sign/shopee-labels/a.pdf?token=fixture'}}:
    f.loseCommit?null:{ok:true,payload:{status:'ok',document_id:O}};
  },
@@ -74,4 +77,19 @@ test('D11 label exceptions identify exact stage without leaking error message or
   const r=await f.run(scope);assert.equal(r.ok,false);assert.equal(r.code,code);assert.equal(r.effects,0);assert.equal(r.reconciliationRequired,false);
   assert.equal(JSON.stringify(r).includes('signed-url-sensitive-fixture'),false);assert.deepEqual(f.calls,calls);
  }
+});
+
+test('R1.13 label recovery commits existing immutable PDF after prepare 503 without upload or another Shopee claim',async()=>{
+ const f=fixture();f.prepareFailure=503;const r=await f.run(scope);
+ assert.equal(r.ok,true);assert.equal(r.documentId,O);assert.equal(r.effects,0);
+ assert.deepEqual(f.calls,['download','shopee.shipping_label.prepare','shopee.shipping_label.commit']);
+});
+test('R1.13 label recovery cannot attach absent or mismatched PDF, or bypass revoked scope',async()=>{
+ const f=fixture();f.prepareFailure=503;f.loseCommit=true;const r=await f.run(scope);
+ assert.equal(r.ok,false);assert.equal(r.code,'core_label_prepare_recovery_failed');assert.equal(r.reconciliationRequired,true);
+ assert.deepEqual(f.calls,['download','shopee.shipping_label.prepare','shopee.shipping_label.commit']);
+ const g=fixture();g.prepareFailure=503;g.pauseAfterPrepare=true;const v=await g.run(scope);assert.equal(v.ok,false);
+ assert.deepEqual(g.calls,['download','shopee.shipping_label.prepare']);
+ const h=fixture();h.prepareFailure=409;assert.equal((await h.run(scope)).code,'core_label_prepare_failed');
+ assert.deepEqual(h.calls,['download','shopee.shipping_label.prepare']);
 });
