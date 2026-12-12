@@ -423,6 +423,12 @@ async function suggestCrmReplyCore(
     }
     const question = pending.join(' ').trim();
     const normalized = question.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    // Preserva o pedido explícito de dados Pix junto ao preço, sem confundir
+    // 'qual valor no Pix?' com solicitação de chave nem antecipar pagamento.
+    const asksPixData = isCrmPixKeyRequest(context.messages) && (
+      /\b(?:chave|dados)\s+(?:(?:do|de)\s+)?pix\b|\bqual\s+(?:e\s+)?(?:o\s+)?pix\b|\b(?:manda|mande|mandar|envia|envie|enviar|passa|passe|passar|informa|informe|informar)\s+(?:(?:me|a|o|os)\s+){0,2}pix\b/.test(normalized)
+      || isPixPaymentMethodChoice(context.messages)
+    );
     // Não converter uma pergunta de frete, estoque, prazo ou desconto em cotação.
     if (!/\b(frete|estoque|disponibilidade|prazo|desconto|promocao)\b/.test(normalized)) {
       try {
@@ -430,7 +436,7 @@ async function suggestCrmReplyCore(
         // pela tabela padrão. Preserve a referência para revisão do operador.
         const prior = [...context.messages.slice(0,-pending.length)].reverse().find(m=>m.direction==='outbound' && /\bR\$\s*\d/i.test(m.content) && /\b(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pé de moça)\b/i.test(m.content));
         if(prior && /\b(?:mesmo|anterior|combinad[oa]|or[cç]amento|mant[eé]m|mantido|aquele)\b/i.test(question)){
-          const reason='Já existe condição comercial comunicada nesta conversa. Confira se a solicitação se refere à mesma proposta antes de substituir o valor pela tabela vigente. Referência: '+prior.content.slice(0,500);
+          const reason='Já existe condição comercial comunicada nesta conversa. Confira se a solicitação se refere à mesma proposta antes de substituir o valor pela tabela vigente. Referência: '+prior.content.slice(0,500)+(asksPixData?' O cliente também solicitou dados Pix; preserve a condição negociada e confira o total antes de orientar o pagamento.':'');
           return {reply:null,message:null,reason,rationale:reason,tone:null,intent:'none',length:'short'};
         }
         const quote = await (options?.priceLookup ?? lookupOfficialWhatsappPriceQuote)(question);
@@ -446,13 +452,24 @@ async function suggestCrmReplyCore(
             const methods=await lookupCommercialInstructions(question,context.conversation?.platformId??null,options?.knowledgeFetcher??defaultCrmKnowledgeFetcher);
             productText+=' '+(methods?.reply&&!hasUnverifiedPaymentCredentials(methods.reply)?methods.reply:'Preciso conferir as formas de pagamento vigentes.');
           }
+          if (asksPixData) {
+            // C2 permanece a única fonte de dados Pix. A sugestão não é uma
+            // cobrança; o operador deve confirmar o total e disponibilidade.
+            let officialPix: string | null = null;
+            try {
+              officialPix = selectOfficialPixAnswer(await (options?.knowledgeFetcher ?? defaultCrmKnowledgeFetcher)(context.conversation?.platformId ?? null));
+            } catch { /* Sem fonte oficial, não gerar identificadores. */ }
+            productText += officialPix
+              ? ' Antes de efetuar o pagamento, vamos confirmar a disponibilidade e o valor total. Dados oficiais para Pix: ' + officialPix
+              : ' Sobre o Pix, vou conferir os dados oficiais antes de orientar o pagamento.';
+          }
           const reply = 'Olá! ' + quote + '.' + productText
             + ' Os valores são para atendimento direto pelo WhatsApp, sujeitos à confirmação da disponibilidade.'
             + (requestedQuantity(question)!==null || /\b(?:revenda|atacado|pedido minimo|quantidade minima|tabela)\b/.test(normalized) ? '' : ' Qual quantidade você pretende comprar?');
           return {
             reply, message: reply,
-            reason: 'Preço por quantidade consultado na tabela WhatsApp aprovada e vigente nos produtos ativos.',
-            rationale: 'Fonte comercial oficial consultada ao preparar a resposta; nenhum preço gerado pela IA.',
+            reason: 'Preço por quantidade consultado na tabela WhatsApp aprovada e vigente nos produtos ativos.' + (asksPixData ? ' Pedido de dados Pix também considerado; conferir total e disponibilidade antes do pagamento.' : ''),
+            rationale: 'Fonte comercial oficial consultada ao preparar a resposta; nenhum preço gerado pela IA.' + (asksPixData ? ' Dados Pix somente da fonte C2 oficial, quando disponível.' : ''),
             tone: 'objetivo', intent: 'answer', length: 'medium',
           };
         }
