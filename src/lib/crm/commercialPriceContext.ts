@@ -1,6 +1,9 @@
 import { supabase } from '@/integrations/supabase/client';
 import { validateDirectPriceTable, resolveDirectPriceReference, matchesDirectCommercialUnit, directCommercialDate, type DirectPriceTier, type DirectPriceTable } from '@/lib/operations/commercialPricing';
 
+import { currentCrmProposalDecision } from './recentCommercialReference';
+import { reusableQuoteQuantity } from './saleProductSearch';
+
 type Tier = DirectPriceTier;
 type OfficialTable = DirectPriceTable;
 export interface CrmCommercialPriceRow {
@@ -340,4 +343,56 @@ export async function lookupOfficialWhatsappPriceQuote(message: string): Promise
   const ids=rows.filter(r=>names.some(n=>n===r.name)&&r.id).map(r=>r.id!);
   if(!ids.length)return null;
   return getOfficialWhatsappPriceQuote(rows,message,undefined,await readOfficialPricePresentations(ids));
+}
+
+
+export type AcceptedCrmProposalLine={productName:string;label:string;unit:'unit'|'bandeja';quantity:number;unitCents:number;totalCents:number};
+type ProposalSourceMessage={id:string;conversation_id:string;direction?:string|null;sender?:string|null;message_type?:string|null;delivery_status?:string|null;source?:string|null;content?:string|null;created_at?:string|null};
+export type AcceptedCrmProposalReference={proposalId:string;acceptanceId:string;original:string;accepted:string;lines:AcceptedCrmProposalLine[]};
+
+/** Only an actually sent text in the selected conversation, immediately followed
+ * by explicit acceptance. Never derive prices from the current table here. */
+export function getAcceptedCrmProposalReference(messages:readonly ProposalSourceMessage[],conversationId:string):AcceptedCrmProposalReference|null{
+  if(!conversationId||messages.length!==2||messages.some(m=>m.conversation_id!==conversationId||m.message_type!=='text'||!m.content?.trim()||!m.created_at))return null;
+  const [previous,last]=messages;
+  if(previous.sender!=='agent'||!['crm','mobile','provider','legacy'].includes(previous.source??'')
+    ||!['sent','delivered','read'].includes(previous.delivery_status??''))return null;
+  const decision=currentCrmProposalDecision(messages.map(m=>({direction:m.direction??'',content:m.content!,createdAt:m.created_at!})));
+  if(decision?.kind!=='accepted')return null;
+  const result:AcceptedCrmProposalReference={proposalId:previous.id,acceptanceId:last.id,original:decision.previous,accepted:decision.requested,lines:[]};
+  const text=normalize(decision.previous).trim().replace(/^proposta\s*:\s*/,'').replace(/\.\s*$/,'');
+  const parts=text.split(/[;\n]+/).map(t=>t.trim()).filter(Boolean);
+  const cents=(whole:string,fraction:string)=>Number(whole)*100+Number(fraction);
+  const total=/^total(?: dos produtos)?\s*:?\s*r\$\s*(\d{1,9}),(\d{2})$/.exec(parts.pop()??'');
+  if(!total||!parts.length||parts.length>12)return result;
+  const lines:AcceptedCrmProposalLine[]=[];
+  for(const part of parts){
+    const m=/^([a-z0-9 ]+):\s*([1-9]\d{0,5})\s+(unidades?|bandejas?)\s+a\s+r\$\s*(\d{1,7}),(\d{2})\s*=\s*r\$\s*(\d{1,9}),(\d{2})$/.exec(part);
+    if(!m)return result;
+    const family=FAMILIES.find(f=>normalize(f.label)===m[1].trim());
+    const unit=m[3].startsWith('unidade')?'unit':'bandeja';
+    if(!family||(unit==='bandeja'&&family.label!=='Alfajor 60g')||(unit==='unit'&&!family.name.includes('TRUFA')&&!family.name.includes('CHOCOIM')))return result;
+    const quantity=Number(m[2]),unitCents=cents(m[4],m[5]),totalCents=cents(m[6],m[7]);
+    if(unitCents<=0||!Number.isSafeInteger(quantity*unitCents)||quantity*unitCents!==totalCents||lines.some(l=>l.productName===family.name))return result;
+    lines.push({productName:family.name,label:family.label,unit,quantity,unitCents,totalCents});
+  }
+  if(lines.reduce((s,l)=>s+l.totalCents,0)!==cents(total[1],total[2]))return result;
+  return {...result,lines};
+}
+
+type ProposalSaleIdentity={id:string;name:string;unit?:string|null;variation_mode?:string|null};
+type ProposalSaleVariant={id:string;product_id:string;unit?:string|null};
+type ProposalSalePresentation={product_id:string;variant_id:string|null;is_active:boolean;commercial_unit_label:string;conversion_factor:number;composition_mode?:string};
+/** Reuse negotiated quantity/price only after operator selects actual identity.
+ * The selected physical unit and presentation must agree with the source. */
+export function acceptedProposalSalePatch(line:AcceptedCrmProposalLine,product:ProposalSaleIdentity|undefined,variant:ProposalSaleVariant|undefined,item:{product_id:string;variant_id?:string|null;commercial_quantity:number;commercial_presentation:ProposalSalePresentation|null}){
+  if(!product||product.id!==item.product_id||product.name!==line.productName||!Number.isSafeInteger(line.quantity)||line.quantity<=0||!Number.isSafeInteger(line.unitCents)||line.unitCents<=0)return null;
+  if(item.variant_id&&(!variant||variant.id!==item.variant_id||variant.product_id!==product.id))return null;
+  const p=item.commercial_presentation;
+  if(p&&(!p.is_active||p.product_id!==product.id||(p.composition_mode!=='composite'&&p.variant_id!==(item.variant_id??null))))return null;
+  if(product.variation_mode==='variacoes_fisicas'&&!variant&&p?.composition_mode!=='composite')return null;
+  if(reusableQuoteQuantity({unit:'un',quantity:'1'},variant?.unit||product.unit,null)!==1)return null;
+  if(!matchesDirectCommercialUnit(item,line.unit))return null;
+  if(line.unit==='unit'&&p?.composition_mode==='composite')return null;
+  return {commercial_quantity:line.quantity,quantity:line.quantity,unit_price:line.unitCents/100,_unit_price_text:undefined};
 }
