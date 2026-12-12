@@ -379,6 +379,26 @@ RESET ROLE;
 SELECT set_config('request.jwt.claim.sub','',false);
 DO $$ BEGIN IF EXISTS(SELECT 1 FROM scope_prior p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.front_id=p.front_id AND a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a)) THEN RAISE EXCEPTION 'scope changed history'; END IF; END $$;
 SELECT 'PASS C05: explicit opt-in, exact anchor, restricted access, revocation and immutable history';
+\ir ../drizzle/migrations/0063_nucleo_exp04_scope_renewal.sql
+CREATE TEMP TABLE renewal_prior AS SELECT front_id,act,to_jsonb(a) state FROM public.nucleo_expectation_stage_acts a;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+DO $ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; opt jsonb; BEGIN
+ IF public.nucleo_exp04_scope_active(p) THEN RAISE EXCEPTION 'migration reactivated revoked authority'; END IF;
+ SELECT o INTO opt FROM jsonb_array_elements(public.nucleo_exp04_stage_options(p)->'options') o WHERE o->>'act'='autorizar_escopo:S4:1';
+ IF opt IS NULL THEN RAISE EXCEPTION 'explicit renewal unavailable'; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_escopo:S4:2',(opt->>'event_id')::uuid,'autorizado','Attempt skip scope cycle'); RAISE EXCEPTION 'skip accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,opt->>'act',(opt->>'event_id')::uuid,'autorizado','Explicit renewed scope fixture');
+ IF NOT public.nucleo_exp04_scope_active(p) THEN RAISE EXCEPTION 'renewal inactive'; END IF;
+ SELECT o INTO opt FROM jsonb_array_elements(public.nucleo_exp04_stage_options(p)->'options') o WHERE o->>'act'='revogar_escopo:S4:1';
+ IF opt IS NULL THEN RAISE EXCEPTION 'renewed revocation missing'; END IF;
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,opt->>'act',(opt->>'event_id')::uuid,'autorizado','Revoke renewed scope fixture');
+ IF public.nucleo_exp04_scope_active(p) THEN RAISE EXCEPTION 'renewed scope still active'; END IF;
+END $;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+DO $ BEGIN IF EXISTS(SELECT 1 FROM renewal_prior p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.front_id=p.front_id AND a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a)) THEN RAISE EXCEPTION 'renewal changed history'; END IF; END $;
+SELECT 'PASS C05 renewal: explicit renewed authorization, no automatic reactivation, skipped cycle rejected, revocation and immutable history';
 -- A different approved front and different map codes, same capability and engine.
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
