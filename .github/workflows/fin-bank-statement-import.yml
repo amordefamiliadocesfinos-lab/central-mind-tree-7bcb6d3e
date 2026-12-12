@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'drizzle/migrations/0060_fin_op03_bank_statement_import.sql'
+      - 'drizzle/migrations/0063_fin_op03_bank_statement_evidence.sql'
       - 'supabase/tests/fin_bank_statement_import_disposable.sql'
       - '.github/workflows/fin-bank-statement-import.yml'
 permissions:
