@@ -109,7 +109,9 @@ export function createGuardedShopeeShipOrder({
         const d10 = validD10AutomaticScope(automaticScope, getEnv, now());
         const d11 = automaticScope?.profileMode==='d11' && getEnv('SHOPEE_D11_SHIP_EXECUTOR_ENABLED')==='true'
           && /^[0-9a-f-]{36}$/i.test(automaticScope.channelAccountId??'')
-          && !['b4027369-5abf-4ac1-ab24-862334fae892','8a8ad166-0317-4597-8be6-e43fb46b4d1b'].includes(automaticScope.channelAccountId)
+          // Migrated accounts use the same Core-bound D11 claim, never a legacy writer.
+          && ((getEnv('SHOPEE_U03_HUB_ENABLED')==='true' && getEnv('SHOPEE_U03_ADMISSION_ENABLED')==='true')
+            || !['b4027369-5abf-4ac1-ab24-862334fae892','8a8ad166-0317-4597-8be6-e43fb46b4d1b'].includes(automaticScope.channelAccountId.toLowerCase()))
           && /^[A-Za-z0-9]{8,100}$/.test(automaticScope.orderSn??'')
           && /^[A-Za-z0-9_-]{1,100}$/.test(automaticScope.packageNumber??'')
           && positiveSafeInteger(automaticScope.shopId) && ['pj_shopee_issuer','cpf_no_invoice_step'].includes(automaticScope.fiscalMode)
@@ -173,7 +175,7 @@ export function createGuardedShopeeShipOrder({
         'order_not_ready_to_ship', 'package_not_ready_for_shipping_parameter',
         'package_reschedule_not_supported', 'multiple_or_unknown_packages',
         'package_identity_missing', 'invoice_pending_in_seller_center',
-        'fiscal_review_required', 'fiscal_profile_not_configured',
+        'fiscal_review_required', 'fiscal_profile_not_configured', 'fiscal_not_confirmed_by_shopee',
         'shipping_requirements_missing', 'unsupported_shipping_requirements',
         'unrecognized_shipping_requirements', 'shipping_mode_not_identified',
         'shipping_parameter_rejected', 'order_detail_rejected',

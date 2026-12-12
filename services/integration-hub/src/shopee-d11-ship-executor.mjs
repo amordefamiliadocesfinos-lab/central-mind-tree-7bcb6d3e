@@ -10,7 +10,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const id=v=>typeof v==='string'&&UUID.test(v);
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
 // Candidate cutover gate; Core still must admit the exact account/lease.
-const universalAdmission=()=>process.env.SHOPEE_U03_HUB_ENABLED==='true'&&process.env.SHOPEE_U03_ADMISSION_ENABLED==='true';
+const universalAdmission=getEnv=>getEnv('SHOPEE_U03_HUB_ENABLED')==='true'&&getEnv('SHOPEE_U03_ADMISSION_ENABLED')==='true';
 const fail=(code,extra={})=>({ok:false,code,ordersWritten:0,effects:0,reconciliationRequired:false,physicalHandoffConfirmed:false,...extra});
 export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=>process.env[k],
  adapters=createD11BridgeAdapters({enabled,call}),reconcile=createD11RecurringPreflight({enabled,now,call,adapters}),
@@ -19,7 +19,7 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
  guardOptions={}}={}){
  return async function run({accountId,leaseId,revision,deadline:outerDeadline=Infinity}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_SHIP_EXECUTOR_ENABLED')!=='true')return fail('d11_ship_disabled');
-  if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_ship_scope_refused');
+  if(!id(accountId)||(!universalAdmission(getEnv)&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_ship_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
   let claimAttempted=false,attemptId=null,resolved=null;
   try{

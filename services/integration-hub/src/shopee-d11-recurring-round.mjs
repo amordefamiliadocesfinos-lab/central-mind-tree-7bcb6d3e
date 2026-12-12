@@ -20,7 +20,8 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
  discover=createD11DiscoveryPage({enabled,now,call,getEnv,adapters}),
  refresh=createD11Refresh({enabled,now,call,getEnv,adapters}),
  directedShadow=createDirectedDiscoveryShadow({getEnv,now,call,observe:x=>console.info(JSON.stringify(x))}),
- makeShip=createD11ShipExecutor,makeLabel=createD11LabelExecutor}={}){
+ makeShip=createD11ShipExecutor,makeLabel=createD11LabelExecutor,
+ logDiagnostic=entry=>console.info(JSON.stringify(entry))}={}){
  return async function run({accountId,discoveryTurn=false}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_round_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||typeof discoveryTurn!=='boolean')return result(false,'d11_round_account_refused');
@@ -37,6 +38,10 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
   const deadline=Math.min(started+lease.work_budget_ms,Date.parse(lease.expires_at)-1000);
   const within=()=>now()>=started&&now()<deadline;
   let writes=0,effects=0;
+  const diagnostic=(stage,code,effect=null)=>{
+   try{logDiagnostic({event:'d11_effect_diagnostic',stage,code:typeof code==='string'&&/^[a-z][a-z0-9_]{0,99}$/.test(code)?code:'unconfirmed',
+    effect,account_id:accountId,remaining_ms:Math.max(0,Math.floor(deadline-now()))});}catch{/* Logging is never an operational dependency. */}
+  };
   const finish=async(code,r)=>{
    try{
     const f=await adapters.finishPreflight(scope,code);
@@ -97,7 +102,10 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    const labelScope=within()&&!shipScope?await adapters.readEffectScope({...pin,effect:'label'}):null;
    const effect=shipScope?.status==='effect_scope'&&shipScope.effect==='ship'?'ship':
     labelScope?.status==='effect_scope'&&labelScope.effect==='label'?'label':null;
-   if(!within()||!effect)return finish('d11_effect_pending',result(false,'d11_round_effect_not_eligible'));
+   if(!within()||!effect){
+    diagnostic('scope',within()?'d11_round_effect_not_eligible':'d11_round_budget_exhausted');
+    return finish('d11_effect_pending',result(false,'d11_round_effect_not_eligible'));
+   }
    // Pass the already verified result, not another expensive read/observation.
    // Both executors independently recheck receipt and live detail before any
    // claim, transport, or attachment.
@@ -109,6 +117,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    };
    const execute=(effect==='ship'?makeShip:makeLabel)({enabled,now,call,getEnv,adapters,reconcile});
    const x=await execute({...scope,deadline});
+   diagnostic('executor',x?.code,effect);
    effects=x?.effects===0||x?.effects===1?x.effects:null;
    if(x?.reconciliationRequired===true||effects===null)
     return finish('d11_effect_requires_review',result(false,'d11_round_effect_requires_review',{effects,reconciliationRequired:true}));

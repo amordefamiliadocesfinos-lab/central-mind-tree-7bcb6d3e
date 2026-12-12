@@ -4,7 +4,7 @@ import {handleRequest} from '../src/app.mjs';
 import {createD11RecurringRound,createD11ScheduledCycle} from '../src/shopee-d11-recurring-round.mjs';
 const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',L='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',I='cccccccc-cccc-4ccc-8ccc-cccccccccccc',O='dddddddd-dddd-4ddd-8ddd-dddddddddddd',S='D11SYNTHETIC1',N=Date.parse('2026-11-28T12:00:00Z');
 function fixture(){
- const f={calls:[],flag:'true',candidate:S,proof:{ok:true,code:'d11_preflight_verified_existing',accountId:A,orderSn:S,orderId:O,observationId:I,rawId:L,ordersWritten:0,effects:0,outcome:'pending',effectAuthorized:false},effect:'ship',response:{ok:true,code:'ship_order_api_acknowledged_not_collected',effects:1}};
+ const f={calls:[],diagnostics:[],flag:'true',candidate:S,proof:{ok:true,code:'d11_preflight_verified_existing',accountId:A,orderSn:S,orderId:O,observationId:I,rawId:L,ordersWritten:0,effects:0,outcome:'pending',effectAuthorized:false},effect:'ship',response:{ok:true,code:'ship_order_api_acknowledged_not_collected',effects:1}};
  const maker=effect=>({reconcile})=>async scope=>{
   f.calls.push(effect);
   assert.equal((await reconcile({...scope,expectedOrderSn:S})).observationId,I);
@@ -19,7 +19,7 @@ function fixture(){
   refresh:async()=>f.oauth??{ok:true,code:'d11_oauth_current'},
   preflight:async()=>{f.calls.push('preflight');return f.proof;},
   discover:async()=>{f.calls.push('discover');return {ok:true,code:'d11_discovery_checkpointed',ordersWritten:0,effects:0,leaseReleased:true};},
-  makeShip:maker('ship'),makeLabel:maker('label')});
+  logDiagnostic:entry=>f.diagnostics.push(entry),makeShip:maker('ship'),makeLabel:maker('label')});
  return f;
 }
 test('D11 discovery gets a turn even with pending work, and does not finish twice',async()=>{
@@ -96,4 +96,15 @@ test('R1.11 atomically closed terminal candidate neither finishes again nor perf
  const f=fixture();f.proof={ok:true,code:'external_order_terminal',accountId:A,orderSn:S,observationId:I,rawId:L,ordersWritten:0,effects:0,leaseReleased:true};
  const r=await f.run({accountId:A});assert.equal(r.queueOutcome,'complete');assert.equal(r.physicalHandoffConfirmed,false);
  assert.deepEqual(f.calls,['acquire','preflight']);
+});
+
+test('R1.12 keeps fiscal waiting pending and logs exact reason, without payload or additional effects',async()=>{
+ const f=fixture();f.response={ok:false,code:'fiscal_not_confirmed_by_shopee',effects:0};
+ const r=await f.run({accountId:A});
+ assert.equal(r.queueOutcome,'pending');assert.equal(r.effects,0);assert.equal(r.code,'fiscal_not_confirmed_by_shopee');
+ assert.deepEqual(f.diagnostics,[{event:'d11_effect_diagnostic',stage:'executor',code:'fiscal_not_confirmed_by_shopee',effect:'ship',account_id:A,remaining_ms:48000}]);
+ assert.deepEqual(f.calls,['acquire','preflight','ship','d11_effect_pending']);
+ const g=fixture();g.effect=null;await g.run({accountId:A});
+ assert.equal(g.diagnostics[0].code,'d11_round_effect_not_eligible');
+ assert.deepEqual(g.calls,['acquire','preflight','d11_effect_pending']);
 });
