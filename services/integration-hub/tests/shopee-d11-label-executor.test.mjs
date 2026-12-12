@@ -21,14 +21,14 @@ function fixture(){
   return action.endsWith('.prepare')?{ok:true,payload:{status:'ok',upload_url:'https://xkskyutmtlhivvpfxkjg.supabase.co/storage/v1/object/upload/sign/shopee-labels/a.pdf?token=fixture'}}:
    f.loseCommit?null:{ok:true,payload:{status:'ok',document_id:O}};
  },
- uploadFetch:async()=>{f.calls.push('upload');return {ok:true};},
+ uploadFetch:async()=>{f.calls.push('upload');if(f.uploadFailure)throw f.uploadFailure;return {ok:true};},
  fetchImpl:async(url)=>{if(new URL(url).pathname!=='/api/v2/logistics/create_shipping_document'){f.calls.push('read');if(f.pauseOnRead)f.effect=null;return new Response('{}',{status:200});}f.calls.push('create');return new Response(JSON.stringify({error:'',response:{result_list:[{order_sn:S,package_number:'PKG1'}]}}),{status:200});},
  labelOptions:{decryptToken:async()=> 'fixture',
   readParameter:async d=>{if(f.exerciseRead)await d.fetchImpl('https://partner.shopeemobile.com/api/v2/logistics/get_shipping_document_parameter',{method:'POST'});return success({result_list:[{order_sn:S,package_number:'PKG1',selectable_shipping_document_type:['NORMAL_AIR_WAYBILL']}]});},
   readDocumentResult:async()=>f.status==='MISSING'?{response:{ok:true},payload:{error:'logistics.shipping_document_should_print_first'}}:success({result_list:[{order_sn:S,package_number:'PKG1',status:f.status}]}),
   readTracking:async()=>success({tracking_number:'TRACK1'}),
   createDocument:async d=>{const r=await d.fetchImpl('https://partner.shopeemobile.com/api/v2/logistics/create_shipping_document',{method:'POST'});return {response:r,payload:await r.json()};},
-  downloadDocument:async()=>{f.calls.push('download');return {response:new Response(pdf,{headers:{'content-type':'application/pdf'}})};}
+  downloadDocument:async()=>{f.calls.push('download');if(f.downloadFailure)throw f.downloadFailure;if(f.bodyFailure)return {response:new Response(new ReadableStream({start(c){c.error(f.bodyFailure);}}),{headers:{'content-type':'application/pdf'}})};return {response:new Response(pdf,{headers:{'content-type':'application/pdf'}})};}
  }});
  return f;
 }
@@ -62,4 +62,16 @@ test('R1.10.8 read-only parameter does not repeat scope; writes still revalidate
  const g=fixture();g.exerciseRead=true;g.pauseOnRead=true;g.status='MISSING';
  const denied=await g.run(scope);assert.equal(denied.ok,false);
  assert.deepEqual(g.calls,['read']);assert.equal(g.scopeReads,2);
+});
+
+test('D11 label exceptions identify exact stage without leaking error message or creating another task',async()=>{
+ for(const [key,code,name,calls] of [
+  ['downloadFailure','d11_label_pdf_download_timeout','TimeoutError',['download']],
+  ['bodyFailure','d11_label_pdf_read_aborted','AbortError',['download']],
+  ['uploadFailure','d11_label_storage_upload_type_error','TypeError',['download','shopee.shipping_label.prepare','upload']]
+ ]){
+  const f=fixture(); f[key]=name==='TypeError'?new TypeError('signed-url-sensitive-fixture'):new DOMException('signed-url-sensitive-fixture',name);
+  const r=await f.run(scope);assert.equal(r.ok,false);assert.equal(r.code,code);assert.equal(r.effects,0);assert.equal(r.reconciliationRequired,false);
+  assert.equal(JSON.stringify(r).includes('signed-url-sensitive-fixture'),false);assert.deepEqual(f.calls,calls);
+ }
 });
