@@ -350,7 +350,7 @@ END $$;
 SELECT 'PASS EXP04 incremental: distinct delivery, exact revision, immutable history, no reauthorization or replay';
 
 -- The scope pilot is opt-in; historical regression above runs with original contract.
-\ir nucleo-exp04-scope-candidate.sql
+\ir ../drizzle/migrations/0062_nucleo_exp04_scope.sql
 CREATE TEMP TABLE scope_prior AS SELECT front_id,act,to_jsonb(a) state FROM public.nucleo_expectation_stage_acts a;
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
