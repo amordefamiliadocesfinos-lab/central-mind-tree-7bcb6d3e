@@ -169,7 +169,7 @@ export function recognizeLinkedPostSaleFeedback(context:CrmAiContext):{code:stri
   }else if(openIssue)return null;
   else if(/^(?:(?:recebi|recebemos)(?: (?:o|meu|esse|este) pedido)?(?:,? (?:e )?(?:esta )?tudo certo|,? (?:e )?chegou direitinho)|(?:o|meu|esse|este) pedido chegou (?:direitinho|tudo certo|em perfeito estado)|chegou direitinho|chegou tudo certo)$/.test(t)){
     code='CRM-RES-023';reason='Cliente confirmou recebimento adequado. Não equivale a confirmação de pagamento ou satisfação com o produto.';reply='Que bom que chegou tudo certo! Obrigado por confirmar.';
-  }else if(/^(?:adorei|adoramos|gostei muito|gostamos muito) (?:dos produtos|do pedido|desse pedido|desse produto)$/.test(t)){
+  }else if(/^(?:(?:adorei|adoramos) (?:os produtos|o pedido|esse pedido|este pedido|esse produto)|(?:gostei muito|gostamos muito) (?:dos produtos|do pedido|desse pedido|desse produto))$/.test(t)){
     code='CRM-RES-026';reason='Cliente relatou experiência positiva; não presume necessidade de reposição.';reply='Que bom saber disso! Muito obrigado pelo retorno.';
   }else if(/^(?:nao gostei|nao gostamos) (?:dos produtos|do pedido|desse pedido|desse produto)$/.test(t)){
     code='CRM-RES-028';reason='Cliente relatou experiência negativa, sem causa definida. Solicite esclarecimento e aproveite o acompanhamento existente.';reply='Sinto muito que a experiência não tenha sido como esperava. Pode me contar o que não ficou bom para avaliarmos?';
