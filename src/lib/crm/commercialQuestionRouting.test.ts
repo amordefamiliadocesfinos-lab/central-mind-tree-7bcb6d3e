@@ -87,6 +87,11 @@ async function run(){
   assert(!q.matched&&faqCalls===0,'dynamic variants never access static FAQ');
   const ambiguous=await suggestCrmReplyFromContext(context([incoming('Quanto fica 3 caixas de trufa 30g?')]),options);
   assert(ambiguous.reply?.includes('Valores de referência')&&!ambiguous.reply.includes('3 unidades'),'ambiguous packaging is not silently converted');
+  assert(ambiguous.reply?.includes('composição da apresentação informada')&&!ambiguous.reply.includes('Qual quantidade você pretende comprar?'),'caixas informadas: conferir apresentação, não repetir quantidade');
+  const splitPackage=await suggestCrmReplyFromContext(context([incoming('Quero 3 caixas de trufa 30g'),incoming('Quanto fica?')]),options);
+  assert(splitPackage.reply?.includes('composição da apresentação informada')&&!splitPackage.reply.includes('Qual quantidade você pretende comprar?'),'quantidade em mensagem anterior do mesmo bloco preservada');
+  const missingQty=await suggestCrmReplyFromContext(context([incoming('Qual o preço da trufa 30g?')]),options);
+  assert(missingQty.reply?.includes('Qual quantidade você pretende comprar?'),'quantidade realmente ausente ainda solicitada');
   const mixed=await suggestCrmReplyFromContext(context([incoming('Qual o valor da trufa 30g e os sabores?')]),{...options,catalogLookup:async()=> 'Opções cadastradas atualmente: Brigadeiro.'});
   assert(mixed.reply?.includes('Brigadeiro')&&mixed.reply.includes('R$ 1,40')&&faqCalls===0,'preço e catálogo consultados sem FAQ antiga');
   const unknown=await suggestCrmReplyFromContext(context([incoming('Qual o valor da trufa 30g e os sabores?')]),{...options,priceLookup:async()=>null,catalogLookup:async()=> 'Opções cadastradas atualmente: Brigadeiro.'});

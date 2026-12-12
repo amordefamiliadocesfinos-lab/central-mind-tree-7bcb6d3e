@@ -148,7 +148,52 @@ export function guardShippingDataRepeat(
   suggestion: CrmReplySuggestion,
   messages: CrmAiContext['messages'],
 ): CrmReplySuggestion {
-  if (!suggestion.reply || !hasCustomerSuppliedShippingData(messages)) return suggestion;
+  if (!suggestion.reply) return suggestion;
+  // Only reduce an existing blank shipping form, using explicit labeled values
+  // in the current unanswered block. Do not copy personal data into a reply.
+  const pending: string[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].direction === 'outbound') break;
+    if (messages[i].direction === 'inbound') pending.unshift(messages[i].content);
+  }
+  const plain = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const field = /^(nome completo|telefone|e-?mail|cpf|endereco completo|cep)\s*:\s*(.*)$/;
+  const supplied = new Set<string>();
+  for (const line of pending.join('\n').split(/\r?\n|(?<=[.!?])\s+(?=nome completo\s*:)/i)) {
+    const m = plain(line.trim()).match(field);
+    if (!m) continue;
+    const key = m[1].replace(/^email$/, 'e-mail');
+    const value = m[2].trim();
+    const digits = value.replace(/\D/g, '');
+    const filled = key === 'cpf' ? digits.length === 11 && /^[\d.\-]+$/.test(value)
+      : key === 'cep' ? digits.length === 8 && /^[\d\-]+$/.test(value)
+      : key === 'telefone' ? digits.length >= 10 && digits.length <= 15 && /^[\d()+\s-]+$/.test(value)
+      : key === 'e-mail' ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+      : /[a-z]{2}/.test(value) && !/^(?:nao sei|nao informado|a definir|pendente|falta|xxxx+|nome completo|endereco completo)$/.test(value);
+    if (filled) supplied.add(key);
+  }
+  const lines = suggestion.reply.split(/\r?\n/);
+  const blankField = (line: string) => {
+    const m = plain(line.trim()).match(field);
+    return m && !m[2].trim() ? m[1].replace(/^email$/, 'e-mail') : null;
+  };
+  const formHeader = lines.findIndex(line => /^precisamos dos dados para envio:\s*$/.test(plain(line.trim())));
+  const blankKeys = lines.map(blankField).filter(Boolean);
+  // Preserve free-form or mixed replies; only edit the recognized form lines.
+  const standaloneForm = formHeader >= 0 && lines.every((line,index) => !line.trim() || index === formHeader
+    || blankField(line) !== null || /^(?:complemento \(se houver\):|alguma observacao na sua entrega\?)$/.test(plain(line.trim())));
+  if (standaloneForm && blankKeys.length >= 3 && blankKeys.some(key => supplied.has(key!))) {
+    const remaining = lines.map((line,index) => index === formHeader ? 'Para completar os dados de envio, faltam:' : line).filter(line => !supplied.has(blankField(line) ?? ''));
+    const missing = remaining.map(blankField).filter(Boolean);
+    if (!missing.length) {
+      const reason = 'O cliente já forneceu os campos principais solicitados no atendimento. Confira os dados recebidos antes de prosseguir.';
+      return { ...suggestion, reply: null, message: null, reason, rationale: reason, intent: 'none' };
+    }
+    const reply = remaining.join('\n').trim();
+    const note = 'Campos explicitamente preenchidos nesta solicitação foram omitidos do formulário; confira os dados recebidos.';
+    return { ...suggestion, reply, message: reply, reason: [suggestion.reason,note].filter(Boolean).join(' '), rationale: [suggestion.rationale,note].filter(Boolean).join(' ') };
+  }
+  if (standaloneForm || !hasCustomerSuppliedShippingData(messages)) return suggestion;
   const reply = suggestion.reply.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const fields = [/\bnome completo\b/, /\bcpf\b/, /\bcep\b/, /\bendereco completo\b/, /\btelefone\b/, /\be-?mail\b/];
   if (fields.filter(regex => regex.test(reply)).length < 3) return suggestion;
@@ -519,7 +564,10 @@ async function suggestCrmReplyCore(
           }
           const reply = 'Olá! ' + quote + '.' + productText
             + ' Os valores são para atendimento direto pelo WhatsApp, sujeitos à confirmação da disponibilidade.'
-            + (requestedQuantity(question)!==null || /\b(?:revenda|atacado|pedido minimo|quantidade minima|tabela)\b/.test(normalized) ? '' : ' Qual quantidade você pretende comprar?');
+            + (requestedQuantity(question)!==null || /\b(?:revenda|atacado|pedido minimo|quantidade minima|tabela)\b/.test(normalized) ? ''
+              : /\b\d{1,6}\s*(?:caixas?|kits?|pacotes?|displays?)\b/.test(normalized)
+                ? ' Vou conferir a composição da apresentação informada para calcular o total.'
+                : ' Qual quantidade você pretende comprar?');
           return {
             reply, message: reply,
             reason: 'Preço por quantidade consultado na tabela WhatsApp aprovada e vigente nos produtos ativos.' + (asksPixData ? ' Pedido de dados Pix também considerado; conferir total e disponibilidade antes do pagamento.' : ''),
