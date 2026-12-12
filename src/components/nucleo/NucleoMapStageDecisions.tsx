@@ -11,7 +11,7 @@ type Projection={stages:Stage[];options:Option[];reason?:string};
 const labels:Record<string,string>={atendido:"Atendido",parcialmente_atendido:"Parcialmente atendido",nao_atendido:"Não atendido",autorizado:"Autorizado"};
 const label=(o:Option)=>o.kind==="scope"?"Autorizar continuidade dentro do escopo":o.kind==="revoke_scope"?"Revogar autorização de escopo":o.kind==="authorize"?"Autorizar trabalho "+o.code:o.kind==="evaluate"?"Avaliar entrega "+o.code:"Autorizar publicação "+o.code;
 const isDeployment=(a:Act)=>a.act==="autorizar_implantacao_s1"||a.act.startsWith("implantar_etapa:");
-const actLabel=(a:Act)=>a.act==="autorizar_escopo:S4"?"Escopo de continuidade":a.act==="revogar_escopo:S4"?"Revogação do escopo":isDeployment(a)?"Publicação":a.act.startsWith("autorizar_")?"Desenvolvimento":"Avaliação";
+const actLabel=(a:Act)=>a.act.startsWith("autorizar_escopo:S4")?"Escopo de continuidade":a.act.startsWith("revogar_escopo:S4")?"Revogação do escopo":isDeployment(a)?"Publicação":a.act.startsWith("autorizar_")?"Desenvolvimento":"Avaliação";
 export function stageActCode(a:Pick<Act,"act">){return a.act==="avaliar_s0"?"S0":["autorizar_s1","avaliar_s1","autorizar_implantacao_s1"].includes(a.act)?"S1":a.act.split(":")[1]||"";}
 export function stageSummary(stage:Stage,history:Act[],options:Option[]){
  const pending=options.filter(o=>o.code===stage.code&&o.kind!=="scope"&&o.kind!=="revoke_scope");
@@ -35,9 +35,11 @@ export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontI
   setData(projection);setActs(history);return {projection,history};
  };
  useEffect(()=>{setData(null);setError("");void load().catch(e=>setError(e.message));},[uid,frontId]);
- const options=data?.options||[], routineOptions=options.filter(o=>o.kind!=="scope"&&o.kind!=="revoke_scope"), scopeOptions=options.filter(o=>o.kind==="scope"||o.kind==="revoke_scope"), option=options.find(o=>o.act===selected)||routineOptions[0];
- useEffect(()=>{setNote("");setChoice("");setConfirmed(false);},[uid,frontId,option?.act,option?.event_id,option?.scope]);
+ const options=data?.options||[], routineOptions=options.filter(o=>o.kind!=="scope"&&o.kind!=="revoke_scope"), scopeOptions=options.filter(o=>o.kind==="scope"||o.kind==="revoke_scope"), option=routineOptions.find(o=>o.act===selected)||routineOptions[0], scopeOption=scopeOptions.find(o=>o.act===selected);
+ useEffect(()=>{setNote("");setChoice("");setConfirmed(false);},[uid,frontId,option?.act,option?.event_id,option?.scope,scopeOption?.act,scopeOption?.event_id,scopeOption?.scope]);
+ const decision=scopeOption||option;
  const submit=async()=>{
+  const option=decision;
   if(!option||lock.current||!confirmed||note.trim().length<10||note.length>4000||(option.kind==="evaluate"&&!choice))return;
   lock.current=true;setBusy(true);setError("");
   try{
@@ -60,10 +62,11 @@ export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontI
  {data&&<ol className="divide-y rounded-lg border" aria-label="Etapas do mapa aprovado">{data.stages.map(s=>{const related=acts.filter(a=>stageActCode(a)===s.code);const summary=stageSummary(s,related,options);return <li key={s.code} className="min-w-0 px-3 py-3"><div className="flex flex-wrap items-baseline justify-between gap-1"><p className="font-medium text-sm">{s.code} — {s.title}</p>{summary.attention&&<span className="text-xs font-medium text-amber-800 dark:text-amber-300">Requer atenção</span>}</div><p className="mt-1 text-sm text-muted-foreground">{summary.text}</p></li>})}</ol>}
  <p className="text-xs text-muted-foreground">O mapa mostra decisões registradas, não confirma publicação nem conclusão de uma etapa.</p>
  {data?.reason&&<p className="text-sm text-muted-foreground">{data.reason}</p>}
- {scopeOptions.length>0&&!error&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Autonomia dentro do escopo aprovado</summary><p className="mt-2 text-sm">Uma decisão para as melhorias rotineiras abrangidas pelo escopo. Mudanças sensíveis continuam exigindo autorização específica.</p>{scopeOptions.map(o=><Button key={o.act} variant="outline" size="sm" disabled={busy} onClick={()=>setSelected(o.act)}>{label(o)}</Button>)}</details>}
- {!option&&!error&&<p className="text-xs text-muted-foreground">Nenhuma decisão disponível neste momento.</p>}
- {option&&!error&&<div className="space-y-3 rounded-lg border border-blue-200 p-3 dark:border-blue-800">
- <h6 className="font-semibold">Sua decisão agora</h6>
+ {scopeOptions.length>0&&!error&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Autonomia dentro do escopo aprovado</summary><p className="mt-2 text-sm">Esta opção NÃO autoriza uma PR específica. Ela concede ou revoga a continuidade de várias entregas futuras. Para uma única entrega, utilize a seção de publicação abaixo.</p>{scopeOptions.map(o=><Button key={o.act} variant="outline" size="sm" disabled={busy} onClick={()=>{setNote("");setChoice("");setConfirmed(false);setSelected(o.act);}}>{label(o)}</Button>)}</details>}
+ {scopeOption&&!error&&<div className="rounded-lg border p-3 space-y-2"><h6 className="font-semibold">{label(scopeOption)}</h6><p className="text-sm">{scopeOption.scope}</p><label className="block text-sm">{scopeOption.kind==="scope"?"Motivo para autorizar várias entregas futuras":"Motivo para retirar a autonomia"}<Textarea value={note} rows={2} maxLength={4000} disabled={busy} onChange={e=>{setNote(e.target.value);setConfirmed(false);}}/></label><label className="flex gap-2 text-sm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>{scopeOption.kind==="scope"?"Confirmo a autorização de continuidade, não apenas uma PR.":"Confirmo que desejo retirar a autorização de continuidade."}</label><Button disabled={busy||!confirmed||note.trim().length<10} onClick={()=>void submit()}>{label(scopeOption)}</Button><Button variant="ghost" disabled={busy} onClick={()=>{setSelected("");setNote("");setConfirmed(false);}}>Cancelar</Button></div>}
+ {!option&&!scopeOption&&!error&&<p className="text-xs text-muted-foreground">Nenhuma decisão disponível neste momento.</p>}
+ {option&&!scopeOption&&!error&&<div className="space-y-3 rounded-lg border border-blue-200 p-3 dark:border-blue-800">
+ <h6 className="font-semibold">Sua decisão agora — entrega específica</h6>
  {routineOptions.length>0&&<div className="flex flex-wrap gap-2">{routineOptions.map(o=><Button key={o.act} size="sm" disabled={busy} variant={option.act===o.act?"default":"outline"} onClick={()=>setSelected(o.act)}>{label(o)}</Button>)}</div>}
  <p className="font-semibold text-sm">{label(option)}</p>
  {option.scope&&<p className="text-sm whitespace-pre-wrap break-words">{option.scope}</p>}
@@ -73,6 +76,7 @@ export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontI
  <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo esta decisão e seus limites. Registro imutável.</label>
  <Button className="min-h-11 h-auto whitespace-normal w-full sm:w-auto rounded-full bg-[#1a73e8] text-white" disabled={busy||!confirmed||note.trim().length<10||(option.kind==="evaluate"&&!choice)} onClick={()=>void submit()}>{busy?"Registrando…":label(option)}</Button>
  </div>}
+ {acts.find(a=>/^(autorizar|revogar)_escopo:S4/.test(a.act))?.act.startsWith("revogar_escopo:S4")&&<p className="text-sm text-muted-foreground">Autorização de continuidade revogada. Permanecem as decisões por entrega.</p>}
  {data&&acts.length>0&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Histórico de decisões ({acts.length})</summary><div className="mt-3 space-y-2">{acts.map(a=><details key={a.act} className="rounded-md border p-2"><summary className="cursor-pointer text-sm">{stageActCode(a)||a.act} · {actLabel(a)}: {labels[a.outcome]||a.outcome} · {new Date(a.decided_at).toLocaleString("pt-BR")}</summary><p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{a.scope}{"\n"}{a.note}</p></details>)}</div></details>}
  <Button variant="ghost" size="sm" disabled={busy} onClick={()=>{setError("");void load().catch(e=>setError(e.message));}}>Atualizar etapas</Button>
  </section>;
