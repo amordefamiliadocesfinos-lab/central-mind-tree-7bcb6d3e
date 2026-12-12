@@ -26,9 +26,10 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
   let stage='scope';
   let attempted=false,attemptId=null,resolved=null,commitAttempted=false,documentId=null;
   const result=(code,extra={})=>fail(code,{effects:attemptId?1:attempted?null:0,
-   reconciliationRequired:(attempted&&resolved!=='succeeded')||(commitAttempted&&!documentId),...extra});
+   // Private attachment is idempotent and retryable; only an uncertain commercial task needs quarantine.
+   reconciliationRequired:(attempted&&resolved!=='succeeded'),...extra});
   try{
-   const base=await adapters.readScope(scope);
+   const base=await adapters.readScope({...scope,...(Number.isFinite(outerDeadline)?{remainingMs:outerDeadline-now()}:{})});
    if(base?.ok!==true||base.accountId!==accountId||base.leaseId!==leaseId||base.revision!==revision
     ||base.partnerId!==2047685||!Number.isSafeInteger(base.workBudgetMs)||base.workBudgetMs<1||base.workBudgetMs>48000)
     return result('d11_label_scope_refused');
@@ -42,7 +43,7 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     ||proof.effects!==0||proof.effectAuthorized!==false)return result('d11_label_reconciliation_refused');
    const pin={...scope,observationId:proof.observationId,effect:'label'};
    stage='effect_scope';
-   const s=await adapters.readEffectScope(pin);
+   const s=await adapters.readEffectScope({...pin,remainingMs:deadline-now()});
    if(!within()||s?.status!=='effect_scope'||s.effect!=='label'||s.accountId!==accountId||s.leaseId!==leaseId
     ||s.revision!==revision||s.observationId!==proof.observationId||s.shopId!==base.shopId||s.orderSn!==base.orderSn
     ||typeof s.packageNumber!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(s.packageNumber)
@@ -50,7 +51,7 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     ||Date.parse(s.expiresAt)<deadline||s.workBudgetMs!==base.workBudgetMs)return result('d11_label_scope_refused');
    const same=async()=>{
     if(!within())return false;
-    const v=await adapters.readEffectScope(pin);
+    const v=await adapters.readEffectScope({...pin,remainingMs:deadline-now()});
     return within()&&v?.status==='effect_scope'&&['effect','accountId','leaseId','revision','observationId','shopId','orderSn','packageNumber','splitUp','fiscalMode','expiresAt','workBudgetMs'].every(k=>v[k]===s[k]);
    };
    const timeout=()=>Math.max(1,Math.min(5000,deadline-now()));
@@ -90,6 +91,9 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
      if(r.payload.already_exists===true){
       if(!id(r.payload.document_id))return {ok:false};
       documentId=r.payload.document_id;
+     }else if(r.payload.stored_object===true){
+      if(!validHash(r.payload.sha256)||!Number.isSafeInteger(r.payload.file_size)||r.payload.file_size<16||r.payload.file_size>4194304)return {ok:false};
+      staged={sha256:r.payload.sha256,file_size:r.payload.file_size,uploadAllowed:false};
      }else staged={sha256:m.sha256,file_size:m.file_size,uploadAllowed:true};
      return r;
     }

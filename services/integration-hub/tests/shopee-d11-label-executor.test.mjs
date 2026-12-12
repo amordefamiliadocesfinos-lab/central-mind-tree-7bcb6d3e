@@ -7,7 +7,7 @@ const pdf=Buffer.from('%PDF-1.4\n1 0 obj\nendobj\n%%EOF\n');
 const success=payload=>({response:{ok:true},payload:{error:'',response:payload}});
 function fixture(){
  const f={calls:[],scopeReads:0,flag:'true',status:'READY',orderStatus:'PROCESSED',packageNumber:'PKG1',logistics:'LOGISTICS_REQUEST_CREATED',effect:{status:'effect_scope',effect:'label',...scope,observationId:I,shopId:123,orderSn:S,packageNumber:'PKG1',splitUp:false,fiscalMode:'cpf_no_invoice_step',expiresAt:iso(N+120000),workBudgetMs:48000}};
- f.run=createD11LabelExecutor({enabled:true,now:()=>N,getEnv:k=>({SHOPEE_D11_LABEL_EXECUTOR_ENABLED:f.flag,SHOPEE_LIVE_PARTNER_KEY:'fixture',SHOPEE_LIVE_TOKEN_ENCRYPTION_KEY:'fixture'})[k],
+ f.run=createD11LabelExecutor({enabled:true,now:()=>N+(f.elapsed??0),getEnv:k=>({SHOPEE_D11_LABEL_EXECUTOR_ENABLED:f.flag,SHOPEE_LIVE_PARTNER_KEY:'fixture',SHOPEE_LIVE_TOKEN_ENCRYPTION_KEY:'fixture'})[k],
  adapters:{
   readScope:async()=>({ok:true,...scope,partnerId:2047685,shopId:123,orderSn:S,workBudgetMs:48000,expiresAt:iso(N+120000)}),
   readEffectScope:async()=>{f.scopeReads++;return f.effect;},
@@ -17,7 +17,7 @@ function fixture(){
  reconcile:async()=>({ok:true,code:'d11_preflight_verified_existing',accountId:A,orderSn:S,orderId:O,observationId:I,ordersWritten:0,effects:0,effectAuthorized:false}),
  readConnection:async()=>({ok:true,payload:{shop_id:123,partner_id:2047685,access_token_expires_at:iso(N+120000),access_token_ciphertext:'fixture'}}),
  readDetail:async()=>success({order_list:[{order_sn:S,order_status:f.orderStatus,split_up:false,package_list:[{package_number:f.packageNumber,logistics_status:f.logistics}]}]}),
- call:async({action,data})=>{f.calls.push(action);assert.equal(data.channel_account_id,A);assert.equal(data.package_number,'PKG1');assert.equal(data.file_size,pdf.length);
+ call:async({action,data})=>{if(f.coreAction)return f.coreAction({action,data});f.calls.push(action);assert.equal(data.channel_account_id,A);assert.equal(data.package_number,'PKG1');assert.equal(data.file_size,pdf.length);
   if(action.endsWith('.prepare')&&f.prepareFailure){f.recoveryHash=data.sha256;if(f.pauseAfterPrepare)f.effect=null;return {ok:false,status:f.prepareFailure,payload:{error:'label_upload_prepare_failed'}};}
   if(action.endsWith('.prepare'))f.preparedMetadata={...data};
   else if(f.prepareFailure)assert.equal(data.sha256, f.recoveryHash);
@@ -53,8 +53,8 @@ test('D11 lost claim or pause after claim cannot repeat document creation',async
  const f=fixture();f.status='MISSING';f.denyClaim=true;const r=await f.run(scope);assert.equal(r.reconciliationRequired,true);assert.equal(r.effects,null);assert.deepEqual(f.calls,['claim']);
  const g=fixture();g.status='MISSING';g.pause=true;const t=await g.run(scope);assert.equal(t.reconciliationRequired,true);assert.deepEqual(g.calls,['claim','resolve:uncertain']);
 });
-test('D11 uncertain attachment retains reconciliation obligation',async()=>{
- const f=fixture();f.loseCommit=true;const r=await f.run(scope);assert.equal(r.ok,false);assert.equal(r.reconciliationRequired,true);
+test('D11 lost idempotent attachment acknowledgement remains retryable',async()=>{
+ const f=fixture();f.loseCommit=true;const r=await f.run(scope);assert.equal(r.ok,false);assert.equal(r.reconciliationRequired,false);
  assert.deepEqual(f.calls,['download','shopee.shipping_label.prepare','upload','shopee.shipping_label.commit']);
 });
 
@@ -86,10 +86,42 @@ test('R1.13 label recovery commits existing immutable PDF after prepare 503 with
 });
 test('R1.13 label recovery cannot attach absent or mismatched PDF, or bypass revoked scope',async()=>{
  const f=fixture();f.prepareFailure=503;f.loseCommit=true;const r=await f.run(scope);
- assert.equal(r.ok,false);assert.equal(r.code,'core_label_prepare_recovery_failed');assert.equal(r.reconciliationRequired,true);
+ assert.equal(r.ok,false);assert.equal(r.code,'core_label_prepare_recovery_failed');assert.equal(r.reconciliationRequired,false);
  assert.deepEqual(f.calls,['download','shopee.shipping_label.prepare','shopee.shipping_label.commit']);
  const g=fixture();g.prepareFailure=503;g.pauseAfterPrepare=true;const v=await g.run(scope);assert.equal(v.ok,false);
  assert.deepEqual(g.calls,['download','shopee.shipping_label.prepare']);
  const h=fixture();h.prepareFailure=409;assert.equal((await h.run(scope)).code,'core_label_prepare_failed');
  assert.deepEqual(h.calls,['download','shopee.shipping_label.prepare']);
+});
+
+test('SHO-F12 D11 pins Core stored fingerprint instead of regenerated Shopee bytes, no upload or commercial replay',async()=>{
+ const f=fixture();const storedHash='a'.repeat(64),storedSize=116584;
+ f.coreAction=async({action,data})=>{
+  f.calls.push(action);
+  if(action.endsWith('.prepare'))return {ok:true,payload:{status:'ok',stored_object:true,sha256:storedHash,file_size:storedSize}};
+  assert.equal(data.sha256,storedHash);assert.equal(data.file_size,storedSize);
+  return {ok:true,payload:{status:'ok',document_id:O}};
+ };
+ const r=await f.run(scope);assert.equal(r.ok,true);assert.equal(r.effects,0);
+ assert.deepEqual(f.calls,['download','shopee.shipping_label.prepare','shopee.shipping_label.commit']);
+});
+test('SHO-F12 stored recovery rejects invalid fingerprints and pause between prepare and commit',async()=>{
+ for(const change of ['hash','size','pause']){
+  const f=fixture();f.coreAction=async({action})=>{
+   f.calls.push(action);assert.ok(action.endsWith('.prepare'));
+   if(change==='pause')f.effect=null;
+   return {ok:true,payload:{status:'ok',stored_object:true,sha256:change==='hash'?'invalid':'a'.repeat(64),file_size:change==='size'?4194305:116584}};
+  };
+  assert.equal((await f.run(scope)).ok,false);assert.deepEqual(f.calls,['download','shopee.shipping_label.prepare']);
+ }
+});
+test('SHO-F12 latency crosses old 30s observation boundary but stays inside effect deadline; expiry stops commit',async()=>{
+ for(const elapsed of [35000,44000]){
+  const f=fixture();f.coreAction=async({action})=>{
+   f.calls.push(action);f.elapsed=elapsed;
+   return action.endsWith('.prepare')?{ok:true,payload:{status:'ok',stored_object:true,sha256:'a'.repeat(64),file_size:116584}}:{ok:true,payload:{status:'ok',document_id:O}};
+  };
+  const r=await f.run({...scope,deadline:N+43000});assert.equal(r.ok,elapsed===35000);
+  assert.equal(f.calls.some(c=>c.endsWith('.commit')),elapsed===35000);assert.equal(r.reconciliationRequired??false,false);
+ }
 });

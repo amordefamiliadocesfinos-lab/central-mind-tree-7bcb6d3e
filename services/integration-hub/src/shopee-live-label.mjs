@@ -302,6 +302,21 @@ export function createShopeeLabelSynchronizer({
       return { ok: true, code: 'already_available', document_id: stage.payload.document_id };
     }
 
+    if (stage.payload.stored_object === true) {
+      if (!/^[0-9a-f]{64}$/.test(stage.payload.sha256)
+          || !Number.isSafeInteger(stage.payload.file_size)
+          || stage.payload.file_size < 16 || stage.payload.file_size > MAX_DOCUMENT_BYTES) {
+        return { ok: false, code: 'core_label_stored_fingerprint_invalid' };
+      }
+      metadata.sha256 = stage.payload.sha256;
+      metadata.file_size = stage.payload.file_size;
+      onStage('storage_commit');
+      const committed = await callCore({ action: 'shopee.shipping_label.commit', data: metadata });
+      if (!committed?.ok || committed.payload?.status !== 'ok') return { ok: false, code: 'core_label_commit_failed' };
+      return { ok: true, code: committed.payload.already_exists ? 'already_available' : 'label_attached',
+        document_id: committed.payload.document_id, document_type: 'shipping_label', mime_type: 'application/pdf' };
+    }
+
     // A URL assinada nunca aparece em logs, resposta pública ou documento.
     const signedUrl = String(stage.payload.upload_url ?? '');
     let uploadUrl;
