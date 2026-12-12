@@ -23,7 +23,7 @@ export default function NucleoManagerExpectations({uid,fronts}:{uid:string;front
  if(cap.error||!cap.data?.length)throw Error("Acesso não autorizado.");
  const [e,o,d]=await Promise.all([db.from("nucleo_manager_expectations").select("*").order("created_at",{ascending:false}).limit(500),db.from("nucleo_coordination_orders").select("*").not("expectation_id","is",null).limit(500),db.from("nucleo_expectation_decisions").select("expectation_id,decision,front_id").limit(500)]);
  if(e.error||o.error||d.error||e.data?.length===500||o.data?.length===500||d.data?.length===500)throw Error("Consulta incompleta ou funcionalidade ainda não implantada.");
- if(live.current===uid&&seq.current===n)setSnap({uid,expectations:(e.data||[]) as Exp[],orders:(o.data||[]) as Order[],decisions:(d.data||[]) as ExpectationDecision[]});
+ if(live.current===uid&&seq.current===n)setSnap({uid,expectations:((e.data||[]) as Exp[]).filter(x=>!x.original_text.startsWith("Observação consultiva do gestor — ")),orders:(o.data||[]) as Order[],decisions:(d.data||[]) as ExpectationDecision[]});
  }catch(e){if(live.current===uid&&seq.current===n){setSnap(null);setError(e instanceof Error?e.message:"Falha de consulta.");}}finally{if(live.current===uid&&seq.current===n)setLoading(false);}},[uid]);
  useEffect(()=>{live.current=uid;void refresh();return()=>{live.current=null;seq.current++;};},[refresh,uid]);
  const data=snap?.uid===uid?snap:null,roots=fronts.filter(f=>f.kind==="modulo"&&!f.parent_id),item=data?.expectations.find(e=>e.id===selected),order=data?.orders.find(o=>o.expectation_id===selected);
