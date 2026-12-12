@@ -350,7 +350,7 @@ export function withCommercialContinuationGuidance(
   const references = describeCrmWaitingReferences(context.conversation.id, context.messages, context.continuity ?? []);
   const orders = (context.purchases?.lastOrders ?? []).filter(order => Boolean(order.orderNumber?.trim())).slice(0, 2)
     .map(order => order.orderNumber + (order.orderDate ? ' (' + order.orderDate.slice(0,10) + ')' : ''));
-  const note = 'Continuidade comercial: o cliente faz referência a um pedido ou envio anterior. Confira se é nova compra, repetição, reposição ou correção do atendimento anterior antes de definir a Próxima Ação. '
+  const note = 'Continuidade comercial: o cliente faz referência a um pedido ou envio anterior. Confira se é consulta de pedido existente, nova compra, repetição, reposição ou correção do atendimento anterior antes de definir a Próxima Ação. '
     + (orders.length ? 'Pedidos recentes do contato para conferência, sem vínculo presumido: ' + orders.join('; ') + '. ' : 'Nenhum número de pedido recente está disponível neste contexto. ')
     + (references || 'Nenhuma referência comercial relevante retornada na janela de continuidade; confira a conversa original.')
     + ' Preserve as informações já fornecidas; não confirme condição, quantidade, entrega ou cobrança por inferência.';
