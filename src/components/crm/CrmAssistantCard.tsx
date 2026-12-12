@@ -20,6 +20,7 @@ import type { RepurchaseSignal } from '@/lib/crm/repurchase';
  * Estados tratados: analisando, sugestão pronta, sem sugestão suficiente, erro controlado.
  */
 export interface CrmAssistantAnalysis {
+  linkedFeedback?: {code:string;orderId:string;number:string};
   simpleConfirmationCandidate?: boolean;
   result: CrmResultSuggestion | null;
   nextAction: CrmNextActionRecommendation | null;
@@ -294,6 +295,7 @@ export function CrmAssistantCard({
             </div>
           )}
 
+          {analysis?.linkedFeedback&&<p className="text-xs text-muted-foreground">Manifestação vinculada ao pedido {analysis.linkedFeedback.number}. Confira o vínculo e confirme o Resultado no fluxo existente.</p>}
           {postSaleReview && (
             <div role="status" className="rounded border border-amber-200 bg-amber-50/70 p-2 text-amber-950 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-100">
               <div className="font-medium">Pós-venda — acompanhamento a conferir</div>
