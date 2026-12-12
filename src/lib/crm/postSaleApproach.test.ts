@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evaluatePostSaleApproach, getPostSaleDeliveryReview, type PostSaleApproachContext } from './postSaleApproach';
+import { evaluatePostSaleApproach, getPostSaleDeliveryReview, getPostSaleScheduledReview, withExistingPostSaleObligation, preparePostSaleCheckIn, type PostSaleApproachContext } from './postSaleApproach';
 import type { PostSaleEligibilitySignal } from './postSale';
 
 const eligible: PostSaleEligibilitySignal = {
@@ -80,5 +80,26 @@ describe('R04 — revisão contextual de entrega', () => {
   it('não cria elegibilidade nem inventa conflito sem fonte', () => {
     expect(getPostSaleDeliveryReview(notEligible, [inbound('Não recebi')])).toBeNull();
     expect(getPostSaleDeliveryReview(eligible, [])).toBeNull();
+  });
+});
+
+describe('CRM19 — aproveitamento da obrigação existente',()=>{
+  const now=new Date('2026-12-12T15:00:00Z');
+  const future={title:'Realizar pós-venda',dueAt:'2026-12-13T15:00:00Z',source:'official_task' as const};
+  it('preserva acompanhamento futuro já programado',()=>{
+    expect(getPostSaleScheduledReview(eligible,future,now)).toContain('Já existe uma obrigação');
+  });
+  it('mantém preparação disponível quando a obrigação está vencida ou sem data',()=>{
+    expect(getPostSaleScheduledReview(eligible,{...future,dueAt:'2026-12-12T14:00:00Z'},now)).toBeNull();
+    expect(getPostSaleScheduledReview(eligible,{...future,dueAt:null},now)).toBeNull();
+    expect(withExistingPostSaleObligation(eligible,future).reason).toContain('Não é necessário criar outra tarefa');
+  });
+  it('não confunde tarefa de outra natureza com agendamento de pós-venda',()=>{
+    expect(getPostSaleScheduledReview(eligible,{...future,title:'Conferir pagamento'},now)).toBeNull();
+  });
+  it('pergunta sobre recebimento sem afirmá-lo e usa referência somente do pedido exato',()=>{
+    expect(preparePostSaleCheckIn(eligible,{orderId:'order-1',number:'PED-12345'})).toContain('se o pedido PED-12345 chegou');
+    expect(preparePostSaleCheckIn(eligible,{orderId:'other',number:'PED-98765'})).not.toContain('PED-98765');
+    expect(preparePostSaleCheckIn(notEligible,undefined)).toBeNull();
   });
 });
