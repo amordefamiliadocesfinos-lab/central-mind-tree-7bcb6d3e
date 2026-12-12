@@ -25,4 +25,20 @@ assert(calculateRepurchaseSignal(context('', { campaign: { campaignId: 'm1', cam
 assert(calculateRepurchaseSignal(context('Quero comprar novamente', { campaign: { campaignId: 'm1', campaignName: 'Campanha', recipientId: 'r1', sentAt: '2026-09-09T00:00:00.000Z', responded: true } }), monthly, at).status === 'explicit', 'I: resposta de campanha com intenção é explícita.');
 assert(calculateRepurchaseSignal(context(), monthly.map(item => ({ ...item, productIds: [] })), at).likelyProducts.length === 0, 'L: sem evidência de produto não inventa item.');
 assert(hasFutureCrmReactivation(context('', { tasks: [{ id: 't1', title: 'Reativação', source: 'crm_reactivation', dueAt: '2026-09-20T09:00:00.000Z' }] }), at), 'J: reativação futura é detectada.');
+// C05: recorrência exige compras distintas, não linhas do mesmo pedido.
+const duplicates=monthly.map((o,i)=>({...o,productIds:i===0?['unique','unique']:[]}));
+assert(!calculateRepurchaseSignal(context(),duplicates,at).likelyProducts.includes('unique'),'Uma compra com duas linhas não comprova recorrência.');
+const cancelled=monthly.map((o,i)=>i<2?{...o,status:'cancelado'}:o);
+assert(calculateRepurchaseSignal(context(),cancelled,at).purchaseCount===2,'Cancelamento prevalece sobre flag de pagamento no sinal de recompra.');
+assert(calculateRepurchaseSignal(context('Não quero fazer outro pedido'),monthly,at).status!=='explicit','Negação não é recompra explícita.');
+assert(calculateRepurchaseSignal(context('Qual o status do novo pedido?'),monthly,at).status!=='explicit','Consulta não é intenção de recompra.');
+assert(calculateRepurchaseSignal(context('novo pedido'),monthly,at).status!=='explicit','Referência isolada não é intenção explícita.');
+assert(calculateRepurchaseSignal(context('Quero fazer um novo pedido'),monthly,at).status==='explicit','Pedido novo explícito mantém continuidade.');
+assert(calculateRepurchaseSignal(context('Quero reposição'),monthly,at).status==='explicit','Reposição solicitada mantém intenção.');
+const audio=context('Quero comprar novamente');audio.messages[0].contentAvailability='audio_untranscribed';
+assert(calculateRepurchaseSignal(audio,monthly,at).status!=='explicit','Áudio não interpretado não prova intenção.');
+assert(calculateRepurchaseSignal(context('',{lastResult:{code:'CRM-RES-024',label:'Problema identificado',description:''}}),monthly,at).status==='none','Ocorrência aberta precede recompra provável.');
+assert(calculateRepurchaseSignal(context('Quero comprar novamente',{lastResult:{code:'CRM-RES-024',label:'Problema identificado',description:''}}),monthly,at).status==='explicit','Intenção explícita permanece no fluxo atual sem encerrar ocorrência.');
+const supplier=context();supplier.contact.relationshipType='fornecedor';
+assert(calculateRepurchaseSignal(supplier,monthly,at).status==='none','Direção de aquisição não sustenta oferta de recompra.');
 console.log('repurchase.test: OK');
