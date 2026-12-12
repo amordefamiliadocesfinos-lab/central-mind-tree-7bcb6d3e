@@ -154,7 +154,7 @@ export function recognizeLinkedPostSaleFeedback(context:CrmAiContext):{code:stri
   // reference or an immediately preceding question about this linked order.
   const prev=previous?.direction==='outbound'&&previous.contentAvailability!=='audio_untranscribed'?norm(previous.content):'';
   const priorAt=Date.parse(previous?.createdAt??'');
-  const explicit=refs.length===1||/\b(?:meu|esse|este|o) pedido\b/.test(t);
+  const explicit=refs.length===1||/\b(?:esse|este|desse|deste) pedido\b/.test(t);
   const contextual=Number.isFinite(priorAt)&&priorAt>=base&&priorAt<at&&
     prev.includes(linked.number.toLowerCase())&&/\b(?:chegou|recebeu|recebimento|produtos|problema|resolvido|experiencia|reposicao)\b/.test(prev)&&previous!.content.includes('?');
   if(!explicit&&!contextual)return null;
