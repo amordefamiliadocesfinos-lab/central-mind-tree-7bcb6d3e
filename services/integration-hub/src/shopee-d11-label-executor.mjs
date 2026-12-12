@@ -81,11 +81,16 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     if(action==='shopee.shipping_label.prepare'){
      if(staged)return {ok:false};
      const r=await call({action,data:m,timeoutMs:timeout()});
-     if(r?.ok!==true||r.payload?.status!=='ok')return {ok:false};
+     if(r?.ok!==true||r.payload?.status!=='ok'){
+      // Only an actual 503 prepare response permits a scoped commit recovery.
+      // Retain the fingerprint, but never authorize upload without a URL.
+      if(r?.status===503)staged={sha256:m.sha256,file_size:m.file_size,uploadAllowed:false};
+      return {ok:false,status:r?.status===503?503:undefined};
+     }
      if(r.payload.already_exists===true){
       if(!id(r.payload.document_id))return {ok:false};
       documentId=r.payload.document_id;
-     }else staged={sha256:m.sha256,file_size:m.file_size};
+     }else staged={sha256:m.sha256,file_size:m.file_size,uploadAllowed:true};
      return r;
     }
     if(commitAttempted||!staged||staged.sha256!==m.sha256||staged.file_size!==m.file_size)return {ok:false};
@@ -113,7 +118,7 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     return fetchImpl(url,{...opts,redirect:'error',signal:AbortSignal.timeout(timeout())});
    };
    stage='synchronizer';
-   const sync=makeLabel({...labelOptions,getEnv:env,now,prepareMissingDocument:true,callCore:scopedCore,
+   const sync=makeLabel({...labelOptions,getEnv:env,now,prepareMissingDocument:true,recoverUnconfirmedPrepare:true,callCore:scopedCore,
     onStage:value=>{if(labelStages.has(value))stage=value;},
     readConnection:async d=>{
      if(d?.channel_account_id!==accountId||!within())return {ok:false};
@@ -130,7 +135,7 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     },
     fetchImpl:guardedFetch,
     uploadFetch:async(url,opts)=>{
-     if(!staged||!await same())throw Error('d11_label_upload_scope_changed');
+     if(!staged?.uploadAllowed||!await same())throw Error('d11_label_upload_scope_changed');
      return uploadFetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(timeout())});
     }});
    const r=await sync();
