@@ -53,7 +53,7 @@ function currentCrmProposalTurn(messages:readonly ProposalTurnMessage[]){
   if(!Number.isFinite(at)||!Number.isFinite(priorAt)||priorAt>at||at-priorAt>30*86400000)return null;
   const norm=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
   const quote=norm(previous.content),request=norm(last.content);
-  if(!/\b(?:total|orcamento|proposta)\b/.test(quote)||!/\br\$\s*\d/.test(quote)
+  if(!/\b(?:total|orcamento|proposta|fica tudo|fica em|da um total)\b/.test(quote)||!/\br\$\s*\d/.test(quote)
     ||!/\b(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)\b/.test(quote))return null;
   // A message reporting a completed/confirmed order is not a quote.
   if(/\b(?:pagamento confirmado|pedido confirmado|pedido pago|pedido enviado|ja foi pago|pedido entregue|pedido cancelado)\b|\bped-\d{5,12}\b/.test(quote))return null;

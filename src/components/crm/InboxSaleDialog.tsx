@@ -486,8 +486,16 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             {proposalRead?.scope===proposalScope&&!proposalReference&&<p>Não foi identificada proposta imediatamente anterior com aceite explícito e envio verificável.</p>}
             {proposalReference&&<>
               <details className="rounded border p-2"><summary className="cursor-pointer font-medium">Conferir proposta e aceite originais</summary><p className="whitespace-pre-wrap break-words">{proposalReference.original}</p><p className="mt-1 font-medium">Cliente: {proposalReference.accepted}</p></details>
+              {proposalReference.terms&&<div className="space-y-1 rounded border p-2">
+                <p className="font-medium">Condições expressas na proposta — confira antes de preencher</p>
+                <p>{proposalReference.terms.productsOnly?'Total dos produtos':'Total informado'}: {formatCurrency(proposalReference.terms.totalCents/100)}</p>
+                {proposalReference.terms.shippingCents!==undefined&&<p>Frete cobrado informado: {formatCurrency(proposalReference.terms.shippingCents/100)}</p>}
+                {proposalReference.terms.discountCents!==undefined&&<p>Desconto informado: {formatCurrency(proposalReference.terms.discountCents/100)}</p>}
+                {proposalReference.terms.paymentMethod&&<p>Forma indicada: {proposalReference.terms.paymentMethod}. Não comprova recebimento.</p>}
+                <p className="text-muted-foreground">Preencha as condições nos campos existentes após conferência; nenhum valor financeiro será aplicado automaticamente.</p>
+              </div>}
               {!proposalReference.lines.length?<p>O texto não contém linhas inequívocas de produto, quantidade, valor unitário e total. Confira a referência e preencha manualmente.</p>:proposalReference.lines.map((line,index)=><div key={index} className="flex flex-wrap items-center gap-2 border-t pt-2">
-                <span className="flex-1">{line.label} · {line.quantity} {line.unit==='bandeja'?'bandeja(s)':'un.'} × {formatCurrency(line.unitCents/100)}</span>
+                <span className="flex-1">{line.label}{line.variantLabel?' · sabor '+line.variantLabel:''} · {line.quantity} {line.unit==='bandeja'?'bandeja(s)':'un.'} × {formatCurrency(line.unitCents/100)}</span>
                 <Button type="button" variant="outline" size="sm" disabled={proposalUsed.includes(index)} onClick={()=>searchProposalLine(index)}>{proposalUsed.includes(index)?'Reaproveitada':'Buscar produto'}</Button>
               </div>)}
             </>}
