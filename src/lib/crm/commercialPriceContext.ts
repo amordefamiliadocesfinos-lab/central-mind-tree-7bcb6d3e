@@ -151,6 +151,24 @@ export function parseCrmMixedBudgetQuestion(message:string):{fixed:BudgetProduct
     flexible:{unit:m[6]==='unidades'?'unit':'bandeja',product:m[7].trim()}};
 }
 
+/** Explicit resale purpose and product/unit preferences; no inferred assortment. */
+export function parseCrmResaleBudgetQuestion(message:string):{budgetCents:number;products:BudgetProduct[]}|null{
+  const t=normalize(message).trim().replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor');
+  if(/\b(?:frete|desconto|parcelamento|estoque|entrega|disponibilidade|pagamento|lucro|margem)\b/.test(t))return null;
+  const m=/^com\s+r\$\s*(\d{1,7})(?:,(\d{1,2}))?,?\s+quero\s+(?:montar\s+)?um\s+pedido\s+(?:diversificado\s+)?para\s+revenda\s+com\s+([a-z0-9 ,]+?)\s*[.?!]?$/.exec(t);
+  if(!m)return null;
+  const budgetCents=Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'));
+  const parts=m[3].split(/\s*,\s*(?:e\s+)?|\s+e\s+/);
+  if(!Number.isSafeInteger(budgetCents)||budgetCents<=0||parts.length<2||parts.length>4)return null;
+  const products:BudgetProduct[]=[];
+  for(const part of parts){
+    const p=/^(unidades|bandejas)\s+de\s+([a-z0-9 ]+)$/.exec(part.trim());
+    if(!p)return null;
+    products.push({unit:p[1]==='unidades'?'unit':'bandeja',product:p[2].trim()});
+  }
+  return {budgetCents,products};
+}
+
 function resolveBudgetProduct(rows:CrmCommercialPriceRow[],request:BudgetProduct,today:string,presentations:PricePresentation[]):ResolvedBudgetProduct|null{
   const family=FAMILIES.find(f=>f.terms.some(term=>term===request.product)||normalize(f.label)===request.product);
   if(!family)return null;
@@ -190,10 +208,65 @@ const budgetLineText=(product:ResolvedBudgetProduct,line:BudgetCandidate)=>
   line.qty+' '+(product.unit==='unit'?(line.qty===1?'unidade':'unidades'):(line.qty===1?'bandeja':'bandejas'))+' a '+currency(line.unitCents/100)+' = '+currency(line.totalCents/100);
 const budgetCaveat='. Subtotais somente de produtos; confirmar composição, disponibilidade, frete e condição negociada antes de apresentar proposta.';
 
+/** Equal investment reference, with a one-presentation floor for each requested
+ * family. Reuse canonical candidates; never rank by presumed demand or profit.
+ * A second reference uses available residual in the explicit list order.
+ */
+function resaleBudgetAlternatives(rows:CrmCommercialPriceRow[],request:NonNullable<ReturnType<typeof parseCrmResaleBudgetQuestion>>,today:string,presentations:PricePresentation[]):string|null{
+  const resolved=request.products.map(p=>resolveBudgetProduct(rows,p,today,presentations));
+  if(resolved.some(p=>p===null))return null;
+  const products=resolved as ResolvedBudgetProduct[];
+  if(new Set(products.map(p=>p.family.name)).size!==products.length)return null;
+  const initial=products.map(p=>priceBudgetLine(rows,p,1,today));
+  if(initial.some(p=>p===null))return null;
+  const floors=initial as BudgetCandidate[];
+  const floorTotal=floors.reduce((sum,l)=>sum+l.totalCents,0);
+  if(!Number.isSafeInteger(floorTotal))return null;
+  const note=' Rentabilidade não estimada: confirmar preços efetivos de revenda, despesas e perdas do cliente.';
+  if(floorTotal>request.budgetCents)return 'O orçamento não cobre a referência inicial de uma unidade comercial de cada produto solicitado ('+currency(floorTotal/100)+'). Confira as preferências com o cliente antes de alterar o mix'+budgetCaveat+note;
+  // Reserve expensive presentations before allocating the remaining equal shares.
+  const caps=new Array<number>(products.length).fill(0);
+  let remaining=request.budgetCents;
+  let open=products.map((_,i)=>i);
+  while(open.length){
+    const share=Math.floor(remaining/open.length);
+    const expensive=open.filter(i=>floors[i].totalCents>share);
+    if(!expensive.length){
+      open.forEach((i,n)=>{caps[i]=share+(n<remaining%open.length?1:0);});
+      break;
+    }
+    for(const i of expensive){caps[i]=floors[i].totalCents;remaining-=caps[i];}
+    open=open.filter(i=>!expensive.includes(i));
+  }
+  const balanced:BudgetCandidate[]=[];
+  for(let i=0;i<products.length;i++){
+    const candidates=budgetCandidates(rows,products[i],caps[i],today);
+    if(!candidates?.length)return null;
+    balanced.push(candidates[0]);
+  }
+  const sum=(lines:BudgetCandidate[])=>lines.reduce((total,line)=>total+line.totalCents,0);
+  const describe=(lines:BudgetCandidate[])=>products.map((p,i)=>p.family.label+': '+budgetLineText(p,lines[i])).join('; ')
+    +'; total dos produtos '+currency(sum(lines)/100)+'; saldo '+currency((request.budgetCents-sum(lines))/100);
+  const expanded=balanced.map(line=>({...line}));
+  for(let i=0;i<products.length;i++){
+    const free=request.budgetCents-sum(expanded);
+    const candidates=budgetCandidates(rows,products[i],expanded[i].totalCents+free,today);
+    if(!candidates?.length)return null;
+    const candidate=candidates[0];
+    if(candidate.qty>expanded[i].qty)expanded[i]=candidate;
+  }
+  if(sum(balanced)>request.budgetCents||sum(expanded)>request.budgetCents)return null;
+  return 'Mix para revenda — distribuição aproximada por investimento (critério de referência, não preferência presumida): '+describe(balanced)
+    +(expanded.some((line,i)=>line.qty!==balanced[i].qty)?' | Alternativa de aproveitamento do saldo na ordem informada: '+describe(expanded):'')
+    +budgetCaveat+note;
+}
+
 /** Goods subtotal only; not a commitment, stock reservation, freight or special price. */
 export function getOfficialWhatsappBudgetAlternatives(
   rows:CrmCommercialPriceRow[],message:string,today=directCommercialDate(),presentations:PricePresentation[]=[],
 ):string|null{
+  const resale=parseCrmResaleBudgetQuestion(message);
+  if(resale)return resaleBudgetAlternatives(rows,resale,today,presentations);
   const mixed=parseCrmMixedBudgetQuestion(message);
   if(mixed){
     const fixed=resolveBudgetProduct(rows,mixed.fixed,today,presentations);
@@ -234,7 +307,7 @@ async function readOfficialPricePresentations(ids:string[]):Promise<PricePresent
 }
 
 export async function lookupOfficialWhatsappBudgetAlternatives(message:string):Promise<string|null>{
-  if(!parseCrmBudgetQuestion(message)&&!parseCrmMixedBudgetQuestion(message))return null;
+  if(!parseCrmBudgetQuestion(message)&&!parseCrmMixedBudgetQuestion(message)&&!parseCrmResaleBudgetQuestion(message))return null;
   const rows=await readOfficialWhatsappPriceRows();
   const ids=rows.filter(row=>row.id&&row.attributes?.crm_direct_whatsapp_price_table).map(row=>row.id!);
   return getOfficialWhatsappBudgetAlternatives(rows,message,undefined,await readOfficialPricePresentations(ids));
