@@ -1,4 +1,4 @@
-import { guardCrmResultFactualCoherence, guardShortConfirmationStrongResult, normalizeSuggestionResponse, normalizeSuggestionTemporalReason, suggestCrmResult, suggestCrmResultFromContext } from './aiResultSuggestion';
+import { classifyCrmAnalysisFailure, guardCrmResultFactualCoherence, guardShortConfirmationStrongResult, normalizeSuggestionResponse, normalizeSuggestionTemporalReason, suggestCrmResult, suggestCrmResultFromContext } from './aiResultSuggestion';
 import type { CrmAiContext, CrmAiContextSources } from './aiContext';
 import { recommendCrmNextAction } from './aiNextActionRecommendation';
 
@@ -256,6 +256,14 @@ async function run() {
   assert(suggestion.code === 'CRM-RES-019' && suggestion.label === 'Pagamento informado', 'a sugestão deve trazer código e label canônicos.');
   assert(suggestion.evidenceQuotes.length === 1 && suggestion.evidenceQuotes[0] === 'já fiz o pix', 'o fluxo completo deve preservar a evidência rastreável.');
 
+  // CRM19-02: billing rejection must not appear as an ordinary transient failure.
+  assert(classifyCrmAnalysisFailure({name:'FunctionsHttpError',context:new Response(null,{status:402})})==='credits_exhausted','HTTP 402 remains identifiable.');
+  for(const status of [401,403,429,500,502,503]){
+    assert(classifyCrmAnalysisFailure({name:'FunctionsHttpError',context:new Response(null,{status})})==='generic','Other statuses are not misclassified as exhausted credits.');
+  }
+  assert(classifyCrmAnalysisFailure(new Error('Not enough credits'))==='generic','Unverified error text is not a billing diagnosis.');
+  assert(classifyCrmAnalysisFailure({name:'FunctionsFetchError',context:{status:402}})==='generic','Transport error is not HTTP rejection.');
+  assert(classifyCrmAnalysisFailure(null)==='generic','Missing error is generic.');
   // Erro controlado da função
   let failed = false;
   try {
