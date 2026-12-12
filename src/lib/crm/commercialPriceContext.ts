@@ -169,6 +169,25 @@ export function parseCrmResaleBudgetQuestion(message:string):{budgetCents:number
   return {budgetCents,products};
 }
 
+/** Internal input to the existing budget resolver, not a customer message.
+ * Use only exact identified families and canonical commercial units.
+ */
+export function buildCrmQualifiedBudgetReference(budgetCents:number,preferences:string[]):string|null{
+  if(!Number.isSafeInteger(budgetCents)||budgetCents<=0||preferences.length<1||preferences.length>4)return null;
+  const families=preferences.map(value=>{
+    const t=normalize(value).trim().replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor');
+    return FAMILIES.find(f=>f.terms.some(term=>term===t)||normalize(f.label)===t);
+  });
+  if(families.some(f=>!f)||new Set(families.map(f=>f?.name)).size!==families.length)return null;
+  const parts=families.map(f=>{
+    const unit=f!.name.includes('TRUFA')||f!.name.includes('CHOCOIM')?'unidades':'bandejas';
+    return unit+' de '+f!.label;
+  });
+  const amount=currency(budgetCents/100);
+  if(parts.length===1)return 'Quantas '+parts[0]+' consigo comprar com '+amount+'?';
+  return 'Com '+amount+', quero um pedido para revenda com '+parts.join(', ')+'.';
+}
+
 function resolveBudgetProduct(rows:CrmCommercialPriceRow[],request:BudgetProduct,today:string,presentations:PricePresentation[]):ResolvedBudgetProduct|null{
   const family=FAMILIES.find(f=>f.terms.some(term=>term===request.product)||normalize(f.label)===request.product);
   if(!family)return null;
