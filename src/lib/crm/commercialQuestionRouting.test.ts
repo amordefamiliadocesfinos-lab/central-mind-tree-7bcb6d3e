@@ -226,6 +226,29 @@ async function run(){
   assert(acceptedProposalSalePatch(reference!.lines[1],alfProduct,undefined,alfItem)?.unit_price===35,'registered compatible composite bandeja retains price per presentation');
   assert(acceptedProposalSalePatch(reference!.lines[1],alfProduct,undefined,{...alfItem,commercial_presentation:{...alfItem.commercial_presentation,conversion_factor:12}})===null,'presentation factor cannot be inferred');
   assert(acceptedProposalSalePatch(reference!.lines[1],alfProduct,undefined,{...alfItem,commercial_presentation:{...alfItem.commercial_presentation,is_active:false}})===null,'inactive presentation excluded');
+
+  // CRM19: literal natural-language quotes, without a rigid layout.
+  const naturalText='Posso fazer 50 trufas de 30g por R$ 1,25 cada e uma bandeja de alfajor por R$ 35. Fica tudo R$ 97,50.';
+  const natural=getAcceptedCrmProposalReference(proposalMessages(naturalText),'conv1');
+  assert(natural?.lines.length===2&&natural.lines[0].quantity===50&&natural.lines[0].unitCents===125&&natural.lines[1].quantity===1&&natural.terms?.totalCents===9750,'natural wording preserves quantities, presentation and agreed prices');
+  const withTerms='Posso fazer 50 trufas de 30g sabor Brigadeiro por R$ 1,25 cada; Frete cobrado R$ 10,00; Desconto acordado R$ 5,00; Pagamento via Pix; Total R$ 67,50.';
+  const termsRef=getAcceptedCrmProposalReference(proposalMessages(withTerms),'conv1');
+  assert(termsRef?.lines.length===1&&termsRef.lines[0].variantLabel==='brigadeiro'&&termsRef.terms?.shippingCents===1000&&termsRef.terms.discountCents===500&&termsRef.terms.paymentMethod==='pix','explicit terms reconcile and remain references');
+  assert(acceptedProposalSalePatch(termsRef!.lines[0],product,{...variant,variant_name:'Brigadeiro'},item)?.unit_price===1.25,'named flavor requires exact variant match');
+  assert(acceptedProposalSalePatch(termsRef!.lines[0],product,{...variant,variant_name:'Morango'},item)===null,'do not substitute a negotiated flavor');
+  assert(acceptedProposalSalePatch(termsRef!.lines[0],product,variant,item)===null,'unverified flavor cannot be applied');
+  const observedPattern='Para 200 trufas de 40 g, a tabela do WhatsApp fica em R$ 1,50 por unidade, total de R$ 300,00 em produtos.';
+  const goodsRef=getAcceptedCrmProposalReference(proposalMessages(observedPattern),'conv1');
+  assert(goodsRef?.lines[0].quantity===200&&goodsRef.terms?.productsOnly===true&&goodsRef.terms.totalCents===30000,'explicit per-unit quote and product total wording');
+  assert(getAcceptedCrmProposalReference(proposalMessages(observedPattern+' O frete e o prazo ainda precisam ser confirmados.'),'conv1')?.lines.length===0,'incomplete quote stays reference-only');
+  assert(getAcceptedCrmProposalReference(proposalMessages(naturalText.replace('1,25 cada','1,25')),'conv1')?.lines.length===0,'ambiguous price per multiple units cannot be imported');
+  assert(getAcceptedCrmProposalReference(proposalMessages(naturalText.replace('97,50','98,50')),'conv1')?.lines.length===0,'natural quote arithmetic must reconcile');
+  assert(getAcceptedCrmProposalReference(proposalMessages(naturalText.replace('trufas de 30g','trufas')),'conv1')?.lines.length===0,'trufa weight cannot be inferred');
+  assert(getAcceptedCrmProposalReference(proposalMessages(withTerms.replace('67,50','68,50')),'conv1')?.lines.length===0,'financial conditions and total must reconcile');
+  assert(getAcceptedCrmProposalReference(proposalMessages(withTerms.replace('Total R$ 67,50','Total dos produtos R$ 67,50')),'conv1')?.lines.length===0,'product subtotal is not silently treated as grand total');
+  assert(getAcceptedCrmProposalReference(proposalMessages(naturalText,'Pode fechar se tiver desconto'),'conv1')===null,'conditional acceptance stays outside direct reuse');
+  assert(getAcceptedCrmProposalReference(proposalMessages(withTerms.replace('Pagamento via Pix','Pagamento confirmado')),'conv1')===null,'confirmed payment is not proposal evidence');
+  assert(getAcceptedCrmProposalReference(proposalMessages(naturalText.replace(' e uma bandeja',' ou uma bandeja')),'conv1')===null,'alternative products are not a single accepted composition');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
