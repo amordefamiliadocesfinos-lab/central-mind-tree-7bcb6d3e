@@ -6,15 +6,28 @@ import {Textarea} from "@/components/ui/textarea";
 const db=supabase as unknown as SupabaseClient;
 type Option={act:string;code:string;kind:"authorize"|"evaluate"|"deploy";event_id:string;scope:string;evidence?:string;reference?:string};
 type Stage={code:string;title:string;legacy:boolean};
-type Act={act:string;outcome:string;scope:string;note:string;decided_by:string;delivery_event_id:string};
+type Act={act:string;outcome:string;scope:string;note:string;decided_by:string;decided_at:string;delivery_event_id:string};
 type Projection={stages:Stage[];options:Option[];reason?:string};
 const labels:Record<string,string>={atendido:"Atendido",parcialmente_atendido:"Parcialmente atendido",nao_atendido:"Não atendido",autorizado:"Autorizado"};
-const label=(o:Option)=>o.kind==="authorize"?"Autorizar desenvolvimento "+o.code:o.kind==="evaluate"?"Avaliar entrega "+o.code:"Autorizar implantação "+o.code;
+const label=(o:Option)=>o.kind==="authorize"?"Autorizar trabalho "+o.code:o.kind==="evaluate"?"Avaliar entrega "+o.code:"Autorizar publicação "+o.code;
+const actLabel=(a:Act)=>a.act.startsWith("autorizar_")?"Desenvolvimento":a.act.startsWith("implantar_")?"Implantação":"Avaliação";
+function stageSummary(stage:Stage,history:Act[],options:Option[]){
+ const pending=options.filter(o=>o.code===stage.code);
+ if(pending.length)return {text:pending.map(label).join(" · "),attention:true};
+ const assessment=history.find(a=>a.act.startsWith("avaliar_etapa:"));
+ if(assessment&&assessment.outcome!=="atendido")return {text:"Última entrega: "+(labels[assessment.outcome]||assessment.outcome),attention:true};
+ if(assessment){
+  const authorized=history.some(a=>a.act.startsWith("implantar_etapa:")&&a.delivery_event_id===assessment.delivery_event_id&&a.outcome==="autorizado");
+  return {text:authorized?"Última entrega avaliada; publicação autorizada":"Última entrega avaliada",attention:false};
+ }
+ if(history.some(a=>a.act.startsWith("autorizar_etapa:")&&a.outcome==="autorizado"))return {text:"Desenvolvimento autorizado",attention:false};
+ return {text:"Sem decisão registrada",attention:false};
+}
 export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontId:string}){
  const [data,setData]=useState<Projection|null>(null),[acts,setActs]=useState<Act[]>([]),[selected,setSelected]=useState(""),[note,setNote]=useState(""),[choice,setChoice]=useState(""),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const lock=useRef(false);
  const load=async()=>{
-  const [p,a]=await Promise.all([db.rpc("nucleo_exp04_stage_options",{p_front:frontId}),db.from("nucleo_expectation_stage_acts").select("act,outcome,scope,note,decided_by,delivery_event_id").eq("front_id",frontId)]);
+  const [p,a]=await Promise.all([db.rpc("nucleo_exp04_stage_options",{p_front:frontId}),db.from("nucleo_expectation_stage_acts").select("act,outcome,scope,note,decided_by,decided_at,delivery_event_id").eq("front_id",frontId).order("decided_at",{ascending:false}).order("act",{ascending:false})]);
   if(p.error||a.error)throw Error("Consulta das etapas indisponível. Atualize antes de decidir.");
   const projection=p.data as Projection, history=(a.data||[]) as Act[];
   setData(projection);setActs(history);return {projection,history};
@@ -40,21 +53,23 @@ export default function NucleoMapStageDecisions({uid,frontId}:{uid:string;frontI
  if(!data&&!error)return <p className="text-xs text-muted-foreground">Consultando etapas do mapa…</p>;
  if(data&&!data.stages.length&&!error)return null;
  return <section className="rounded-lg border bg-card p-3 space-y-3" aria-label="Decisões do mapa aprovado">
- <h5 className="text-sm font-semibold">Continuidade pelo mapa aprovado</h5>
+ <h5 className="text-base font-semibold">Mapa de trabalho</h5>
  {error&&<p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
- {data?.stages.filter(s=>!s.legacy).map(s=>{const related=acts.filter(a=>a.act.split(":")[1]===s.code);return <div key={s.code} className="border-b pb-2 space-y-1"><p className="font-medium text-sm">{s.code} — {s.title}</p>{related.length?related.map(a=><details key={a.act}><summary className="cursor-pointer text-xs">{a.act.startsWith("autorizar_")?"Desenvolvimento":a.act.startsWith("implantar_")?"Implantação":"Avaliação"}: {labels[a.outcome]||a.outcome}</summary><p className="whitespace-pre-wrap break-words text-sm">{a.scope}{"\n"}{a.note}</p></details>):<p className="text-xs text-muted-foreground">{options.some(o=>o.code===s.code)?"Decisão disponível":data?.stages[0]?.code===s.code?"Etapa consultiva inicial — aguardando entrega":"Aguardando autorização específica"}</p>}</div>})}
+ {data&&<ol className="divide-y rounded-lg border" aria-label="Etapas do mapa aprovado">{data.stages.filter(s=>!s.legacy).map(s=>{const related=acts.filter(a=>a.act.split(":")[1]===s.code);const summary=stageSummary(s,related,options);return <li key={s.code} className="min-w-0 px-3 py-3"><div className="flex flex-wrap items-baseline justify-between gap-1"><p className="font-medium text-sm">{s.code} — {s.title}</p>{summary.attention&&<span className="text-xs font-medium text-amber-800 dark:text-amber-300">Requer atenção</span>}</div><p className="mt-1 text-sm text-muted-foreground">{summary.text}</p></li>})}</ol>}
  {data?.reason&&<p className="text-xs text-muted-foreground">{data.reason}</p>}
- {!option&&!error&&<p className="text-xs text-muted-foreground">Nenhuma nova decisão disponível. Acompanhe o desenvolvimento e a entrega registrada.</p>}
- {option&&!error&&<div className="space-y-3">
+ {!option&&!error&&<p className="text-xs text-muted-foreground">Nenhuma decisão disponível neste momento.</p>}
+ {option&&!error&&<div className="space-y-3 rounded-lg border border-blue-200 p-3 dark:border-blue-800">
+ <h6 className="font-semibold">Sua decisão agora</h6>
  {options.length>1&&<div className="flex flex-wrap gap-2">{options.map(o=><Button key={o.act} size="sm" disabled={busy} variant={option.act===o.act?"default":"outline"} onClick={()=>setSelected(o.act)}>{label(o)}</Button>)}</div>}
  <p className="font-semibold text-sm">{label(option)}</p>
  {option.scope&&<p className="text-sm whitespace-pre-wrap break-words">{option.scope}</p>}
- {option.evidence&&<details><summary className="cursor-pointer text-sm">Ver entrega e evidências</summary><p className="whitespace-pre-wrap break-words text-sm">{option.evidence}</p>{option.reference&&<a className="underline text-sm" href={option.reference} target="_blank" rel="noreferrer">Fonte oficial</a>}</details>}
+ {option.evidence&&<details><summary className="cursor-pointer text-sm">Ver entrega e evidências</summary><p className="whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{option.evidence}</p>{option.reference&&<a className="underline text-sm" href={option.reference} target="_blank" rel="noreferrer">Fonte oficial</a>}</details>}
  {option.kind==="evaluate"&&<fieldset className="space-y-2"><legend className="sr-only">Avaliação da entrega</legend>{Object.entries(labels).filter(([k])=>k!=="autorizado").map(([k,l])=><label key={k} className="flex items-center gap-2 text-sm"><input type="radio" name={"map-"+option.act} disabled={busy} checked={choice===k} onChange={()=>{setChoice(k);setConfirmed(false);}}/>{l}</label>)}</fieldset>}
  <label className="block text-sm">Motivo da decisão<Textarea rows={2} value={note} maxLength={4000} disabled={busy} onChange={e=>{setNote(e.target.value);setConfirmed(false);}}/></label>
  <label className="flex items-start gap-2 text-sm"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo esta decisão e seus limites. Registro imutável.</label>
  <Button className="min-h-11 h-auto whitespace-normal w-full sm:w-auto rounded-full bg-[#1a73e8] text-white" disabled={busy||!confirmed||note.trim().length<10||(option.kind==="evaluate"&&!choice)} onClick={()=>void submit()}>{busy?"Registrando…":label(option)}</Button>
  </div>}
- <Button variant="outline" size="sm" disabled={busy} onClick={()=>{setError("");void load().catch(e=>setError(e.message));}}>Atualizar etapas</Button>
+ {data&&acts.some(a=>a.act.includes(":"))&&<details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">Histórico de decisões do mapa ({acts.filter(a=>a.act.includes(":")).length})</summary><div className="mt-3 space-y-3">{data.stages.filter(s=>!s.legacy).map(s=>{const related=acts.filter(a=>a.act.split(":")[1]===s.code);return related.length>0&&<section key={s.code} className="space-y-2"><h6 className="font-medium text-sm">{s.code} — {s.title}</h6>{related.map(a=><details key={a.act} className="rounded-md border p-2"><summary className="cursor-pointer text-sm">{actLabel(a)}: {labels[a.outcome]||a.outcome} · {new Date(a.decided_at).toLocaleString("pt-BR")}</summary><p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{a.scope}{"\n"}{a.note}</p></details>)}</section>})}</div></details>}
+ <Button variant="ghost" size="sm" disabled={busy} onClick={()=>{setError("");void load().catch(e=>setError(e.message));}}>Atualizar etapas</Button>
  </section>;
 }
