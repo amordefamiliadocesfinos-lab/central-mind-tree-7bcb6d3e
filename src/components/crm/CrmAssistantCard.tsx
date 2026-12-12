@@ -296,7 +296,7 @@ export function CrmAssistantCard({
 
           {postSaleReview && (
             <div role="status" className="rounded border border-amber-200 bg-amber-50/70 p-2 text-amber-950 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-100">
-              <div className="font-medium">Entrega a conferir antes do pós-venda</div>
+              <div className="font-medium">Pós-venda — acompanhamento a conferir</div>
               <p className="mt-0.5">{postSaleReview}</p>
             </div>
           )}

@@ -37,10 +37,14 @@ const NONE: PostSaleEligibilitySignal = {
   reason: 'Não há pedido entregue/finalizado com evidência suficiente para abrir pós-venda.',
 };
 
-function startOfLocalDay(value: Date) {
-  const date = new Date(value);
-  date.setHours(0, 0, 0, 0);
-  return date;
+/** Civil date in the business timezone, not the browser timezone or UTC. */
+function crmPostSaleDay(value:Date):string|null{
+  if(!Number.isFinite(value.getTime()))return null;
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(value);
+  return ['year','month','day'].map(type=>parts.find(p=>p.type===type)?.value).join('-');
+}
+function validDate(value:string|null):value is string{
+  return Boolean(value&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T12:00:00Z'))&&new Date(value+'T12:00:00Z').toISOString().slice(0,10)===value);
 }
 
 /**
@@ -59,22 +63,24 @@ export function calculatePostSaleEligibility(
   orders: PostSaleOrderFact[],
   history: PostSaleHistoryFact[],
   now = new Date(),
+  linkedOrderId?:string|null,
 ): PostSaleEligibilitySignal {
-  const today = startOfLocalDay(now).getTime();
+  const today = crmPostSaleDay(now);
+  if(!today)return NONE;
   const eligibleOrders = orders
-    .filter(order => String(order.operationalStatus ?? '').toLowerCase() === 'finalized')
-    .filter(order => order.deliveryDate && !Number.isNaN(Date.parse(order.deliveryDate)))
-    .filter(order => startOfLocalDay(new Date(order.deliveryDate!)).getTime() <= today)
+    .filter(order => !linkedOrderId||order.id===linkedOrderId)
+    .filter(order => String(order.operationalStatus ?? '').toLowerCase() === 'finalized' && !['cancelado','cancelled'].includes(String(order.status??'').toLowerCase()))
+    .filter(order => validDate(order.deliveryDate)&&order.deliveryDate<=today)
     .sort((a, b) => Date.parse(b.deliveryDate!) - Date.parse(a.deliveryDate!));
 
   const latest = eligibleOrders[0];
   if (!latest?.deliveryDate) return NONE;
 
-  const deliveredAt = startOfLocalDay(new Date(latest.deliveryDate)).getTime();
+  const deliveryDay = latest.deliveryDate;
   const hasPostSaleAfterDelivery = history.some(event => {
     if (!event.interactionDate || !POST_SALE_RESULTS.has(event.resultCode ?? '')) return false;
-    const occurredAt = Date.parse(event.interactionDate);
-    if (!Number.isFinite(occurredAt) || occurredAt < deliveredAt) return false;
+    const occurredDay = crmPostSaleDay(new Date(event.interactionDate));
+    if (!occurredDay || occurredDay < deliveryDay) return false;
 
     const identifiedOrderId = event.postSaleOrderId?.trim();
     if (identifiedOrderId) return identifiedOrderId === latest.id;
@@ -95,7 +101,7 @@ export function calculatePostSaleEligibility(
     eligible: true,
     orderId: latest.id,
     deliveryDate: latest.deliveryDate,
-    reason: 'Pedido operacionalmente finalizado, com data de entrega atingida e ainda sem Resultado canônico de pós-venda posterior.',
+    reason: (linkedOrderId?'Pedido vinculado à conversa: ':'')+'pedido operacionalmente finalizado, com data de entrega atingida e ainda sem Resultado canônico de pós-venda posterior. A data não confirma recebimento pelo cliente.',
   };
 }
 
@@ -103,12 +109,13 @@ export function calculatePostSaleEligibility(
  * Carrega somente os fatos necessários para o sinal F3-A.
  * Nenhuma escrita é realizada.
  */
-export async function loadPostSaleEligibility(contactId: string, now = new Date()): Promise<PostSaleEligibilitySignal> {
+export async function loadPostSaleEligibility(contactId: string, now = new Date(), linkedOrderId?:string|null): Promise<PostSaleEligibilitySignal> {
   if (!contactId) return NONE;
   const db = supabase as any;
-  const today = now.toISOString().slice(0, 10);
+  const today = crmPostSaleDay(now);
+  if(!today)return NONE;
 
-  const { data: orders, error: ordersError } = await db.from('orders')
+  let orderQuery = db.from('orders')
     .select('id,delivery_date,operational_status,status')
     .eq('contact_id', contactId)
     .is('deleted_at', null)
@@ -117,6 +124,8 @@ export async function loadPostSaleEligibility(contactId: string, now = new Date(
     .lte('delivery_date', today)
     .order('delivery_date', { ascending: false })
     .limit(10);
+  if(linkedOrderId)orderQuery=orderQuery.eq('id',linkedOrderId);
+  const {data:orders,error:ordersError}=await orderQuery;
   if (ordersError) throw ordersError;
 
   const { data: history, error: historyError } = await db.from('contact_history')
@@ -141,5 +150,6 @@ export async function loadPostSaleEligibility(contactId: string, now = new Date(
         : null,
     })),
     now,
+    linkedOrderId,
   );
 }
