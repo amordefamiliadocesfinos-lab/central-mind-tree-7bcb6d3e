@@ -125,11 +125,11 @@ async function run(){
   const presentations=[{product_id:'alfajor',is_active:true,commercial_unit_label:'bandeja',conversion_factor:18}];
   const mixedQuestion='Com R$ 100,00, quero 1 bandeja de alfajor 60g e o restante em unidades de trufa 30g.';
   const combination=getOfficialWhatsappBudgetAlternatives(mixedRows,mixedQuestion,'2026-12-11',presentations);
-  assert(combination?.includes('Quantidade fixa preservada — Alfajor 60g: 1 bandejas a R$ 35,00 = R$ 35,00')&&combination.includes('50 unidades a R$ 1,30 = R$ 65,00')&&combination.includes('total dos produtos R$ 100,00; saldo R$ 0,00'),'fixed presentation plus flexible quantity uses each official tier separately');
+  assert(combination?.includes('Quantidade fixa preservada — Alfajor 60g: 1 bandeja a R$ 35,00 = R$ 35,00')&&combination.includes('50 unidades a R$ 1,30 = R$ 65,00')&&combination.includes('total dos produtos R$ 100,00; saldo R$ 0,00'),'fixed presentation plus flexible quantity uses each official tier separately');
   assert(combination?.includes('20 unidades a R$ 1,40 = R$ 28,00; total dos produtos R$ 63,00; saldo R$ 37,00'),'alternative lower tier preserves fixed line and balance');
   const reversed=getOfficialWhatsappBudgetAlternatives(mixedRows,'Com R$ 100,00, quero 30 unidades de trufa 30g e o restante em bandejas de alfajor 60g.','2026-12-11',presentations);
-  assert(reversed?.includes('30 unidades a R$ 1,30 = R$ 39,00')&&reversed.includes('1 bandejas a R$ 35,00 = R$ 35,00')&&reversed.includes('total dos produtos R$ 74,00; saldo R$ 26,00'),'reverse fixed and flexible commercial units');
-  assert(getOfficialWhatsappBudgetAlternatives(mixedRows,mixedQuestion.replace('100,00','30,00'),'2026-12-11',presentations)?.includes('não deixa orçamento'),'fixed line over budget is not reduced or proposed as feasible');
+  assert(reversed?.includes('30 unidades a R$ 1,30 = R$ 39,00')&&reversed.includes('1 bandeja a R$ 35,00 = R$ 35,00')&&reversed.includes('total dos produtos R$ 74,00; saldo R$ 26,00'),'reverse fixed and flexible commercial units');
+  assert(getOfficialWhatsappBudgetAlternatives(mixedRows,mixedQuestion.replace('100,00','30,00'),'2026-12-11',presentations)?.includes('ultrapassa o orçamento informado em R$ 5,00'),'fixed line over budget is not reduced or proposed as feasible');
   assert(getOfficialWhatsappBudgetAlternatives(mixedRows,mixedQuestion.replace('100,00','35,50'),'2026-12-11',presentations)?.includes('Não foi encontrada quantidade inteira do segundo produto'),'insufficient remainder preserves both product preferences');
   assert(getOfficialWhatsappBudgetAlternatives(mixedRows,mixedQuestion,'2026-12-11')===null,'mixed proposal requires registered presentation');
   assert(getOfficialWhatsappBudgetAlternatives(mixedRows,mixedQuestion.replace('trufa 30g','trufa'),'2026-12-11',presentations)===null,'ambiguous second product not substituted');
@@ -137,6 +137,7 @@ async function run(){
   assert(getOfficialWhatsappBudgetAlternatives([...mixedRows,...rows],mixedQuestion,'2026-12-11',presentations)===null,'duplicate active product invalidates composition');
   assert(parseCrmMixedBudgetQuestion(mixedQuestion.replace('1 bandeja','0 bandejas'))===null,'zero fixed line not an explicit positive preference');
   assert(parseCrmMixedBudgetQuestion(mixedQuestion.replace('100,00','0,00'))===null,'zero budget excluded');
+  assert(parseCrmMixedBudgetQuestion(mixedQuestion.replace('30g.','30g com frete.'))===null,'mixed freight remains outside goods budget calculation');
   const mixedInternal=await suggestCrmReplyFromContext(context([incoming(mixedQuestion)]),{...options,budgetLookup:async message=>getOfficialWhatsappBudgetAlternatives(mixedRows,message,'2026-12-11',presentations)});
   assert(mixedInternal.reply===null&&mixedInternal.reason.includes('total dos produtos R$ 100,00')&&mixedInternal.reason.includes('Preserve as condições'),'mixed composition remains operator-only');
   assert(gatewayCalls===0,'zero external calls');
