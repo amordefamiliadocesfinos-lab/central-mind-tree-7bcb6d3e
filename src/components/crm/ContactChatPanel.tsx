@@ -641,7 +641,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
 
       if (!isCurrent()) return;
       const feedback=recognizeLinkedPostSaleFeedback(context);
-      setAnalysis({ linkedFeedback:feedback?.code===suggestion.code&&feedback.code.match(/^CRM-RES-02[3-9]$/)?{code:feedback.code,orderId:feedback.orderId,number:feedback.number}:undefined, simpleConfirmationCandidate: Boolean(reply && isCrmSimpleConfirmationCandidate({
+      setAnalysis({ linkedFeedback:feedback&&feedback.code===suggestion.code&&feedback.code.match(/^CRM-RES-02[3-9]$/)?{code:feedback.code,orderId:feedback.orderId,number:feedback.number}:undefined, simpleConfirmationCandidate: Boolean(reply && isCrmSimpleConfirmationCandidate({
         inbound: context.messages.at(-1)?.direction==='inbound' ? context.messages.at(-1)!.content : '',
         previousOutbound: context.messages.at(-2)?.direction==='outbound' ? context.messages.at(-2)!.content : '',
         noReplySuggested: reply.reply===null && reply.intent==='none',
@@ -854,12 +854,12 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
             const action=analysis?.nextAction;
             if(!reviewIsCurrent()||!action||!canPrepareCrmNextActionReview(review,analysis?.result?.code,action))return;
             const epoch=contextEpoch;
-            onUseSuggestedResult(action.resultCode,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>{if(analysis?.linkedFeedback?.code===action.resultCode&&conversationId)setPostSaleOrderContext({contactId,conversationId,orderId:analysis.linkedFeedback.orderId});setReview(v=>decideCrmSuggestion(v,'nextAction','prepared'));}}));
+            onUseSuggestedResult(action.resultCode,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>{if(analysis?.linkedFeedback?.code===action.resultCode&&conversationId)setPostSaleOrderContext({contactId,conversationId,orderId:analysis.linkedFeedback.orderId,resultCode:analysis.linkedFeedback.code});setReview(v=>decideCrmSuggestion(v,'nextAction','prepared'));}}));
           }:undefined}
           onUseResult={onUseSuggestedResult?(code)=>{
             if(!reviewIsCurrent()||review.result!=='pending')return;
             const epoch=contextEpoch;
-            onUseSuggestedResult(code,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>{if(analysis?.linkedFeedback?.code===code&&conversationId)setPostSaleOrderContext({contactId,conversationId,orderId:analysis.linkedFeedback.orderId});setReview(v=>decideCrmSuggestion(v,'result','prepared'));}}));
+            onUseSuggestedResult(code,createCrmSuggestionHandoff({contextCurrent:()=>isEpochCurrent(epoch),analysisCurrent:reviewIsCurrent,accepted:()=>{if(analysis?.linkedFeedback?.code===code&&conversationId)setPostSaleOrderContext({contactId,conversationId,orderId:analysis.linkedFeedback.orderId,resultCode:analysis.linkedFeedback.code});setReview(v=>decideCrmSuggestion(v,'result','prepared'));}}));
           }:undefined}
           onUseReply={reply=>{
             if(latestReviewableAudio)return;
