@@ -449,6 +449,13 @@
       "when": 1797029241494,
       "tag": "0063_nucleo_exp04_scope_renewal",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797029241495,
+      "tag": "0064_fin_op03_bank_statement_evidence",
+      "breakpoints": true
     }
   ]
 }
