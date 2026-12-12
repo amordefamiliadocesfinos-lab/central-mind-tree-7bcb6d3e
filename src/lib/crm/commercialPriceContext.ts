@@ -346,9 +346,66 @@ export async function lookupOfficialWhatsappPriceQuote(message: string): Promise
 }
 
 
-export type AcceptedCrmProposalLine={productName:string;label:string;unit:'unit'|'bandeja';quantity:number;unitCents:number;totalCents:number};
+export type AcceptedCrmProposalLine={productName:string;label:string;unit:'unit'|'bandeja';quantity:number;unitCents:number;totalCents:number;variantLabel?:string};
 type ProposalSourceMessage={id:string;conversation_id:string;direction?:string|null;sender?:string|null;message_type?:string|null;delivery_status?:string|null;source?:string|null;content?:string|null;created_at?:string|null};
-export type AcceptedCrmProposalReference={proposalId:string;acceptanceId:string;original:string;accepted:string;lines:AcceptedCrmProposalLine[]};
+export type AcceptedCrmProposalReference={proposalId:string;acceptanceId:string;original:string;accepted:string;lines:AcceptedCrmProposalLine[];terms?:{shippingCents?:number;discountCents?:number;paymentMethod?:string;totalCents:number;productsOnly:boolean}};
+
+/** Recognize fully accounted natural-language quotes. Values come from the
+ * message, not the current table; nonrecognized prose stays literal.
+ */
+function parseNaturalAcceptedProposal(original:string):Pick<AcceptedCrmProposalReference,'lines'|'terms'>|null{
+  const text=normalize(original).trim().replace(/[.!]\s*$/,'');
+  const total=/(?:[;,\n]\s*|\.\s+)(?:total(?: dos produtos| de)?|fica tudo(?: em)?|fica em|da um total de)\s*:?\s*r\$\s*(\d{1,9})(?:,(\d{2}))?(\s+em produtos)?$/.exec(text);
+  if(!total||total.index===0)return null;
+  const amount=(whole:string,fraction?:string)=>Number(whole)*100+Number(fraction??0);
+  const totalCents=amount(total[1],total[2]);
+  const productsOnly=Boolean(total[3]||/total dos produtos/.test(total[0]));
+  let body=text.slice(0,total.index).trim().replace(/^(?:proposta\s*:\s*|posso fazer\s+|podemos fazer\s+|para\s+)/,'');
+  let shippingCents:number|undefined,discountCents:number|undefined,paymentMethod:string|undefined;
+  // Explicit commercial conditions are references, not proof of receipt.
+  const termParts=body.split(/[;\n]+/).map(t=>t.trim()).filter(Boolean);
+  while(termParts.length>1){
+    const last=termParts.at(-1)!;
+    const money=/^(frete(?: cobrado)?|desconto(?: acordado)?)\s*:?\s*r\$\s*(\d{1,9})(?:,(\d{2}))?$/.exec(last);
+    const payment=/^pagamento\s+(?:via|por|no|em)\s+(pix|dinheiro|cartao de credito|cartao de debito|boleto)$/.exec(last);
+    if(money){
+      if(money[1].startsWith('frete')){if(shippingCents!==undefined)return null;shippingCents=amount(money[2],money[3]);}
+      else{if(discountCents!==undefined)return null;discountCents=amount(money[2],money[3]);}
+    }else if(payment){
+      if(paymentMethod!==undefined)return null;
+      paymentMethod=payment[1];
+    }else break;
+    termParts.pop();
+  }
+  body=termParts.join('; ');
+  if(productsOnly&&(shippingCents!==undefined||discountCents!==undefined))return null;
+  const lines:AcceptedCrmProposalLine[]=[];
+  const linePattern=/^([1-9]\d{0,5}|um|uma)\s+(?:(unidades?|bandejas?)\s+de\s+)?(trufas?\s+(?:de\s+)?(?:30|40)\s*g|chocoim(?:\s+34\s*g)?|alfajor(?:es)?(?:\s+(?:de\s+)?60\s*g)?)(?:\s+sabor\s+([a-z ]{2,40}?))?\s*(?:,\s*a tabela do whatsapp fica em|por|a)\s+r\$\s*(\d{1,7})(?:,(\d{2}))?(?:\s+(cada|por unidade|por bandeja))?(?=$|\s*(?:;|,|\be\b))/;
+  while(body){
+    const m=linePattern.exec(body);
+    if(!m||lines.length>=12)return null;
+    const quantity=/^um(?:a)?$/.test(m[1])?1:Number(m[1]);
+    const name=m[3].replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor').replace(/\s+de\s+/,' ').replace(/(\d)\s+g\b/g,'$1g');
+    const family=FAMILIES.find(f=>normalize(f.label)===name||f.terms.some(term=>term===name));
+    const unit=m[2]?.startsWith('bandeja')?'bandeja':'unit';
+    if(!family||(unit==='bandeja'&&family.label!=='Alfajor 60g')||(unit==='unit'&&!family.name.includes('TRUFA')&&!family.name.includes('CHOCOIM')))return null;
+    if((quantity!==1&&!m[7])||(m[7]==='por unidade'&&unit!=='unit')||(m[7]==='por bandeja'&&unit!=='bandeja'))return null;
+    const variantLabel=m[4]?.trim();
+    const unitCents=amount(m[5],m[6]),lineTotal=quantity*unitCents;
+    if(unitCents<=0||!Number.isSafeInteger(lineTotal)||lines.some(l=>l.productName===family.name))return null;
+    lines.push({productName:family.name,label:family.label,unit,quantity,unitCents,totalCents:lineTotal,...(variantLabel?{variantLabel}:{})});
+    body=body.slice(m[0].length).trim();
+    if(body){
+      const separator=/^(?:[;,]\s*(?:e\s+)?|e\s+)/.exec(body);
+      if(!separator)return null;
+      body=body.slice(separator[0].length).trim();
+      if(!body)return null;
+    }
+  }
+  const subtotal=lines.reduce((sum,l)=>sum+l.totalCents,0);
+  if(!lines.length||!Number.isSafeInteger(subtotal)||discountCents!==undefined&&discountCents>subtotal||subtotal+(shippingCents??0)-(discountCents??0)!==totalCents)return null;
+  return {lines,terms:{totalCents,productsOnly,...(shippingCents!==undefined?{shippingCents}:{}),...(discountCents!==undefined?{discountCents}:{}),...(paymentMethod?{paymentMethod}:{})}};
+}
 
 /** Only an actually sent text in the selected conversation, immediately followed
  * by explicit acceptance. Never derive prices from the current table here. */
@@ -360,6 +417,8 @@ export function getAcceptedCrmProposalReference(messages:readonly ProposalSource
   const decision=currentCrmProposalDecision(messages.map(m=>({direction:m.direction??'',content:m.content!,createdAt:m.created_at!})));
   if(decision?.kind!=='accepted')return null;
   const result:AcceptedCrmProposalReference={proposalId:previous.id,acceptanceId:last.id,original:decision.previous,accepted:decision.requested,lines:[]};
+  const natural=parseNaturalAcceptedProposal(decision.previous);
+  if(natural)return {...result,...natural};
   const text=normalize(decision.previous).trim().replace(/^proposta\s*:\s*/,'').replace(/\.\s*$/,'');
   const parts=text.split(/[;\n]+/).map(t=>t.trim()).filter(Boolean);
   const cents=(whole:string,fraction:string)=>Number(whole)*100+Number(fraction);
@@ -381,7 +440,7 @@ export function getAcceptedCrmProposalReference(messages:readonly ProposalSource
 }
 
 type ProposalSaleIdentity={id:string;name:string;unit?:string|null;variation_mode?:string|null};
-type ProposalSaleVariant={id:string;product_id:string;unit?:string|null};
+type ProposalSaleVariant={id:string;product_id:string;unit?:string|null;variant_name?:string|null};
 type ProposalSalePresentation={product_id:string;variant_id:string|null;is_active:boolean;commercial_unit_label:string;conversion_factor:number;composition_mode?:string};
 /** Reuse negotiated quantity/price only after operator selects actual identity.
  * The selected physical unit and presentation must agree with the source. */
@@ -389,6 +448,7 @@ export function acceptedProposalSalePatch(line:AcceptedCrmProposalLine,product:P
   if(!product||product.id!==item.product_id||product.name!==line.productName||!Number.isSafeInteger(line.quantity)||line.quantity<=0||!Number.isSafeInteger(line.unitCents)||line.unitCents<=0)return null;
   if(item.variant_id&&(!variant||variant.id!==item.variant_id||variant.product_id!==product.id))return null;
   const p=item.commercial_presentation;
+  if(line.variantLabel&&(!variant?.variant_name||normalize(variant.variant_name).trim()!==line.variantLabel||p?.composition_mode==='composite'))return null;
   if(p&&(!p.is_active||p.product_id!==product.id||(p.composition_mode!=='composite'&&p.variant_id!==(item.variant_id??null))))return null;
   if(product.variation_mode==='variacoes_fisicas'&&!variant&&p?.composition_mode!=='composite')return null;
   if(reusableQuoteQuantity({unit:'un',quantity:'1'},variant?.unit||product.unit,null)!==1)return null;
