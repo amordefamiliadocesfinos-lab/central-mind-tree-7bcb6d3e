@@ -1,25 +1,26 @@
-import { executeLabelAction } from './label-storage.mjs';
-import { DIRECTED_ACTION, executeDirectedAction } from './directed-shadow-bridge.mjs';
-import { U03_ACTIONS, executeU03Action } from './u03-engine-bridge.mjs';
-import { D11_ACTIONS, executeD11BridgeAction, isD11BridgeActionEnabled } from './d11-bridge.mjs';
-import { sanitizeIntakeSnapshot, canonicalShopeeChannelAccount } from './shopee-intake-read-shared.mjs';
-import { syncLogisticsReadState } from './logistics-read-state.mjs';
-import { createClient } from 'npm:@supabase/supabase-js@2';
-import { createBridgeHandler } from './handler.mjs';
-import { executeCycleAction, verifyCycleOrder } from './cycle.mjs';
-import { attachMappingPhysicalCatalog } from './mapping-physical-catalog.mjs';
-import {readShopeeScopedMappingCatalog} from './shopee-intake-mapping-catalog.mjs';
-import { ADAO_INTAKE_ACCOUNT_ID, isFreshAdaoOrderSnapshot } from './adao-intake-freshness.mjs';
+import { executeLabelAction } from "./label-storage.mjs";
+// SHO-F12 R1.13.2 - Consolidated label recovery deployment.
+import { DIRECTED_ACTION, executeDirectedAction } from "./directed-shadow-bridge.mjs";
+import { U03_ACTIONS, executeU03Action } from "./u03-engine-bridge.mjs";
+import { D11_ACTIONS, executeD11BridgeAction, isD11BridgeActionEnabled } from "./d11-bridge.mjs";
+import { sanitizeIntakeSnapshot, canonicalShopeeChannelAccount } from "./shopee-intake-read-shared.mjs";
+import { syncLogisticsReadState } from "./logistics-read-state.mjs";
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { createBridgeHandler } from "./handler.mjs";
+import { executeCycleAction, verifyCycleOrder } from "./cycle.mjs";
+import { attachMappingPhysicalCatalog } from "./mapping-physical-catalog.mjs";
+import { readShopeeScopedMappingCatalog } from "./shopee-intake-mapping-catalog.mjs";
+import { ADAO_INTAKE_ACCOUNT_ID, isFreshAdaoOrderSnapshot } from "./adao-intake-freshness.mjs";
 
-const CORE_ORIGIN = 'https://xkskyutmtlhivvpfxkjg.supabase.co';
-const LIVE = 'live';
-const SHOP_INFO_ENDPOINT = '/api/v2/shop/get_shop_info';
-const ORDER_LIST_ENDPOINT = '/api/v2/order/get_order_list';
-const ORDER_DETAIL_ENDPOINT = '/api/v2/order/get_order_detail';
+const CORE_ORIGIN = "https://xkskyutmtlhivvpfxkjg.supabase.co";
+const LIVE = "live";
+const SHOP_INFO_ENDPOINT = "/api/v2/shop/get_shop_info";
+const ORDER_LIST_ENDPOINT = "/api/v2/order/get_order_list";
+const ORDER_DETAIL_ENDPOINT = "/api/v2/order/get_order_detail";
 
 function coreClient() {
-  const url = Deno.env.get('SUPABASE_URL');
-  const serviceRole = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const url = Deno.env.get("SUPABASE_URL");
+  const serviceRole = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || new URL(url).origin !== CORE_ORIGIN || !serviceRole) return null;
   return createClient(url, serviceRole, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
@@ -31,44 +32,48 @@ type CoreClient = any;
 
 async function activeChannelAccount(core: CoreClient, channelAccountId: string) {
   const { data, error } = await core
-    .from('channel_accounts')
-    .select('id,is_active')
-    .eq('id', channelAccountId)
+    .from("channel_accounts")
+    .select("id,is_active")
+    .eq("id", channelAccountId)
     .maybeSingle();
   if (error) return { ok: false, unavailable: true };
   return { ok: data?.is_active === true, unavailable: false };
 }
 
-
-const INTAKE_ELIGIBLE_STATUSES = new Set(['PROCESSED', 'READY_TO_SHIP']);
+const INTAKE_ELIGIBLE_STATUSES = new Set(["PROCESSED", "READY_TO_SHIP"]);
 const INTAKE_MAX_SCAN = 100;
 
 function nullableString(value: unknown) {
   if (value === null || value === undefined) return null;
   const normalized = String(value).trim();
-  return normalized === '' ? null : normalized;
+  return normalized === "" ? null : normalized;
 }
 
-async function readShopeeIntakeBatch(core: CoreClient, channelAccountId: string, limit: number, orderSnTarget: string | null = null) {
+async function readShopeeIntakeBatch(
+  core: CoreClient,
+  channelAccountId: string,
+  limit: number,
+  orderSnTarget: string | null = null,
+) {
   const canonical = await canonicalShopeeChannelAccount(core, channelAccountId);
-  if (canonical.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-  if (!canonical.account) return { status: 409, body: { error: 'channel_account_unavailable' } };
+  if (canonical.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+  if (!canonical.account) return { status: 409, body: { error: "channel_account_unavailable" } };
 
   const scanLimit = Math.min(INTAKE_MAX_SCAN, Math.max(limit * 10, 20));
   let rawQuery = core
-    .from('marketplace_raw_snapshots')
-    .select('channel_account_id,external_entity_id,observed_at,created_at,payload')
-    .eq('source', 'shopee_open_platform')
-    .eq('environment', LIVE)
-    .eq('channel_account_id', channelAccountId)
-    .eq('external_entity_type', 'order')
-    .eq('endpoint', ORDER_DETAIL_ENDPOINT)
-    .order('created_at', { ascending: false })
+    .from("marketplace_raw_snapshots")
+    .select("channel_account_id,external_entity_id,observed_at,created_at,payload")
+    .eq("source", "shopee_open_platform")
+    .eq("environment", LIVE)
+    .eq("channel_account_id", channelAccountId)
+    .eq("external_entity_type", "order")
+    .eq("endpoint", ORDER_DETAIL_ENDPOINT)
+    .order("created_at", { ascending: false })
     .limit(scanLimit);
-  if (orderSnTarget) rawQuery = rawQuery.eq('external_entity_id', orderSnTarget);
+  if (orderSnTarget) rawQuery = rawQuery.eq("external_entity_id", orderSnTarget);
   const { data: rawRows, error: rawError } = await rawQuery;
 
-  if (rawError) return { status: 503, body: { error: 'intake_raw_read_failed' } };
+  if (rawError) return { status: 503, body: { error: "intake_raw_read_failed" } };
 
   const latestByOrder = new Map<string, Record<string, unknown>>();
   for (const row of rawRows ?? []) {
@@ -80,13 +85,13 @@ async function readShopeeIntakeBatch(core: CoreClient, channelAccountId: string,
   let existingOrders = new Set<string>();
   if (orderNumbers.length > 0) {
     const { data: existing, error: existingError } = await core
-      .from('orders')
-      .select('order_number')
-      .eq('channel', 'shopee')
-      .eq('channel_account_id', channelAccountId)
+      .from("orders")
+      .select("order_number")
+      .eq("channel", "shopee")
+      .eq("channel_account_id", channelAccountId)
       // Include soft-deleted orders: they must never reenter separation automatically.
-      .in('order_number', orderNumbers);
-    if (existingError) return { status: 503, body: { error: 'intake_existing_order_read_failed' } };
+      .in("order_number", orderNumbers);
+    if (existingError) return { status: 503, body: { error: "intake_existing_order_read_failed" } };
     existingOrders = new Set((existing ?? []).map((row: { order_number: string | null }) => String(row.order_number)));
   }
 
@@ -111,8 +116,8 @@ async function readShopeeIntakeBatch(core: CoreClient, channelAccountId: string,
     }
 
     const sanitized = sanitizeIntakeSnapshot(row);
-    const orderList = (sanitized.payload as { response?: { order_list?: Record<string, unknown>[] } })
-      ?.response?.order_list ?? [];
+    const orderList =
+      (sanitized.payload as { response?: { order_list?: Record<string, unknown>[] } })?.response?.order_list ?? [];
     if (orderList.length !== 1 || nullableString(orderList[0]?.order_sn) !== orderSn) {
       skippedMalformed += 1;
       continue;
@@ -129,21 +134,25 @@ async function readShopeeIntakeBatch(core: CoreClient, channelAccountId: string,
   }
 
   const catalog = await readShopeeScopedMappingCatalog(core, channelAccountId, canonical.account.name);
-  const catalogError = 'error' in catalog ? catalog.error : null;
+  const catalogError = "error" in catalog ? catalog.error : null;
   if (catalogError) {
-    return { status: catalogError === 'intake_mapping_catalog_ambiguous'
-      || catalogError === 'intake_mapping_catalog_too_large' ? 409 : 503,
-      body: { error: catalogError } };
+    return {
+      status:
+        catalogError === "intake_mapping_catalog_ambiguous" || catalogError === "intake_mapping_catalog_too_large"
+          ? 409
+          : 503,
+      body: { error: catalogError },
+    };
   }
-  const mappings = 'mappings' in catalog ? catalog.mappings : [];
+  const mappings = "mappings" in catalog ? catalog.mappings : [];
   const physicalCatalog = await attachMappingPhysicalCatalog(core, mappings);
   if (physicalCatalog.error) return { status: 503, body: { error: physicalCatalog.error } };
 
   return {
     status: 200,
     body: {
-      status: 'ok',
-      action: 'shopee.order_intake_batch.read',
+      status: "ok",
+      action: "shopee.order_intake_batch.read",
       channel_account_id: channelAccountId,
       marketplace_account: canonical.account.name,
       eligible_statuses: [...INTAKE_ELIGIBLE_STATUSES],
@@ -167,297 +176,379 @@ async function persistRawSnapshot(
 ) {
   const channelAccountId = String(payload.channel_account_id);
   const account = await activeChannelAccount(core, channelAccountId);
-  if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-  if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+  if (account.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+  if (!account.ok) return { status: 409, body: { error: "channel_account_unavailable" } };
 
-  const { error } = await core.from('marketplace_raw_snapshots').upsert({
-    source: 'shopee_open_platform',
-    environment: LIVE,
-    channel_account_id: channelAccountId,
-    external_entity_type: externalEntityType,
-    external_entity_id: String(payload.external_entity_id),
-    endpoint,
-    request_id: payload.request_id == null ? null : String(payload.request_id),
-    observed_at: String(payload.observed_at),
-    payload: payload.payload,
-    payload_hash: String(payload.payload_hash),
-  }, {
-    onConflict: 'source,environment,channel_account_id,external_entity_type,external_entity_id,endpoint,payload_hash',
-    ignoreDuplicates: true,
-  });
+  const { error } = await core.from("marketplace_raw_snapshots").upsert(
+    {
+      source: "shopee_open_platform",
+      environment: LIVE,
+      channel_account_id: channelAccountId,
+      external_entity_type: externalEntityType,
+      external_entity_id: String(payload.external_entity_id),
+      endpoint,
+      request_id: payload.request_id == null ? null : String(payload.request_id),
+      observed_at: String(payload.observed_at),
+      payload: payload.payload,
+      payload_hash: String(payload.payload_hash),
+    },
+    {
+      onConflict: "source,environment,channel_account_id,external_entity_type,external_entity_id,endpoint,payload_hash",
+      ignoreDuplicates: true,
+    },
+  );
 
   return error
-    ? { status: 503, body: { error: 'raw_snapshot_persistence_failed' } }
-    : { status: 200, body: { status: 'ok', action: payload.action } };
+    ? { status: 503, body: { error: "raw_snapshot_persistence_failed" } }
+    : { status: 200, body: { status: "ok", action: payload.action } };
 }
-
-
 
 async function executeAction(payload: Record<string, unknown>) {
   const core = coreClient();
-  if (!core) return { status: 503, body: { error: 'core_unavailable' } };
-
+  if (!core) return { status: 503, body: { error: "core_unavailable" } };
 
   if (payload.action === DIRECTED_ACTION) {
     return executeDirectedAction(core, payload, { getEnv: (key: string) => Deno.env.get(key) });
   }
 
   // U03 uses the same HMAC boundary; never activate through D11 read flags.
-  if (typeof payload.action === 'string' && U03_ACTIONS.includes(payload.action)) {
+  if (typeof payload.action === "string" && U03_ACTIONS.includes(payload.action)) {
     return executeU03Action(core, payload, {
-      enabled: Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true',
-      effectEnabled: Deno.env.get('SHOPEE_D11_EFFECT_CLAIM_ENABLED') === 'true',
-      refreshEnabled: Deno.env.get('SHOPEE_U03_REFRESH_ENABLED') === 'true',
+      enabled: Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true",
+      effectEnabled: Deno.env.get("SHOPEE_D11_EFFECT_CLAIM_ENABLED") === "true",
+      refreshEnabled: Deno.env.get("SHOPEE_U03_REFRESH_ENABLED") === "true",
     });
   }
 
   // D11 library actions are authenticated by the existing HMAC handler.
   // Independent default-off gates; no effect activation through the read gate.
-  if (typeof payload.action === 'string' && D11_ACTIONS.includes(payload.action)) {
+  if (typeof payload.action === "string" && D11_ACTIONS.includes(payload.action)) {
     const enabled = isD11BridgeActionEnabled(payload.action, (key: string) => Deno.env.get(key));
-    return executeD11BridgeAction(core, payload, { enabled, universalAdmission:
-      Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true' && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true' });
+    return executeD11BridgeAction(core, payload, {
+      enabled,
+      universalAdmission:
+        Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true" && Deno.env.get("SHOPEE_U03_ADMISSION_ENABLED") === "true",
+    });
   }
 
   // U03 admission prevents old direct entrypoints from starting new work on
   // a migrated/transitional account. This read gate is defense in depth;
   // SQL claims/leases and runtime drain remain mandatory, not replaced by it.
-  if (Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
-      && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true'
-      && typeof payload.action === 'string'
-      && (['shopee.cycle.acquire','shopee.cycle.finish','shopee.order.create',
-           'shopee.shipping_arrangement.claim','shopee.shipping_document.claim',
-           'shopee.oauth_connection.refresh','shopee.logistics_classification.sync'].includes(payload.action)
-           || payload.action.startsWith('shopee.adao_f12.'))) {
-    const { data, error } = await core.rpc('read_shopee_engine_scope', {
+  if (
+    Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true" &&
+    Deno.env.get("SHOPEE_U03_ADMISSION_ENABLED") === "true" &&
+    typeof payload.action === "string" &&
+    ([
+      "shopee.cycle.acquire",
+      "shopee.cycle.finish",
+      "shopee.order.create",
+      "shopee.shipping_arrangement.claim",
+      "shopee.shipping_document.claim",
+      "shopee.oauth_connection.refresh",
+      "shopee.logistics_classification.sync",
+    ].includes(payload.action) ||
+      payload.action.startsWith("shopee.adao_f12."))
+  ) {
+    const { data, error } = await core.rpc("read_shopee_engine_scope", {
       p_account: String(payload.channel_account_id),
     });
-    if (error) return { status: 503, body: { error: 'u03_engine_unavailable' } };
+    if (error) return { status: 503, body: { error: "u03_engine_unavailable" } };
     // An existing lease may be released without admitting a new discovery
     // page while transitioning. The underlying RPC validates lease/candidate.
-    const draining = data?.mode === 'transitioning' &&
-      ((payload.action === 'shopee.cycle.finish' && payload.page === null)
-      || ['shopee.adao_f12.stage','shopee.adao_f12.ack'].includes(payload.action));
-    if (data?.account_id !== payload.channel_account_id
-      || (!draining && (data?.mode !== 'legacy' || data?.generation !== 0))) {
-      return { status: 409, body: { error: 'u03_legacy_entry_refused' } };
+    const draining =
+      data?.mode === "transitioning" &&
+      ((payload.action === "shopee.cycle.finish" && payload.page === null) ||
+        ["shopee.adao_f12.stage", "shopee.adao_f12.ack"].includes(payload.action));
+    if (
+      data?.account_id !== payload.channel_account_id ||
+      (!draining && (data?.mode !== "legacy" || data?.generation !== 0))
+    ) {
+      return { status: 409, body: { error: "u03_legacy_entry_refused" } };
     }
   }
 
   // F12.3: durable read-only discovery staging, not an order/ship writer.
   // The RPCs enforce exact account, service role, generation and lease.
-  if (payload.action === 'shopee.adao_f12.acquire'
-      || payload.action === 'shopee.adao_f12.stage'
-      || payload.action === 'shopee.adao_f12.ack'
-      || payload.action === 'shopee.adao_f12.resume') {
-    const acquiring = payload.action === 'shopee.adao_f12.acquire';
-    const resuming = payload.action === 'shopee.adao_f12.resume';
-    const staging = payload.action === 'shopee.adao_f12.stage';
-    const rpc = resuming ? 'resume_shopee_adao_f12_staged'
-      : acquiring ? 'acquire_shopee_adao_f12_discovery'
-      : staging ? 'stage_shopee_adao_f12_discovery'
-      : 'ack_shopee_adao_f12_discovery';
+  if (
+    payload.action === "shopee.adao_f12.acquire" ||
+    payload.action === "shopee.adao_f12.stage" ||
+    payload.action === "shopee.adao_f12.ack" ||
+    payload.action === "shopee.adao_f12.resume"
+  ) {
+    const acquiring = payload.action === "shopee.adao_f12.acquire";
+    const resuming = payload.action === "shopee.adao_f12.resume";
+    const staging = payload.action === "shopee.adao_f12.stage";
+    const rpc = resuming
+      ? "resume_shopee_adao_f12_staged"
+      : acquiring
+        ? "acquire_shopee_adao_f12_discovery"
+        : staging
+          ? "stage_shopee_adao_f12_discovery"
+          : "ack_shopee_adao_f12_discovery";
     const params = {
       p_channel_account_id: String(payload.channel_account_id),
-      ...(!acquiring && !resuming ? {
-        p_lease_id: String(payload.lease_id),
-        p_generation: Number(payload.generation),
-      } : {}),
-      ...(staging ? {
-        p_checkpoint: payload.checkpoint,
-        p_pages: payload.pages,
-        p_completed: payload.completed,
-      } : {}),
+      ...(!acquiring && !resuming
+        ? {
+            p_lease_id: String(payload.lease_id),
+            p_generation: Number(payload.generation),
+          }
+        : {}),
+      ...(staging
+        ? {
+            p_checkpoint: payload.checkpoint,
+            p_pages: payload.pages,
+            p_completed: payload.completed,
+          }
+        : {}),
     };
     const { data, error } = await core.rpc(rpc, params);
-    if (error || !data || typeof data !== 'object' || Array.isArray(data)) {
-      return { status: 503, body: { error: 'f12_checkpoint_unavailable' } };
+    if (error || !data || typeof data !== "object" || Array.isArray(data)) {
+      return { status: 503, body: { error: "f12_checkpoint_unavailable" } };
     }
-    if ((resuming && data.status === 'resumed'
-          && typeof data.lease_id === 'string' && Number.isSafeInteger(data.generation)
-          && Array.isArray(data.staged_pages))
-        || (acquiring && data.status === 'acquired'
-          && typeof data.lease_id === 'string' && Number.isSafeInteger(data.generation))
-        || (staging && data.status === 'staged'
-          && Number.isSafeInteger(data.generation))
-        || (!acquiring && !staging && data.status === 'acknowledged')) {
+    if (
+      (resuming &&
+        data.status === "resumed" &&
+        typeof data.lease_id === "string" &&
+        Number.isSafeInteger(data.generation) &&
+        Array.isArray(data.staged_pages)) ||
+      (acquiring &&
+        data.status === "acquired" &&
+        typeof data.lease_id === "string" &&
+        Number.isSafeInteger(data.generation)) ||
+      (staging && data.status === "staged" && Number.isSafeInteger(data.generation)) ||
+      (!acquiring && !staging && data.status === "acknowledged")
+    ) {
       return { status: 200, body: { ...data, action: payload.action } };
     }
-    if (['busy','staged_requires_ack','stale_lease',
-        'stale_or_staged_requires_reconciliation','invalid_checkpoint',
-        'invalid_pages','account_refused','reconciliation_required',
-        'staged_pages_invalid','nothing_staged'].includes(data.status)) {
-      return { status: 409, body: { status: 'blocked', code: data.status } };
+    if (
+      [
+        "busy",
+        "staged_requires_ack",
+        "stale_lease",
+        "stale_or_staged_requires_reconciliation",
+        "invalid_checkpoint",
+        "invalid_pages",
+        "account_refused",
+        "reconciliation_required",
+        "staged_pages_invalid",
+        "nothing_staged",
+      ].includes(data.status)
+    ) {
+      return { status: 409, body: { status: "blocked", code: data.status } };
     }
-    return { status: 503, body: { error: 'f12_checkpoint_unavailable' } };
+    return { status: 503, body: { error: "f12_checkpoint_unavailable" } };
   }
 
-  if (payload.action === 'shopee.cycle.acquire' || payload.action === 'shopee.cycle.finish') {
+  if (payload.action === "shopee.cycle.acquire" || payload.action === "shopee.cycle.finish") {
     return executeCycleAction(core, payload);
   }
 
-  if (payload.action === 'shopee.shipping_document.claim' || payload.action === 'shopee.shipping_document.resolve') {
-    const claiming = payload.action === 'shopee.shipping_document.claim';
-    const { data, error } = await core.rpc(claiming ? 'claim_shopee_shipping_document' : 'resolve_shopee_shipping_document',
-      claiming ? {
-        p_channel_account_id: String(payload.channel_account_id), p_shop_id: Number(payload.shop_id),
-        p_order_sn: String(payload.order_sn), p_package_number: String(payload.package_number),
-        p_document_type: String(payload.document_type), p_request_hash: String(payload.request_hash),
-      } : { p_attempt_id: String(payload.attempt_id), p_request_hash: String(payload.request_hash), p_outcome: String(payload.outcome) });
-    if (error || !data || typeof data !== 'object' || Array.isArray(data)) {
-      return { status: 503, body: { error: 'document_ledger_unavailable' } };
+  if (payload.action === "shopee.shipping_document.claim" || payload.action === "shopee.shipping_document.resolve") {
+    const claiming = payload.action === "shopee.shipping_document.claim";
+    const { data, error } = await core.rpc(
+      claiming ? "claim_shopee_shipping_document" : "resolve_shopee_shipping_document",
+      claiming
+        ? {
+            p_channel_account_id: String(payload.channel_account_id),
+            p_shop_id: Number(payload.shop_id),
+            p_order_sn: String(payload.order_sn),
+            p_package_number: String(payload.package_number),
+            p_document_type: String(payload.document_type),
+            p_request_hash: String(payload.request_hash),
+          }
+        : {
+            p_attempt_id: String(payload.attempt_id),
+            p_request_hash: String(payload.request_hash),
+            p_outcome: String(payload.outcome),
+          },
+    );
+    if (error || !data || typeof data !== "object" || Array.isArray(data)) {
+      return { status: 503, body: { error: "document_ledger_unavailable" } };
     }
-    if (claiming && ['claimed','already_succeeded'].includes(data.status)
-        && data.fresh === (data.status === 'claimed') && typeof data.attempt_id === 'string') {
+    if (
+      claiming &&
+      ["claimed", "already_succeeded"].includes(data.status) &&
+      data.fresh === (data.status === "claimed") &&
+      typeof data.attempt_id === "string"
+    ) {
       return { status: 200, body: { status: data.status, fresh: data.fresh, attempt_id: data.attempt_id } };
     }
-    if (!claiming && ['resolved','already_resolved'].includes(data.status) && ['succeeded','uncertain'].includes(data.state)) {
+    if (
+      !claiming &&
+      ["resolved", "already_resolved"].includes(data.status) &&
+      ["succeeded", "uncertain"].includes(data.state)
+    ) {
       return { status: 200, body: { status: data.status, state: data.state } };
     }
-    const blocked = ['already_claimed','uncertain_requires_reconciliation','claim_fingerprint_mismatch',
-      'account_or_shop_mismatch','order_not_unique_or_missing','invalid_request','attempt_missing','transition_forbidden',
-      'duplicate_documents_require_reconciliation','existing_document_requires_reconciliation'];
+    const blocked = [
+      "already_claimed",
+      "uncertain_requires_reconciliation",
+      "claim_fingerprint_mismatch",
+      "account_or_shop_mismatch",
+      "order_not_unique_or_missing",
+      "invalid_request",
+      "attempt_missing",
+      "transition_forbidden",
+      "duplicate_documents_require_reconciliation",
+      "existing_document_requires_reconciliation",
+    ];
     return blocked.includes(data.status)
-      ? { status: 409, body: { status: 'blocked', code: data.status } }
-      : { status: 503, body: { error: 'document_ledger_unavailable' } };
+      ? { status: 409, body: { status: "blocked", code: data.status } }
+      : { status: 503, body: { error: "document_ledger_unavailable" } };
   }
-
 
   // F6-O.2e.2c — ledger-only actions. SQL RPCs perform all identity checks
   // and uniqueness atomically; no Shopee API transport occurs in the Core.
-  if (payload.action === 'shopee.shipping_arrangement.claim') {
-    const { data, error } = await core.rpc('claim_shopee_shipping_arrangement', {
+  if (payload.action === "shopee.shipping_arrangement.claim") {
+    const { data, error } = await core.rpc("claim_shopee_shipping_arrangement", {
       p_channel_account_id: String(payload.channel_account_id),
       p_shop_id: Number(payload.shop_id),
       p_order_sn: String(payload.order_sn),
       p_package_number: String(payload.package_number),
       p_request_hash: String(payload.request_hash),
     });
-    if (error || !data || typeof data !== 'object' || Array.isArray(data)
-        || typeof data.status !== 'string') {
-      return { status: 503, body: { error: 'shipping_claim_core_unavailable' } };
+    if (error || !data || typeof data !== "object" || Array.isArray(data) || typeof data.status !== "string") {
+      return { status: 503, body: { error: "shipping_claim_core_unavailable" } };
     }
-    if (data.status === 'claimed' && data.fresh === true && typeof data.attempt_id === 'string') {
-      return { status: 200, body: {
-        status: 'claimed', fresh: true, attempt_id: data.attempt_id,
-      } };
+    if (data.status === "claimed" && data.fresh === true && typeof data.attempt_id === "string") {
+      return {
+        status: 200,
+        body: {
+          status: "claimed",
+          fresh: true,
+          attempt_id: data.attempt_id,
+        },
+      };
     }
     const allowedBlocked = [
-      'already_claimed', 'already_succeeded', 'uncertain_requires_reconciliation',
-      'claim_fingerprint_mismatch', 'account_or_shop_mismatch',
-      'order_not_unique_or_missing', 'invalid_request',
+      "already_claimed",
+      "already_succeeded",
+      "uncertain_requires_reconciliation",
+      "claim_fingerprint_mismatch",
+      "account_or_shop_mismatch",
+      "order_not_unique_or_missing",
+      "invalid_request",
     ];
     return allowedBlocked.includes(data.status)
-      ? { status: 409, body: { status: 'blocked', code: data.status } }
-      : { status: 503, body: { error: 'shipping_claim_core_unavailable' } };
+      ? { status: 409, body: { status: "blocked", code: data.status } }
+      : { status: 503, body: { error: "shipping_claim_core_unavailable" } };
   }
 
-  if (payload.action === 'shopee.shipping_arrangement.resolve') {
-    const { data, error } = await core.rpc('resolve_shopee_shipping_arrangement', {
+  if (payload.action === "shopee.shipping_arrangement.resolve") {
+    const { data, error } = await core.rpc("resolve_shopee_shipping_arrangement", {
       p_attempt_id: String(payload.attempt_id),
       p_request_hash: String(payload.request_hash),
       p_outcome: String(payload.outcome),
     });
-    if (error || !data || typeof data !== 'object' || Array.isArray(data)
-        || typeof data.status !== 'string') {
-      return { status: 503, body: { error: 'shipping_resolution_core_unavailable' } };
+    if (error || !data || typeof data !== "object" || Array.isArray(data) || typeof data.status !== "string") {
+      return { status: 503, body: { error: "shipping_resolution_core_unavailable" } };
     }
-    if (data.status === 'resolved' || data.status === 'already_resolved') {
-      return { status: 200, body: {
-        status: data.status, state: data.state,
-      } };
+    if (data.status === "resolved" || data.status === "already_resolved") {
+      return {
+        status: 200,
+        body: {
+          status: data.status,
+          state: data.state,
+        },
+      };
     }
-    const allowedBlocked = [
-      'invalid_request', 'attempt_missing', 'claim_fingerprint_mismatch', 'transition_forbidden',
-    ];
+    const allowedBlocked = ["invalid_request", "attempt_missing", "claim_fingerprint_mismatch", "transition_forbidden"];
     return allowedBlocked.includes(data.status)
-      ? { status: 409, body: { status: 'blocked', code: data.status } }
-      : { status: 503, body: { error: 'shipping_resolution_core_unavailable' } };
+      ? { status: 409, body: { status: "blocked", code: data.status } }
+      : { status: 503, body: { error: "shipping_resolution_core_unavailable" } };
   }
 
-  if (payload.action === 'shopee.shipping_label.prepare' || payload.action === 'shopee.shipping_label.commit') {
+  if (payload.action === "shopee.shipping_label.prepare" || payload.action === "shopee.shipping_label.commit") {
     return executeLabelAction(core, payload, { activeChannelAccount });
   }
 
-  if (payload.action === 'shopee.oauth_state.create') {
+  if (payload.action === "shopee.oauth_state.create") {
     const channelAccountId = String(payload.channel_account_id);
     const account = await activeChannelAccount(core, channelAccountId);
-    if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-    if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+    if (account.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+    if (!account.ok) return { status: 409, body: { error: "channel_account_unavailable" } };
 
-    const { error } = await core.from('shopee_oauth_states').upsert({
-      state_hash: String(payload.state_hash),
-      channel_account_id: channelAccountId,
-      environment: LIVE,
-      expires_at: String(payload.expires_at),
-    }, {
-      onConflict: 'state_hash',
-      ignoreDuplicates: true,
-    });
+    const { error } = await core.from("shopee_oauth_states").upsert(
+      {
+        state_hash: String(payload.state_hash),
+        channel_account_id: channelAccountId,
+        environment: LIVE,
+        expires_at: String(payload.expires_at),
+      },
+      {
+        onConflict: "state_hash",
+        ignoreDuplicates: true,
+      },
+    );
 
     return error
-      ? { status: 503, body: { error: 'oauth_state_persistence_failed' } }
-      : { status: 200, body: { status: 'ok', action: payload.action } };
+      ? { status: 503, body: { error: "oauth_state_persistence_failed" } }
+      : { status: 200, body: { status: "ok", action: payload.action } };
   }
 
-  if (payload.action === 'shopee.oauth_state.consume') {
-    const consentEnabled = Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
-      && Deno.env.get('SHOPEE_U03_CONSENT_ENABLED') === 'true';
+  if (payload.action === "shopee.oauth_state.consume") {
+    const consentEnabled =
+      Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true" && Deno.env.get("SHOPEE_U03_CONSENT_ENABLED") === "true";
     if (consentEnabled) {
-      const result = await core.rpc('claim_shopee_engine_consent', {p_hash: String(payload.state_hash)});
-      if (result.error) return { status: 503, body: { error: 'u03_consent_unavailable' } };
-      if (result.data?.status === 'claimed') {
-        return {status: 200, body: {status: 'ok', action: payload.action,
-          channel_account_id: result.data.channel_account_id, consent_mode: 'protected', consent_attempt_id: result.data.attempt_id}};
+      const result = await core.rpc("claim_shopee_engine_consent", { p_hash: String(payload.state_hash) });
+      if (result.error) return { status: 503, body: { error: "u03_consent_unavailable" } };
+      if (result.data?.status === "claimed") {
+        return {
+          status: 200,
+          body: {
+            status: "ok",
+            action: payload.action,
+            channel_account_id: result.data.channel_account_id,
+            consent_mode: "protected",
+            consent_attempt_id: result.data.attempt_id,
+          },
+        };
       }
-      if (result.data?.status !== 'legacy') return {status: 409, body: {error: 'u03_consent_not_admitted'}};
+      if (result.data?.status !== "legacy") return { status: 409, body: { error: "u03_consent_not_admitted" } };
     }
     const usedAt = new Date().toISOString();
     const { data, error } = await core
-      .from('shopee_oauth_states')
+      .from("shopee_oauth_states")
       .update({ used_at: usedAt })
-      .eq('state_hash', String(payload.state_hash))
-      .eq('environment', LIVE)
-      .is('used_at', null)
-      .gt('expires_at', usedAt)
-      .select('channel_account_id')
+      .eq("state_hash", String(payload.state_hash))
+      .eq("environment", LIVE)
+      .is("used_at", null)
+      .gt("expires_at", usedAt)
+      .select("channel_account_id")
       .maybeSingle();
 
-    if (error) return { status: 503, body: { error: 'oauth_state_consume_failed' } };
-    if (!data?.channel_account_id) return { status: 409, body: { error: 'oauth_state_invalid_or_consumed' } };
+    if (error) return { status: 503, body: { error: "oauth_state_consume_failed" } };
+    if (!data?.channel_account_id) return { status: 409, body: { error: "oauth_state_invalid_or_consumed" } };
 
     return {
       status: 200,
       body: {
-        status: 'ok',
+        status: "ok",
         action: payload.action,
         channel_account_id: String(data.channel_account_id),
-        ...(consentEnabled ? {consent_mode: 'legacy'} : {}),
+        ...(consentEnabled ? { consent_mode: "legacy" } : {}),
       },
     };
   }
 
-  if (payload.action === 'shopee.oauth_connection.read') {
+  if (payload.action === "shopee.oauth_connection.read") {
     const channelAccountId = String(payload.channel_account_id);
     const account = await activeChannelAccount(core, channelAccountId);
-    if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-    if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+    if (account.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+    if (!account.ok) return { status: 409, body: { error: "channel_account_unavailable" } };
 
     const { data, error } = await core
-      .from('shopee_oauth_connections')
-      .select('partner_id,shop_id,access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at,refresh_token_expires_at,last_refreshed_at,last_authenticated_at')
-      .eq('channel_account_id', channelAccountId)
-      .eq('environment', LIVE)
+      .from("shopee_oauth_connections")
+      .select(
+        "partner_id,shop_id,access_token_ciphertext,refresh_token_ciphertext,access_token_expires_at,refresh_token_expires_at,last_refreshed_at,last_authenticated_at",
+      )
+      .eq("channel_account_id", channelAccountId)
+      .eq("environment", LIVE)
       .maybeSingle();
 
-    if (error) return { status: 503, body: { error: 'oauth_connection_read_failed' } };
-    if (
-      !data
-      || data.shop_id == null
-      || !data.access_token_ciphertext
-      || !data.refresh_token_ciphertext
-    ) {
-      return { status: 409, body: { error: 'oauth_connection_unavailable' } };
+    if (error) return { status: 503, body: { error: "oauth_connection_read_failed" } };
+    if (!data || data.shop_id == null || !data.access_token_ciphertext || !data.refresh_token_ciphertext) {
+      return { status: 409, body: { error: "oauth_connection_unavailable" } };
     }
 
     return {
@@ -475,15 +566,15 @@ async function executeAction(payload: Record<string, unknown>) {
     };
   }
 
-  if (payload.action === 'shopee.oauth_connection.refresh') {
+  if (payload.action === "shopee.oauth_connection.refresh") {
     const channelAccountId = String(payload.channel_account_id);
     const account = await activeChannelAccount(core, channelAccountId);
-    if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-    if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+    if (account.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+    if (!account.ok) return { status: 409, body: { error: "channel_account_unavailable" } };
 
     const refreshedAt = String(payload.last_refreshed_at);
     const { data, error } = await core
-      .from('shopee_oauth_connections')
+      .from("shopee_oauth_connections")
       .update({
         access_token_ciphertext: String(payload.access_token_ciphertext),
         refresh_token_ciphertext: String(payload.refresh_token_ciphertext),
@@ -492,149 +583,192 @@ async function executeAction(payload: Record<string, unknown>) {
         last_refreshed_at: refreshedAt,
         updated_at: refreshedAt,
       })
-      .eq('channel_account_id', channelAccountId)
-      .eq('environment', LIVE)
-      .select('id')
+      .eq("channel_account_id", channelAccountId)
+      .eq("environment", LIVE)
+      .select("id")
       .maybeSingle();
 
-    if (error) return { status: 503, body: { error: 'oauth_connection_refresh_failed' } };
-    if (!data?.id) return { status: 409, body: { error: 'oauth_connection_unavailable' } };
-    return { status: 200, body: { status: 'ok', action: payload.action } };
+    if (error) return { status: 503, body: { error: "oauth_connection_refresh_failed" } };
+    if (!data?.id) return { status: 409, body: { error: "oauth_connection_unavailable" } };
+    return { status: 200, body: { status: "ok", action: payload.action } };
   }
 
-  if (payload.action === 'shopee.oauth_connection.upsert') {
+  if (payload.action === "shopee.oauth_connection.upsert") {
     const channelAccountId = String(payload.channel_account_id);
     const account = await activeChannelAccount(core, channelAccountId);
-    if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-    if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+    if (account.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+    if (!account.ok) return { status: 409, body: { error: "channel_account_unavailable" } };
 
-    const consentEnabled = Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true'
-      && Deno.env.get('SHOPEE_U03_CONSENT_ENABLED') === 'true';
+    const consentEnabled =
+      Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true" && Deno.env.get("SHOPEE_U03_CONSENT_ENABLED") === "true";
     if (payload.consent_attempt_id !== undefined) {
-      if (!consentEnabled) return {status: 503, body: {error: 'u03_consent_unavailable'}};
-      const {action: _action, consent_attempt_id, ...connection} = payload;
-      const result = await core.rpc('persist_shopee_engine_consent', {
-        p_account: channelAccountId,p_attempt: String(consent_attempt_id),p: connection,
+      if (!consentEnabled) return { status: 503, body: { error: "u03_consent_unavailable" } };
+      const { action: _action, consent_attempt_id, ...connection } = payload;
+      const result = await core.rpc("persist_shopee_engine_consent", {
+        p_account: channelAccountId,
+        p_attempt: String(consent_attempt_id),
+        p: connection,
       });
-      if (result.error) return {status: 503,body:{error:'u03_consent_persistence_unconfirmed'}};
-      return result.data?.status === 'persisted'
-        ? {status: 200,body:{status:'ok',action:payload.action}}
-        : {status:409,body:{error:'u03_consent_receipt_refused'}};
+      if (result.error) return { status: 503, body: { error: "u03_consent_persistence_unconfirmed" } };
+      return result.data?.status === "persisted"
+        ? { status: 200, body: { status: "ok", action: payload.action } }
+        : { status: 409, body: { error: "u03_consent_receipt_refused" } };
     }
     if (consentEnabled) {
-      const result = await core.rpc('read_shopee_engine_scope',{p_account:channelAccountId});
-      if (result.error) return {status:503,body:{error:'u03_engine_unavailable'}};
-      if (result.data?.mode !== 'legacy' || result.data?.generation !== 0)
-        return {status:409,body:{error:'u03_consent_receipt_required'}};
+      const result = await core.rpc("read_shopee_engine_scope", { p_account: channelAccountId });
+      if (result.error) return { status: 503, body: { error: "u03_engine_unavailable" } };
+      if (result.data?.mode !== "legacy" || result.data?.generation !== 0)
+        return { status: 409, body: { error: "u03_consent_receipt_required" } };
     }
 
     const now = new Date().toISOString();
-    const { error } = await core.from('shopee_oauth_connections').upsert({
-      channel_account_id: channelAccountId,
-      environment: LIVE,
-      partner_id: Number(payload.partner_id),
-      shop_id: Number(payload.shop_id),
-      main_account_id: payload.main_account_id == null ? null : Number(payload.main_account_id),
-      merchant_id: payload.merchant_id == null ? null : Number(payload.merchant_id),
-      access_token_ciphertext: String(payload.access_token_ciphertext),
-      refresh_token_ciphertext: String(payload.refresh_token_ciphertext),
-      access_token_expires_at: payload.access_token_expires_at == null ? null : String(payload.access_token_expires_at),
-      refresh_token_expires_at: payload.refresh_token_expires_at == null ? null : String(payload.refresh_token_expires_at),
-      authorization_expires_at: payload.authorization_expires_at == null ? null : String(payload.authorization_expires_at),
-      shop_name: payload.shop_name == null ? null : String(payload.shop_name),
-      region: payload.region == null ? null : String(payload.region),
-      shop_status: payload.shop_status == null ? null : String(payload.shop_status),
-      last_authenticated_at: String(payload.last_authenticated_at),
-      last_refreshed_at: payload.last_refreshed_at == null ? null : String(payload.last_refreshed_at),
-      updated_at: now,
-    }, {
-      onConflict: 'channel_account_id,environment',
-    });
+    const { error } = await core.from("shopee_oauth_connections").upsert(
+      {
+        channel_account_id: channelAccountId,
+        environment: LIVE,
+        partner_id: Number(payload.partner_id),
+        shop_id: Number(payload.shop_id),
+        main_account_id: payload.main_account_id == null ? null : Number(payload.main_account_id),
+        merchant_id: payload.merchant_id == null ? null : Number(payload.merchant_id),
+        access_token_ciphertext: String(payload.access_token_ciphertext),
+        refresh_token_ciphertext: String(payload.refresh_token_ciphertext),
+        access_token_expires_at:
+          payload.access_token_expires_at == null ? null : String(payload.access_token_expires_at),
+        refresh_token_expires_at:
+          payload.refresh_token_expires_at == null ? null : String(payload.refresh_token_expires_at),
+        authorization_expires_at:
+          payload.authorization_expires_at == null ? null : String(payload.authorization_expires_at),
+        shop_name: payload.shop_name == null ? null : String(payload.shop_name),
+        region: payload.region == null ? null : String(payload.region),
+        shop_status: payload.shop_status == null ? null : String(payload.shop_status),
+        last_authenticated_at: String(payload.last_authenticated_at),
+        last_refreshed_at: payload.last_refreshed_at == null ? null : String(payload.last_refreshed_at),
+        updated_at: now,
+      },
+      {
+        onConflict: "channel_account_id,environment",
+      },
+    );
 
-    if (error?.code === '23505') return { status: 409, body: { error: 'oauth_connection_conflict' } };
+    if (error?.code === "23505") return { status: 409, body: { error: "oauth_connection_conflict" } };
     return error
-      ? { status: 503, body: { error: 'oauth_connection_persistence_failed' } }
-      : { status: 200, body: { status: 'ok', action: payload.action } };
+      ? { status: 503, body: { error: "oauth_connection_persistence_failed" } }
+      : { status: 200, body: { status: "ok", action: payload.action } };
   }
 
-  if (payload.action === 'shopee.logistics_tombstones.read') {
+  if (payload.action === "shopee.logistics_tombstones.read") {
     const id = String(payload.channel_account_id);
     const canonical = await canonicalShopeeChannelAccount(core, id);
-    if (canonical.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-    if (!canonical.account) return { status: 409, body: { error: 'channel_account_unavailable' } };
-    const { data, error } = await core.from('orders')
-      .select('order_number,deleted_at').eq('channel_account_id', id)
-      .in('order_number', payload.order_sns as string[]);
-    if (error || !Array.isArray(data)) return { status: 503, body: { error: 'tombstone_lookup_failed' } };
-    return { status: 200, body: { status: 'ok', action: payload.action,
-      deleted_order_sns: data.filter((row: {deleted_at:string|null}) => row.deleted_at != null)
-        .map((row: {order_number:string}) => String(row.order_number)) } };
+    if (canonical.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+    if (!canonical.account) return { status: 409, body: { error: "channel_account_unavailable" } };
+    const { data, error } = await core
+      .from("orders")
+      .select("order_number,deleted_at")
+      .eq("channel_account_id", id)
+      .in("order_number", payload.order_sns as string[]);
+    if (error || !Array.isArray(data)) return { status: 503, body: { error: "tombstone_lookup_failed" } };
+    return {
+      status: 200,
+      body: {
+        status: "ok",
+        action: payload.action,
+        deleted_order_sns: data
+          .filter((row: { deleted_at: string | null }) => row.deleted_at != null)
+          .map((row: { order_number: string }) => String(row.order_number)),
+      },
+    };
   }
-  if (payload.action === 'shopee.logistics_classification.sync') {
-    return syncLogisticsReadState(core, String(payload.channel_account_id),
-      payload.entries as Array<{order_sn:string;state:string;reason:string|null}>);
+  if (payload.action === "shopee.logistics_classification.sync") {
+    return syncLogisticsReadState(
+      core,
+      String(payload.channel_account_id),
+      payload.entries as Array<{ order_sn: string; state: string; reason: string | null }>,
+    );
   }
   // SKU V1.3/E05: strict, read-only and account-scoped.
   // A new SKU registry does not authorize order intake, shipping or any write.
-  if (payload.action === 'shopee.seller_sku_registry.read') {
-    const permitted = ['action', 'channel_account_id', 'item_id', 'model_id'];
+  if (payload.action === "shopee.seller_sku_registry.read") {
+    const permitted = ["action", "channel_account_id", "item_id", "model_id"];
     if (Object.keys(payload).some((key) => !permitted.includes(key))) {
-      return { status: 400, body: { error: 'sku_registry_query_invalid' } };
+      return { status: 400, body: { error: "sku_registry_query_invalid" } };
     }
     const channelAccountId = nullableString(payload.channel_account_id);
     const itemId = nullableString(payload.item_id);
     const modelId = nullableString(payload.model_id);
-    if (!channelAccountId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(channelAccountId)
-      || !itemId || !/^[0-9]{1,30}$/.test(itemId)
-      || !modelId || !/^[0-9]{1,30}$/.test(modelId)) {
-      return { status: 400, body: { error: 'sku_registry_identity_invalid' } };
+    if (
+      !channelAccountId ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(channelAccountId) ||
+      !itemId ||
+      !/^[0-9]{1,30}$/.test(itemId) ||
+      !modelId ||
+      !/^[0-9]{1,30}$/.test(modelId)
+    ) {
+      return { status: 400, body: { error: "sku_registry_identity_invalid" } };
     }
 
     const canonical = await canonicalShopeeChannelAccount(core, channelAccountId);
-    if (canonical.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-    if (!canonical.account) return { status: 409, body: { error: 'channel_account_unavailable' } };
+    if (canonical.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+    if (!canonical.account) return { status: 409, body: { error: "channel_account_unavailable" } };
 
-    const { data, error } = await core.rpc('read_marketplace_seller_sku_consultive', {
+    const { data, error } = await core.rpc("read_marketplace_seller_sku_consultive", {
       p_channel_account_id: channelAccountId,
       p_external_item_id: itemId,
       p_external_model_id: modelId,
     });
-    if (error || !data || typeof data !== 'object' || Array.isArray(data)
-      || typeof data.mapping_found !== 'boolean'
-      || typeof data.registry_found !== 'boolean'
-      || (data.registry_found && !data.mapping_found)) {
-      return { status: 503, body: { error: 'sku_registry_read_unavailable' } };
+    if (
+      error ||
+      !data ||
+      typeof data !== "object" ||
+      Array.isArray(data) ||
+      typeof data.mapping_found !== "boolean" ||
+      typeof data.registry_found !== "boolean" ||
+      (data.registry_found && !data.mapping_found)
+    ) {
+      return { status: 503, body: { error: "sku_registry_read_unavailable" } };
     }
-    return { status: 200, body: {
-      status: 'ok', action: payload.action,
-      channel_account_id: channelAccountId, item_id: itemId, model_id: modelId,
-      mapping_found: data.mapping_found,
-      registry_found: data.registry_found,
-      ...(data.mapping_found ? {
-        mapping_id: data.mapping_id ?? null,
-        canonical_sku: data.canonical_sku ?? null,
-        observed_sku: data.observed_sku ?? null,
-        observation_kind: data.observation_kind ?? 'UNKNOWN',
-        reconciliation_status: data.reconciliation_status ?? 'NAO_PREPARADO',
-        revision: data.revision ?? null,
-      } : {}),
-      written: 0,
-    } };
+    return {
+      status: 200,
+      body: {
+        status: "ok",
+        action: payload.action,
+        channel_account_id: channelAccountId,
+        item_id: itemId,
+        model_id: modelId,
+        mapping_found: data.mapping_found,
+        registry_found: data.registry_found,
+        ...(data.mapping_found
+          ? {
+              mapping_id: data.mapping_id ?? null,
+              canonical_sku: data.canonical_sku ?? null,
+              observed_sku: data.observed_sku ?? null,
+              observation_kind: data.observation_kind ?? "UNKNOWN",
+              reconciliation_status: data.reconciliation_status ?? "NAO_PREPARADO",
+              revision: data.revision ?? null,
+            }
+          : {}),
+        written: 0,
+      },
+    };
   }
 
-  if (payload.action === 'shopee.order_intake_batch.read') {
+  if (payload.action === "shopee.order_intake_batch.read") {
     const channelAccountId = String(payload.channel_account_id);
     const limit = payload.limit == null ? 5 : Number(payload.limit);
-    return readShopeeIntakeBatch(core, channelAccountId, limit, payload.order_sn == null ? null : String(payload.order_sn));
+    return readShopeeIntakeBatch(
+      core,
+      channelAccountId,
+      limit,
+      payload.order_sn == null ? null : String(payload.order_sn),
+    );
   }
 
-  if (payload.action === 'shopee.order.create') {
+  if (payload.action === "shopee.order.create") {
     const channelAccountId = String(payload.channel_account_id);
     const account = await activeChannelAccount(core, channelAccountId);
-    if (account.unavailable) return { status: 503, body: { error: 'core_unavailable' } };
-    if (!account.ok) return { status: 409, body: { error: 'channel_account_unavailable' } };
+    if (account.unavailable) return { status: 503, body: { error: "core_unavailable" } };
+    if (!account.ok) return { status: 409, body: { error: "channel_account_unavailable" } };
 
-    const { data, error } = await core.rpc('create_shopee_api_order', {
+    const { data, error } = await core.rpc("create_shopee_api_order", {
       p_order: {
         channel_account_id: channelAccountId,
         marketplace_account: String(payload.marketplace_account),
@@ -649,26 +783,24 @@ async function executeAction(payload: Record<string, unknown>) {
     });
 
     if (error) {
-      const semanticConflict = error.code === '23505'
-        || error.code === '22P02'
-        || error.code === 'P0001';
+      const semanticConflict = error.code === "23505" || error.code === "22P02" || error.code === "P0001";
       return {
         status: semanticConflict ? 409 : 503,
-        body: { error: semanticConflict ? 'shopee_order_rejected' : 'shopee_order_persistence_failed' },
+        body: { error: semanticConflict ? "shopee_order_rejected" : "shopee_order_persistence_failed" },
       };
     }
 
-    if (!data || typeof data !== 'object' || Array.isArray(data) || !data.order_id) {
-      return { status: 503, body: { error: 'shopee_order_persistence_failed' } };
+    if (!data || typeof data !== "object" || Array.isArray(data) || !data.order_id) {
+      return { status: 503, body: { error: "shopee_order_persistence_failed" } };
     }
 
     if (payload.verify_existing === true && !(await verifyCycleOrder(core, String(data.order_id), payload))) {
-      return { status: 409, body: { error: 'canonical_order_integrity_mismatch' } };
+      return { status: 409, body: { error: "canonical_order_integrity_mismatch" } };
     }
     return {
       status: 200,
       body: {
-        status: 'ok',
+        status: "ok",
         action: payload.action,
         order_id: String(data.order_id),
         separation_id: data.separation_id == null ? null : String(data.separation_id),
@@ -677,43 +809,46 @@ async function executeAction(payload: Record<string, unknown>) {
     };
   }
 
-  if (payload.action === 'shopee.raw_shop_snapshot.upsert') {
+  if (payload.action === "shopee.raw_shop_snapshot.upsert") {
     return persistRawSnapshot(core, payload, {
-      externalEntityType: 'shop',
+      externalEntityType: "shop",
       endpoint: SHOP_INFO_ENDPOINT,
     });
   }
 
-  if (payload.action === 'shopee.raw_order_list_snapshot.upsert') {
+  if (payload.action === "shopee.raw_order_list_snapshot.upsert") {
     return persistRawSnapshot(core, payload, {
-      externalEntityType: 'order_list',
+      externalEntityType: "order_list",
       endpoint: ORDER_LIST_ENDPOINT,
     });
   }
 
-  if (payload.action === 'shopee.raw_order_snapshot.upsert') {
+  if (payload.action === "shopee.raw_order_snapshot.upsert") {
     return persistRawSnapshot(core, payload, {
-      externalEntityType: 'order',
+      externalEntityType: "order",
       endpoint: ORDER_DETAIL_ENDPOINT,
     });
   }
 
-  return { status: 400, body: { error: 'unsupported_action' } };
+  return { status: 400, body: { error: "unsupported_action" } };
 }
 
-Deno.serve(createBridgeHandler({
-  getUniversalAdmission: () => Deno.env.get('SHOPEE_U03_BRIDGE_ENABLED') === 'true' && Deno.env.get('SHOPEE_U03_ADMISSION_ENABLED') === 'true',
-  getSecret: () => Deno.env.get('INTEGRATION_HUB_CORE_BRIDGE_HMAC_SECRET'),
-  checkCore: async () => {
-    const core = coreClient();
-    if (!core) return false;
-    const { error } = await core
-      .from('channel_accounts')
-      .select('id')
-      .limit(1)
-      .abortSignal(AbortSignal.timeout(4000));
-    return error === null;
-  },
-  executeAction,
-  logger: (entry) => console.info(JSON.stringify(entry)),
-}));
+Deno.serve(
+  createBridgeHandler({
+    getUniversalAdmission: () =>
+      Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true" && Deno.env.get("SHOPEE_U03_ADMISSION_ENABLED") === "true",
+    getSecret: () => Deno.env.get("INTEGRATION_HUB_CORE_BRIDGE_HMAC_SECRET"),
+    checkCore: async () => {
+      const core = coreClient();
+      if (!core) return false;
+      const { error } = await core
+        .from("channel_accounts")
+        .select("id")
+        .limit(1)
+        .abortSignal(AbortSignal.timeout(4000));
+      return error === null;
+    },
+    executeAction,
+    logger: (entry) => console.info(JSON.stringify(entry)),
+  }),
+);
