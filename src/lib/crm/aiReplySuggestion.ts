@@ -23,7 +23,7 @@ import { currentCrmProposalRevision, currentCrmProposalDecision } from './recent
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
-import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion } from './commercialFulfillmentIntent';
+import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isWaitingCustomerState } from './priority';
@@ -674,7 +674,24 @@ async function suggestCrmReplyCore(
     if((salesContext||deriveCrmCommercialDirection(context)==='other')&&context.contact?.relationshipType!=='fornecedor'
       && !isCrmPaymentTermsQuestion(commercialQuestion)&&!isPaymentMethodsQuestion(commercialQuestion)
       && !/\b(?:estoque|disponibilidade|disponiveis|produzir|fabricar|precos?|quanto (?:custa|custaria|fica|ficaria|sai|sairia)|promocao|condicao especial|chave pix)\b/.test(commercialText)){
-      try{return commercialResult(await (options?.orderFactsLookup??lookupExistingOrderFacts)(context.contact.id,commercialQuestion));}
+      // A demonstrative referring to the just-confirmed order can reuse the
+      // exact canonical link; never choose the latest purchase by inference.
+      const linked=context.linkedOrderReference;
+      const at=Date.parse(lastMessage?.createdAt??'');
+      const resultAt=Date.parse(linked?.resultAt??'');
+      const explicit=explicitInternalOrderReferences(commercialQuestion);
+      const canReuse=Boolean(linked&&context.conversation?.id&&lastIsInbound
+        &&pendingCommercial.length===1&&!explicit.length
+        &&/\b(?:esse|este) pedido\b/.test(commercialText)
+        &&!/\b(?:outro|novo|anterior|antigo|proximo) pedido\b/.test(commercialText)
+        &&Number.isFinite(at)&&Number.isFinite(resultAt)&&at>=resultAt&&at-resultAt<=30*86400000
+        &&['CRM-RES-020','CRM-RES-021'].includes(context.lastResult?.code??'')
+        &&context.lastResultAt===linked.resultAt&&/^PED-\d{5,12}$/.test(linked.number));
+      const question=canReuse?commercialQuestion+' '+linked!.number:commercialQuestion;
+      try{
+        const facts=await (options?.orderFactsLookup??lookupExistingOrderFacts)(context.contact.id,question);
+        return commercialResult(canReuse?{...facts,reason:'Referência do pedido proveniente do Resultado canônico desta conversa; '+facts.reason}:facts);
+      }
       catch{/* no invented financial/logistics fact */}
     }
     return commercialResult({reply:null,reason:'Pedido ou necessidade comercial combinada exige conferência específica; não presumir pagamento, entrega, frete ou desconto.'});
