@@ -11,6 +11,11 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
   const r=await call({action,data,timeoutMs});
   return r?.ok===true?r.payload:null;
  }
+ // A scope revalidation must not consume the final confirmation reserve.
+ function scopedTimeout(p){
+  if(p.remainingMs===undefined)return 5000;
+  return Number.isFinite(p.remainingMs)&&p.remainingMs>=1?Math.min(5000,Math.floor(p.remainingMs)):null;
+ }
  return {
   selectAccount:()=>invoke('shopee.d11.account.select',{}),
   readRefreshScope:p=>invoke('shopee.d11.refresh.scope',scopeData(p)),
@@ -18,7 +23,7 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
   finishDiscovery:(p,listHash,detailHashes)=>invoke('shopee.d11.discovery.finish',{...scopeData(p),list_hash:listHash,detail_hashes:detailHashes}),
   acquirePreflight:accountId=>invoke('shopee.d11.preflight.acquire',{channel_account_id:accountId}),
   finishPreflight:(p,code)=>invoke('shopee.d11.preflight.finish',{...scopeData(p),candidate_order_sn:p.orderSn,code}),
-  readScope:s=>invoke('shopee.d11.scope.read',scopeData(s)),
+  readScope:s=>scopedTimeout(s)===null?null:invoke('shopee.d11.scope.read',scopeData(s),scopedTimeout(s)),
   recordObservation:p=>invoke('shopee.d11.observation.record',{
    channel_account_id:p.p_account,lease_id:p.p_lease,revision:p.p_revision,
    shop_id:p.p_shop,order_sn:p.p_order,payload_hash:p.p_hash,payload:p.p_payload,
@@ -37,7 +42,7 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
    if(!Number.isFinite(timeoutMs)||timeoutMs<1)return null;
    return invoke('shopee.d11.reconcile.verify',{...scopeData(p),observation_id:p.observationId,projection},timeoutMs);
   },
-  readEffectScope:p=>invoke('shopee.d11.effect.scope',{...scopeData(p),observation_id:p.observationId,effect:p.effect}),
+  readEffectScope:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.effect.scope',{...scopeData(p),observation_id:p.observationId,effect:p.effect},scopedTimeout(p)),
   resolveEffect:p=>invoke('shopee.d11.effect.resolve',{...scopeData(p),observation_id:p.observationId,effect:p.effect,
    attempt_id:p.attemptId,request_hash:p.requestHash,outcome:p.outcome}),
   claimEffect:async p=>{

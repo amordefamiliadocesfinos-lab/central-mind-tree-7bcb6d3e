@@ -108,3 +108,16 @@ test('R1.12 keeps fiscal waiting pending and logs exact reason, without payload 
  assert.equal(g.diagnostics[0].code,'d11_round_effect_not_eligible');
  assert.deepEqual(g.calls,['acquire','preflight','d11_effect_pending']);
 });
+
+test('SHO-F12 label executor leaves five seconds for Core queue confirmation within the original 48s',async()=>{
+ let t=N,passedDeadline,finishedAt;
+ const proof={ok:true,code:'d11_preflight_verified_existing',accountId:A,orderSn:S,orderId:O,observationId:I,ordersWritten:0,effects:0,outcome:'pending',effectAuthorized:false};
+ const run=createD11RecurringRound({enabled:true,now:()=>t,getEnv:k=>k==='SHOPEE_D11_RECURRING_ENABLED'?'true':undefined,
+  adapters:{acquirePreflight:async()=>({status:'acquired',channel_account_id:A,lease_id:L,policy_revision:1,work_budget_ms:48000,expires_at:new Date(N+120000).toISOString(),candidate_order_sn:S}),
+   readEffectScope:async q=>q.effect==='label'?{status:'effect_scope',effect:'label'}:null,
+   finishPreflight:async()=>{finishedAt=t;t+=4500;return {status:'finished'};}},
+  refresh:async()=>({ok:true,code:'d11_oauth_current'}),preflight:async()=>proof,logDiagnostic:()=>{},
+  makeLabel:()=>async q=>{passedDeadline=q.deadline;t=q.deadline-1;return {ok:true,code:'label_attached',documentId:O,effects:0};}});
+ const r=await run({accountId:A});assert.equal(passedDeadline,N+43000);assert.ok(finishedAt<N+43000);
+ assert.ok(t<N+48000);assert.equal(r.queueOutcome,'complete');assert.equal(r.physicalHandoffConfirmed,false);
+});

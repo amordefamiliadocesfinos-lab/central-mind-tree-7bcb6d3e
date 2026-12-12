@@ -98,8 +98,8 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    // Choose by the Core's current receipt and capability, not caller order
    // status. At most one external effect per round, never ship then label
    // on the same observation.
-   const shipScope=await adapters.readEffectScope({...pin,effect:'ship'});
-   const labelScope=within()&&!shipScope?await adapters.readEffectScope({...pin,effect:'label'}):null;
+   const shipScope=await adapters.readEffectScope({...pin,effect:'ship',remainingMs:deadline-now()-5000});
+   const labelScope=within()&&!shipScope?await adapters.readEffectScope({...pin,effect:'label',remainingMs:deadline-now()-5000}):null;
    const effect=shipScope?.status==='effect_scope'&&shipScope.effect==='ship'?'ship':
     labelScope?.status==='effect_scope'&&labelScope.effect==='label'?'label':null;
    if(!within()||!effect){
@@ -116,7 +116,10 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
     served=true;return p;
    };
    const execute=(effect==='ship'?makeShip:makeLabel)({enabled,now,call,getEnv,adapters,reconcile});
-   const x=await execute({...scope,deadline});
+   // Reserve Core final confirmation inside the existing round budget.
+   const effectDeadline=effect==='label'?deadline-5000:deadline;
+   if(now()>=effectDeadline)return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
+   const x=await execute({...scope,deadline:effectDeadline});
    diagnostic('executor',x?.code,effect);
    effects=x?.effects===0||x?.effects===1?x.effects:null;
    if(x?.reconciliationRequired===true||effects===null)
