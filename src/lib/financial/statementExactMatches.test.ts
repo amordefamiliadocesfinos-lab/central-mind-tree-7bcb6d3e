@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {suggestExactMovements,isTransferDescription,needsTransferReview} from './statementExactMatches.ts';
+import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact} from './statementExactMatches.ts';
 const candidate=(id:string,value:string,extra:Record<string,unknown>={})=>({id,entryId:'e-'+id,mode:'movement' as const,date:'2026-12-01',value,accountId:'bank',eligible:true,description:'Movimento',...extra});
 const row=(id:string,value:number,candidates:ReturnType<typeof candidate>[],status='duplicada')=>({id,value,date:'2026-12-01',status,candidates});
 test('five unique exact movements are suggested, even with unrelated blocked obligations',()=>{
@@ -37,4 +37,17 @@ test('unidentified PIX is not classified as supplier by fuzzy words',()=>{
  assert.equal(needsTransferReview('Transferência para Nubank PJ'),true);
  assert.equal(isTransferDescription('Pix enviado fornecedor'),false);
  assert.equal(needsTransferReview('Liberação de venda Mercado Livre'),false);
+});
+
+test('Priscila Maree credit 123.76 is new despite larger unrelated order obligations',()=>{
+ const entries=[{value:'520.29',value_paid:'0'},{value:'432.00',value_paid:'0'}];
+ assert.equal(hasExistingStatementFact(123.76,entries,0),false);
+ assert.equal(hasExistingStatementFact(123.76,entries,1),true);
+});
+test('exact total or unpaid remainder still requires review, even with larger obligations',()=>{
+ assert.equal(hasExistingStatementFact(123.76,[{value:'123.76',value_paid:'123.76'}],0),true);
+ assert.equal(hasExistingStatementFact(123.76,[{value:'520.29',value_paid:'396.53'}],0),true);
+ assert.equal(hasExistingStatementFact(123.76,[{value:'520.29',value_paid:'396.52'}],0),false);
+ assert.equal(hasExistingStatementFact(123.76,[{value:'520.29',value_paid:'396.54'}],0),false);
+ assert.equal(hasExistingStatementFact(123.76,[],0),false);
 });
