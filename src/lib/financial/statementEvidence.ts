@@ -1,10 +1,30 @@
 import {moneyCents} from './manualMoney.ts';
 export type EvidenceRow={id:string;hash:string;date:string;description:string;type:'entrada'|'saida';value:number;externalId?:string;status:string};
-export type EvidenceMovement={id:string;entryId:string;date:string;description:string;type:'entrada'|'saida';value:string;accountId:string;eligible:boolean};
+export type EvidenceMovement={id:string;entryId:string;date:string;description:string;type:'entrada'|'saida';value:string;accountId:string;eligible:boolean;legacyHash?:string|null;legacyDate?:string|null;legacyValue?:string|null;legacySource?:string|null;notes?:string|null};
 export type EvidenceGroup={id:string;rows:EvidenceRow[];movements:EvidenceMovement[];kind:'single'|'repeated'|'composite'};
 const cents=(v:string|number)=>moneyCents(String(v).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,''));
 const norm=(v:string)=>v.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');
 const signed=(v:{type:'entrada'|'saida';value:string|number})=>{const c=cents(v.value);return c===null?null:(v.type==='entrada'?c:-c);};
+// Legacy imports recorded evidence on the entry instead of the movement.
+ // Reserve the exact movement; do not reserve unrelated instalments of the same entry.
+export function legacyEvidenceState(rows:readonly Omit<EvidenceRow,'status'>[],movements:readonly EvidenceMovement[],accountId:string){
+ const reserved=new Set<string>(),reviewRows=new Set<string>();
+ for(const m of movements){
+  if(m.accountId!==accountId||!m.eligible)continue;
+  if(m.legacyHash&&m.legacySource==='extrato_arquivo'&&m.legacyDate===m.date&&cents(m.legacyValue||'')!==null&&cents(m.legacyValue||'')===cents(m.value))reserved.add(m.id);
+  if(m.legacyHash&&rows.some(r=>r.hash===m.legacyHash&&r.date===m.date&&r.type===m.type&&signed(r)===signed(m)))reserved.add(m.id);
+ }
+ // An expressly documented reallocation can leave the hash on a cancelled
+ // entry hidden by RLS. Do not claim a formal association from notes alone.
+ for(const r of rows){
+  if(!r.externalId||signed(r)===null)continue;
+  const matches=movements.filter(m=>m.accountId===accountId&&m.eligible&&m.date===r.date&&m.type===r.type&&signed(m)===signed(r)&&
+    /realoca[cç][aã]o autorizada/i.test(m.notes||'')&&/SHA256\s+[a-f0-9]{64}\b/i.test(m.notes||'')&&
+    (m.notes||'').split(/\s+/).some((token,i,all)=>all[i-1]==='FITID'&&token.replace(/[;,.]$/,'')===r.externalId));
+  if(matches.length){reviewRows.add(r.id);matches.forEach(m=>reserved.add(m.id));}
+ }
+ return {reserved,reviewRows};
+}
 const key=(v:{date:string;type:'entrada'|'saida';value:string|number})=>v.date+'|'+v.type+'|'+cents(v.value);
 export function validEvidenceGroup(rows:readonly EvidenceRow[],movements:readonly EvidenceMovement[],accountId:string):boolean{
  if(!rows.length||!movements.length||rows.length>300||movements.length>300||new Set(rows.map(r=>r.hash)).size!==rows.length||new Set(movements.map(m=>m.id)).size!==movements.length)return false;
