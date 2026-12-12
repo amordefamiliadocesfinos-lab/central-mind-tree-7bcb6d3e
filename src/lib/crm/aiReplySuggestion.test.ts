@@ -460,6 +460,48 @@ async function run() {
   assert((await suggestCrmReplyFromContext(context({},[inbound('Quais sabores de trufa?'),outbound('Catálogo enviado.'),inbound('Tem pronta entrega?')]),stockOptions)).reply===null,'R05 não recuperar pergunta já respondida');
   assert((await suggestCrmReplyFromContext(stockAndFlavors,{...stockOptions,availabilityLookup:async()=>{throw Error('fonte indisponível')}})).reply===null,'R05 falha da fonte mantém abstenção');
 
+  // CRM19 — the current request may refer to a prior purchase, not a new sale.
+  // Reuse already-loaded references locally; preserve the draft and decisions.
+  const oldCommercialAt = new Date(Date.now() - 86400000).toISOString();
+  const continuityContext = context({
+    continuity: [
+      { conversationId: 'conv1', direction: 'outbound', content: '120 trufas por R$ 200.', createdAt: oldCommercialAt },
+      { conversationId: 'verified-other-thread', direction: 'inbound', content: '120 unidades', createdAt: oldCommercialAt },
+    ],
+    purchases: { paidOrdersCount: 1, lifetimeValue: 200, lastOrders: [
+      { id:'historic-order', orderNumber:'PED-EXEMPLO', status:'confirmed', paymentStatus:'paid', totalValue:200, orderDate:'2026-12-01' },
+    ] },
+  }, [inbound('Quero repetir o pedido')]);
+  const continuationDraft = 'Vou conferir os detalhes antes de confirmar.';
+  const continuationOptions = {
+    knowledgeFetcher: async () => [],
+    invoke: async () => ({ suggested_reply: continuationDraft, reason:'Conferir solicitação' }),
+  };
+  const continued = await suggestCrmReplyFromContext(continuityContext, continuationOptions);
+  assert(continued.reply === continuationDraft && continued.message === continuationDraft
+    && continued.reason.includes('Continuidade comercial') && continued.reason.includes('PED-EXEMPLO')
+    && continued.reason.includes('120 trufas por R$ 200') && continued.reason.includes('sem vínculo presumido')
+    && !continued.reply.includes('PED-EXEMPLO'),
+    'retomar pedido: recuperar referências verificadas para operador, não reaplicar preço nem enviar ao cliente');
+  const resendContext = { ...continuityContext, messages: [inbound('Sobre os alfajores, consegue mandar de novo os de chocolate?')] };
+  const resent = await suggestCrmReplyFromContext(resendContext, continuationOptions);
+  assert(resent.reason.includes('reposição ou correção') && resent.reply === continuationDraft,
+    'reenvio ambíguo não significa recompra automática');
+  const absentContinuation = await suggestCrmReplyFromContext(context({}, [inbound('Quero repetir o pedido')]), continuationOptions);
+  assert(absentContinuation.reason.includes('Nenhum número de pedido recente') && absentContinuation.reason.includes('Nenhuma referência comercial relevante')
+    && absentContinuation.reply === continuationDraft, 'referência ausente não cria pedido ou condição anterior');
+  const unrelated = await suggestCrmReplyFromContext({ ...continuityContext, messages: [
+    inbound('Quero repetir o pedido'), outbound('Já conferi.'), inbound('Bom dia!'),
+  ] }, continuationOptions);
+  assert(!unrelated.reason.includes('Continuidade comercial'), 'referência anterior respondida não reaparece em cumprimento novo');
+  const supply = await suggestCrmReplyFromContext({ ...continuityContext, contact: { ...continuityContext.contact, relationshipType:'fornecedor' } }, continuationOptions);
+  assert(!supply.reason.includes('Continuidade comercial'), 'não presumir venda em contexto desconhecido de fornecedor');
+  const noContinuationReply = await suggestCrmReplyFromContext(continuityContext, {
+    ...continuationOptions, decision: { shouldReply:false, reason:'Sem nova ação' } as any,
+    invoke: async()=>{ throw Error('decisão operacional preservada'); },
+  });
+  assert(noContinuationReply.reply===null && !noContinuationReply.reason.includes('Continuidade comercial'), 'não reabrir decisão de não responder');
+
   // M. Normalização nunca envia mensagem nem inventa texto.
   const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
   assert(empty.reply === null, 'H/I: resposta vazia vira null; nada é enviado automaticamente.');
