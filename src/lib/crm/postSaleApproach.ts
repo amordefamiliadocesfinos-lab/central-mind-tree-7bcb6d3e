@@ -106,3 +106,28 @@ export function evaluatePostSaleApproach(
     reason: 'Pós-venda elegível e sem conflito operacional atual; o operador pode preparar uma mensagem para revisão manual.',
   };
 }
+
+type ExistingPostSaleObligation={title:string|null;dueAt:string|null;source:'official_task'|'contact'};
+function isPostSaleObligation(obligation:ExistingPostSaleObligation|null|undefined){
+  const title=String(obligation?.title??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
+  return ['realizar pos-venda','acompanhar pos-venda','confirmar recebimento','avaliar experiencia','tratar/acompanhar ocorrencia'].includes(title);
+}
+/** Preserve the existing human obligation instead of suggesting a second
+ * proactive approach before the already scheduled moment. No new task. */
+export function getPostSaleScheduledReview(postSale:PostSaleEligibilitySignal|null,obligation:ExistingPostSaleObligation|null|undefined,now=new Date()):string|null{
+  if(!postSale?.eligible||!isPostSaleObligation(obligation)||!obligation?.dueAt)return null;
+  const due=Date.parse(obligation.dueAt);
+  if(!Number.isFinite(due)||due<=now.getTime())return null;
+  const when=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(due));
+  return 'Já existe uma obrigação de pós-venda: '+obligation.title+' · '+when+'. Preserve o acompanhamento agendado; não é necessário criar outra tarefa ou antecipar uma nova abordagem.';
+}
+export function withExistingPostSaleObligation(postSale:PostSaleEligibilitySignal,obligation:ExistingPostSaleObligation|null|undefined):PostSaleEligibilitySignal{
+  return postSale.eligible&&isPostSaleObligation(obligation)?{...postSale,reason:postSale.reason+' Utilize a obrigação existente: '+obligation!.title+'. Não é necessário criar outra tarefa.'}:postSale;
+}
+/** Asking about receipt is not a confirmation of receipt. Use the order
+ * number only when the freshly checked candidate is the exact linked order. */
+export function preparePostSaleCheckIn(postSale:PostSaleEligibilitySignal,linked:{orderId:string;number:string}|undefined):string|null{
+  if(!postSale.eligible||!postSale.orderId)return null;
+  const ref=linked&&linked.orderId===postSale.orderId&&/^PED-\d{5,12}$/.test(linked.number)?'pedido '+linked.number:'seu pedido';
+  return 'Olá! Tudo bem? Gostaria de saber se o '+ref+' chegou direitinho e se está tudo certo com os produtos.';
+}
