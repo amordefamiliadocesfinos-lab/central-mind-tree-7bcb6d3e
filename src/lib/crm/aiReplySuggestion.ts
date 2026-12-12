@@ -19,7 +19,7 @@ import {
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
-import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
+import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion } from './commercialFulfillmentIntent';
@@ -478,7 +478,7 @@ async function suggestCrmReplyCore(
   // Explicit budget request: surface computed alternatives for
   // operator review, not a confirmed customer-facing quote.
   if(lastIsInbound && pendingCommercial.length===1 && lastMessage?.contentAvailability!=='audio_untranscribed'
-      && (parseCrmBudgetQuestion(commercialQuestion)||parseCrmMixedBudgetQuestion(commercialQuestion))){
+      && (parseCrmBudgetQuestion(commercialQuestion)||parseCrmMixedBudgetQuestion(commercialQuestion)||parseCrmResaleBudgetQuestion(commercialQuestion))){
     if(!salesContext||context.contact?.optOut||(options?.decision&&options.decision.decisionState!=='action_required')){
       return commercialResult({reply:null,reason:'A composição por orçamento não se aplica à decisão ou direção comercial atual.'});
     }
