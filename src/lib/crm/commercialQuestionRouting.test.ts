@@ -1,6 +1,6 @@
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
-import { getOfficialWhatsappPriceQuote, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, type CrmCommercialPriceRow } from './commercialPriceContext';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 
@@ -96,6 +96,30 @@ async function run(){
   assert(mixed.reply?.includes('Brigadeiro')&&mixed.reply.includes('R$ 1,40')&&faqCalls===0,'preço e catálogo consultados sem FAQ antiga');
   const unknown=await suggestCrmReplyFromContext(context([incoming('Qual o valor da trufa 30g e os sabores?')]),{...options,priceLookup:async()=>null,catalogLookup:async()=> 'Opções cadastradas atualmente: Brigadeiro.'});
   assert(unknown.reply?.includes('Brigadeiro')&&unknown.reply.includes('preciso confirmar a tabela')&&!unknown.reply.includes('R$'),'catálogo sem preço não inventa valor');
+
+  const budgetQuestion='Quantas unidades de trufa 30g consigo comprar com R$ 100,00?';
+  const budgetResult=getOfficialWhatsappBudgetAlternatives(rows,budgetQuestion,'2026-12-11');
+  assert(budgetResult?.includes('76 unidades a R$ 1,30 = R$ 98,80')&&budgetResult.includes('20 unidades a R$ 1,40 = R$ 28,00'),'evaluate different tiers and remain within goods budget');
+  const threshold=getOfficialWhatsappBudgetAlternatives(rows,'Quantas unidades de trufa 30g posso comprar com R$ 27,30?','2026-12-11');
+  assert(threshold?.includes('21 unidades a R$ 1,30 = R$ 27,30'),'exact price breakpoint evaluated rather than extrapolated from retail');
+  assert(getOfficialWhatsappBudgetAlternatives(rows,'Quantas unidades de trufa 30g posso comprar com R$ 1,00?','2026-12-11')?.includes('não foi encontrada quantidade'),'budget below a unit');
+  assert(getOfficialWhatsappBudgetAlternatives(rows,'Quantas bandejas de trufa 30g consigo comprar com R$ 100?','2026-12-11')===null,'incompatible presentation');
+  assert(getOfficialWhatsappBudgetAlternatives(rows,'Quantas unidades de trufa consigo comprar com R$ 100?','2026-12-11')===null,'ambiguous weight');
+  assert(getOfficialWhatsappBudgetAlternatives([...rows,...rows],budgetQuestion,'2026-12-11')===null,'ambiguous product record');
+  assert(getOfficialWhatsappBudgetAlternatives(rows,budgetQuestion,'2026-11-03')===null,'table not yet valid');
+  assert(parseCrmBudgetQuestion('Quantas unidades de trufa 30g consigo comprar com R$ 100,00 com frete?')===null,'mixed request not treated as goods-only budget');
+  const alfajorRows:CrmCommercialPriceRow[]=[{...rows[0],id:'alfajor',name:'ALFAJOR ARTESANAL 60G DOCE DE LEITE',attributes:{crm_direct_whatsapp_price_table:{...rows[0].attributes!.crm_direct_whatsapp_price_table!,unit:'bandeja',prices:rows[0].attributes!.crm_direct_whatsapp_price_table!.prices.map(t=>({...t,price_brl:35}))}}}];
+  const alfajorQuestion='Quantas bandejas de alfajor 60g consigo comprar com R$ 100?';
+  assert(getOfficialWhatsappBudgetAlternatives(alfajorRows,alfajorQuestion,'2026-12-11')===null,'bandeja requires registered compatible presentation');
+  assert(getOfficialWhatsappBudgetAlternatives(alfajorRows,alfajorQuestion,'2026-12-11',[{product_id:'alfajor',is_active:true,commercial_unit_label:'bandeja',conversion_factor:18}])?.includes('2 bandejas a R$ 35,00 = R$ 70,00'),'registered compatible bandeja');
+  let budgetCalls=0;
+  const budgetOptions={...options,budgetLookup:async(message:string)=>{budgetCalls++;return getOfficialWhatsappBudgetAlternatives(rows,message,'2026-12-11')}};
+  const internalProposal=await suggestCrmReplyFromContext(context([incoming(budgetQuestion)]),budgetOptions);
+  assert(internalProposal.reply===null&&internalProposal.reason.includes('76 unidades')&&internalProposal.reason.includes('Preserve as condições'),'operator-only reference with negotiated conditions preserved');
+  const noBudget=await suggestCrmReplyFromContext(context([incoming(budgetQuestion)]),{...budgetOptions,budgetLookup:async()=>null});
+  assert(noBudget.reply===null&&noBudget.reason.includes('Não foi possível confirmar'),'missing source no guessed proposal');
+  assert((await suggestCrmReplyFromContext(context([incoming(budgetQuestion)],'fornecedor'),budgetOptions)).reply===null&&budgetCalls===1,'supplier does not trigger budget calculation');
+  assert((await suggestCrmReplyFromContext(context([incoming(budgetQuestion)]),{...budgetOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null&&Number(budgetCalls)===1,'no-reply decision remains sovereign');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
