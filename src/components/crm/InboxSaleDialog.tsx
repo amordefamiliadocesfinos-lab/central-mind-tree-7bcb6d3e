@@ -512,7 +512,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                 <p className="font-medium">Aproveitamento integrado da proposta</p>
                 <p>Aplica quantidades, preços e condições expressas aos itens correspondentes. Valores já preenchidos nesses campos serão substituídos; condições não informadas e situação do pagamento serão preservadas.</p>
                 {integratedProposal?.ok?<><p>Subtotal: {formatCurrency(integratedProposal.subtotalCents/100)} · Total previsto no formulário: {formatCurrency(integratedProposal.totalCents/100)}</p><Button type="button" size="sm" variant="default" disabled={saving||proposalReading} onClick={applyIntegratedProposal}>Aplicar proposta ao formulário</Button></>:<>
-                  {integratedProposal&&!integratedProposal.ok&&<p className="text-muted-foreground">{integratedProposal.reason}</p>}
+                  {integratedProposal?.ok===false&&<p className="text-muted-foreground">{integratedProposal.reason}</p>}
                   {preparedProposalItems?.length&&!items.length&&<Button type="button" size="sm" variant="outline" disabled={saving||proposalReading} onClick={prepareIntegratedProposal}>Preparar itens da proposta</Button>}
                 </>}
                 <p className="text-muted-foreground">Não registra venda, não confirma recebimento e não altera conta bancária ou custo logístico.</p>
