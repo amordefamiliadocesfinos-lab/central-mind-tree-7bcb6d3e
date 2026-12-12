@@ -24,8 +24,14 @@ export function isPaymentMethodsQuestion(message:string|null|undefined):boolean{
   return /\b(?:quais? (?:sao )?(?:as )?(?:formas?|meios?|opcoes?) de pagamento|como (?:posso|podemos) pagar)\b/.test(t);
 }
 
+/** Natural follow-up about a value already discussed. Not a new quote. */
+export function isQuotedValueInstallmentQuestion(message:string|null|undefined):boolean{
+  const t=String(message??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
+  return /^(?:e\s+)?(?:(?:esse|este|aquele|o)\s+(?:valor|total)\s+(?:(?:voce|voces)\s+)?(?:parcela[m]?|(?:pode|consegue|da para)\s+parcelar)|(?:parcela[m]?|(?:pode|consegue|da para)\s+parcelar)\s+(?:(?:esse|este|aquele|o)\s+)?(?:valor|total))\s*[?.!]*$/.test(t);
+}
+
 /** Credit, installments and due dates are not established by a payment-method FAQ. */
 export function isCrmPaymentTermsQuestion(message:string|null|undefined):boolean{
   const t=String(message??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-  return /\b(?:parcelamento|parcelar|parcelado|quantas vezes|em quantas parcelas|sem juros|com juros|prazo (?:de|para) paga(?:mento|r)|pagar a prazo|pagar depois|venda a prazo|credito a prazo|limite de credito|boleto (?:a prazo|para \d+ dias))\b/.test(t);
+  return t.split(/(?<=[?!.])\s+|\n+/).some(isQuotedValueInstallmentQuestion) || /\b(?:parcelamento|parcelar|parcelado|quantas vezes|em quantas parcelas|sem juros|com juros|prazo (?:de|para) paga(?:mento|r)|pagar a prazo|pagar depois|venda a prazo|credito a prazo|limite de credito|boleto (?:a prazo|para \d+ dias))\b/.test(t);
 }
