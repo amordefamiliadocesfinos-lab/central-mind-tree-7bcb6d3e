@@ -1,6 +1,7 @@
 const LABEL_BUCKET = 'shopee-labels';
 const LABEL_MAX_BYTES = 4 * 1024 * 1024;
 
+/** @returns {Promise<{status:number,error:string}|{orderId:string,storagePath:string,existingId:string|null}>} */
 async function labelDocumentLocator(
   core, payload, activeChannelAccount,
 ) {
@@ -45,6 +46,7 @@ async function labelDocumentLocator(
   return { orderId, storagePath, existingId: existing.data?.[0]?.id ?? null };
 }
 
+/** @returns {Promise<{status:number,body:Record<string,unknown>}>} */
 export async function executeLabelAction(core, payload, { activeChannelAccount }) {
   const locator = await labelDocumentLocator(core, payload, activeChannelAccount);
   if ('error' in locator) return { status: locator.status, body: { error: locator.error } };
