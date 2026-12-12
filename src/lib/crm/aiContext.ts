@@ -117,9 +117,11 @@ export interface CrmAiOrder {
  */
 export function resolveCrmLinkedOrderReference(contactId:string,conversationId:string|null,event:any,orders:readonly any[]):{orderId:string;number:string;resultAt:string}|null{
   const m=event?.event_metadata;
-  if(!contactId||!conversationId||m?.conversation_id!==conversationId||!['CRM-RES-020','CRM-RES-021'].includes(m?.result_code)
-    ||typeof m.order_id!=='string'||!m.order_id||!Number.isFinite(Date.parse(event.interaction_date)))return null;
-  const matches=orders.filter(o=>o.id===m.order_id&&o.contact_id===contactId);
+  const closing=['CRM-RES-020','CRM-RES-021'].includes(m?.result_code);
+  const postSale=['CRM-RES-023','CRM-RES-024','CRM-RES-025','CRM-RES-026','CRM-RES-027','CRM-RES-028','CRM-RES-029'].includes(m?.result_code);
+  const orderId=closing?m?.order_id:postSale?m?.post_sale_order_id:null;
+  if(!contactId||!conversationId||m?.conversation_id!==conversationId||typeof orderId!=='string'||!orderId||!Number.isFinite(Date.parse(event.interaction_date)))return null;
+  const matches=orders.filter(o=>o.id===orderId&&o.contact_id===contactId);
   if(matches.length!==1)return null;
   const order=matches[0];
   if(order.deleted_at||order.status==='cancelado'||order.operational_status==='cancelled'||!['whatsapp','direto'].includes(order.channel)||!/^PED-\d{5,12}$/.test(order.internal_order_number??''))return null;

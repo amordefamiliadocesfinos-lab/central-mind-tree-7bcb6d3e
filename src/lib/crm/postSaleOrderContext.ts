@@ -15,6 +15,7 @@ export interface PostSaleOrderContext {
   contactId: string;
   conversationId: string;
   orderId: string;
+  resultCode?: string;
 }
 
 export function isPostSaleResultCode(resultCode: CrmResultCode): boolean {
@@ -50,6 +51,7 @@ export function getMatchingPostSaleOrderContext(input: {
     ) return null;
 
     if (parsed.contactId !== input.contactId || parsed.conversationId !== input.conversationId) return null;
+    if (parsed.resultCode!==undefined&&parsed.resultCode!==input.resultCode) return null;
     return {
       contactId: parsed.contactId,
       conversationId: parsed.conversationId,

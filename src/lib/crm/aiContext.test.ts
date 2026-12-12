@@ -368,6 +368,9 @@ async function run() {
   assert(resolveCrmLinkedOrderReference('c1','conv1',linkedEvent,[{...linkedRow,internal_order_number:null}])===null,'display number is not canonical PED');
   assert(resolveCrmLinkedOrderReference('c1','conv1',{...linkedEvent,event_metadata:{...linkedEvent.event_metadata,result_code:'CRM-RES-007'}},linkedOrders)===null,'proposal accepted is not recorded order');
   assert(resolveCrmLinkedOrderReference('c1','conv1',{...linkedEvent,event_metadata:{...linkedEvent.event_metadata,result_code:'CRM-RES-020'}},linkedOrders)?.number==='PED-12345','verified payment result retains the exact order reference, not receipt proof');
+  const postSaleEvent={...linkedEvent,event_metadata:{conversation_id:'conv1',result_code:'CRM-RES-024',post_sale_order_id:'o1'}};
+  assert(resolveCrmLinkedOrderReference('c1','conv1',postSaleEvent,linkedOrders)?.number==='PED-12345','post-sale result retains its exact order identity');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',{...postSaleEvent,event_metadata:{...postSaleEvent.event_metadata,post_sale_order_id:null}},linkedOrders)===null,'missing post-sale link never substitutes a recent purchase');
   const historicalOnly=await buildCrmAiContext('c1','conv1',sources({loadHistory:async()=>[linkedEvent],loadOrders:async()=>linkedOrders,loadOperationalSignals:async()=>{throw Error('unavailable')}}));
   assert(!historicalOnly.linkedOrderReference,'failed authoritative read does not promote historical guess');
   // G. nenhum efeito colateral: apenas leituras

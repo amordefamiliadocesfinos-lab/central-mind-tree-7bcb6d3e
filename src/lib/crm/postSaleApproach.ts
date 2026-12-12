@@ -1,5 +1,7 @@
 import { isWaitingCustomerState } from './priority';
 import type { PostSaleEligibilitySignal } from './postSale';
+import type { CrmAiContext } from './aiContext';
+import { canUseCrmSalesContext } from './commercialDirection';
 
 export interface PostSaleApproachContext {
   optOut: boolean;
@@ -130,4 +132,51 @@ export function preparePostSaleCheckIn(postSale:PostSaleEligibilitySignal,linked
   if(!postSale.eligible||!postSale.orderId)return null;
   const ref=linked&&linked.orderId===postSale.orderId&&/^PED-\d{5,12}$/.test(linked.number)?'pedido '+linked.number:'seu pedido';
   return 'Olá! Tudo bem? Gostaria de saber se o '+ref+' chegou direitinho e se está tudo certo com os produtos.';
+}
+
+
+/** Literal manifestations on the current linked order. This is a suggestion
+ * only; the canonical result/next-action writer remains under operator review. */
+export function recognizeLinkedPostSaleFeedback(context:CrmAiContext):{code:string;orderId:string;number:string;evidence:string;reason:string;reply:string}|null{
+  const linked=context.linkedOrderReference;
+  const last=context.messages?.at(-1),previous=context.messages?.at(-2);
+  const lastCode=context.lastResult?.code??'';
+  if(!linked||!context.conversation?.id||!context.contact||context.contact.optOut||!canUseCrmSalesContext(context)
+    ||context.lastResultAt!==linked.resultAt||!['CRM-RES-020','CRM-RES-021','CRM-RES-023','CRM-RES-024','CRM-RES-025','CRM-RES-026','CRM-RES-027','CRM-RES-028','CRM-RES-029'].includes(lastCode)
+    ||!last||last.direction!=='inbound'||last.contentAvailability==='audio_untranscribed'||previous?.direction==='inbound')return null;
+  const at=Date.parse(last.createdAt),base=Date.parse(linked.resultAt);
+  if(!Number.isFinite(at)||!Number.isFinite(base)||at<=base||at-base>30*86400000||!/^PED-\d{5,12}$/.test(linked.number))return null;
+  const norm=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/[!.]+$/,'').trim();
+  let t=norm(last.content);
+  const refs=t.match(/\bped-\d{5,12}\b/g)??[];
+  if(refs.length>1||refs.some(v=>v!==linked.number.toLowerCase())||/\b(?:outro|novo|anterior|antigo) pedido\b|\?/.test(t))return null;
+  // General feedback such as "gostei" is not enough without explicit order
+  // reference or an immediately preceding question about this linked order.
+  const prev=previous?.direction==='outbound'&&previous.contentAvailability!=='audio_untranscribed'?norm(previous.content):'';
+  const priorAt=Date.parse(previous?.createdAt??'');
+  const explicit=refs.length===1||/\b(?:esse|este|desse|deste) pedido\b/.test(t);
+  const contextual=Number.isFinite(priorAt)&&priorAt>=base&&priorAt<at&&
+    prev.includes(linked.number.toLowerCase())&&/\b(?:chegou|recebeu|recebimento|produtos|problema|resolvido|experiencia|reposicao)\b/.test(prev)&&previous!.content.includes('?');
+  if(!explicit&&!contextual)return null;
+  t=t.replace(/\bped-\d{5,12}\b/g,'').replace(/\s+/g,' ').trim();
+  const openIssue=['CRM-RES-024','CRM-RES-028'].includes(lastCode);
+  let code:string,reason:string,reply:string;
+  // The unresolved issue takes precedence over generic satisfaction or sales.
+  if(/^(?:(?:ainda )?nao (?:recebi|recebemos|chegou)(?: (?:o|meu|esse|este) pedido)?|(?:o|meu|esse|este) pedido (?:ainda )?nao chegou|(?:o|meu|esse|este) pedido (?:chegou|veio) (?:danificado|amassado|incompleto|com avaria|com produtos faltando)|(?:recebi|recebemos) (?:o|meu|esse|este) pedido (?:danificado|amassado|incompleto|com avaria)|(?:os )?produtos (?:chegaram|vieram) (?:danificados|estragados)|faltaram produtos)$/.test(t)){
+    code='CRM-RES-024';reason='Cliente relatou problema ou não recebimento. Preserve a ocorrência e confira o pedido com Operações; não presuma a causa nem a solução.';reply='Sinto muito pelo ocorrido. Vou conferir o pedido e acompanhar a situação para entender o que aconteceu e orientar a solução.';
+  }else if(openIssue&&/^(?:(?:o )?problema (?:foi|esta) resolvido|(?:o )?problema (?:do|desse) pedido (?:foi|esta) resolvido|(?:agora )?recebi (?:o|meu|esse|este) pedido e esta tudo certo|resolveram (?:o )?problema)$/.test(t)){
+    code='CRM-RES-025';reason='Cliente declarou resolução do problema. Confira a ocorrência vinculada e a suficiência da solução antes de registrar; uma resposta enviada não encerra o tratamento.';reply='Obrigado por confirmar! Fico à disposição se precisar de mais alguma coisa.';
+  }else if(openIssue)return null;
+  else if(/^(?:(?:recebi|recebemos)(?: (?:o|meu|esse|este) pedido)?(?:,? (?:e )?(?:esta )?tudo certo|,? (?:e )?chegou direitinho)|(?:o|meu|esse|este) pedido chegou (?:direitinho|tudo certo|em perfeito estado)|chegou direitinho|chegou tudo certo)$/.test(t)){
+    code='CRM-RES-023';reason='Cliente confirmou recebimento adequado. Não equivale a confirmação de pagamento ou satisfação com o produto.';reply='Que bom que chegou tudo certo! Obrigado por confirmar.';
+  }else if(/^(?:(?:adorei|adoramos) (?:os produtos|o pedido|esse pedido|este pedido|esse produto)|(?:gostei muito|gostamos muito) (?:dos produtos|do pedido|desse pedido|desse produto))$/.test(t)){
+    code='CRM-RES-026';reason='Cliente relatou experiência positiva; não presume necessidade de reposição.';reply='Que bom saber disso! Muito obrigado pelo retorno.';
+  }else if(/^(?:nao gostei|nao gostamos) (?:dos produtos|do pedido|desse pedido|desse produto)$/.test(t)){
+    code='CRM-RES-028';reason='Cliente relatou experiência negativa, sem causa definida. Solicite esclarecimento e aproveite o acompanhamento existente.';reply='Sinto muito que a experiência não tenha sido como esperava. Pode me contar o que não ficou bom para avaliarmos?';
+  }else if(/^(?:quero|preciso de|queremos|precisamos de) (?:uma )?reposicao(?: (?:do|desse) pedido)?$/.test(t)){
+    code='CRM-RES-032';reason='Cliente solicitou reposição. Conduza a nova compra pelo fluxo existente, conferindo itens, disponibilidade e condições atuais, sem presumir novo pedido.';reply='Claro! Quais produtos e quantidades você quer repor? Vou conferir as condições e a disponibilidade.';
+  }else if(/^(?:meu estoque esta baixo|meu estoque acabou|estou com estoque baixo)$/.test(t)){
+    code='CRM-RES-031';reason='Cliente informou estoque baixo; avaliar a necessidade sem presumir uma compra.';reply='Entendi! Você gostaria de avaliar uma reposição?';
+  }else return null;
+  return {code,orderId:linked.orderId,number:linked.number,evidence:last.content.slice(0,180),reason:'Pedido vinculado '+linked.number+'. '+reason,reply};
 }
