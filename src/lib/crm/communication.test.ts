@@ -51,3 +51,21 @@ assert(deriveCommercialSignals(withMessage('Quero fazer novo pedido'), null).com
 assert(deriveCommercialSignals(withMessage('Olá'), null).commercialIntent !== 'repurchase', 'I: compra antiga sozinha não é recompra.');
 assert(buildCrmCommunicationDecision(withMessage('Quanto custa?'), result, { ...action, nextActionCode: null, noImmediateAction: true }).shouldReply, 'J: inbound atual pode exigir resposta sem próxima ação.');
 assert(deriveCommercialSignals(withMessage('Quero fechar 30 unidades'), null).commercialIntent === 'interest', 'K: inbound atual prevalece sobre memória antiga.');
+
+
+ // CRM19: commercial topics do not themselves indicate resistance.
+for (const question of ['Quanto ficaria?', 'Quanto sai?', 'Qual o valor?', 'Qual quantidade mínima?', 'Como funciona a entrega?', 'Qual a condição de pagamento?', 'Esse valor parcela?']) {
+  assert(deriveCommercialSignals(withMessage(question), null).commercialIntent === 'information_request', 'consulta não é objeção: '+question);
+}
+for (const statement of ['O preço é por unidade.', 'A quantidade é de 100 unidades.', 'A entrega é na fábrica.']) {
+  assert(deriveCommercialSignals(withMessage(statement), null).commercialIntent === 'unknown', 'menção de tema não comprova objeção: '+statement);
+}
+assert(deriveCommercialSignals(withMessage('Quero fechar com essa quantidade'), null).commercialIntent === 'interest', 'intenção concreta de fechamento não vira objeção pelo tema quantidade');
+assert(deriveCommercialSignals(withMessage('Achei caro. Qual o prazo?'), null).commercialIntent === 'objection', 'barreira explícita preservada quando acompanhada de dúvida');
+assert(deriveCommercialSignals(withMessage('Não consigo pagar esse valor'), null).commercialIntent === 'objection', 'dificuldade de pagamento não vira consulta genérica');
+assert(deriveCommercialSignals(withMessage('É caro?'), null).commercialIntent !== 'objection', 'pergunta não comprova resistência');
+assert(deriveCommercialSignals(withMessage('Qual o preço?'), 'CRM-RES-010').commercialIntent === 'objection', 'resultado canônico de objeção permanece soberano');
+assert(deriveCommercialSignals(withMessage('Qual o prazo?'), 'CRM-RES-024').commercialIntent === 'post_sale', 'ocorrência em pós-venda permanece prioritária');
+assert(deriveCommercialSignals(withMessage('Não quero comprar'), null).commercialIntent !== 'interest', 'negação não vira intenção positiva');
+const closeDecision = buildCrmCommunicationDecision(withMessage('Quero fechar com essa quantidade'), result, action);
+assert(closeDecision.commercialIntent === 'interest' && closeDecision.suggestedResult.code === result.code && closeDecision.nextAction.code === action.nextActionCode, 'orientação comercial não muda resultado ou próxima ação');
