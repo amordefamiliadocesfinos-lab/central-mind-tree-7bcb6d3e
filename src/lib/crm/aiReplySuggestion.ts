@@ -403,6 +403,75 @@ export function withCommercialContinuationGuidance(
   return { ...suggestion, reason: [suggestion.reason, note].filter(Boolean).join(' '), rationale: [suggestion.rationale, note].filter(Boolean).join(' ') };
 }
 
+/** Read-only qualification for explicit resale statements. The active conversation
+ * supplies facts; verified older conversations are references, not a current budget.
+ */
+export function qualifyCrmResaleConversation(context:CrmAiContext):CrmReplySuggestion|null{
+  const last=context.messages.at(-1);
+  if(!last||last.direction!=='inbound'||last.contentAvailability==='audio_untranscribed'
+      ||!context.conversation?.id||context.contact?.optOut||!canUseCrmSalesContext(context)
+      ||context.contact?.relationshipType==='fornecedor')return null;
+  const normalize=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/[.!]+$/,'').trim();
+  const purpose=(t:string)=>{
+    if(/^(?:(?:e|seria|vai ser) para )?(?:consumo (?:final|proprio)|consumo pessoal)$|^(?:nao e para revenda|nao quero revender)$/.test(t))return 'consumption';
+    if(/^(?:revenda|para revenda|e para revenda|seria para revenda|quero revender)$/.test(t))return 'resale';
+    if(/^(?:quero |vou |estou )?(?:comecar|iniciar|comecando|iniciando) (?:a )?(?:vender|revender)(?: agora| aos poucos)?$/.test(t))return 'start';
+    if(/^(?:quero |vou |estou )?(?:recomecar|voltar|retomar|recomecando|voltando) (?:a )?(?:vender|revender)(?: agora| aos poucos)?$/.test(t))return 'restart';
+    if(/^(?:ja (?:vendo|revendo|trabalho com revenda)|quero ampliar (?:minha|a) revenda)$/.test(t))return 'existing';
+    return null;
+  };
+  const budget=(t:string)=>{
+    const m=/^(?:so posso investir|posso investir|consigo investir|tenho ate|meu orcamento e de)\s+r\$\s*(\d{1,7})(?:,(\d{1,2}))?(?: agora)?$/.exec(t);
+    return Boolean(m&&(Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'))>0));
+  };
+  const preference=(t:string)=>/^(?:prefiro|tenho interesse em|quero trabalhar com|ja vendo|ja revendo)\s+(?:(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)(?:\s*(?:,| e )\s*(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)*$/.test(t);
+  const audience=(t:string)=>/^(?:vendo|revendo|pretendo vender|vou vender)\s+(?:em|no|na|para)\s+(?:uma? )?(?:escola|empresa|trabalho|loja|mercado|comercio|faculdade|amigos|colegas|clientes)(?:\s+[\p{L} ]{1,40})?$/u.test(t);
+  const current=normalize(last.content);
+  if(!purpose(current)&&!budget(current)&&!preference(current)&&!audience(current))return null;
+  const anchor=Date.parse(last.createdAt);
+  if(!Number.isFinite(anchor))return null;
+  const inbound=context.messages.filter(m=>m.direction==='inbound'&&m.contentAvailability!=='audio_untranscribed'
+    &&Number.isFinite(Date.parse(m.createdAt))&&Date.parse(m.createdAt)>=anchor-30*86400000&&Date.parse(m.createdAt)<=anchor)
+    .map(m=>normalize(m.content));
+  // A correction ends the earlier qualification; never carry its budget or
+  // preferences into a newly stated purpose after that boundary.
+  const boundary=inbound.reduce((index,t,i)=>purpose(t)==='consumption'||/\b(?:nao quero revender|nao e para revenda|mudei de ideia|nao quero mais|outro pedido|novo pedido)\b/.test(t)?i:index,-1);
+  const active=inbound.slice(boundary+1);
+  const latestPurpose=[...active].reverse().map(purpose).find(Boolean);
+  if(!latestPurpose||latestPurpose==='consumption')return null;
+  const knownStage=[...active].reverse().map(t=>purpose(t)??(preference(t)&&/^ja (?:vendo|revendo)\b/.test(t)?'existing':null)).find(p=>p==='start'||p==='restart'||p==='existing');
+  const knownBudget=active.some(budget),knownPreference=active.some(preference),knownAudience=active.some(audience);
+  const history=(context.continuity??[]).filter(m=>m.direction==='inbound'&&Number.isFinite(Date.parse(m.createdAt))
+    &&Date.parse(m.createdAt)<anchor&&Date.parse(m.createdAt)>=anchor-30*86400000).map(m=>normalize(m.content));
+  const historic=history.some(t=>Boolean(purpose(t))||budget(t)||preference(t)||audience(t));
+  let reply:string;
+  let missing:string;
+  if(!knownBudget){
+    reply=historic&&history.some(budget)?'Qual é o orçamento que você tem disponível para este pedido?':'Qual seria o valor que você pretende investir nesse pedido?';
+    missing='orçamento atual';
+  }else if(!knownPreference){
+    reply='Quais produtos você tem interesse em revender?';
+    missing='preferências de produtos';
+  }else if(!knownStage){
+    reply='Você está começando a revender ou já trabalha com esses produtos?';
+    missing='momento da atividade';
+  }else if(!knownAudience){
+    reply='Onde você pretende revender esses produtos?';
+    missing='público ou local de revenda';
+  }else{
+    reply='Com essas informações, vou conferir as apresentações e os valores vigentes para preparar uma proposta adequada.';
+    missing='conferência da composição e fontes oficiais';
+  }
+  const reason='Qualificação consultiva de revenda: finalidade explícita na conversa atual. '
+    +(knownStage?'Momento da atividade informado; não repetir. ':'')
+    +(knownBudget?'Orçamento informado; não perguntar novamente. ':'')
+    +(knownPreference?'Preferências informadas; preservar. ':'')
+    +(knownAudience?'Público/local informado; preservar. ':'')
+    +(historic?'Há referências de qualificação no histórico verificado; conferir se continuam aplicáveis, sem assumir orçamento ou preferência atuais. ':'')
+    +'Próximo ponto: '+missing+'. Não presumir preço, margem, disponibilidade ou fechamento.';
+  return {reply,message:reply,reason,rationale:reason,tone:'consultivo',intent:'clarify',length:'short'};
+}
+
 async function suggestCrmReplyCore(
   context: CrmAiContext,
   options?: SuggestCrmReplyOptions,
@@ -487,6 +556,13 @@ async function suggestCrmReplyCore(
       if(proposal)return commercialResult({reply:null,reason:'Alternativas para avaliação do operador: '+proposal+' Preserve as condições anteriormente negociadas; não substituir a proposta existente automaticamente.'});
     }catch{/* no estimated price on read failure */}
     return commercialResult({reply:null,reason:'Não foi possível confirmar produto, unidade comercial ou tabela vigente para o orçamento informado. Confira as fontes oficiais antes de compor a proposta.'});
+  }
+  // Only a simple qualification response, never a pending factual request.
+  if(lastIsInbound && pendingCommercial.length===1 && !unsupportedLiveData
+      && (!options?.decision || (options.decision.shouldReply && options.decision.decisionState==='action_required'
+        && ['interest','information_request','unknown'].includes(options.decision.commercialIntent)))){
+    const qualification=qualifyCrmResaleConversation(context);
+    if(qualification)return qualification;
   }
   // A standalone explicit objection is not a new price inquiry. Reuse the
   // supervised commercial approach, only for an active operator decision.

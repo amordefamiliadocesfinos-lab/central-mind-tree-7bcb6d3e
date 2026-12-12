@@ -1,4 +1,4 @@
-import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse, withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment } from './aiReplySuggestion';
+import { guardTreatableObjectionReply, suggestCrmReplyFromContext, normalizeReplyResponse, withOpenOccurrenceGuidance, guardPrematurePurchaseCommitment, qualifyCrmResaleConversation } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 import { isRecentIdenticalCrmOutbound } from './recentReplySimilarity';
 import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
@@ -556,6 +556,38 @@ async function run() {
   });
   assert(noContinuationReply.reply===null && !noContinuationReply.reason.includes('Continuidade comercial'), 'não reabrir decisão de não responder');
 
+
+  // CRM19: qualify only the missing information, not a fixed questionnaire.
+  const qualified=(...texts:string[])=>qualifyCrmResaleConversation(context({},texts.map(inbound)));
+  assert(qualified('Revenda')?.reply?.includes('pretende investir'),'explicit resale answer asks current budget');
+  assert(qualified('Quero começar a revender')?.reason.includes('Momento da atividade informado'),'explicit start is not inferred from purchase history');
+  assert(qualified('Quero voltar a vender aos poucos')?.reason.includes('Momento da atividade informado'),'explicit restart recognized');
+  const hasBudget=qualified('Revenda','Posso investir R$ 150,00');
+  assert(hasBudget?.reply?.includes('Quais produtos')&&hasBudget.reason.includes('Orçamento informado'),'budget already provided moves to preferences');
+  const hasPreferences=qualified('Revenda','Prefiro trufas 30g e alfajor 60g','Posso investir R$ 150,00');
+  assert(hasPreferences?.reply?.includes('começando a revender')&&hasPreferences.reason.includes('Preferências informadas'),'reuse explicit preferences from current conversation');
+  const experienced=qualified('Revenda','Já vendo trufas 30g','Posso investir R$ 150,00');
+  assert(experienced?.reply?.includes('Onde você pretende revender')&&experienced.reason.includes('Momento da atividade informado'),'existing activity with product already supplied is not asked again');
+  const complete=qualified('Quero começar a revender','Posso investir R$ 150,00','Prefiro trufas 30g','Pretendo vender no trabalho');
+  assert(complete?.reply?.includes('conferir as apresentações e os valores vigentes')&&!complete.reply.includes('?'),'all qualification information recognized without further question');
+  assert(qualified('Posso investir R$ 150,00')===null,'budget does not imply resale');
+  assert(qualified('Revenda','É para consumo próprio')===null,'new purpose supersedes resale');
+  assert(qualified('Revenda','Posso investir R$ 150,00','É para consumo próprio','Revenda')?.reply?.includes('pretende investir'),'prior budget not carried across correction');
+  assert(qualified('Revenda','Posso investir R$ 0,00')?.reply?.includes('pretende investir')===undefined,'zero budget is not treated as usable qualification answer');
+  const historic=qualifyCrmResaleConversation(context({continuity:[{conversationId:'verified-other-thread',direction:'inbound',content:'Posso investir R$ 500,00',createdAt:oldCommercialAt}]},[inbound('Revenda')]));
+  assert(historic?.reply?.includes('orçamento que você tem disponível para este pedido')&&historic.reason.includes('histórico verificado')&&!historic.reason.includes('Orçamento informado'),'historical budget is a reference, not a current limit');
+  assert(qualifyCrmResaleConversation(context({contact:{...context().contact,relationshipType:'fornecedor'}},[inbound('Revenda')]))===null,'supplier excluded');
+  assert(qualifyCrmResaleConversation(context({contact:{...context().contact,optOut:true}},[inbound('Revenda')]))===null,'opt-out excluded from qualification');
+  assert(qualifyCrmResaleConversation(context({},[{...inbound('Revenda'),contentAvailability:'audio_untranscribed'}]))===null,'untranscribed audio is not a statement');
+  const qualificationOptions={knowledgeFetcher:async()=>[],invoke:async()=>({suggested_reply:'Vou conferir.',reason:'Conferir'})};
+  const qualification=await suggestCrmReplyFromContext(context({},[inbound('Revenda'),outbound('Quanto pretende investir?'),inbound('Posso investir R$ 150,00')]),qualificationOptions);
+  assert(qualification.reply?.includes('Quais produtos'),'qualify in real reply route after operator question');
+  const factual=await suggestCrmReplyFromContext(context({},[inbound('Revenda'),inbound('Qual o frete?')]),qualificationOptions);
+  assert(factual.reply===null&&factual.reason.includes('Frete'),'mixed factual requests preserve source routes');
+  const noQualification=await suggestCrmReplyFromContext(context({},[inbound('Revenda')]),{...qualificationOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+  assert(noQualification.reply===null,'canonical decision not overridden');
+  const deferredQualification=await suggestCrmReplyFromContext(context({},[inbound('Revenda')]),{...qualificationOptions,decision:{...objectionDecision,commercialIntent:'deferred_decision'}});
+  assert(deferredQualification.reply==='Vou conferir.','deferred decision not replaced with qualification');
   // M. Normalização nunca envia mensagem nem inventa texto.
   const empty = normalizeReplyResponse({ suggested_reply: '   ', reason: '' });
   assert(empty.reply === null, 'H/I: resposta vazia vira null; nada é enviado automaticamente.');
