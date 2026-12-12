@@ -180,7 +180,9 @@ export function guardShippingDataRepeat(
   const formHeader = lines.findIndex(line => /^precisamos dos dados para envio:\s*$/.test(plain(line.trim())));
   const blankKeys = lines.map(blankField).filter(Boolean);
   // Preserve free-form or mixed replies; only edit the recognized form lines.
-  if (formHeader >= 0 && blankKeys.length >= 3 && blankKeys.some(key => supplied.has(key!))) {
+  const standaloneForm = formHeader >= 0 && lines.every((line,index) => !line.trim() || index === formHeader
+    || blankField(line) !== null || /^(?:complemento \(se houver\):|alguma observacao na sua entrega\?)$/.test(plain(line.trim())));
+  if (standaloneForm && blankKeys.length >= 3 && blankKeys.some(key => supplied.has(key!))) {
     const remaining = lines.filter(line => !supplied.has(blankField(line) ?? ''));
     const missing = remaining.map(blankField).filter(Boolean);
     if (!missing.length) {
@@ -192,7 +194,7 @@ export function guardShippingDataRepeat(
     const note = 'Campos explicitamente preenchidos nesta solicitação foram omitidos do formulário; confira os dados recebidos.';
     return { ...suggestion, reply, message: reply, reason: [suggestion.reason,note].filter(Boolean).join(' '), rationale: [suggestion.rationale,note].filter(Boolean).join(' ') };
   }
-  if (!hasCustomerSuppliedShippingData(messages)) return suggestion;
+  if (standaloneForm || !hasCustomerSuppliedShippingData(messages)) return suggestion;
   const reply = suggestion.reply.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const fields = [/\bnome completo\b/, /\bcpf\b/, /\bcep\b/, /\bendereco completo\b/, /\btelefone\b/, /\be-?mail\b/];
   if (fields.filter(regex => regex.test(reply)).length < 3) return suggestion;
