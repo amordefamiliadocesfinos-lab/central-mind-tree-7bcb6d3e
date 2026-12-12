@@ -349,6 +349,36 @@ DO $$ BEGIN
 END $$;
 SELECT 'PASS EXP04 incremental: distinct delivery, exact revision, immutable history, no reauthorization or replay';
 
+-- The scope pilot is opt-in; historical regression above runs with original contract.
+\ir nucleo-exp04-scope-candidate.sql
+CREATE TEMP TABLE scope_prior AS SELECT front_id,act,to_jsonb(a) state FROM public.nucleo_expectation_stage_acts a;
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+DO $$ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; j jsonb; opt jsonb; BEGIN
+ -- S4 must have its original development authorization, not merely an available option.
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(public.nucleo_exp04_stage_options(p)->'options') o WHERE o->>'kind'='scope') THEN RAISE EXCEPTION 'scope offered before S4 authorization'; END IF;
+ SELECT o INTO opt FROM jsonb_array_elements(public.nucleo_exp04_stage_options(p)->'options') o WHERE o->>'act'='autorizar_etapa:S4';
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,opt->>'act',(opt->>'event_id')::uuid,'autorizado','Fixture S4 development');
+ SELECT o INTO opt FROM jsonb_array_elements(public.nucleo_exp04_stage_options(p)->'options') o WHERE o->>'act'='autorizar_escopo:S4';
+ IF opt IS NULL OR public.nucleo_exp04_scope_active(p) THEN RAISE EXCEPTION 'scope missing or automatic'; END IF;
+ BEGIN INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,'autorizar_escopo:S4',gen_random_uuid(),'autorizado','Wrong anchor must fail'); RAISE EXCEPTION 'wrong anchor accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,opt->>'act',(opt->>'event_id')::uuid,'autorizado','Approve bounded code-only continuity fixture');
+ IF NOT public.nucleo_exp04_scope_active(p) THEN RAISE EXCEPTION 'scope inactive after explicit grant'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+DO $$ BEGIN
+ IF public.nucleo_exp04_scope_active('4d5f1494-064c-4b1a-8c74-d5615806102e') THEN RAISE EXCEPTION 'unauthorized scope read'; END IF;
+END $$;
+SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
+DO $$ DECLARE p uuid:='4d5f1494-064c-4b1a-8c74-d5615806102e'; opt jsonb; BEGIN
+ SELECT o INTO opt FROM jsonb_array_elements(public.nucleo_exp04_stage_options(p)->'options') o WHERE o->>'act'='revogar_escopo:S4';
+ INSERT INTO public.nucleo_expectation_stage_acts(front_id,act,delivery_event_id,outcome,note) VALUES(p,opt->>'act',(opt->>'event_id')::uuid,'autorizado','Revoke bounded pilot fixture');
+ IF public.nucleo_exp04_scope_active(p) THEN RAISE EXCEPTION 'revoked scope still active'; END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',false);
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM scope_prior p LEFT JOIN public.nucleo_expectation_stage_acts a ON a.front_id=p.front_id AND a.act=p.act WHERE p.state IS DISTINCT FROM to_jsonb(a)) THEN RAISE EXCEPTION 'scope changed history'; END IF; END $$;
+SELECT 'PASS C05: explicit opt-in, exact anchor, restricted access, revocation and immutable history';
 -- A different approved front and different map codes, same capability and engine.
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','33333333-3333-4333-8333-333333333333',false);
