@@ -464,14 +464,14 @@ type ProposalDraftConditions={discount:number;shipping:number;paymentMethod:stri
  * a presentation. A named flavor must resolve uniquely in the active catalog. */
 export function prepareAcceptedProposalItems(reference:AcceptedCrmProposalReference,products:ProposalSaleIdentity[],variants:ProposalSaleVariant[]){
   if(!reference.lines.length)return null;
-  const items:ProposalDraftItem[]=[];
+  const items:Array<Omit<ProposalDraftItem,'commercial_presentation'>&{commercial_presentation:null}>=[];
   for(const line of reference.lines){
     const matches=products.filter(p=>p.name===line.productName);
     if(matches.length!==1)return null;
     const product=matches[0];
     const matchingVariants=line.variantLabel?variants.filter(v=>v.product_id===product.id&&v.variant_name&&normalize(v.variant_name).trim()===line.variantLabel):[];
     if(line.variantLabel&&matchingVariants.length!==1)return null;
-    const item:ProposalDraftItem={product_id:product.id,variant_id:matchingVariants[0]?.id??null,quantity:line.quantity,commercial_quantity:line.quantity,unit_price:0,commercial_presentation:null};
+    const item:Omit<ProposalDraftItem,'commercial_presentation'>&{commercial_presentation:null}={product_id:product.id,variant_id:matchingVariants[0]?.id??null,quantity:line.quantity,commercial_quantity:line.quantity,unit_price:0,commercial_presentation:null};
     const variant=matchingVariants[0];
     // A direct line whose identity is already complete may use the literal price.
     const patch=acceptedProposalSalePatch(line,product,variant,item);
