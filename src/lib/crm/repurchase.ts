@@ -1,6 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import type { CrmAiContext } from './aiContext';
 import { CRM_REACTIVATION_SOURCE } from './reactivation';
+import { canUseCrmSalesContext } from './commercialDirection';
 
 export type RepurchaseStatus = 'none' | 'explicit' | 'probable';
 export type RepurchaseConfidence = 'low' | 'medium' | 'high';
@@ -32,6 +33,7 @@ const NONE: Omit<RepurchaseSignal, 'lastPurchaseAt' | 'purchaseCount' | 'typical
 function isPaidOrCompleted(order: Pick<RepurchaseOrder, 'status' | 'paymentStatus'>) {
   const payment = String(order.paymentStatus ?? '').toLowerCase();
   const status = String(order.status ?? '').toLowerCase();
+  if (['cancelado','cancelada','cancelled','canceled'].includes(status)) return false;
   return ['pago', 'paid', 'concluido', 'concluida', 'completed'].includes(payment)
     || ['concluido', 'concluida', 'completed', 'entregue'].includes(status);
 }
@@ -44,16 +46,17 @@ function median(values: number[]) {
 
 function concreteRepurchaseIntent(context: CrmAiContext, now: Date) {
   const message = context.messages.at(-1);
-  if (!message || message.direction !== 'inbound' || !message.createdAt) return false;
+  if (!message || message.direction !== 'inbound' || !message.createdAt || message.contentAvailability==='audio_untranscribed') return false;
   const ageDays = (now.getTime() - Date.parse(message.createdAt)) / 86400000;
   if (!Number.isFinite(ageDays) || ageDays < 0 || ageDays > 14) return false;
   const text = message.content.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  return /\b(quero fazer outro pedido|quero comprar novamente|me manda outro kit|novo pedido|quero pedir de novo|quero comprar de novo)\b/.test(text);
+  if(/\b(?:nao|nunca|cancelar|cancelad[oa]|sem interesse|voce disse|voces disseram)\b|\?/.test(text))return false;
+  return /\b(?:quero fazer (?:outro|um novo) pedido|quero comprar novamente|me manda outro kit|quero pedir de novo|quero comprar de novo|quero (?:uma )?reposicao|preciso de (?:uma )?reposicao)\b/.test(text);
 }
 
 function productEvidence(orders: RepurchaseOrder[], liveIds: string[] | undefined) {
   const counts = new Map<string, number>();
-  for (const order of orders) for (const productId of order.productIds) {
+  for (const order of orders) for (const productId of new Set(order.productIds)) {
     counts.set(productId, (counts.get(productId) ?? 0) + 1);
   }
   const repeated = [...counts].filter(([, count]) => count >= 2).map(([id]) => id);
@@ -81,6 +84,7 @@ export function calculateRepurchaseSignal(
   now = new Date(),
 ): RepurchaseSignal {
   if (context.contact.optOut) return noneFrom(orders, now, 'Contato marcado como não deseja contato comercial.');
+  if (!canUseCrmSalesContext(context)) return noneFrom(orders, now, 'A direção comercial não sustenta uma sugestão de recompra.');
 
   const paid = orders
     .filter(isPaidOrCompleted)
@@ -97,6 +101,8 @@ export function calculateRepurchaseSignal(
       reason: 'Cliente com histórico de compra demonstrou nova intenção concreta de pedido.',
     };
   }
+
+  if (['CRM-RES-024','CRM-RES-028'].includes(context.lastResult?.code??'')) return noneFrom(paid, now, 'Priorize a ocorrência ou experiência negativa registrada; o histórico não comprova resolução.');
 
   // Campanha sem resposta não é iniciativa comercial nova. Um Resultado de
   // pós-venda também não cria recompra por si só, mas não pode bloquear para
