@@ -333,6 +333,28 @@ async function run() {
   assert(legitimateFollowup.reply?.includes('Recebi os dados'),
     'F5: mensagem útil que reconhece dados fornecidos deve continuar permitida.');
 
+
+  // CRM19: a recognizable shipping form requests only the remaining fields.
+  const blankShippingForm = 'Precisamos dos dados para envio:\nNome completo:\nTelefone:\nE-mail:\nCPF:\nEndereço completo:\nCEP:\nComplemento (se houver):\nAlguma observação na sua entrega?';
+  const formOptions = { knowledgeFetcher:async()=>[], invoke:async()=>({suggested_reply:blankShippingForm}) };
+  const partial = await suggestCrmReplyFromContext(context({}, [
+    inbound('Nome completo: Cliente Sintético'), inbound('CEP: 90000-000'),
+  ]), formOptions);
+  assert(partial.reply?.includes('faltam:') && partial.reply.includes('Telefone:') && partial.reply.includes('CPF:')
+    && !partial.reply.includes('Nome completo:') && !partial.reply.includes('CEP:')
+    && !partial.reply.includes('90000-000') && !partial.reply.includes('Cliente Sintético'),
+    'formulário parcial: pedir campos restantes sem copiar dados pessoais');
+  const emptyFields = await suggestCrmReplyFromContext(context({}, [inbound('Nome completo:\nTelefone:\nCEP:')]),formOptions);
+  assert(emptyFields.reply===blankShippingForm,'rótulos vazios não são dados recebidos');
+  const oldShipping = await suggestCrmReplyFromContext(context({}, [
+    inbound('Nome completo: Cliente Sintético\nCEP: 90000-000'), outbound('Dados anteriores conferidos.'), inbound('Preciso dos dados para outro envio'),
+  ]),formOptions);
+  assert(oldShipping.reply===blankShippingForm,'não transportar endereço de uma solicitação anterior por inferência');
+  const partialInvalid = await suggestCrmReplyFromContext(context({}, [
+    inbound('CEP: 123\nE-mail: não sei\nNome completo: Cliente Sintético'),
+  ]),formOptions);
+  assert(partialInvalid.reply?.includes('CEP:') && partialInvalid.reply.includes('E-mail:') && !partialInvalid.reply.includes('Nome completo:'),
+    'campos incompletos permanecem solicitados');
   // Uso real: escolha curta "Pix" após pergunta de pagamento só usa FAQ oficial.
   let gatewayCalled = false;
   const pixContext = context({}, [
