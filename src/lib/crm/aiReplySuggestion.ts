@@ -425,7 +425,7 @@ export function qualifyCrmResaleConversation(context:CrmAiContext):CrmReplySugge
     return Boolean(m&&(Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'))>0));
   };
   const preference=(t:string)=>/^(?:prefiro|tenho interesse em|quero trabalhar com|ja vendo|ja revendo)\s+(?:(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)(?:\s*(?:,| e )\s*(?:trufas?|alfajor(?:es)?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?)*$/.test(t);
-  const audience=(t:string)=>/^(?:vendo|revendo|pretendo vender|vou vender)\s+(?:em|no|na|para)\s+(?:uma? )?(?:escola|empresa|trabalho|loja|mercado|comercio|faculdade|amigos|colegas|clientes)(?:\s+[\p{L} ]{1,40})?$/.test(t);
+  const audience=(t:string)=>/^(?:vendo|revendo|pretendo vender|vou vender)\s+(?:em|no|na|para)\s+(?:uma? )?(?:escola|empresa|trabalho|loja|mercado|comercio|faculdade|amigos|colegas|clientes)(?:\s+[\p{L} ]{1,40})?$/u.test(t);
   const current=normalize(last.content);
   if(!purpose(current)&&!budget(current)&&!preference(current)&&!audience(current))return null;
   const anchor=Date.parse(last.createdAt);
