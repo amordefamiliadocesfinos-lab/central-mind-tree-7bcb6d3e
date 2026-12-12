@@ -3,6 +3,7 @@ import { validateDirectPriceTable, resolveDirectPriceReference, matchesDirectCom
 
 import { currentCrmProposalDecision } from './recentCommercialReference';
 import { reusableQuoteQuantity } from './saleProductSearch';
+import { parseBrazilianCurrencyInput } from '@/lib/currencyInput';
 
 type Tier = DirectPriceTier;
 type OfficialTable = DirectPriceTable;
@@ -519,4 +520,59 @@ export function buildAcceptedProposalDraftPatch<T extends ProposalDraftItem>(
     ...(terms?.shippingCents!==undefined?{shipping:shippingCents/100}:{}),
     ...(paymentMethod?{paymentMethod}:{}),
     ...(terms&&!terms.productsOnly?{negotiatedTotal:(terms.totalCents/100).toFixed(2)}:{})};
+}
+
+
+export type ProposalReviewRow={label:string;expected:string;actual:string;status:'match'|'difference'|'unverified'};
+/** Read-only review of the current draft, independent of the apply action.
+ * The same price parser as handleSave is used; no default pricing, mutations
+ * or extra save gate. Unknown terms are never represented as agreed zero. */
+export function reviewAcceptedProposalDraft(reference:AcceptedCrmProposalReference,items:readonly ProposalDraftItem[],products:ProposalSaleIdentity[],variants:ProposalSaleVariant[],conditions:ProposalDraftConditions){
+  const rows:ProposalReviewRow[]=[];
+  const add=(label:string,expected:string,actual:string,status:ProposalReviewRow['status'])=>rows.push({label,expected,actual,status});
+  const compare=(label:string,expected:string,actual:string)=>add(label,expected,actual,expected===actual?'match':'difference');
+  const money=(cents:number)=>currency(cents/100);
+  const cents=(value:number)=>Number.isFinite(value)&&value>=0&&Number.isSafeInteger(Math.round(value*100))?Math.round(value*100):null;
+  const parsed=items.map(item=>{
+    const price=parseBrazilianCurrencyInput(item._unit_price_text??String(item.unit_price??''));
+    const quantity=item.commercial_quantity;
+    return {item,product:products.find(p=>p.id===item.product_id),variant:variants.find(v=>v.id===item.variant_id&&v.product_id===item.product_id),price:price?.number??null,quantity};
+  });
+  const usable=reference.lines.length>0;
+  if(!usable)add('Composição','Texto original','Sem linhas reconhecidas','unverified');
+  const seen=new Set<number>();
+  for(const line of reference.lines){
+    const matches=parsed.map((p,i)=>({...p,i})).filter(p=>p.product?.name===line.productName);
+    if(!matches.length){add(line.label,line.quantity+' '+(line.unit==='unit'?'un.':'bandeja(s)'),'Ausente','difference');continue;}
+    for(const m of matches)seen.add(m.i);
+    // Split across physical flavors is legitimate if the proposal did not
+    // specify a flavor and all selected lines have the same commercial unit.
+    const compatible=matches.every(m=>acceptedProposalSalePatch(line,m.product,m.variant,m.item)!==null);
+    if(!compatible){
+      add(line.label+' · identidade',line.label+(line.variantLabel?' / '+line.variantLabel:'')+' / '+(line.unit==='unit'?'unidade':'bandeja'),'Variante ou apresentação a conferir','difference');
+      continue;
+    }
+    const qty=matches.reduce((sum,m)=>sum+m.quantity,0);
+    compare(line.label+' · quantidade',String(line.quantity),String(qty));
+    const actualPrices=[...new Set(matches.map(m=>m.price))];
+    const priceLabels=actualPrices.map(p=>p===null?'Inválido':currency(p)).join(' / ');
+    add(line.label+' · preço unitário',money(line.unitCents),priceLabels,actualPrices.every(p=>p!==null&&Math.abs(p-line.unitCents/100)<1e-9)?'match':'difference');
+    if(line.variantLabel)add(line.label+' · sabor',line.variantLabel,matches.map(m=>normalize(m.variant?.variant_name??'')).filter((v,i,a)=>a.indexOf(v)===i).join(' / '),'match');
+  }
+  if(usable)parsed.forEach((p,i)=>{if(!seen.has(i))add(p.product?.name??'Item não identificado','Não consta na proposta',String(p.quantity)+' no formulário','difference')});
+  const subtotal=parsed.every(p=>p.product&&p.price!==null&&Number.isFinite(p.quantity)&&p.quantity>0)?cents(parsed.reduce((sum,p)=>sum+p.quantity*p.price!,0)):null;
+  const discount=cents(conditions.discount),shipping=cents(conditions.shipping);
+  const terms=reference.terms;
+  const expectedSubtotal=reference.lines.reduce((sum,l)=>sum+l.totalCents,0);
+  if(usable)add('Subtotal dos produtos',money(expectedSubtotal),subtotal===null?'A conferir':money(subtotal),subtotal===null?'unverified':subtotal===expectedSubtotal?'match':'difference');
+  for(const [label,expected,actual] of [['Desconto',terms?.discountCents,discount],['Frete cobrado',terms?.shippingCents,shipping]] as const){
+    add(label,expected===undefined?'Não informado':money(expected),actual===null?'A conferir':money(actual),expected===undefined||actual===null?'unverified':expected===actual?'match':'difference');
+  }
+  const method=terms?.paymentMethod;
+  const canonicalMethod=method==='cartao de credito'||method==='cartao de debito'?'cartao':method;
+  add('Forma de pagamento',method??'Não informada',conditions.paymentMethod||'Não selecionada',canonicalMethod===undefined?'unverified':canonicalMethod===conditions.paymentMethod?'match':'difference');
+  const total=subtotal===null||discount===null||shipping===null?null:Math.max(0,subtotal-discount+shipping);
+  const expectedTotal=terms&&!terms.productsOnly?terms.totalCents:undefined;
+  add('Total da venda',expectedTotal===undefined?'Não informado como total geral':money(expectedTotal),total===null?'A conferir':money(total),expectedTotal===undefined||total===null?'unverified':expectedTotal===total?'match':'difference');
+  return {rows,differences:rows.filter(r=>r.status==='difference').length,unverified:rows.filter(r=>r.status==='unverified').length};
 }
