@@ -21,6 +21,24 @@ async function run(){
  entries=[];
  result=await suggestCrmReplyFromContext(ctx(q),options);
  assert(result.reply?.includes('conferir a situação'),'paid flag alone not proof');
+
+ // CRM19: explicit same-conversation order link feeds the existing live reader.
+ const linkedCtx=(question:string)=>({...ctx(question),lastResult:{code:'CRM-RES-021',label:'Pedido confirmado',description:''},lastResultAt:'2026-12-10T12:00:00Z',linkedOrderReference:{orderId:'o',number:'PED-12345',resultAt:'2026-12-10T12:00:00Z'}});
+ const liveLinked=await suggestCrmReplyFromContext(linkedCtx('Como está esse pedido?'),options);
+ assert(liveLinked.reply?.includes('PED-12345')&&liveLinked.reason.includes('Resultado canônico desta conversa'),'linked question reuses verified order without asking the number again');
+ const livePayment=await suggestCrmReplyFromContext(linkedCtx('O pagamento desse pedido foi confirmado?'.replace('desse','de esse')),options);
+ assert(livePayment.reason.includes('Resultado canônico desta conversa')&&!livePayment.reply?.includes('integralmente registrado'),'order link alone does not prove receipt');
+ const unlinked=await suggestCrmReplyFromContext({...linkedCtx('Como está esse pedido?'),linkedOrderReference:undefined},options);
+ assert(unlinked.reply?.includes('número do pedido'),'missing link asks the number');
+ const stale=await suggestCrmReplyFromContext({...linkedCtx('Como está esse pedido?'),lastResultAt:'2026-10-01T12:00:00Z',linkedOrderReference:{orderId:'o',number:'PED-12345',resultAt:'2026-10-01T12:00:00Z'}},options);
+ assert(stale.reply?.includes('número do pedido'),'stale reference not used');
+ const ambiguous=await suggestCrmReplyFromContext(linkedCtx('Como está esse pedido e o outro pedido?'),options);
+ assert(ambiguous.reply?.includes('número do pedido'),'multiple orders require clarification');
+ let usedQuestion='';
+ const other=await suggestCrmReplyFromContext(linkedCtx('Como está esse pedido PED-98765?'),{...options,orderFactsLookup:async(_id,text)=>{usedQuestion=text;return {reply:null,reason:'Outra referência'}}});
+ assert(usedQuestion.includes('PED-98765')&&!usedQuestion.includes('PED-12345')&&!other.reason.includes('Resultado canônico desta conversa'),'explicit customer number wins');
+ const noLinked=await suggestCrmReplyFromContext(linkedCtx('Como está esse pedido?'),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(noLinked.reply===null,'canonical no-reply retained');
  const previous=calls;
  result=await suggestCrmReplyFromContext(ctx('Meu pagamento foi confirmado?'),options);
  assert(result.reply?.includes('número do pedido')&&calls===previous,'no guessed latest order');

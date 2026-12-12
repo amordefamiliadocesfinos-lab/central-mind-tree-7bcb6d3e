@@ -78,6 +78,7 @@ export async function applyCanonicalAttendanceResult(input: {
   resultCode: CrmResultCode;
   scheduledFor?: string | null;
   selectionOrigin?: CrmResultSelectionOrigin;
+  referencedOrderId?: string | null;
 }) {
   const now = new Date().toISOString();
   const canonicalResult = getCanonicalResult(input.resultCode);
@@ -97,6 +98,19 @@ export async function applyCanonicalAttendanceResult(input: {
     .eq('contact_id', input.contactId)
     .maybeSingle();
   if (conversationError || !conversation) throw conversationError || new Error('Conversa não encontrada para este contato');
+
+  // Reuse the existing canonical history field, never infer an order from
+  // recency. Failure to read the link must not undo a registered sale.
+  let verifiedOrderId:string|null=null;
+  if(['CRM-RES-020','CRM-RES-021'].includes(input.resultCode)&&input.referencedOrderId
+    &&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.referencedOrderId)){
+    try{
+      const {data,error}=await supabase.from('orders').select('id,contact_id,deleted_at')
+        .eq('id',input.referencedOrderId).eq('contact_id',input.contactId).is('deleted_at',null).maybeSingle();
+      if(!error&&data?.id===input.referencedOrderId&&data.contact_id===input.contactId&&!data.deleted_at)verifiedOrderId=data.id;
+      else console.warn('Vínculo do pedido não confirmado; Resultado sem referência de pedido.');
+    }catch{console.warn('Leitura do vínculo do pedido indisponível; Resultado sem referência de pedido.');}
+  }
 
   // O Resultado canônico substitui a programação dependente anterior. A F4-A
   // decide isso antes de qualquer escrita; a materialização continua no writer
@@ -260,6 +274,7 @@ export async function applyCanonicalAttendanceResult(input: {
       return_at: returnAt,
       operational_state: decision.desiredOperationalState,
       handoff_required: decision.handoff.required,
+      ...(verifiedOrderId ? { order_id: verifiedOrderId } : {}),
       ...(postSaleOrderContext ? { post_sale_order_id: postSaleOrderContext.orderId } : {}),
       ...(previousTemporalSnapshot.returnAt ? { previous_return_at: previousTemporalSnapshot.returnAt } : {}),
       ...(temporalInvalidations.reassessNextAction ? { temporal_reassessment: true } : {}),

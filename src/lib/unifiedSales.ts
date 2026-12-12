@@ -63,7 +63,7 @@ export interface UnifiedSaleResult {
   already_registered?: boolean;
 }
 
-async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult, receipt:ReturnType<typeof confirmedUnifiedReceipt>) {
+async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult, receipt:ReturnType<typeof confirmedUnifiedReceipt>, conversationId?:string|null) {
   if (!order.contact_id || result.already_registered) return;
 
   const occurredAt = new Date().toISOString();
@@ -80,6 +80,7 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
       eventType: 'order_confirmed',
       timestamp: occurredAt,
       contactId: order.contact_id,
+      conversationId: conversationId??undefined,
       externalId: result.order_id,
       metadata: commonMetadata,
     });
@@ -91,7 +92,7 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
   if (receipt) {
     const paymentFact = await executeExternalCrmFact({
       source:'frontend',eventType:'payment_confirmed',
-      timestamp:occurredAt,contactId:receipt.contactId,externalId:receipt.externalId,
+      timestamp:occurredAt,contactId:receipt.contactId,conversationId:conversationId??undefined,externalId:receipt.externalId,
       metadata:{...commonMetadata,...receipt.metadata},
     });
     if (paymentFact.status !== 'applied') {
@@ -100,7 +101,7 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
   }
 }
 
-export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[]) {
+export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[], conversationId?:string|null) {
   const validItems = items.filter(item => item.product_id && item.quantity > 0);
   if (!validItems.length) throw new Error('Adicione ao menos um produto à venda.');
   await Promise.all(validItems.map(item => resolvePhysicalIdentity(item.product_id, item.variant_id)));
@@ -129,7 +130,7 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
     }catch(e){console.warn('F6-I: leitura financeira da venda indisponível',e);}
   }
   try {
-    await emitCrmSaleFacts(order, result, receipt);
+    await emitCrmSaleFacts(order, result, receipt, conversationId);
   } catch (factError) {
     // A venda já foi confirmada transacionalmente. Não fabricar rollback lógico.
     // O erro fica explícito para observação/reprocessamento sem reintroduzir writer paralelo no banco.
