@@ -40,7 +40,7 @@ assert(center.includes('hidden={managerMode} aria-hidden={managerMode}'));
 assert(ui.includes("line-clamp-4")&&ui.includes("Contexto completo da frente"));
 assert(!/<details[^>]*\sopen(?:\s|=|>)/.test(ui),"Card summaries start closed");
 assert(ui.includes("Registro integral da evolução e próxima ação"));
-assert(ui.includes('item.status==="em_validacao"')&&ui.includes('item.status==="bloqueado"'));
+assert(ui.includes("humanNucleusState(item.status)")&&ui.includes("item.blocker?.trim()"));
 assert(ui.includes("explicitNextActionExcerpt(original)")&&ui.includes("Consulte o contexto completo"));
 assert(ui.includes("onClick={()=>open(module.id)}")&&ui.includes('onClick={()=>open("")}'));
 // The full context must be a sibling of the hidden board, not a nested disclosure.
