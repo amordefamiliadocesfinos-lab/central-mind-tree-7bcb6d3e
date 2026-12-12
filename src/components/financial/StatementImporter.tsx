@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,legacyEvidenceState,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
-import {suggestExactMovements,isTransferDescription,needsTransferReview} from '@/lib/financial/statementExactMatches';
+import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact} from '@/lib/financial/statementExactMatches';
 import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -556,7 +556,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       minDate && maxDate
         ? paged(supabase
             .from('financial_entries')
-            .select('id,type,value:value::text,value_paid:value_paid::text,due_date,description,import_hash,account_id,is_conciliated', {count:'exact'})
+            .select('id,type,value:value::text,value_paid:value_paid::text,due_date,description,import_hash,account_id,is_conciliated,order_id,purchase_order_id,external_freight_purchase_order_id,value_supplier_credit', {count:'exact'})
             .eq('lifecycle_status','active')
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('due_date', rangeStart!)
@@ -720,8 +720,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         const amount=exactMoneyCents(r.value);
         candidates=entryCandidates.map(e=>{
           const remaining=remainingCents(decimalSource(e.value),decimalSource(e.value_paid));
-          const eligible=!isCreditCard&&!e.is_conciliated&&remaining!==null&&amount!==null&&amount<=remaining&&movementCandidates.length===0;
-          return {id:e.id,entryId:e.id,mode:'entry' as const,description:e.description||'Obrigação existente',date:e.due_date,value:String(e.value),accountId:e.account_id,eligible,reason:eligible?'Baixa em obrigação existente; saldo em aberto '+moneyCents(remaining):movementCandidates.length?'Há possível movimento prévio: não gerar outra baixa.':'Obrigação já conciliada ou saldo incompatível.'};
+          const protectedOrigin=!!(e.order_id||e.purchase_order_id||e.external_freight_purchase_order_id)||Number(e.value_supplier_credit||0)!==0;
+          const eligible=!isCreditCard&&!protectedOrigin&&!e.is_conciliated&&remaining!==null&&amount!==null&&amount<=remaining&&movementCandidates.length===0;
+          return {id:e.id,entryId:e.id,mode:'entry' as const,description:e.description||'Obrigação existente',date:e.due_date,value:String(e.value),accountId:e.account_id,eligible,reason:eligible?'Baixa em obrigação existente; saldo em aberto '+moneyCents(remaining):protectedOrigin?'Obrigação vinculada a uma origem protegida; utilize a ferramenta da origem.':movementCandidates.length?'Há possível movimento prévio: não gerar outra baixa.':'Obrigação já conciliada ou saldo incompatível.'};
         });
         for(const m of movementCandidates){
           const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
@@ -730,7 +731,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           candidates.push({id:m.id,entryId:m.entry_id,mode:'movement',description:e?.description||'Movimento existente',date:m.movement_date,value:String(m.value),accountId:m.account_id,eligible,reason:eligible?'Associar evidência ao movimento, sem criar nova movimentação.':m.import_hash?'Movimento já possui identificador de importação.':'Data, conta, valor ou estado incompatível com associação.'});
         }
         candidateCount=candidates.length;
-        if(candidateCount>0){
+        if(isCreditCard?candidateCount>0:hasExistingStatementFact(r.value,entryCandidates,movementCandidates.length)){
           status='duplicada';
           statusMessage=candidateCount>1?'Múltiplas correspondências: selecione apenas após conferir.':'Possível registro correspondente';
         }
@@ -1362,15 +1363,22 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                     {!eligible.length&&<p className="text-xs">{evidenceReady?'Para movimentos existentes, use a conciliação documental acima.':'Nenhuma correspondência disponível para gravação neste escritor. Confira os registros existentes.'}</p>}
                   </div>:r.status==='nova'?<div className="space-y-2 pl-0 sm:pl-8">
                     {needsTransferReview(r.description)&&<p className="text-xs text-muted-foreground">Pix ou transferência: confira a contraparte e a classificação; não foi sugerido fornecedor. Se for entre contas próprias, utilize a ferramenta Transferir e depois concilie o movimento.</p>}
-                    <p className="text-xs text-muted-foreground">Novo lançamento · confira a classificação.</p>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 min-w-0">
+                    <p className="text-xs text-muted-foreground">{r.reconciliationMode==='entry'?'Baixa parcial em obrigação existente · confira o vínculo.':'Novo lançamento · confira a classificação.'}</p>
+                     {!isCreditCard&&!!r.candidates?.some(c=>c.mode==='entry')&&<div className="space-y-1">
+                       <p className="text-xs text-muted-foreground">Obrigações com saldo maior não são duplicidades. Só vincule uma baixa parcial quando a origem estiver comprovada.</p>
+                       {!!eligible.some(c=>c.mode==='entry')&&<Select disabled={locked} value={r.reconciliationMode==='entry'?r.chosenCandidate||'new':'new'} onValueChange={id=>{const c=eligible.find(x=>x.id===id&&x.mode==='entry');updateRow(r.id,{chosenCandidate:c?.id,reconciliationMode:c?'entry':'new',selected:false,orderId:undefined,orderNumber:undefined,...(c?{categoryId:undefined,contactId:undefined,contactName:undefined}:{})});}}>
+                         <SelectTrigger><SelectValue placeholder="Registrar novo lançamento"/></SelectTrigger>
+                         <SelectContent><SelectItem value="new">Registrar novo lançamento</SelectItem>{eligible.filter(c=>c.mode==='entry').map(c=><SelectItem key={c.id} value={c.id}>Baixa parcial · {c.description} · R$ {c.value}</SelectItem>)}</SelectContent>
+                       </Select>}
+                     </div>}
+                    {r.reconciliationMode!=='entry'&&<div className="grid grid-cols-1 md:grid-cols-3 gap-2 min-w-0">
                       <Select disabled={locked} value={r.categoryId||''} onValueChange={v=>updateRow(r.id,{categoryId:v})}>
                         <SelectTrigger className="w-full min-w-0"><SelectValue placeholder="Categoria não definida"/></SelectTrigger>
                         <SelectContent>{activeCategories.filter(c=>c.type==='ambos'||(r.type==='entrada'?c.type==='receber':c.type==='pagar')).map(c=><SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
                       </Select>
                       <div className="min-w-0"><ContactCell value={r.contactId?{id:r.contactId,name:r.contactName||''}:undefined} onChange={c=>{if(!locked)updateRow(r.id,{contactId:c?.id,contactName:c?.name,...(c?{}:{orderId:undefined,orderNumber:undefined})})}}/></div>
                       <div className="min-w-0"><OrderCell value={r.orderId?{id:r.orderId,number:r.orderNumber||''}:undefined} contactId={r.contactId} onChange={o=>{if(!locked)updateRow(r.id,{orderId:o?.id,orderNumber:o?.number})}}/></div>
-                    </div>
+                    </div>}
                   </div>:<p className="text-xs text-muted-foreground pl-0 sm:pl-8">{r.statusMessage||'Não disponível'}</p>}
                 </section>;
               })}
