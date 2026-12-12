@@ -1,6 +1,6 @@
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type CrmCommercialPriceRow } from './commercialPriceContext';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 
@@ -277,6 +277,36 @@ async function run(){
   assert(!buildAcceptedProposalDraftPatch(termsRef!,[...prepared!,selected[1]],catalog,flavors,pendingConditions).ok,'extra draft lines are not removed by application');
   assert(prepareAcceptedProposalItems(termsRef!,catalog,[{...variant,variant_name:'Morango'}])===null,'declared flavor must exist');
   assert(prepareAcceptedProposalItems(termsRef!,[...catalog,product],flavors)===null,'duplicate catalog family not selected');
+
+  // CRM19: current form comparison, never a second save gate.
+  const reviewConditions={discount:5,shipping:10,paymentMethod:'pix',paymentStatus:'pendente'};
+  const draft=prepared![0];
+  const exactReview=reviewAcceptedProposalDraft(termsRef!,[draft],catalog,flavors,reviewConditions);
+  assert(exactReview.differences===0&&exactReview.unverified===0,'fully stated and matching proposal has no discrepancy');
+  const changedReview=reviewAcceptedProposalDraft(termsRef!,[draft],catalog,flavors,{...reviewConditions,discount:7});
+  assert(changedReview.differences===2&&changedReview.rows.some(r=>r.label==='Desconto'&&r.expected==='R$ 5,00'&&r.actual==='R$ 7,00'&&r.status==='difference')&&changedReview.rows.some(r=>r.label==='Total da venda'&&r.actual==='R$ 65,50'),'changed discount and total both highlighted');
+  const quantityReview=reviewAcceptedProposalDraft(termsRef!,[{...draft,commercial_quantity:60}],catalog,flavors,reviewConditions);
+  assert(quantityReview.rows.some(r=>r.label.includes('quantidade')&&r.status==='difference'&&r.actual==='60'),'current quantity compared rather than proposed patch');
+  const priceReview=reviewAcceptedProposalDraft(termsRef!,[{...draft,_unit_price_text:'1,30'}],catalog,flavors,reviewConditions);
+  assert(priceReview.rows.some(r=>r.label.includes('preço unitário')&&r.actual==='R$ 1,30'&&r.status==='difference'),'same typed price used by save');
+  const invalidReview=reviewAcceptedProposalDraft(termsRef!,[{...draft,_unit_price_text:''}],catalog,flavors,reviewConditions);
+  assert(invalidReview.rows.some(r=>r.actual==='Inválido'&&r.status==='difference')&&invalidReview.rows.some(r=>r.label==='Total da venda'&&r.status==='unverified'),'invalid price never reported as matched total');
+  const flavorReview=reviewAcceptedProposalDraft(termsRef!,[{...draft,variant_id:'mor'}],catalog,[...flavors,{id:'mor',product_id:'trufa',unit:'un',variant_name:'Morango'}],reviewConditions);
+  assert(flavorReview.rows.some(r=>r.label.includes('identidade')&&r.status==='difference'),'named flavor mismatch even if amount matches');
+  const missingReview=reviewAcceptedProposalDraft(termsRef!,[],catalog,flavors,reviewConditions);
+  assert(missingReview.rows.some(r=>r.actual==='Ausente'&&r.status==='difference'),'missing product shown');
+  const extraReview=reviewAcceptedProposalDraft(termsRef!,[draft,{...alfItem,quantity:1,unit_price:35}],catalog,flavors,reviewConditions);
+  assert(extraReview.rows.some(r=>r.expected==='Não consta na proposta'&&r.status==='difference'),'additional product shown rather than removed');
+  const unknownReview=reviewAcceptedProposalDraft(natural!,[{...draft},{...alfItem,quantity:1,unit_price:35}],catalog,flavors,{...pendingConditions});
+  assert(unknownReview.differences===0&&unknownReview.rows.some(r=>r.label==='Frete cobrado'&&r.status==='unverified'&&r.expected==='Não informado'),'unmentioned freight is unknown, not negotiated zero');
+  const splitReview=reviewAcceptedProposalDraft(natural!,[{...draft,commercial_quantity:25},{...draft,commercial_quantity:25,variant_id:'mor'},{...alfItem,quantity:1,unit_price:35}],catalog,[...flavors,{id:'mor',product_id:'trufa',unit:'un',variant_name:'Morango'}],pendingConditions);
+  assert(splitReview.differences===0,'legitimate split across unspecified flavors is aggregated');
+  const subtotalOnlyReview=reviewAcceptedProposalDraft(goodsRef!,[{...draft,product_id:'trufa40',variant_id:'brg40',commercial_quantity:200,unit_price:1.50}],[{id:'trufa40',name:'TRUFA ARTESANAL 40G',unit:'un',variation_mode:'variacoes_fisicas'}],[{id:'brg40',product_id:'trufa40',unit:'un'}],{...pendingConditions,shipping:10});
+  assert(subtotalOnlyReview.differences===0&&subtotalOnlyReview.rows.some(r=>r.label==='Total da venda'&&r.actual==='R$ 310,00'&&r.status==='unverified'),'product subtotal not treated as grand total');
+  const textOnlyReview=reviewAcceptedProposalDraft({...termsRef!,lines:[],terms:undefined},[draft],catalog,flavors,reviewConditions);
+  assert(textOnlyReview.differences===0&&textOnlyReview.rows.some(r=>r.label==='Composição'&&r.status==='unverified'),'free text not portrayed as complete comparison');
+  assert(reviewAcceptedProposalDraft(termsRef!,[draft],catalog,flavors,{...reviewConditions,paymentMethod:'dinheiro'}).rows.some(r=>r.label==='Forma de pagamento'&&r.status==='difference'),'payment method compared without touching payment status');
+  assert(draft.unit_price===1.25&&reviewConditions.discount===5,'review never mutates draft or terms');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
