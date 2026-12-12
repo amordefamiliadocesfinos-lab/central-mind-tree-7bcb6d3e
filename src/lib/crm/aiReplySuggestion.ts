@@ -19,7 +19,7 @@ import {
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
-import { lookupOfficialWhatsappPriceQuote, requestedQuantity } from './commercialPriceContext';
+import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion } from './commercialFulfillmentIntent';
@@ -43,6 +43,7 @@ export interface SuggestCrmReplyOptions {
   knowledgeFetcher?: (platformId?: string | null) => Promise<CrmKnowledgeContext['items']>;
   invoke?: (payload: unknown) => Promise<any>;
   priceLookup?: typeof lookupOfficialWhatsappPriceQuote;
+  budgetLookup?: typeof lookupOfficialWhatsappBudgetAlternatives;
   availabilityLookup?: typeof lookupRegisteredAvailability;
   catalogLookup?: typeof lookupRegisteredCatalogOptions;
   orderFactsLookup?: typeof lookupExistingOrderFacts;
@@ -474,6 +475,19 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // Explicit single-product budget request: surface computed alternatives for
+  // operator review, not a confirmed customer-facing quote.
+  if(lastIsInbound && pendingCommercial.length===1 && lastMessage?.contentAvailability!=='audio_untranscribed'
+      && parseCrmBudgetQuestion(commercialQuestion)){
+    if(!salesContext||context.contact?.optOut||(options?.decision&&options.decision.decisionState!=='action_required')){
+      return commercialResult({reply:null,reason:'A composição por orçamento não se aplica à decisão ou direção comercial atual.'});
+    }
+    try{
+      const proposal=await (options?.budgetLookup??lookupOfficialWhatsappBudgetAlternatives)(commercialQuestion);
+      if(proposal)return commercialResult({reply:null,reason:'Alternativas para avaliação do operador: '+proposal+' Preserve as condições anteriormente negociadas; não substituir a proposta existente automaticamente.'});
+    }catch{/* no estimated price on read failure */}
+    return commercialResult({reply:null,reason:'Não foi possível confirmar produto, unidade comercial ou tabela vigente para o orçamento informado. Confira as fontes oficiais antes de compor a proposta.'});
+  }
   // A standalone explicit objection is not a new price inquiry. Reuse the
   // supervised commercial approach, only for an active operator decision.
   // Mixed requests continue through the official fact routes below.
