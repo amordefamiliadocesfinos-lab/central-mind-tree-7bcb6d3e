@@ -26,8 +26,8 @@ const makeRest=(n:number)=>({
  workout_set_id:"s-"+n,set_number:n,started_at:"2026-11-23T22:00:00Z",
  target_seconds:90,pause_accumulated_seconds:0,paused_at:null,ended_at:null
 });
-function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),historyLoading=false,scope,paused=false,ready=false,working=false,onFinishWork=()=>{},onEnd=()=>{}}:{
- initialCount?:number;onStart?:(target:string)=>void;history?:Map<string,F24ExerciseHistoryStatus>;historyLoading?:boolean;scope?:string;paused?:boolean;ready?:boolean;working?:boolean;onFinishWork?:()=>void;onEnd?:()=>void
+function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),historyLoading=false,scope,paused=false,ready=false,working=false,onFinishWork=()=>{},onEnd=()=>{},onEquipment=()=>{},catalog}:{
+ initialCount?:number;onStart?:(target:string)=>void;history?:Map<string,F24ExerciseHistoryStatus>;historyLoading?:boolean;scope?:string;paused?:boolean;ready?:boolean;working?:boolean;onFinishWork?:()=>void;onEnd?:()=>void;onEquipment?:(id:string,label:string)=>void;catalog?:React.ComponentProps<typeof HealthWorkoutInteractiveTimerF19>["exerciseCatalogById"]
 }){
  const [count,setCount]=useState(initialCount);
  const [prepared,setPrepared]=useState(false);
@@ -51,9 +51,9 @@ function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),histor
  return <HealthWorkoutInteractiveTimerF19
    sessionTitle="Treino sintético" fallbackStartedAt={base} guidanceScope={scope} guidanceReadReady={true}
    exercises={exercises} setsByExercise={new Map([["ex1",sets],["ex2",[]]])}
-   exerciseNameById={names} historicalReferences={history} historyLoading={historyLoading}
+   exerciseNameById={names} exerciseCatalogById={catalog} historicalReferences={history} historyLoading={historyLoading}
    timer={timer} onCompleteWorkout={async()=>{onEnd();}}
-   onConfirmEquipment={async()=>{}}
+   onConfirmEquipment={async(id,label)=>onEquipment(id,label)}
  />;
 }
 const extraButton=()=>screen.getAllByRole("button",{name:/\+ Série extra$/}).at(-1)!;
@@ -246,6 +246,36 @@ describe("F24 exercise preparation transition",()=>{
   expect(screen.getByText(/Plano: 6–10 reps · RIR 2 · descanso 90s/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Iniciar série",exact:true}));
   await waitFor(()=>expect(starts).toEqual(["ex2"]));
+  cleanup();
+ });
+});
+
+describe("F24 optional equipment preparation",()=>{
+ const history=new Map<string,F24ExerciseHistoryStatus>([["ex1",{reference:null,equipmentLabel:null,reason:"equipment_unconfirmed",previousEquipment:"Máquina A",preparation:{occurredAt:base,sessionId:"previous",equipmentLabel:"Máquina A",sets:[{loadValue:65,loadUnit:"kg",reps:10,rir:2}]}}]]);
+ it("shows factual load during rest without requesting machine confirmation",()=>{
+  render(<ExerciseHarness history={history} initialCount={1}/>);
+  expect(screen.getByTestId("cch-history-reference").textContent).toContain("65 kg");
+  expect(screen.queryByTestId("cch-equipment-preparation")).toBeNull();
+  expect(screen.queryByText(/Confirme o rótulo/)).toBeNull();
+  cleanup();
+ });
+ it("reuses prior machine only on explicit tap without starting a series",async()=>{
+  const writes:string[]=[];const starts:string[]=[];
+  render(<ExerciseHarness history={history} initialCount={0} ready onEquipment={(id,label)=>writes.push(id+":"+label)} onStart={id=>starts.push(id)}/>);
+  expect(writes).toEqual([]);
+  fireEvent.click(screen.getByRole("button",{name:"Mesmo aparelho"}));
+  await waitFor(()=>expect(writes).toEqual(["ex1:Máquina A"]));
+  expect(starts).toEqual([]);
+  await waitFor(()=>expect(screen.getByText("Aparelho registrado: Máquina A")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button",{name:"Iniciar série",exact:true}));
+  await waitFor(()=>expect(starts).toEqual(["ex1"]));
+  cleanup();
+ });
+ it("does not prompt for a catalogue-confirmed free load exercise",()=>{
+  const catalog=new Map([["cat-1",{equipment:[{requirement_type:"required",equipmentItem:{equipment_type:"free_weight"}}]}]]) as unknown as NonNullable<React.ComponentProps<typeof HealthWorkoutInteractiveTimerF19>["exerciseCatalogById"]>;
+  render(<ExerciseHarness history={history} initialCount={0} ready catalog={catalog}/>);
+  expect(screen.queryByTestId("cch-equipment-preparation")).toBeNull();
+  expect(screen.getByTestId("cch-history-reference").textContent).toContain("65 kg");
   cleanup();
  });
 });

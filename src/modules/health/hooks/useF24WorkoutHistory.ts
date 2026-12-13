@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useState} from "react";
 import {supabase} from "@/integrations/supabase/client";
 import type {WorkoutExercise} from "./useHealthWorkoutM4";
-import {selectF24ComparableHistory,selectF24PreparationHistory} from "../cch/f24ComparableHistory";
+import {selectF24ComparableHistory,selectF24PreparationHistory,selectF24PreviousEquipment} from "../cch/f24ComparableHistory";
 import type {F24HistoryReference,F24HistoryRow,F24PreparationHistory} from "../cch/f24ComparableHistory";
 
 // Duplicate confirmations are ambiguous, even when the labels agree.
@@ -21,6 +21,7 @@ function uniqueLabels(rows:{workout_exercise_id:string;equipment_label:string}[]
 export type F24ExerciseHistoryStatus = {
  reference:F24HistoryReference|null;
  preparation?:F24PreparationHistory|null;
+ previousEquipment?:string|null;
  equipmentLabel:string|null;
  reason:"comparable"|"equipment_unconfirmed"|"no_recent_match"|"unavailable";
 };
@@ -116,7 +117,7 @@ export function useF24WorkoutHistory(
      const entry=result.get(ex.id)!;
      const preparation=selectF24PreparationHistory(ex.exercise_id,historyRows);
      const reference=selectF24ComparableHistory(ex.exercise_id,entry.equipmentLabel,historyRows);
-     result.set(ex.id,{...entry,preparation,reference,reason:reference?"comparable":entry.equipmentLabel?"no_recent_match":"equipment_unconfirmed"});
+     result.set(ex.id,{...entry,preparation,previousEquipment:selectF24PreviousEquipment(ex.exercise_id,historyRows),reference,reason:reference?"comparable":entry.equipmentLabel?"no_recent_match":"equipment_unconfirmed"});
     }
     if(!cancelled)setState({scope:key,records:result,loading:false});
    }catch{
