@@ -47,3 +47,19 @@ export function hasExistingStatementFact(value:number,entries:readonly {value:un
   return total===v||(total!==null&&paid!==null&&total-paid===v);
  });
 }
+
+/** A distinct daily identity can exclude only a fully evidenced, settled bank fact.
+ * The transactional writer rechecks the entire ledger, including protected links. */
+export function distinctDailyBankFact(row:{externalId?:string;date:string},entry:any,movements:readonly any[],accountId:string,fileType:string,linked:ReadonlySet<string>):boolean{
+ const external=row.externalId;
+ if(!['csv','ofx'].includes(fileType)||!external?.trim()||entry.account_id!==accountId||entry.lifecycle_status!=='active'||!entry.is_conciliated||entry.import_source!=='extrato_arquivo'||entry.order_id||entry.purchase_order_id||entry.external_freight_purchase_order_id||Number(entry.value_supplier_credit)!==0)return false;
+ const value=amount(entry.value);
+ if(value===null||value<=0||amount(entry.value_paid)!==value)return false;
+ const own=movements.filter(m=>m.entry_id===entry.id);
+ if(own.length!==1)return false;
+ const m=own[0];
+ return m.account_id===accountId&&amount(m.value)===value&&m.movement_date!==row.date&&entry.due_date===m.movement_date&&entry.payment_date===m.movement_date&&m.import_source==='extrato_arquivo'&&m.import_file_type===fileType&&/^[a-f0-9]{64}$/.test(m.import_hash??'')&&!!m.imported_at&&!!m.import_external_id?.trim()&&m.import_external_id!==external&&!linked.has(m.id);
+}
+export function distinctDailyBatchRows(a:{externalId?:string;date:string;reconciliationMode?:string},b:{externalId?:string;date:string;reconciliationMode?:string},fileType:string):boolean{
+ return ['csv','ofx'].includes(fileType)&&(a.reconciliationMode??'new')==='new'&&(b.reconciliationMode??'new')==='new'&&!!a.externalId?.trim()&&!!b.externalId?.trim()&&a.externalId!==b.externalId&&a.date!==b.date;
+}
