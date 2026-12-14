@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationPriceQuestion, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -249,6 +249,34 @@ async function run(){
  assert(negotiatedProjection.reply===null&&negotiatedProjection.reason.includes('referência comercial anterior')&&pricingReads===beforePricing,'previous commercial terms protected');
  const deniedProjection=await suggestCrmReplyFromContext(context(combinedQuestion),{...b02Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
  assert(deniedProjection.reply===null&&pricingReads===beforePricing,'operator decision respected');
+ // B03: reuse the tier optimizer without exceeding the physical capacity.
+ const budgetQuestion='Orçamento de R$ 500 para a apresentação Bandeja mista';
+ const budgetReadsBefore=pricingReads;
+ const budgetProjection=await suggestCrmReplyFromContext(context(budgetQuestion),b02Options);
+ assert(budgetProjection.reply===null&&budgetProjection.reason.includes('16 apresentações completas a R$ 31,00')&&budgetProjection.reason.includes('subtotal R$ 496,00')&&budgetProjection.reason.includes('saldo do orçamento R$ 4,00')&&budgetProjection.reason.includes('70 apresentações completas')&&pricingReads===budgetReadsBefore+1,'budget and physical stock intersect, operator-only evidence');
+ const stockLimited=await prepareRegisteredAvailability('Orçamento de R$ 3000 para a apresentação Bandeja mista',b02Reader);
+ assert(stockLimited?.reason.includes('70 apresentações completas a R$ 29,00')&&stockLimited.reason.includes('subtotal R$ 2030,00')&&stockLimited.reason.includes('saldo do orçamento R$ 970,00'),'quantity bounded by the limiting component, applicable tier repriced');
+ const smallBudget=await prepareRegisteredAvailability('Orçamento de R$ 34,99 para a apresentação Bandeja mista',b02Reader);
+ assert(smallBudget?.reason.includes('Nenhuma apresentação completa cabe simultaneamente'),'insufficient budget does not become an offer');
+ const zeroBudgetStock=await prepareRegisteredAvailability(budgetQuestion,{...b02Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0],{...b01Snapshot.balances[1],quantity:0}]})});
+ assert(zeroBudgetStock?.reason.includes('Nenhuma apresentação completa cabe simultaneamente')&&zeroBudgetStock.reason.includes('0 apresentações completas'),'confirmed zero stock distinct from missing stock');
+ const budgetBeforeMissing=pricingReads;
+ const unknownBudgetStock=await prepareRegisteredAvailability(budgetQuestion,{...b02Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(unknownBudgetStock?.reason.includes('Capacidade completa não confirmada')&&pricingReads===budgetBeforeMissing,'missing component never produces budget alternatives');
+ const offlineBudgetPrice=await prepareRegisteredAvailability(budgetQuestion,{...b02Reader,priceRows:async()=>{throw Error('offline')}});
+ assert(offlineBudgetPrice?.reason.includes('70 apresentações completas')&&offlineBudgetPrice.reason.includes('nenhuma alternativa de orçamento calculada'),'price read failure preserves verified stock evidence');
+ assert(describePresentationBudgetReference([approvedRow],alfajor,{...mix,commercial_unit_label:'caixa'},50000,70,[alfajor.id],'2026-12-14').includes('nenhuma alternativa calculada'),'same factor does not authorize another commercial unit');
+ assert(describePresentationBudgetReference([expired],alfajor,mix,50000,70,[alfajor.id],'2026-12-14').includes('nenhuma alternativa calculada'),'expired table not used for budget');
+ assert(describePresentationBudgetReference([approvedRow,approvedRow],alfajor,mix,50000,70,[alfajor.id],'2026-12-14').includes('nenhuma alternativa calculada'),'duplicate source not used');
+ assert(describePresentationBudgetReference([approvedRow],alfajor,mix,50000,70,[alfajor.id,other.id],'2026-12-14').includes('nenhuma alternativa calculada'),'cross-product composition not priced as master');
+ assert(parseRegisteredPresentationBudgetQuestion('Orçamento de R$ 500,50 para a apresentação Bandeja mista')?.budgetCents===50050,'exact cents parsed');
+ for(const q of ['Orçamento de R$ 0 para a apresentação Bandeja mista','Orçamento de R$ 1.000 para a apresentação Bandeja mista','Orçamento de R$ 500 para a apresentação Bandeja mista com frete','Orçamento de R$ 500 para a apresentação Bandeja mista? E o desconto?'])assert(parseRegisteredPresentationBudgetQuestion(q)===null,'unsupported or mixed budget not simplified');
+ const priorBudget=context(budgetQuestion);
+ const budgetWithTerms={...priorBudget,messages:[{...priorBudget.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...priorBudget.messages]};
+ const negotiatedBudget=await suggestCrmReplyFromContext(budgetWithTerms,b02Options);
+ assert(negotiatedBudget.reply===null&&negotiatedBudget.reason.includes('referência comercial anterior')&&pricingReads===budgetBeforeMissing,'negotiated reference preserved without another price read');
+ const deniedBudget=await suggestCrmReplyFromContext(context(budgetQuestion),{...b02Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedBudget.reply===null&&pricingReads===budgetBeforeMissing,'no-action decision preserved');
  console.log('registeredAvailability.test: OK');
 }
 run();
