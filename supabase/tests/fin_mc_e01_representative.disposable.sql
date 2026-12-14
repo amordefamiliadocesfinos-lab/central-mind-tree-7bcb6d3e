@@ -1,0 +1,84 @@
+\set ON_ERROR_STOP on
+BEGIN;
+DO $$ BEGIN IF current_database()<>'fin_mc_representative' THEN RAISE EXCEPTION 'laboratory database required'; END IF; END $$;
+\ir fin_mc_e01_core_shape.fixture.sql
+\ir fin_mc_e01_core_routines.fixture.sql
+-- Synthetic identities and facts; no personal records from Core.
+INSERT INTO auth.users(id,is_anonymous) VALUES
+ ('20000000-0000-4000-8000-000000000001',false),('20000000-0000-4000-8000-000000000002',false);
+INSERT INTO public.app_users(name,role,auth_user_id,is_active,access_model) VALUES
+ ('Corporate fixture','Administrador','20000000-0000-4000-8000-000000000001',true,'legacy'),
+ ('Family fixture','Administrador','20000000-0000-4000-8000-000000000002',true,'legacy');
+INSERT INTO public.app_admin_capabilities(auth_user_id,capability) VALUES ('20000000-0000-4000-8000-000000000001','finance_g3_owner');
+INSERT INTO public.financial_accounts(id,name,type,initial_balance,current_balance,balance_opening_date)
+VALUES('30000000-0000-4000-8000-000000000001','Corporate fixture','banco',100,100,current_date-30);
+INSERT INTO public.financial_categories(id,name,type) VALUES ('40000000-0000-4000-8000-000000000001','Corporate expense','pagar');
+INSERT INTO public.financial_entries(id,type,description,value,due_date,account_id,category_id)
+VALUES('50000000-0000-4000-8000-000000000001','pagar','Corporate obligation',20,current_date-2,'30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001');
+INSERT INTO public.financial_movements(entry_id,account_id,value,movement_date)
+VALUES('50000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001',20,current_date-2);
+CREATE TEMP TABLE original_facts AS
+ SELECT 'entry' AS kind,to_jsonb(e) AS fact FROM public.financial_entries e UNION ALL
+ SELECT 'movement',to_jsonb(m) FROM public.financial_movements m UNION ALL
+ SELECT 'account',to_jsonb(a) FROM public.financial_accounts a UNION ALL
+ SELECT 'category',to_jsonb(c) FROM public.financial_categories c;
+\ir ../../docs/architecture/proposals/FIN_MC_E01_TRANSITION_A_NAO_APLICAR.sql
+DO $$ BEGIN
+ IF EXISTS(SELECT * FROM original_facts EXCEPT ALL (
+ SELECT 'entry',to_jsonb(e)-'context_id' FROM public.financial_entries e UNION ALL
+ SELECT 'movement',to_jsonb(m)-'context_id' FROM public.financial_movements m UNION ALL
+ SELECT 'account',to_jsonb(a)-'context_id' FROM public.financial_accounts a UNION ALL
+ SELECT 'category',to_jsonb(c)-'context_id' FROM public.financial_categories c))
+ THEN RAISE EXCEPTION 'A changed original facts'; END IF;
+END $$;
+\ir ../../docs/architecture/proposals/FIN_MC_E01_CONTEXT_FOUNDATION_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_IMPORT_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_PRIVATE_RELATIONS_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_BUSINESS_RPC_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_BANK_INTERNAL_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_CARD_INTERNAL_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_OBSERVATION_CRM_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_INTERNAL_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_CORPORATE_REMAINING_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_UNIVERSAL_REMAINING_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_FINAL_DIRECT_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_MANUAL_OBLIGATION_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_IMPORT_NEW_FACTS_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_RECONCILIATION_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_OAUTH_CHANNEL_NAO_APLICAR.sql
+\echo FIN-MC all candidate definitions installed on representative schema
+INSERT INTO public.financial_contexts(id,name,model,policy) VALUES ('10000000-0000-4000-8000-000000000002','Family fixture','family','standard');
+INSERT INTO public.financial_context_members(context_id,auth_user_id,access_level) VALUES
+ ('10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','owner'),
+ ('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002','owner');
+INSERT INTO public.financial_accounts(id,context_id,name,type,initial_balance,current_balance,balance_opening_date)
+VALUES ('30000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002','Family bank','banco',200,200,current_date-30);
+INSERT INTO public.financial_categories(id,context_id,name,type) VALUES ('40000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002','Family expense','pagar');
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
+SELECT set_config('fixture.jwt','{"role":"authenticated"}',true);
+DO $$
+DECLARE ctx uuid:='10000000-0000-4000-8000-000000000002'; acc uuid:='30000000-0000-4000-8000-000000000002'; cat uuid:='40000000-0000-4000-8000-000000000002'; req uuid:='70000000-0000-4000-8000-000000000001'; res jsonb; entry_id uuid;
+BEGIN
+ IF (SELECT count(*) FROM public.financial_accounts)<>1 OR EXISTS(SELECT 1 FROM public.financial_entries) THEN RAISE EXCEPTION 'family visibility invalid'; END IF;
+ res:=public.fin_mc_record_manual_obligation_v1(ctx,req,'pagar','Family obligation',30,current_date-2,acc,cat);
+ entry_id:=(res->>'entry_id')::uuid;
+ IF res->>'replayed'<>'false' THEN RAISE EXCEPTION 'manual writer did not create'; END IF;
+ res:=public.fin_mc_record_manual_obligation_v1(ctx,req,'pagar','Family obligation',30,current_date-2,acc,cat);
+ IF res->>'replayed'<>'true' THEN RAISE EXCEPTION 'manual replay invalid'; END IF;
+ res:=public.fin_mc_reconcile_bank_fact_v1(ctx,acc,'entry',entry_id,'family.ofx','ofx',repeat('a',64),'family-payment-1','pagar','Family payment',30,current_date-2);
+ IF (SELECT current_balance FROM public.financial_accounts WHERE id=acc)<>170 OR (SELECT value_paid FROM public.financial_entries WHERE id=entry_id)<>30 THEN RAISE EXCEPTION 'family reconciliation or canonical trigger invalid'; END IF;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+ IF (SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000001')<>80 THEN RAISE EXCEPTION 'corporate balance changed'; END IF;
+ BEGIN
+  INSERT INTO public.fin_bank_account_observations(account_id,observed_on,source,observed_balance,cutoff_kind,recorded_by)
+  VALUES ('30000000-0000-4000-8000-000000000002',current_date-2,'fixture',170,'end_of_day','20000000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'family data accepted by legacy observation';
+ EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+END $$;
+\echo FIN-MC representative integrated test passed
+ROLLBACK;
