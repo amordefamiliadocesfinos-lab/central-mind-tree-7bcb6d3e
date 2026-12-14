@@ -240,18 +240,23 @@ function priceBudgetLine(rows:CrmCommercialPriceRow[],product:ResolvedBudgetProd
 }
 
 /** Budget composition uses the existing canonical tier resolver for every candidate. */
-function budgetCandidates(rows:CrmCommercialPriceRow[],product:ResolvedBudgetProduct,budgetCents:number,today:string):BudgetCandidate[]|null{
+export function boundedBudgetCandidates(table:OfficialTable,budgetCents:number,maxQuantity:number,today:string,priceForQuantity:(quantity:number)=>number|null):BudgetCandidate[]|null{
+  if(!Number.isSafeInteger(budgetCents)||budgetCents<0||!Number.isSafeInteger(maxQuantity)||maxQuantity<0||!validateDirectPriceTable(table,1,today))return null;
   const candidates:BudgetCandidate[]=[];
-  for(const tier of product.table.prices){
+  for(const tier of table.prices){
     const unitCents=Math.round(tier.price_brl*100);
     if(!Number.isSafeInteger(unitCents)||unitCents<=0||Math.abs(tier.price_brl*100-unitCents)>1e-7)return null;
-    const qty=Math.min(Math.floor(budgetCents/unitCents),tier.max_qty??Number.MAX_SAFE_INTEGER);
+    const qty=Math.min(Math.floor(budgetCents/unitCents),tier.max_qty??Number.MAX_SAFE_INTEGER,maxQuantity);
     if(qty<tier.min_qty)continue;
-    const line=priceBudgetLine(rows,product,qty,today);
-    if(!line||line.unitCents!==unitCents||line.totalCents>budgetCents)return null;
-    candidates.push(line);
+    const price=priceForQuantity(qty);
+    const totalCents=qty*unitCents;
+    if(price===null||!Number.isFinite(price)||Math.abs(price*100-unitCents)>1e-7||!Number.isSafeInteger(totalCents)||totalCents>budgetCents)return null;
+    candidates.push({qty,unitCents,totalCents});
   }
   return candidates.sort((a,b)=>b.qty-a.qty);
+}
+function budgetCandidates(rows:CrmCommercialPriceRow[],product:ResolvedBudgetProduct,budgetCents:number,today:string):BudgetCandidate[]|null{
+  return boundedBudgetCandidates(product.table,budgetCents,Number.MAX_SAFE_INTEGER,today,qty=>getOfficialWhatsappTierPrice(rows,product.family.name,qty,today));
 }
 const budgetLineText=(product:ResolvedBudgetProduct,line:BudgetCandidate)=>
   line.qty+' '+(product.unit==='unit'?(line.qty===1?'unidade':'unidades'):(line.qty===1?'bandeja':'bandejas'))+' a '+currency(line.unitCents/100)+' = '+currency(line.totalCents/100);
