@@ -354,6 +354,35 @@ async function run(){
  assert(invalidB04?.reason.includes('Nenhuma projeção presumida')&&b04ProductionReads===beforeB04Unknown,'invalid presentation quantity no unit fallback');
  const deniedB04=await suggestCrmReplyFromContext(context(b04Question),{...b04Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
  assert(deniedB04.reply===null&&b04ProductionReads===beforeB04Unknown,'decision not to reply remains sovereign');
+ // B04.2: same optimizer, two independent scenarios, one production read per physical identity.
+ const futureMixQuestion='Orçamento com produção programada de R$ 3000 para as apresentações Bandeja mista; Bandeja branca 18';
+ let futureMixReads=0;
+ const futureMixReader:AvailabilityReader={...sharedReader,production:async()=>{futureMixReads++;return b04Plan;}};
+ const futureMixOptions={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,futureMixReader)};
+ const projectedMix=await suggestCrmReplyFromContext(context(futureMixQuestion),futureMixOptions);
+ const [actualMix,programmedMix]=projectedMix.reason.split(' | Cenário futuro (produção programada, sem garantia): ');
+ assert(projectedMix.reply===null&&actualMix.includes('Cenário atual')&&actualMix.includes('Total dos produtos R$ 2465,00')&&programmedMix?.includes('Bandeja mista — 90 a R$ 27,50')&&programmedMix.includes('Bandeja branca 18 — 15 a R$ 27,50')&&programmedMix.includes('Total dos produtos R$ 2887,50')&&programmedMix.includes('saldo do orçamento R$ 112,50')&&programmedMix.includes('consumo 1080 de 1080')&&programmedMix.includes('consumo 810 de 810')&&futureMixReads===2,'current and projected scenarios, shared production counted once and combined tier recalculated');
+ assert(actualMix.includes('vencida 900 un.')&&actualMix.includes('sem data 450 un.')&&programmedMix.includes('preços vigentes na leitura de hoje'),'overdue and undated separated; no future price guarantee');
+ const emptyFuture=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,production:async()=>({...b04Plan,orders:[]})});
+ assert(emptyFuture?.reason.split('Total dos produtos R$ 2465,00').length===3,'empty observed plan preserves current composition');
+ const noFuture=await prepareRegisteredAvailability(futureMixQuestion,sharedReader);
+ assert(noFuture?.reason.includes('Total dos produtos R$ 2465,00')&&noFuture.reason.includes('Programação oficial indisponível')&&!noFuture.reason.includes('Cenário futuro (produção programada, sem garantia):'),'unavailable plan distinct from observed empty plan');
+ const unknownFuture=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,production:async(_p,v)=>{if(v===dark.id)throw Error('offline');return b04Plan;}});
+ assert(unknownFuture?.reason.includes('Total dos produtos R$ 2465,00')&&unknownFuture.reason.includes('Cenário futuro não calculado')&&!unknownFuture.reason.includes('R$ 2887,50'),'partial production read preserves current scenario without future projection');
+ const deficitFuture=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,snapshot:async()=>({...b01Snapshot,balances:[{...b01Snapshot.balances[0],quantity:0},b01Snapshot.balances[1]]})});
+ assert(deficitFuture?.reason.includes('Nenhuma composição com pelo menos uma de cada')&&deficitFuture.reason.includes('saldo projetado 160 un.')&&deficitFuture.reason.includes('Bandeja mista — 15 a R$ 31,00')&&deficitFuture.reason.includes('Bandeja branca 18 — 1 a R$ 31,00'),'future supply first covers existing negative balance');
+ const beforeFutureGuard=futureMixReads;
+ const unknownFutureStock=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(unknownFutureStock?.reason.includes('Capacidade conjunta não confirmada')&&futureMixReads===beforeFutureGuard,'unknown current stock blocks both scenarios');
+ const invalidFutureMix=await prepareRegisteredAvailability('Orçamento com produção programada de R$ 0 para as apresentações Bandeja mista; Bandeja branca 18',futureMixReader);
+ assert(invalidFutureMix?.reason.includes('nenhuma projeção presumida')&&futureMixReads===beforeFutureGuard,'invalid explicit mix never falls back to unit availability');
+ assert(parseRegisteredPresentationMixQuestion(futureMixQuestion)?.includeProduction===true&&!parseRegisteredPresentationMixQuestion(mixQuestion)?.includeProduction,'production must be explicitly requested');
+ for(const q of [futureMixQuestion+' com frete',futureMixQuestion+'; Outra','Orçamento com produção programada de R$ 3000 para as apresentações Bandeja mista; Bandeja mista'])assert(parseRegisteredPresentationMixQuestion(q)===null,'mixed or invalid request not simplified');
+ const futureMixContext=context(futureMixQuestion);
+ const priorFutureMix=await suggestCrmReplyFromContext({...futureMixContext,messages:[{...futureMixContext.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...futureMixContext.messages]},futureMixOptions);
+ assert(priorFutureMix.reply===null&&priorFutureMix.reason.includes('referência comercial anterior')&&futureMixReads===beforeFutureGuard,'previous negotiated terms preserved');
+ const deniedFutureMix=await suggestCrmReplyFromContext(futureMixContext,{...futureMixOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedFutureMix.reply===null&&futureMixReads===beforeFutureGuard,'operator decision preserved');
  console.log('registeredAvailability.test: OK');
 }
 run();
