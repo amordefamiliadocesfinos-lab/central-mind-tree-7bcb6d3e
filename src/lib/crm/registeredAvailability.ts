@@ -1,7 +1,8 @@
 import { supabase } from '@/integrations/supabase/client';
 import { isFinishedAvailabilityProduct, projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { normalizeSaleSearch, matchesSaleProduct } from './saleProductSearch';
-import { expandCommercialOrderItem, isSaleVariantAllowed } from '@/lib/orders/commercialOrderItem';
+import { expandCommercialOrderItem, getDefaultCommercialUnitPrice, isSaleVariantAllowed, isGlucodryGD2, isChocolateCB3, isAmendoimAM3, GLUCODRY_PRODUCT_ID, CHOCOLATE_BASE_PRODUCT_ID, AMENDOIM_TORRADO_PRODUCT_ID } from '@/lib/orders/commercialOrderItem';
+import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { validatePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
 import { directCommercialDate } from '@/lib/operations/commercialPricing';
@@ -180,7 +181,9 @@ export async function lookupRegisteredBiscuitOptions():Promise<AvailabilityLooku
 /** Generic, operator-only catalogue discovery. Existing commercial writers,
  * price/availability rules and product restrictions remain sovereign. */
 type CatalogComponent={id:string;presentation_id:string;product_id:string;variant_id:string;quantity:number|string};
-type CommercialCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:()=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>;components?:(ids:string[])=>Promise<CatalogComponent[]>;priceRows?:()=>Promise<CrmCommercialPriceRow[]>};
+type CatalogProduct=AvailabilityProduct&{price?:number|string|null};
+type CatalogVariant=AvailabilityVariant&{price_override?:number|string|null};
+type CommercialCatalogReader={catalog:()=>Promise<CatalogProduct[]>;variants:()=>Promise<CatalogVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>;components?:(ids:string[])=>Promise<CatalogComponent[]>;priceRows?:()=>Promise<CrmCommercialPriceRow[]>};
 /** Read-only composition explanation via the canonical sale expansion. The
  * zero price is solely an internal validation argument, never a price quote.
  * No expanded line is persisted or passed to a commercial writer. */
@@ -222,6 +225,42 @@ export function parseCrmCatalogDiscovery(messages:readonly string[]):string|null
   if(!safe(term)||!/^[a-z0-9][a-z0-9 .-]{2,79}$/.test(term)||!/[a-z]{3}/.test(term))return null;
   return term;
 }
+/** Internal default only: reuse the sale form's calculation, not a quote. */
+export function describeCatalogDefaultPrice(product:CatalogProduct,variant:CatalogVariant|null,presentation:BiscuitPresentation|null):string|null{
+  try{
+    if(!product.is_active||product.deleted_at||product.is_intermediate||!isSaleVariantAllowed(product.id,variant?.id)||variant&&variant.is_active!==true)return null;
+    validatePhysicalIdentity(product,variant?.id??null,variant,{requireActiveVariant:true});
+    if(presentation&&(!presentation.is_active||presentation.product_id!==product.id||presentation.variant_id!==(variant?.id??null)||presentation.composition_mode!=='single'||!presentation.name.trim()||!presentation.commercial_unit_label.trim()))return null;
+    const factor=Number(presentation?.conversion_factor??1);
+    if(!Number.isFinite(factor)||factor<=0)return null;
+    const unit=getPhysicalIdentityUnit(product,variant);
+    if(!unit.trim()||!product.name.trim()||(variant&&!variant.variant_name.trim()))return null;
+    const label=(variant?variant.variant_name+' · ':'')+(presentation?presentation.name+' ['+presentation.commercial_unit_label+']':'unidade física ['+unit+']');
+    if((product.id===CHOCOLATE_BASE_PRODUCT_ID&&isChocolateCB3(presentation?.id))||(product.id===AMENDOIM_TORRADO_PRODUCT_ID&&isAmendoimAM3(presentation?.id)))return label+': preço negociado a informar; não usar valor por grama.';
+    const laboratory=product.id===GLUCODRY_PRODUCT_ID&&isGlucodryGD2(presentation?.id);
+    if(laboratory&&factor!==1)return null;
+    const raw=variant?.price_override??product.price;
+    if(!laboratory&&(raw===null||raw===undefined||String(raw).trim()===''||!Number.isFinite(Number(raw))||Number(raw)<=0))return null;
+    const amount=getDefaultCommercialUnitPrice({...product,price:product.price==null?null:Number(product.price)},variant?{...variant,price_override:variant.price_override==null?null:Number(variant.price_override)}:null,presentation?{id:presentation.id,conversion_factor:factor}:null);
+    if(!Number.isFinite(amount)||amount<=0)return null;
+    const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:10}).format(amount);
+    return label+': '+money+(laboratory?' (referência de laboratório GD2; apenas um saco fechado por pedido; valor editável)':' (padrão cadastral por '+(presentation?presentation.commercial_unit_label:unit)+', não preço aprovado)');
+  }catch{return null;}
+}
+/** Narrow simple price questions only; other live-data requests keep their existing route. */
+export function parseCrmCatalogPriceDiscovery(messages:readonly string[]):string|null{
+  let count=0;
+  const converted=messages.map(message=>message.split(/\r?\n/).map(line=>{
+    const text=normalizeSaleSearch(line).trim();
+    const match=/^(?:quanto custa|qual (?:e )?o (?:preco|valor)(?: d[eoas])?|qual (?:preco|valor)(?: d[eoas])?|(?:preco|valor) d[eoas])\s+(.+)$/.exec(text);
+    if(!match)return line;
+    count++;
+    const term=match[1].replace(/[.!?]+$/,'').trim();
+    if(/^\d/.test(term)||/\b(?:mesmo|anterior|combinado|negociado|revenda|atacado|caixas?|kits?|pacotes?|bandejas?|displays?)\b/.test(term))return 'consulta fora do recorte';
+    return 'tem '+term.replace(/^(?:bolachas?)\s+(?:pra|para|de)\s+alfajor(?:es)?\b/,'biscoito para alfajor');
+  }).join('\n'));
+  return count===1?parseCrmCatalogDiscovery(converted):null;
+}
 export async function prepareRegisteredCommercialCatalog(query:string,reader:CommercialCatalogReader):Promise<AvailabilityLookupResult|null>{
   try{
     const [products,variants]=await Promise.all([reader.catalog(),reader.variants()]);
@@ -248,6 +287,11 @@ export async function prepareRegisteredCommercialCatalog(query:string,reader:Com
     const validated:string[]=[];
     const composites:string[]=[];
     const pricePresentations:PricePresentation[]=[];
+    const defaultReferences:string[]=[];
+    for(const v of product.variation_mode==='variacoes_fisicas'?pv:[null]){
+      const reference=describeCatalogDefaultPrice(product,v,null);
+      if(reference)defaultReferences.push(reference);
+    }
     const compositeIds=presentations.filter(p=>p.composition_mode==='composite').map(p=>p.id);
     const components=compositeIds.length&&reader.components?await reader.components(compositeIds):[];
     let unresolved=0;
@@ -264,10 +308,19 @@ export async function prepareRegisteredCommercialCatalog(query:string,reader:Com
       if(!isSaleVariantAllowed(product.id,p.variant_id)){unresolved++;continue;}
       validated.push(p.name+(v?' — '+v.variant_name:'')+' ['+p.commercial_unit_label+']');
       pricePresentations.push({...p,conversion_factor:Number(p.conversion_factor)});
+      const defaultReference=describeCatalogDefaultPrice(product,v??null,p);
+      if(defaultReference)defaultReferences.push(defaultReference);
     }
     let priceEvidence='';
     if(reader.priceRows){
-      try{priceEvidence=' '+describeRegisteredDirectPrice(await reader.priceRows(),product,pricePresentations);}
+      try{
+        const source=await reader.priceRows();
+        priceEvidence=' '+describeRegisteredDirectPrice(source,product,pricePresentations);
+        const exact=source.filter(r=>r.is_active&&!r.deleted_at&&r.name===product.name);
+        if(exact.length===1&&exact[0].id===product.id&&!exact[0].attributes?.crm_direct_whatsapp_price_table){
+          priceEvidence+=' Referências internas do preenchimento padrão da venda ('+defaultReferences.length+'): '+(defaultReferences.slice(0,12).join('; ')||'nenhum valor positivo reconciliado')+(defaultReferences.length>12?' · mais '+(defaultReferences.length-12)+' não exibidas':'')+'. Não são cotação vigente; confira a oferta, unidade, quantidade, condições e estoque antes de responder.'+(composites.length?' Apresentações compostas: preço não inferido pela soma dos componentes.':'');
+        }
+      }
       catch{priceEvidence=' Preço WhatsApp direto: leitura da fonte indisponível; nenhum valor inferido.';}
     }
     const list=(items:string[])=>items.slice(0,12).join('; ')+(items.length>12?' · mais '+(items.length-12)+' não exibidos':'');
@@ -276,8 +329,8 @@ export async function prepareRegisteredCommercialCatalog(query:string,reader:Com
 }
 export async function lookupRegisteredCommercialCatalog(query:string):Promise<AvailabilityLookupResult|null>{
   return prepareRegisteredCommercialCatalog(query,{
-    catalog:()=>allRows(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('is_intermediate',false)),
-    variants:()=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('is_active',true)),
+    catalog:()=>allRows<CatalogProduct>(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate,price',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('is_intermediate',false)),
+    variants:()=>allRows<CatalogVariant>(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active,price_override',{count:'exact'}).eq('is_active',true)),
     presentations:id=>allRows(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('product_id',id).eq('is_active',true)),
     priceRows:readOfficialWhatsappPriceRows,
     components:async ids=>{
