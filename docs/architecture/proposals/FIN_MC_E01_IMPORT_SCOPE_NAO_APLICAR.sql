@@ -41,6 +41,7 @@ BEGIN
   RAISE EXCEPTION 'Conta não autorizada para esta importação' USING ERRCODE='42501';
  END IF;
  IF p_agent IS NULL THEN
+  IF nullif(auth.jwt()->>'client_id','') IS NOT NULL THEN RAISE EXCEPTION 'Use o canal OAuth autorizado' USING ERRCODE='42501'; END IF;
   PERFORM 1 FROM public.financial_context_members m JOIN auth.users u ON u.id=m.auth_user_id
   WHERE m.context_id=p_context AND m.auth_user_id=v_actor AND m.active
    AND m.access_level IN ('owner','editor') AND u.is_anonymous IS FALSE
