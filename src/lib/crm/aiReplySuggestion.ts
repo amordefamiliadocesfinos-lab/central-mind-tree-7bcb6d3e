@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
-import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery, parseRegisteredPresentationPriceQuestion } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, lookupStableCommercialPolicies, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -843,6 +843,20 @@ async function suggestCrmReplyCore(
         }
       }catch{ /* No verified source, keep the live-data guard. */ }
     }
+  }
+  // B02: narrow joint stock and price request. Do not relax the general
+  // mixed-intent guards or turn negotiated terms into an official-table quote.
+  if(options?.localOnly&&salesContext&&lastIsInbound&&unsupportedLiveData?.kind==='current_stock'
+    &&pendingCommercial.length===1&&canUsePendingFactualKnowledge(options,lastIsInbound)
+    &&parseRegisteredPresentationPriceQuestion(pendingCommercial[0])){
+    const priorCommercialCondition=context.messages.slice(0,-1).some(m=>m.direction==='outbound'
+      && /(?:R\$\s*\d|\b(?:desconto|parcelamento|pre[cç]o negociado|valor combinado)\b)/i.test(m.content));
+    if(priorCommercialCondition)return commercialResult({reply:null,reason:'Existe referência comercial anterior nesta conversa. Confira a proposta e as condições negociadas antes de cruzar saldo e preço padrão. Nenhum valor substituído.'});
+    try{
+      const live=await (options.availabilityLookup??lookupRegisteredAvailability)(pendingCommercial[0]);
+      if(live)return commercialResult({...live,reply:null});
+    }catch{/* no invented commercial facts */}
+    return commercialResult({reply:null,reason:'Não foi possível reconciliar a apresentação, estoque e tabela oficial. Confira as fontes antes de cotar.'});
   }
   // R05 / CRM18: catálogo e saldo vêm das fontes atuais, não de FAQ estática.
   if (salesContext && (unsupportedLiveData?.kind === 'current_stock' || unsupportedLiveData?.kind === 'current_production')) {
