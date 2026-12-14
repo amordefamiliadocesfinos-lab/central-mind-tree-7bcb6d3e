@@ -303,7 +303,7 @@ export function CrmAssistantCard({
           {reply && !reply.reply && reply.reason && (
             <div className="rounded border border-dashed bg-background/60 px-2 py-1.5">
               <div className="mb-0.5 text-xs uppercase tracking-wide text-muted-foreground">Orientação do Assistente</div>
-              <p className="text-foreground/90">{reply.reason}</p>
+              <p className="whitespace-pre-wrap break-words text-foreground/90">{reply.reason}</p>
             </div>
           )}
 

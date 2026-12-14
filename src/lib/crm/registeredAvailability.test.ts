@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationProductionQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, prepareRegisteredPresentationMix, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationProductionQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, parseRegisteredPresentationProposalQuestion, prepareRegisteredPresentationMix, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -392,6 +392,30 @@ async function run(){
  assert(distinctFutureText?.includes('Bandeja branca 18 — 1 a R$ 35,00')&&distinctFutureText.includes('Trufa brigadeiro avulsa — 50 a R$ 1,30')&&distinctFutureText.includes('Total dos produtos R$ 100,00')&&distinctFutureText.includes('Faixas calculadas separadamente'),'future mix of distinct families retains independent pricing tables');
  const ordinaryMix=await prepareRegisteredAvailability(mixQuestion,futureMixReader);
  assert(ordinaryMix?.reason.includes('Total dos produtos R$ 2465,00')&&!ordinaryMix.reason.includes('Cenário futuro')&&futureMixReads===beforeFutureGuard,'ordinary budget does not read production');
+ // B05.1: organized internal draft only when current stock and official unit price reconcile.
+ const draftQuestion='Proposta de 11 da apresentação Bandeja mista';
+ let proposalPriceReads=0,proposalProductionReads=0;
+ const proposalReader:AvailabilityReader={...b02Reader,priceRows:async()=>{proposalPriceReads++;return [approvedRow];},production:async()=>{proposalProductionReads++;return b04Plan;}};
+ const proposalOptions={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,proposalReader)};
+ const draft=await suggestCrmReplyFromContext(context(draftQuestion),proposalOptions);
+ assert(draft.reply===null&&draft.reason.startsWith('RASCUNHO DE PROPOSTA — REVISÃO DO OPERADOR')&&draft.reason.includes('Quantidade comercial: 11')&&draft.reason.includes('Preço por apresentação: R$ 31,00')&&draft.reason.includes('Subtotal dos produtos: R$ 341,00')&&draft.reason.includes('Chocolate Branco: 99 un.')&&draft.reason.includes('Chocolate Meio Amargo: 99 un.')&&draft.reason.includes('total final não calculado')&&draft.reason.includes('CONFERÊNCIA INTERNA')&&proposalPriceReads===1&&proposalProductionReads===0,'draft from current reconciled evidence, no send or future stock');
+ const insufficientDraft=await prepareRegisteredAvailability('Proposta de 80 da apresentação Bandeja mista',proposalReader);
+ assert(insufficientDraft?.reason.includes('Saldo registrado insuficiente')&&!insufficientDraft.reason.includes('RASCUNHO DE PROPOSTA')&&proposalPriceReads===1,'stock insufficiency blocks proposal');
+ const missingDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(missingDraft?.reason.includes('Capacidade completa não confirmada')&&!missingDraft.reason.includes('RASCUNHO DE PROPOSTA')&&proposalPriceReads===1,'unknown component blocks draft');
+ const expiredDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,priceRows:async()=>[expired]});
+ assert(expiredDraft?.reason.includes('Tabela vigente ou unidade comercial não reconciliada')&&!expiredDraft.reason.includes('RASCUNHO DE PROPOSTA'),'expired price blocks draft');
+ const offlineDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,priceRows:async()=>{throw Error('offline')}});
+ assert(offlineDraft?.reason.includes('nenhum rascunho de proposta preparado')&&!offlineDraft.reason.includes('RASCUNHO DE PROPOSTA'),'failed price blocks draft');
+ const ambiguousDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,presentations:async()=>[mix,{...mix,id:'duplicate'}]});
+ assert(ambiguousDraft?.reason.includes('ambíguo')&&proposalPriceReads===1,'ambiguous presentation blocks draft');
+ const previousDraft=context(draftQuestion);
+ const negotiatedDraft=await suggestCrmReplyFromContext({...previousDraft,messages:[{...previousDraft.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...previousDraft.messages]},proposalOptions);
+ assert(negotiatedDraft.reply===null&&negotiatedDraft.reason.includes('referência comercial anterior')&&proposalPriceReads===1,'previous negotiated terms preserved');
+ const deniedDraft=await suggestCrmReplyFromContext(context(draftQuestion),{...proposalOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedDraft.reply===null&&proposalPriceReads===1,'decision preserved');
+ assert(parseRegisteredPresentationProposalQuestion(draftQuestion)?.quantity===11,'explicit quantity and presentation');
+ for(const q of ['Proposta de 0 da apresentação Bandeja mista','Proposta de 2,5 da apresentação Bandeja mista',draftQuestion+' com frete',draftQuestion+' para entrega amanhã'])assert(parseRegisteredPresentationProposalQuestion(q)===null,'invalid or mixed proposal request rejected');
  console.log('registeredAvailability.test: OK');
 }
 run();
