@@ -23,9 +23,9 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
   if(enabled!==true||getEnv('SHOPEE_D11_LABEL_EXECUTOR_ENABLED')!=='true')return fail('d11_label_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_label_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
-  let stage='scope';
-  let attempted=false,attemptId=null,resolved=null,commitAttempted=false,documentId=null;
-  const result=(code,extra={})=>fail(code,{effects:attemptId?1:attempted?null:0,
+  let stage='scope',evidence='before_transport';
+  let missing=null,attempted=false,attemptId=null,resolved=null,commitAttempted=false,documentId=null;
+  const result=(code,extra={})=>fail(code,{...(missing?{missing}:{}),effects:attemptId?1:attempted?null:0,
    // Private attachment is idempotent and retryable; only an uncertain commercial task needs quarantine.
    reconciliationRequired:(attempted&&resolved!=='succeeded'),...extra});
   try{
@@ -65,15 +65,17 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
    const scopedCore=async({action,data:m})=>{
     if(action==='shopee.shipping_document.resolve'){
      if(!attemptId||resolved!==null||m?.attempt_id!==attemptId||m.request_hash!==hash||!['succeeded','uncertain'].includes(m.outcome))return {ok:false};
-     const r=await adapters.resolveEffect({...pin,remainingMs:deadline-now(),attemptId,requestHash:hash,outcome:m.outcome});
+     missing={attemptId,effect:'label',evidence:m.outcome==='succeeded'?'acknowledged':evidence};
+     const r=await adapters.resolveEffect({...pin,remainingMs:deadline-now(),attemptId,requestHash:hash,outcome:m.outcome,
+      evidence:m.outcome==='succeeded'?'acknowledged':evidence});
      if(!['resolved','already_resolved'].includes(r?.status)||r.state!==m.outcome)return {ok:false};
-     resolved=r.state;return {ok:true,payload:r};
+     missing=null;resolved=r.state;return {ok:true,payload:r};
     }
     if(!exact(m)||!await same())return {ok:false};
     if(action==='shopee.shipping_document.claim'){
      if(attempted||m.document_type!=='NORMAL_AIR_WAYBILL'||!validHash(m.request_hash))return {ok:false};
      attempted=true;hash=m.request_hash;
-     const r=await adapters.claimEffect({...pin,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:hash});
+     const r=await adapters.claimEffect({...pin,remainingMs:deadline-now()-1500,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:hash});
      if(r?.status!=='claimed'||r.fresh!==true||!id(r.attempt_id))return {ok:false};
      attemptId=r.attempt_id;return {ok:true,payload:r};
     }
@@ -119,7 +121,11 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     const readOnly=readOnlyPaths.get(u.pathname)===String(opts?.method??'GET').toUpperCase();
     if(!within()||(!readOnly&&!await same()))throw Error('d11_label_scope_changed');
     if(u.pathname==='/api/v2/logistics/create_shipping_document'&&!attemptId)throw Error('d11_label_claim_required');
-    return fetchImpl(url,{...opts,redirect:'error',signal:AbortSignal.timeout(timeout())});
+    const creating=u.pathname==='/api/v2/logistics/create_shipping_document';
+    if(creating)evidence='transport_unknown';
+    const response=await fetchImpl(url,{...opts,redirect:'error',signal:AbortSignal.timeout(timeout())});
+    if(creating&&response?.ok===false)evidence='negative_response';
+    return response;
    };
    stage='synchronizer';
    const sync=makeLabel({...labelOptions,getEnv:env,now,prepareMissingDocument:true,recoverUnconfirmedPrepare:true,callCore:scopedCore,

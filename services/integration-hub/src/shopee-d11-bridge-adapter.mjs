@@ -17,25 +17,26 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
   return Number.isFinite(p.remainingMs)&&p.remainingMs>=1?Math.min(5000,Math.floor(p.remainingMs)):null;
  }
  return {
-  selectAccount:()=>invoke('shopee.d11.account.select',{}),
-  readRefreshScope:p=>invoke('shopee.d11.refresh.scope',scopeData(p)),
-  readDiscoveryScope:p=>invoke('shopee.d11.discovery.scope',scopeData(p)),
-  finishDiscovery:(p,listHash,detailHashes)=>invoke('shopee.d11.discovery.finish',{...scopeData(p),list_hash:listHash,detail_hashes:detailHashes}),
+  selectAccount:(remainingMs=5000)=>scopedTimeout({remainingMs})===null?null:invoke('shopee.d11.account.select',{},scopedTimeout({remainingMs})),
+  readRefreshScope:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.refresh.scope',scopeData(p),scopedTimeout(p)),
+  readDiscoveryScope:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.discovery.scope',scopeData(p),scopedTimeout(p)),
+  finishDiscovery:(p,listHash,detailHashes,remainingMs)=>scopedTimeout({remainingMs})===null?null:invoke('shopee.d11.discovery.finish',{...scopeData(p),list_hash:listHash,detail_hashes:detailHashes},scopedTimeout({remainingMs})),
   acquirePreflight:accountId=>invoke('shopee.d11.preflight.acquire',{channel_account_id:accountId}),
-  finishPreflight:(p,code)=>invoke('shopee.d11.preflight.finish',{...scopeData(p),candidate_order_sn:p.orderSn,code}),
+  finishPreflight:(p,code,remainingMs,missing)=>scopedTimeout({remainingMs})===null?null:invoke('shopee.d11.preflight.finish',{...scopeData(p),candidate_order_sn:p.orderSn,code,
+    ...(missing?{attempt_id:missing.attemptId,evidence:missing.evidence,effect:missing.effect}:{})},scopedTimeout({remainingMs})),
   readScope:s=>scopedTimeout(s)===null?null:invoke('shopee.d11.scope.read',scopeData(s),scopedTimeout(s)),
-  recordObservation:p=>invoke('shopee.d11.observation.record',{
+  recordObservation:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.observation.record',{
    channel_account_id:p.p_account,lease_id:p.p_lease,revision:p.p_revision,
    shop_id:p.p_shop,order_sn:p.p_order,payload_hash:p.p_hash,payload:p.p_payload,
-   official_request_id:p.p_request,request_started_at:p.p_started,response_received_at:p.p_received}),
+   official_request_id:p.p_request,request_started_at:p.p_started,response_received_at:p.p_received},scopedTimeout(p)),
   readIntake:p=>{
    if(p.remainingMs!==undefined&&!Number.isFinite(p.remainingMs))return null;
    const timeoutMs=p.remainingMs===undefined?5000:Math.min(15000,Math.floor(p.remainingMs));
    if(!Number.isFinite(timeoutMs)||timeoutMs<1)return null;
    return invoke('shopee.d11.intake.read',{...scopeData(p),observation_id:p.observationId},timeoutMs);
   },
-  commitIntake:(p,projection)=>invoke('shopee.d11.intake.commit',{...scopeData(p),observation_id:p.observationId,projection}),
-  readReconciliation:p=>invoke('shopee.d11.reconcile.read',{...scopeData(p),observation_id:p.observationId}),
+  commitIntake:(p,projection)=>scopedTimeout(p)===null?null:invoke('shopee.d11.intake.commit',{...scopeData(p),observation_id:p.observationId,projection},scopedTimeout(p)),
+  readReconciliation:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.reconcile.read',{...scopeData(p),observation_id:p.observationId},scopedTimeout(p)),
   verifyReconciliation:(p,projection)=>{
    if(p.remainingMs!==undefined&&!Number.isFinite(p.remainingMs))return null;
    const timeoutMs=p.remainingMs===undefined?5000:Math.min(12000,Math.floor(p.remainingMs));
@@ -47,24 +48,38 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
    if(enabled!==true)return null;
    const data={...scopeData(p),observation_id:p.observationId,effect:p.effect,
     attempt_id:p.attemptId,request_hash:p.requestHash,outcome:p.outcome};
-   // Retry only the idempotent Core confirmation with the original binding.
-   const start=performance.now();
+   if(p.evidence)data.evidence=p.evidence;
+   const start=performance.now(),budget=p.remainingMs===undefined?5000:p.remainingMs;
+   if(!Number.isFinite(budget)||budget<1)return null;
    const action='shopee.d11.effect.resolve';
-   const r=await call({action,data,timeoutMs:5000});
-   if(r?.ok===true)return r.payload;
-   const left=Math.floor(p.remainingMs-(performance.now()-start));
-   if(![502,503,504].includes(r?.status)||!Number.isFinite(left)||left<1500)return null;
-   return invoke(action,data,Math.min(5000,left-1000));
+   // Reserve a second Core-only attempt if the first response disappears.
+   for(let n=0;n<2;n++){
+    const left=Math.floor(budget-(performance.now()-start));
+    if(left<(n?500:1))break;
+    const timeoutMs=Math.min(5000,n===0&&left>=1500?left-750:left);
+    let r;
+    try{r=await call({action,data,timeoutMs})}
+    catch(error){
+     if(!['TimeoutError','AbortError','TypeError'].includes(error?.name))throw error;
+    }
+    if(r?.ok===true&&['resolved','already_resolved'].includes(r.payload?.status)
+       &&r.payload.state===p.outcome)return r.payload;
+    if(r?.ok===true&&r.payload?.state!==undefined)break;
+    if(r?.status!=null&&![0,200,408,502,503,504].includes(r.status))break;
+   }
+   return null;
   },
   claimEffect:async p=>{
+   const start=performance.now();
+   if(scopedTimeout(p)===null)return null;
    if(universal){
     const s=await u03.readScope(p);
     if(!s||s.shopId!==p.shopId)return null;
-    return u03.claimEffect(s,p);
+    return u03.claimEffect(s,{...p,remainingMs:p.remainingMs===undefined?undefined:p.remainingMs-(performance.now()-start)});
    }
    return invoke('shopee.d11.effect.claim',{
     ...scopeData(p),shop_id:p.shopId,order_sn:p.orderSn,package_number:p.packageNumber,
-    request_hash:p.requestHash,observation_id:p.observationId,effect:p.effect});
+    request_hash:p.requestHash,observation_id:p.observationId,effect:p.effect},scopedTimeout(p));
   }
  };
 }

@@ -111,3 +111,18 @@ test('R1.11 confirmed terminal closure stops before commercial pipeline',async()
   intakeFactory:()=>assert.fail('terminal must not project')});
  const r=await run(scope);assert.equal(r.code,'external_order_terminal');assert.equal(r.leaseReleased,true);assert.equal(r.effects,0);
 });
+
+test('preflight shares the immediate scope once and retains all three later Core checks',async()=>{
+ let reads=0;
+ const s={...fixture().scope,leaseStartedAt:iso(N-1000),historyCutoff:N/1000-3600};
+ const run=createD11RecurringPreflight({enabled:true,now:()=>N,
+  adapters:{readScope:async()=>{reads++;return s},
+   recordObservation:async()=>({status:'terminal_closed',observation_id:I,raw_id:R})},
+  observationOptions:{getEnv:()=> 'fixture',
+   readConnection:async()=>({ok:true,payload:{shop_id:123,partner_id:2047685,access_token_expires_at:iso(N+120000),access_token_ciphertext:'fixture'}}),
+   decryptToken:async()=> 'fixture',persistSnapshot:async()=>({ok:true}),
+   detailOrders:async()=>({response:{ok:true},payload:{request_id:'req_1',error:'',response:{order_list:[
+    {order_sn:S,create_time:N/1000-100,order_status:'CANCELLED'}]}}})}});
+ assert.equal((await run(scope)).code,'external_order_terminal');
+ assert.equal(reads,4);
+});

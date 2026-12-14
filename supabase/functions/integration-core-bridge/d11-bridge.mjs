@@ -31,14 +31,20 @@ export function validateD11Payload(p,{universalAdmission=false}={}){
  if(p.action===D11_ACTIONS[8])return exact(p,[...base,'list_hash','detail_hashes'])&&text(p.list_hash,HASH)
   &&object(p.detail_hashes)&&Object.keys(p.detail_hashes).length<=5
   &&Object.entries(p.detail_hashes).every(([k,v])=>text(k,SN)&&text(v,HASH));
- if(p.action===D11_ACTIONS[6])return exact(p,[...base,'candidate_order_sn','code'])
+ if(p.action===D11_ACTIONS[6])return exact(p,[...base,'candidate_order_sn','code',
+  ...(Object.hasOwn(p,'attempt_id')?['attempt_id','effect','evidence']:[])])
+  &&(!Object.hasOwn(p,'attempt_id')||(p.code==='d11_effect_requires_review'&&id(p.attempt_id)
+   &&['ship','label'].includes(p.effect)&&['before_transport','transport_unknown','negative_response','acknowledged'].includes(p.evidence)))
   &&(p.candidate_order_sn===null||text(p.candidate_order_sn,SN))
   &&['d11_preflight_verified_existing','d11_preflight_no_candidate','d11_preflight_scope_refused','d11_preflight_budget_exhausted','d11_preflight_observation_refused','d11_preflight_reconciliation_refused','d11_preflight_unavailable','d11_intake_written','d11_effect_pending','d11_effect_requires_review','d11_label_available','d11_oauth_refreshed','d11_oauth_refresh_not_admitted','cycle_refresh_or_discovery_uncertain'].includes(p.code)
   &&(['d11_oauth_refreshed','d11_oauth_refresh_not_admitted','cycle_refresh_or_discovery_uncertain'].includes(p.code)||((p.candidate_order_sn===null)===(p.code==='d11_preflight_no_candidate')));
  if(p.action===D11_ACTIONS[3]||p.action===D11_ACTIONS[9])return exact(p,[...base,'observation_id'])&&id(p.observation_id);
  if(p.action===D11_ACTIONS[4]||p.action===D11_ACTIONS[10])return exact(p,[...base,'observation_id','projection'])&&id(p.observation_id)&&object(p.projection);
  if(p.action===D11_ACTIONS[11])return exact(p,[...base,'observation_id','effect'])&&id(p.observation_id)&&['ship','label'].includes(p.effect);
- if(p.action===D11_ACTIONS[12])return exact(p,[...base,'observation_id','effect','attempt_id','request_hash','outcome'])
+ if(p.action===D11_ACTIONS[12])return exact(p,[...base,'observation_id','effect','attempt_id','request_hash','outcome',
+  ...(Object.hasOwn(p,'evidence')?['evidence']:[])])
+  &&(!Object.hasOwn(p,'evidence')||(p.outcome==='succeeded'?p.evidence==='acknowledged':
+    ['before_transport','transport_unknown','negative_response'].includes(p.evidence)))
   &&id(p.observation_id)&&id(p.attempt_id)&&['ship','label'].includes(p.effect)&&text(p.request_hash,HASH)&&['succeeded','uncertain'].includes(p.outcome);
  if(!positive(p.shop_id)||!text(p.order_sn,SN))return false;
  if(p.action===D11_ACTIONS[1])return exact(p,[...base,'shop_id','order_sn','payload_hash','payload','official_request_id','request_started_at','response_received_at'])
@@ -50,7 +56,7 @@ export function validateD11Payload(p,{universalAdmission=false}={}){
 }
 const blocked=code=>({status:409,body:{status:'blocked',code}});
 const unavailable=()=>({status:503,body:{error:'d11_bridge_unavailable'}});
-export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,prepareReconciliation=createProtectedReconciliationReader,universalAdmission=false}={}){
+export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,prepareReconciliation=createProtectedReconciliationReader,recoverWorkers=false,universalAdmission=false}={}){
  if(enabled!==true)return {status:503,body:{error:'d11_bridge_not_enabled'}};
  if(!validateD11Payload(p,{universalAdmission}))return {status:400,body:{error:'invalid_request'}};
  if(p.action===D11_ACTIONS[13]){
@@ -87,7 +93,13 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
  if(p.action===D11_ACTIONS[5]||p.action===D11_ACTIONS[6]){
   try{
    const acquire=p.action===D11_ACTIONS[5];
-   const r=await core.rpc(acquire?(universalAdmission===true?'acquire_shopee_engine_preflight':'acquire_shopee_d11_preflight'):'finish_shopee_d11_preflight',acquire?
+   if(!acquire&&p.attempt_id){
+    const r=await core.rpc('finish_shopee_d11_unconfirmed',{p_account:p.channel_account_id,p_lease:p.lease_id,
+     p_revision:p.revision,p_candidate:p.candidate_order_sn,p_attempt:p.attempt_id,p_effect:p.effect,p_evidence:p.evidence});
+    if(r.error)return unavailable();
+    return r.data?.status==='finished'?{status:200,body:{status:'finished'}}:blocked('d11_preflight_finish_refused');
+   }
+   const r=await core.rpc(acquire?(universalAdmission===true?(recoverWorkers===true?'acquire_shopee_engine_recovering':'acquire_shopee_engine_preflight'):'acquire_shopee_d11_preflight'):'finish_shopee_d11_preflight',acquire?
     {p_account:p.channel_account_id}:{p_account:p.channel_account_id,p_lease:p.lease_id,p_revision:p.revision,p_candidate:p.candidate_order_sn,p_code:p.code});
    if(r.error||!r.data)return unavailable();
    if(!acquire)return r.data.status==='finished'?{status:200,body:{status:'finished'}}:blocked('d11_preflight_finish_refused');
@@ -101,7 +113,8 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
  }
  if(p.action===D11_ACTIONS[12]){
   try{
-   const r=await core.rpc('resolve_shopee_d11_effect',{p_account:p.channel_account_id,p_lease:p.lease_id,p_revision:p.revision,
+   const r=await core.rpc(p.evidence?'resolve_shopee_d11_evidenced':'resolve_shopee_d11_effect',{
+    ...(p.evidence?{p_evidence:p.evidence}:{}),p_account:p.channel_account_id,p_lease:p.lease_id,p_revision:p.revision,
     p_observation:p.observation_id,p_effect:p.effect,p_attempt:p.attempt_id,p_hash:p.request_hash,p_outcome:p.outcome});
    if(r.error)return unavailable();
    if(!['resolved','already_resolved'].includes(r.data?.status)||r.data.state!==p.outcome)return blocked('d11_effect_resolution_refused');

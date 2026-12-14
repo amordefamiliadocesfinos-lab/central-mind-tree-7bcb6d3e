@@ -1,7 +1,8 @@
 // D11 candidate preflight on an EXISTING Core lease. Optional protected intake.
 // No claim, refresh,
 // discovery, finish or external effect. The future scheduler owns the lease.
-import {createD11BridgeAdapters,createD11BridgeObservation} from './shopee-d11-bridge-adapter.mjs';
+import {createD11OfficialObservation} from './shopee-d11-official-observation.mjs';
+import {createD11BridgeAdapters} from './shopee-d11-bridge-adapter.mjs';
 import {buildShopeeOrderCreateRequest} from './shopee-order-writer.mjs';
 import {createShopeeControlledAutoIntake} from './shopee-order-auto-intake.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -14,7 +15,7 @@ const cap=(v,n)=>Number.isSafeInteger(v)&&v>=1&&v<=n;
 const fail=code=>({ok:false,code,ordersWritten:0,effects:0});
 export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=false,now=Date.now,call,
  adapters=createD11BridgeAdapters({enabled,call}),
- observe=createD11BridgeObservation({enabled,call,now}),
+ observe=null,observationOptions={},
  intakeFactory=createShopeeControlledAutoIntake,
  logDiagnostic=entry=>console.info(JSON.stringify(entry))}={}){
  return async function preflight({accountId,leaseId,revision,deadline:outerDeadline=Infinity,expectedOrderSn=null}={}){
@@ -27,7 +28,7 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
   let diagnosticStage='scope';
   const diagnostic=(stage,reason,details={})=>{try{logDiagnostic({event:'d11_reconciliation_diagnostic',stage,reason,...details});}catch{ /* diagnostics never affect processing */ }};
   try{
-   const s=await adapters.readScope(scope);
+   const s=await adapters.readScope({...scope,...(Number.isFinite(outerDeadline)?{remainingMs:outerDeadline-now()}:{})});
    if(s?.ok!==true||s.accountId!==accountId||s.leaseId!==leaseId||s.revision!==revision
     ||s.partnerId!==2047685||!Number.isSafeInteger(s.shopId)||s.shopId<1||typeof s.orderSn!=='string'||!SN.test(s.orderSn)
     ||(expectedOrderSn!==null&&s.orderSn!==expectedOrderSn)
@@ -37,7 +38,17 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
    const within=()=>Number.isFinite(deadline)&&now()>=started&&now()<deadline;
    if(!within())return fail('d11_preflight_budget_exhausted');
    // One selected candidate, at most one observation. No loop or implicit retry.
-   const observed=await observe({...scope,deadline});
+   // The initial scope has just been validated in this invocation. Consume
+   // it once, then always return to Core for each subsequent fencing check.
+   let first=true;
+   const observeOnce=observe??createD11OfficialObservation({...observationOptions,now,recordObservation:adapters.recordObservation,
+    readScope:q=>{
+     if(first&&q.accountId===accountId&&q.leaseId===leaseId&&q.revision===revision){
+      first=false;return s;
+     }
+     return adapters.readScope(q);
+    }});
+   const observed=await observeOnce({...scope,deadline});
    if(observed?.ok===true&&observed.code==='observation_terminal_closed'&&observed.leaseReleased===true&&observed.orderSn===s.orderSn&&observed.shopId===s.shopId&&id(observed.observationId)&&id(observed.rawId)&&observed.ordersWritten===0)
     return {ok:true,code:'external_order_terminal',accountId,orderSn:s.orderSn,observationId:observed.observationId,rawId:observed.rawId,ordersWritten:0,effects:0,leaseReleased:true};
    if(!within())return fail('d11_preflight_budget_exhausted');
@@ -71,7 +82,7 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
        &&String(m.external_item_id??'')===i.item_id&&String(m.external_model_id??'')===i.model_id)))
       return {ok:false};
      commitAttempted=true;
-     const p=await adapters.commitIntake(pinned,projection);
+     const p=await adapters.commitIntake({...pinned,remainingMs:deadline-now()-5000},projection);
      if(p?.status!=='intake_written'||p.channel_account_id!==accountId||p.order_number!==s.orderSn
       ||p.observation_id!==observed.observationId||!id(p.order_id)||!id(p.separation_id))return {ok:false};
      confirmedWrite=p;
@@ -79,7 +90,7 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
     },
     readExistingBatch:async r=>{
      if(delivered||!within()||r?.channel_account_id!==accountId||r?.order_sn!==s.orderSn||r?.limit!==1)return {ok:false};
-     const b=prepared?{...prepared,status:'reconciliation_batch'}:await adapters.readReconciliation(pinned);
+     const b=prepared?{...prepared,status:'reconciliation_batch'}:await adapters.readReconciliation({...pinned,remainingMs:deadline-now()-5000});
      if(!within()||b?.status!=='reconciliation_batch'||b.channel_account_id!==accountId||b.order_sn!==s.orderSn
       ||b.observation_id!==observed.observationId||b.raw_id!==observed.rawId)return {ok:false};
      delivered=true;return {ok:true,payload:b.batch};

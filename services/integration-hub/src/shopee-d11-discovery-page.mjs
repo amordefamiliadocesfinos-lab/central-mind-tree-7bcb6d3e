@@ -21,7 +21,7 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!cap(revision,2147483647))return fail('d11_discovery_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
   try{
-   const s=await adapters.readDiscoveryScope(scope);
+   const s=await adapters.readDiscoveryScope(Number.isFinite(outerDeadline)?{...scope,remainingMs:outerDeadline-now()}:scope);
    const valid=v=>v?.status==='discovery_scope'&&v.channel_account_id===accountId&&v.lease_id===leaseId&&v.revision===revision
     &&v.partner_id===2047685&&cap(v.shop_id,Number.MAX_SAFE_INTEGER)&&cap(v.history_cutoff,Math.floor(now()/1000))
     &&cap(v.page_size,5)&&cap(v.work_budget_ms,48000)&&cap(v.time_from,Math.floor(now()/1000))
@@ -33,7 +33,7 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
    const within=()=>now()>=started&&now()<deadline;
    const same=async()=>{
     if(!within())return false;
-    const v=await adapters.readDiscoveryScope(scope);
+    const v=await adapters.readDiscoveryScope({...scope,remainingMs:deadline-now()});
     return within()&&valid(v)&&['shop_id','history_cutoff','page_size','work_budget_ms','time_from','time_to','cursor','lease_started_at','expires_at','candidate_order_sn'].every(k=>v[k]===s[k]);
    };
    const timeout=()=>Math.max(1,Math.min(5000,deadline-now()));
@@ -88,7 +88,7 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
      ||!await same())return fail('d11_discovery_page_unconfirmed');
    // The SQL derives eligibility and cursor from the persisted page, not caller selection.
    try{
-    const done=await adapters.finishDiscovery(scope,listHash,details);
+    const done=await adapters.finishDiscovery(scope,listHash,details,deadline-now());
     if(done?.status!=='finished'||done.listed!==listed.length||!Number.isSafeInteger(done.eligible)||done.eligible<0||done.eligible>done.listed)
       return {...fail('d11_discovery_checkpoint_unconfirmed'),checkpointAttempted:true};
     return {ok:true,code:'d11_discovery_checkpointed',listed:done.listed,eligible:done.eligible,leaseReleased:true,ordersWritten:0,effects:0};

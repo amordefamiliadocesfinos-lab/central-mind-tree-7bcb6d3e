@@ -280,6 +280,7 @@ export function createGuardedShopeeShipOrder({
     const attemptId = reserved.payload.attempt_id;
     // After reservation, ANY transport ambiguity must keep the one-shot claim.
     let outcome = 'uncertain';
+    let evidence = 'before_transport';
     let phase = 'preparation';
     let externalHttpStatus = null;
     const diagnosticStart = now();
@@ -325,6 +326,7 @@ export function createGuardedShopeeShipOrder({
           if (parsed.origin !== API_BASE || parsed.pathname !== SHIPPING_PATH) {
             throw new Error('untrusted_shopee_transport');
           }
+          evidence = 'transport_unknown';
           phase = 'fetch_invoked';
           diagnostic(phase);
           const upstream = await fetchImpl(url, {
@@ -343,7 +345,12 @@ export function createGuardedShopeeShipOrder({
       phase = 'body_read';
       const assessment = inspectShipOrderAcknowledgement(response);
       diagnostic(phase, assessment.category, assessment.knownError);
-      if (assessment.acknowledged) outcome = 'succeeded';
+      if (assessment.acknowledged) {
+        outcome = 'succeeded';
+        evidence = 'acknowledged';
+      } else if (['http_rejected','shopee_error'].includes(assessment.category)) {
+        evidence = 'negative_response';
+      } else evidence = 'transport_unknown';
     } catch (error) {
       // Do not confuse a local exception with proof Shopee did or did not receive a POST.
       const category = phase === 'headers_received' ? 'response_read_exception'
@@ -356,7 +363,8 @@ export function createGuardedShopeeShipOrder({
     // blocks all future dispatches. Never report automatic success.
     let completion;
     try {
-      completion = await resolve({ attempt_id: attemptId, request_hash: requestHash, outcome });
+      completion = await resolve({ attempt_id: attemptId, request_hash: requestHash, outcome,
+        ...(automaticScope?.profileMode === 'd11' ? { evidence } : {}) });
     } catch { completion = null; }
     if (completion?.ok !== true
         || !['resolved', 'already_resolved'].includes(completion?.payload?.status)

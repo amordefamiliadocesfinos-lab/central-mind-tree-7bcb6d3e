@@ -128,3 +128,23 @@ if(process.env.SHO12_BENCH==='1')test('synthetic D11 burst with interrupted work
    ...[.5,.95,.99].map(p=>times[Math.ceil(p*count)-1].toFixed(3)));
  }
 });
+
+test('D11 confirmation bounds both attempts and handles truncated JSON, timeout and reset',async()=>{
+ for(const failure of [null,{ok:false,status:408},{ok:false,status:200},{ok:true,status:200,payload:null},
+  new DOMException('fixture','TimeoutError'),new DOMException('fixture','AbortError'),new TypeError('fixture')]){
+  const calls=[];
+  const adapter=createD11BridgeAdapters({enabled:true,call:async p=>{
+   calls.push(p);
+   if(calls.length===1){if(failure instanceof Error)throw failure;return failure}
+   return {ok:true,payload:{status:'already_resolved',state:'succeeded'}};
+  }});
+  const p={...scope,effect:'ship',observationId:I,attemptId:T,requestHash:'a'.repeat(64),
+   outcome:'succeeded',evidence:'acknowledged',remainingMs:2100};
+  assert.equal((await adapter.resolveEffect(p)).state,'succeeded');
+  assert.equal(calls.length,2);
+  assert.ok(calls[0].timeoutMs<=1350&&calls[1].timeoutMs<=2100);
+  assert.equal(calls[0].data,calls[1].data);
+  for(const remainingMs of [0,-1,NaN,Infinity])assert.equal(await adapter.resolveEffect({...p,remainingMs}),null);
+  assert.equal(calls.length,2);
+ }
+});

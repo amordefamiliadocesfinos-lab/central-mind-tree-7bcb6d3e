@@ -22,7 +22,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
  directedShadow=createDirectedDiscoveryShadow({getEnv,now,call,observe:x=>console.info(JSON.stringify(x))}),
  makeShip=createD11ShipExecutor,makeLabel=createD11LabelExecutor,
  logDiagnostic=entry=>console.info(JSON.stringify(entry))}={}){
- return async function run({accountId,discoveryTurn=false}={}){
+ return async function run({accountId,discoveryTurn=false,outerDeadline=Infinity,onLease}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_round_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||typeof discoveryTurn!=='boolean')return result(false,'d11_round_account_refused');
   const started=now();
@@ -34,17 +34,18 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
     ||!Number.isFinite(Date.parse(lease.expires_at))
     ||!(lease.candidate_order_sn===null||SN.test(lease.candidate_order_sn)))
    return result(false,'d11_round_acquire_unconfirmed');
+  onLease?.();
   const scope={accountId,leaseId:lease.lease_id,revision:lease.policy_revision,orderSn:lease.candidate_order_sn};
-  const deadline=Math.min(started+lease.work_budget_ms,Date.parse(lease.expires_at)-1000);
+  const deadline=Math.min(outerDeadline,started+lease.work_budget_ms,Date.parse(lease.expires_at)-1000);
   const within=()=>now()>=started&&now()<deadline;
   let writes=0,effects=0;
   const diagnostic=(stage,code,effect=null)=>{
    try{logDiagnostic({event:'d11_effect_diagnostic',stage,code:typeof code==='string'&&/^[a-z][a-z0-9_]{0,99}$/.test(code)?code:'unconfirmed',
     effect,account_id:accountId,remaining_ms:Math.max(0,Math.floor(deadline-now()))});}catch{/* Logging is never an operational dependency. */}
   };
-  const finish=async(code,r)=>{
+  const finish=async(code,r,missing)=>{
    try{
-    const f=await adapters.finishPreflight(scope,code);
+    const f=await adapters.finishPreflight(scope,code,deadline-now(),missing);
     if(f?.status==='finished')return {...r,leaseReleased:true,queueOutcome:code==='d11_label_available'?'complete':code==='d11_effect_requires_review'?'blocked':'pending'};
    }catch{}
    return result(false,'d11_round_finish_unconfirmed',{ordersWritten:writes,effects,leaseReleased:false,reconciliationRequired:true,orderSn:scope.orderSn});
@@ -52,7 +53,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
   // OAuth rotation is a separate round under the same lease. Acknowledged
   // rotation is not an order/label effect; ambiguous rotation halts only this account.
   try{
-   const a=await refresh({...scope,deadline});
+   const a=await refresh({...scope,deadline:deadline-5000});
    if(a?.ok===true&&a.code==='d11_oauth_refreshed')
     return finish('d11_oauth_refreshed',result(true,a.code,{oauthRefreshed:true}));
    if(a?.code==='cycle_refresh_or_discovery_uncertain')
@@ -117,13 +118,13 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    };
    const execute=(effect==='ship'?makeShip:makeLabel)({enabled,now,call,getEnv,adapters,reconcile});
    // Reserve Core final confirmation inside the existing round budget.
-   const effectDeadline=effect==='label'?deadline-5000:deadline;
+   const effectDeadline=deadline-5000;
    if(now()>=effectDeadline)return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
    const x=await execute({...scope,deadline:effectDeadline});
    diagnostic('executor',x?.code,effect);
    effects=x?.effects===0||x?.effects===1?x.effects:null;
    if(x?.reconciliationRequired===true||effects===null)
-    return finish('d11_effect_requires_review',result(false,'d11_round_effect_requires_review',{effects,reconciliationRequired:true}));
+    return finish('d11_effect_requires_review',result(false,'d11_round_effect_requires_review',{effects,reconciliationRequired:true}),x?.missing);
    if(effect==='label'&&x?.ok===true&&['label_attached','already_available'].includes(x.code)&&id(x.documentId))
     return finish('d11_label_available',result(true,x.code,{effects,documentId:x.documentId,orderSn:scope.orderSn}));
    return finish('d11_effect_pending',result(x?.ok===true||['document_task_created_check_later','document_processing'].includes(x?.code),
@@ -153,6 +154,10 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
   if(getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_cycle_disabled');
   if(competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true'))
    return result(false,'d11_competing_writer_enabled');
+  if(getEnv('SHOPEE_D11_BATCH_ENABLED')==='true'&&getEnv('SHOPEE_U03_HUB_ENABLED')==='true'
+    &&getEnv('SHOPEE_U03_ADMISSION_ENABLED')==='true'){
+   return runAccountBatch({adapters,round,now,getEnv});
+  }
   try{
    const p=await adapters.selectAccount();
    if(p?.status==='no_admitted_account')return result(true,'d11_no_admitted_account');
@@ -162,4 +167,40 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
    return {...r,accountId:p.accountId};
   }catch{return result(false,'d11_cycle_unconfirmed',{reconciliationRequired:true});}
  };
+}
+
+// A batch spends a single wall-clock budget. Core selects after acquisition
+// so the prior worker's lease excludes its account. Never fan out one lease.
+async function runAccountBatch({adapters,round,now,getEnv}){
+ const start=now(),outerDeadline=start+48000,seen=new Set(),running=new Set(),done=[];
+ const parallel=getEnv('SHOPEE_D11_PARALLEL_ACCOUNTS')==='2'?2:1;
+ let stop=false,estimate=15000;
+ try{
+  while(!stop&&seen.size<3&&now()>=start&&outerDeadline-now()>=estimate){
+   if(running.size>=parallel){await Promise.race(running);continue}
+   const p=await adapters.selectAccount(outerDeadline-now());
+   if(p?.status==='no_admitted_account')break;
+   if(p?.status!=='selected'||!id(p.accountId)||typeof p.discoveryTurn!=='boolean'
+      ||(!universalAdmission()&&legacy.has(p.accountId.toLowerCase()))){stop=true;break}
+   const key=p.accountId.toLowerCase();
+   if(stop||seen.has(key)||outerDeadline-now()<estimate)break;
+   seen.add(key);
+   const began=now();
+   let release;
+   const admitted=new Promise(resolve=>{release=resolve});
+   const task=Promise.resolve().then(()=>round({accountId:p.accountId,discoveryTurn:p.discoveryTurn,
+    outerDeadline,onLease:release})).catch(()=>null).then(r=>{
+     done.push(r);
+     estimate=Math.max(15000,now()-began+5000);
+     if(!r?.ok||!r.leaseReleased||r.reconciliationRequired)stop=true;
+   }).finally(()=>{running.delete(task);release()});
+   running.add(task);
+   await admitted;
+  }
+ }catch{stop=true}
+ await Promise.all(running);
+ const total=k=>done.every(r=>[0,1].includes(r?.[k]))?done.reduce((n,r)=>n+r[k],0):null;
+ return result(!stop,stop?'d11_batch_stopped':done.length?'d11_batch_finished':'d11_no_admitted_account',
+  {batch:true,rounds:done.length,ordersWritten:total('ordersWritten'),effects:total('effects'),
+   reconciliationRequired:done.some(r=>!r||r.reconciliationRequired||!r.leaseReleased)});
 }

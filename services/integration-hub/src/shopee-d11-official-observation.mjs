@@ -69,11 +69,11 @@ export function createD11OfficialObservation({
    &&Date.parse(s.leaseStartedAt)<=now()&&Date.parse(s.expiresAt)>now()+1000;
   try{
    if(!within())return fail('observation_budget_exhausted');
-   const s=await readScope(args);
+   const s=await readScope(Number.isFinite(deadline)?{...args,remainingMs:deadline-now()}:args);
    if(!within()||!valid(s))return fail('observation_scope_refused');
    const same=async()=>{
     if(!within())return false;
-    const p=await readScope(args);
+    const p=await readScope(Number.isFinite(deadline)?{...args,remainingMs:deadline-now()}:args);
     return within()&&valid(p)&&p.shopId===s.shopId&&p.orderSn===s.orderSn&&p.historyCutoff===s.historyCutoff
       &&p.leaseStartedAt===s.leaseStartedAt&&p.expiresAt===s.expiresAt;
    };
@@ -106,7 +106,7 @@ export function createD11OfficialObservation({
    if(now()-received>30000||!await same())return fail('observation_scope_changed');
    // Recorder must enforce the same scope atomically in the Core. No retry
    // on missing acknowledgement; an identical Raw alone is not a receipt.
-   const receipt=await recordObservation({p_account:accountId,p_lease:leaseId,p_revision:revision,
+   const receipt=await recordObservation({...(Number.isFinite(deadline)?{remainingMs:deadline-now()}:{}),p_account:accountId,p_lease:leaseId,p_revision:revision,
     p_shop:s.shopId,p_order:s.orderSn,p_hash:prepared.hash,p_payload:prepared.payload,
     p_request:prepared.requestId,p_started:new Date(started).toISOString(),p_received:new Date(received).toISOString()});
    if(prepared.terminal===true&&receipt?.status==='terminal_closed'&&UUID.test(receipt.observation_id??'')&&UUID.test(receipt.raw_id??''))

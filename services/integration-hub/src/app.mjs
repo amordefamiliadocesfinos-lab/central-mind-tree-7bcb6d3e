@@ -101,8 +101,8 @@ export async function handleRequest(
       const r=await (runD11??createD11ScheduledCycle({getEnv}))();
       const code=typeof r?.code==='string'&&/^[a-z][a-z0-9_]{0,99}$/.test(r.code)?r.code:'d11_cycle_unconfirmed';
       return json(r?.ok===true?200:409,{status:r?.ok===true?'ok':'blocked',code,
-        orders_written:[0,1].includes(r?.ordersWritten)?r.ordersWritten:null,
-        effects:[0,1].includes(r?.effects)?r.effects:null,
+        orders_written:(r?.batch===true?[0,1,2,3]:[0,1]).includes(r?.ordersWritten)?r.ordersWritten:null,
+        effects:(r?.batch===true?[0,1,2,3]:[0,1]).includes(r?.effects)?r.effects:null,
         queue_outcome:['pending','complete','blocked'].includes(r?.queueOutcome)?r.queueOutcome:null,
         reconciliation_required:r?.reconciliationRequired===true,physical_handoff_confirmed:false});
     }catch{return json(503,{status:'blocked',code:'d11_cycle_unconfirmed'});}

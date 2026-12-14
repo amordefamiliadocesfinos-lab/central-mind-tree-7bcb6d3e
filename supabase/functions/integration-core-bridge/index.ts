@@ -226,6 +226,7 @@ async function executeAction(payload: Record<string, unknown>) {
     const enabled = isD11BridgeActionEnabled(payload.action, (key: string) => Deno.env.get(key));
     return executeD11BridgeAction(core, payload, {
       enabled,
+      recoverWorkers: Deno.env.get("SHOPEE_D11_RECOVER_WORKERS") === "true",
       universalAdmission:
         Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true" && Deno.env.get("SHOPEE_U03_ADMISSION_ENABLED") === "true",
     });

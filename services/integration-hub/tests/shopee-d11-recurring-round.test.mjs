@@ -6,7 +6,7 @@ const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',L='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbb
 function fixture(){
  const f={calls:[],diagnostics:[],flag:'true',candidate:S,proof:{ok:true,code:'d11_preflight_verified_existing',accountId:A,orderSn:S,orderId:O,observationId:I,rawId:L,ordersWritten:0,effects:0,outcome:'pending',effectAuthorized:false},effect:'ship',response:{ok:true,code:'ship_order_api_acknowledged_not_collected',effects:1}};
  const maker=effect=>({reconcile})=>async scope=>{
-  f.calls.push(effect);
+  f.calls.push(effect);f.effectDeadline=scope.deadline;
   assert.equal((await reconcile({...scope,expectedOrderSn:S})).observationId,I);
   assert.equal((await reconcile({...scope,expectedOrderSn:S})).ok,false);
   if(f.throwEffect)throw Error('fixture');
@@ -120,4 +120,35 @@ test('SHO-F12 label executor leaves five seconds for Core queue confirmation wit
   makeLabel:()=>async q=>{passedDeadline=q.deadline;t=q.deadline-1;return {ok:true,code:'label_attached',documentId:O,effects:0};}});
  const r=await run({accountId:A});assert.equal(passedDeadline,N+43000);assert.ok(finishedAt<N+43000);
  assert.ok(t<N+48000);assert.equal(r.queueOutcome,'complete');assert.equal(r.physicalHandoffConfirmed,false);
+});
+
+test('D11 adaptive batch caps independent admissions, drains and stops on uncertainty',async()=>{
+ for(const mode of ['parallel','failure','repeat','slow']){
+  const ids=[A,L,I,O],started=[],active=new Set();
+  let t=N,max=0;
+  const cycle=createD11ScheduledCycle({
+   getEnv:k=>k==='SHOPEE_D11_PARALLEL_ACCOUNTS'?(mode==='parallel'?'2':'1'):
+    ['SHOPEE_D11_RECURRING_ENABLED','SHOPEE_U03_HUB_ENABLED','SHOPEE_U03_ADMISSION_ENABLED','SHOPEE_D11_BATCH_ENABLED'].includes(k)?'true':undefined,
+   now:()=>t,adapters:{selectAccount:async()=>({status:'selected',accountId:mode==='repeat'?A:ids[started.length],discoveryTurn:false})},
+   round:async({accountId,onLease,outerDeadline})=>{
+    assert.equal(outerDeadline,N+48000);
+    assert.ok(!active.has(accountId));active.add(accountId);started.push(accountId);
+    max=Math.max(max,active.size);onLease();
+    await new Promise(resolve=>setImmediate(resolve));
+    active.delete(accountId);
+    if(mode==='slow')t+=30000;
+    return {ok:mode!=='failure',effects:1,ordersWritten:0,leaseReleased:true,reconciliationRequired:mode==='failure'};
+   }});
+  const r=await cycle();
+  assert.equal(r.effects,mode==='parallel'?3:1);
+  assert.equal(r.reconciliationRequired,mode==='failure');
+  assert.equal(max,mode==='parallel'?2:1);
+  assert.equal(active.size,0);
+ }
+});
+
+test('ship reserves the same five seconds as label for finalization',async()=>{
+ const f=fixture();
+ assert.equal((await f.run({accountId:A})).ok,true);
+ assert.equal(f.effectDeadline,N+43000);
 });
