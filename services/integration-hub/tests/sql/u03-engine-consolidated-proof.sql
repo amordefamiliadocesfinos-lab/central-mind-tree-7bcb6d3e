@@ -650,6 +650,16 @@ SAVEPOINT f12_recovery;
 ROLLBACK TO SAVEPOINT f12_recovery;
 \echo SHO_F12_RECOVERY_78_PASS
 
+SAVEPOINT f12_commercial;
+\ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql
+\ir ../../../../drizzle/migrations/0070_sho_f12_jornada_continua.sql
+\ir ../../../../drizzle/migrations/0072_sho_f12_recovery.sql
+\ir ../../../../drizzle/migrations/0073_sho_f12_prioridade_comercial.sql
+\ir sho12-commercial-priority.sql
+ROLLBACK TO SAVEPOINT f12_commercial;
+\echo SHO_F12_COMMERCIAL_PRIORITY_PASS
+
+
 
 
 
