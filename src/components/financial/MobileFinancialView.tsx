@@ -1,6 +1,7 @@
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import { CreditCardsManagement } from './CreditCardsManagement';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
+import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
 import {remainingPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
@@ -111,6 +112,7 @@ export function MobileFinancialView({
   const purchaseProtected = Boolean(editing?.purchase_order_id);
   const dueDateEditable = canEditPurchaseDueDate(editing);
   const [creditEntry,setCreditEntry]=useState<FinancialEntry|null>(null);
+  const [historyEntry,setHistoryEntry]=useState<FinancialEntry|null>(null);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | null>(null);
   const [advancedEntry,setAdvancedEntry]=useState<FinancialEntry|null>(null);
   const [linkedContact,setLinkedContact]=useState<{id:string;name:string}|undefined>();
@@ -441,6 +443,7 @@ export function MobileFinancialView({
                   onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
                   onPay={() => setPaymentEntry(entry)}
                   onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
+                  onHistory={onRefreshEntries?()=>setHistoryEntry(entry):undefined}
                 />
               ))
             )}
@@ -593,6 +596,7 @@ export function MobileFinancialView({
         </SheetContent>
       </Sheet>
 
+      {historyEntry&&<HistoricalPurchaseSettlementDialog entry={historyEntry} onClose={()=>setHistoryEntry(null)} onApplied={()=>onRefreshEntries?.()}/>}
       {creditEntry&&<SupplierCreditDialog entry={creditEntry} onClose={()=>setCreditEntry(null)} onApplied={()=>onRefreshEntries?.()}/>}
       {/* Payment dialog */}
       {paymentEntry && (
@@ -721,13 +725,14 @@ function MaisView({ onOpen }: { onOpen: (s: SubSection) => void }) {
 }
 
 function EntryCard({
-  entry, onEdit, onDelete, onPay,onCredit,
+  entry, onEdit, onDelete, onPay,onCredit,onHistory,
 }: {
   entry: FinancialEntry;
   onEdit: () => void;
   onDelete: () => void;
   onPay: () => void;
   onCredit?:()=>void;
+  onHistory?:()=>void;
 }) {
   const status = getEntryStatus(entry);
   const isReceber = entry.type === 'receber';
@@ -741,7 +746,7 @@ function EntryCard({
         <div className="flex-1 min-w-0" onClick={onEdit}>
           <div className="flex items-center gap-1.5 mb-0.5">
             <Badge className={cn('text-[9px] py-0 h-4 px-1.5', STATUS_COLORS[status])}>
-              {supplierCredit(entry)>0?'Liquidada por crédito':STATUS_LABELS[status]}
+              {Number(entry.value_historical_settlement??0)>0?'Quitada por histórico':supplierCredit(entry)>0?'Liquidada por crédito':STATUS_LABELS[status]}
             </Badge>
             <span className="text-[10px] text-muted-foreground">
               Vence {format(parseISO(entry.due_date), 'dd/MM', { locale: ptBR })}
@@ -758,7 +763,8 @@ function EntryCard({
           )}>
             {isReceber ? '+' : '−'} {formatCurrency(entry.value)}
           </div>
-          {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
+          {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">Quitação histórica · sem nova movimentação</p>}
+                          {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
           {entry.value_paid > 0 && status !== 'pago' && (
             <div className="text-[10px] text-muted-foreground">
               Pago {formatCurrency(entry.value_paid)} • Resta {formatCurrency(remaining)}
@@ -777,6 +783,7 @@ function EntryCard({
                 <CheckCircle2 className="h-4 w-4 mr-2" /> Registrar pagamento
               </DropdownMenuItem>
             )}
+            {onHistory&&(canRecognizeHistoricalPurchase(entry)||Number(entry.value_historical_settlement??0)>0)&&<DropdownMenuItem onClick={onHistory}>{Number(entry.value_historical_settlement??0)>0?'Reverter quitação histórica':'Regularizar quitação histórica'}</DropdownMenuItem>}
             {status!=='pago'&&entry.type==='pagar'&&entry.purchase_order_id&&onCredit&&<DropdownMenuItem onClick={onCredit}>Compensar crédito do fornecedor</DropdownMenuItem>}
             {financialOriginLinks(entry).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
             <DropdownMenuItem onClick={onEdit}>

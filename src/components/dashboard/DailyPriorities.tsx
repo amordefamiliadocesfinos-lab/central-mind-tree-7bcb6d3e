@@ -1,3 +1,4 @@
+import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -130,7 +131,7 @@ export function DailyPriorities() {
       // 3. Cobranças pendentes (a receber vencidas)
       const { data: receivables } = await supabase
         .from('financial_entries')
-        .select('id, description, due_date, value, value_paid, contact_id')
+        .select('id, description, due_date, value, value_paid, value_supplier_credit, value_historical_settlement, contact_id')
         .eq('type', 'receber')
         .gte('due_date', OPERATIONAL_START_DATE)
         .lt('due_date', todayStr)
@@ -153,7 +154,7 @@ export function DailyPriorities() {
         if (!r.due_date) return;
         const daysLate = differenceInDays(today, parseISO(r.due_date));
         if (daysLate <= 0) return;
-        const pendente = Number(r.value) - Number(r.value_paid || 0);
+        const pendente = remainingPrincipal(r);
         if (pendente <= 0) return;
         const clientName = contactMap.get(r.contact_id) || r.description || 'Cliente';
         collected.push({

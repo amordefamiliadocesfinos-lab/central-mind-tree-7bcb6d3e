@@ -258,7 +258,7 @@ export default function Dashboard() {
       // Variations scheduled
       supabase.from('digital_variations').select('id, status, scheduled_date'),
       // Financial entries
-      supabase.from('financial_entries').select('id, type, value, value_paid, value_supplier_credit, due_date, payment_date').gte('due_date', OPERATIONAL_START_DATE),
+      supabase.from('financial_entries').select('id, type, value, value_paid, value_supplier_credit, value_historical_settlement, due_date, payment_date').gte('due_date', OPERATIONAL_START_DATE),
       // Receita realizada no mês: somente movimentações financeiras efetivamente recebidas.
       supabase.from('financial_movements').select('value, financial_entries!inner(type)').eq('financial_entries.type', 'receber').gte('movement_date', monthStart).lte('movement_date', monthEnd),
       // Accounts

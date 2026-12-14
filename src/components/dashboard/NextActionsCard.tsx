@@ -38,7 +38,7 @@ export function NextActionsCard() {
 
     const [accountsR, entriesR, ordersR, productionOrdersR, tasksR] = await Promise.all([
       supabase.from('financial_accounts').select('current_balance').eq('is_active', true),
-      supabase.from('financial_entries').select('type, value, value_paid, value_supplier_credit, due_date, payment_date'),
+      supabase.from('financial_entries').select('type, value, value_paid, value_supplier_credit, value_historical_settlement, due_date, payment_date'),
       supabase.from('orders').select('id, operational_status, due_date, created_at, total_value').is('deleted_at', null).gte('created_at', OPERATIONAL_START_DATE),
       supabase.from('production_orders').select('id, status, scheduled_date, created_at').gte('created_at', OPERATIONAL_START_DATE),
       supabase.from('tasks').select('id, status, due_date').is('deleted_at', null),
