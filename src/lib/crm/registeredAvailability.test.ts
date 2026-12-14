@@ -512,6 +512,29 @@ async function run(){
  const displayReader:AvailabilityReader={...namedReader,catalog:async()=>[alfajor,displayProduct],variants:async id=>id===alfajor.id?[white,dark]:[],presentations:async()=>[displayA,displayB],snapshot:async id=>{assert(id===displayProduct.id,'qualified product selected');return displayStock;}};
  const namedDisplay=await prepareRegisteredAvailability('Estoque da apresentação Display com 20 — Pé de Moça Artesanal 35g',displayReader);
  assert(namedDisplay?.reason.includes('5 apresentações completas'),'duplicate presentation name can be qualified by exact product without price conversion');
+ // Authorized commercial equivalents: preserve whole packs and base-tier counts.
+ const kit36={...simple,id:'authorized-kit36',name:'Alfajor 60g — Branco 36',commercial_unit_label:'kit',conversion_factor:36};
+ const equivalentReader:AvailabilityReader={...b02Reader,presentations:async()=>[kit36,mix]};
+ const kitPrice=await prepareRegisteredAvailability('Estoque e preço de 6 da apresentação Alfajor 60g — Branco 36',equivalentReader);
+ assert(kitPrice?.reason.includes('6 apresentação(ões) a R$ 62,00')&&kitPrice.reason.includes('12 bandejas equivalentes')&&kitPrice.reason.includes('R$ 372,00'),'kit price uses the 12-tray tier, not six packs');
+ const kitBudget=await prepareRegisteredAvailability('Orçamento de R$ 372 para a apresentação Alfajor 60g — Branco 36',equivalentReader);
+ assert(kitBudget?.reason.includes('6 apresentações completas a R$ 62,00')&&kitBudget.reason.includes('subtotal R$ 372,00'),'whole packs with base tier');
+ const kitDraft=await prepareRegisteredAvailability('Proposta de 6 da apresentação Alfajor 60g — Branco 36',equivalentReader);
+ assert(kitDraft?.reason.includes('Preço por apresentação: R$ 62,00')&&kitDraft.reason.includes('Subtotal dos produtos: R$ 372,00')&&kitDraft.reason.includes('Chocolate Branco: 216 un.'),'draft preserves physical and commercial quantity');
+ const weightedMixQuestion='Proposta com orçamento de R$ 341 para as apresentações Alfajor 60g — Branco 36; Bandeja mista';
+ const weightedMix=await prepareRegisteredAvailability(weightedMixQuestion,equivalentReader);
+ assert(weightedMix?.reason.includes('Quantidade comercial: 1\n')&&weightedMix.reason.includes('Quantidade comercial: 9\n')&&weightedMix.reason.includes('Subtotal da linha: R$ 62,00')&&weightedMix.reason.includes('Subtotal da linha: R$ 279,00')&&weightedMix.reason.includes('Subtotal dos produtos: R$ 341,00')&&weightedMix.reason.includes('Quantidade equivalente para faixa item 1: 11; item 2: 11'),'same master mixed packs share weighted tier');
+ const weightedBoundary=await prepareRegisteredAvailability(weightedMixQuestion.replace('341','340,99'),equivalentReader);
+ assert(weightedBoundary?.reason.includes('Subtotal dos produtos: R$ 320,00')&&weightedBoundary.reason.includes('Quantidade comercial: 8\n'),'one cent below tier boundary');
+ const kit30={...unitPresentation,id:'authorized-kit30',name:'Trufa brigadeiro kit 30',commercial_unit_label:'kit',conversion_factor:30};
+ const equivalentTrufaReader:AvailabilityReader={...distinctReader,presentations:async()=>[kit36,kit30,unitPresentation]};
+ const trufaKit=await prepareRegisteredAvailability('Proposta de 2 da apresentação Trufa brigadeiro kit 30',equivalentTrufaReader);
+ assert(trufaKit?.reason.includes('Preço por apresentação: R$ 39,00')&&trufaKit.reason.includes('Subtotal dos produtos: R$ 78,00'),'unit table correctly applies to whole kit');
+ const differentPackMix=await prepareRegisteredAvailability('Proposta com orçamento de R$ 150 para as apresentações Alfajor 60g — Branco 36; Trufa brigadeiro kit 30',equivalentTrufaReader);
+ assert(differentPackMix?.reason.includes('Subtotal da linha: R$ 70,00')&&differentPackMix.reason.includes('Subtotal da linha: R$ 78,00')&&differentPackMix.reason.includes('Subtotal dos produtos: R$ 148,00'),'distinct families use independent weighted tiers');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,{...kit36,conversion_factor:6},1,[alfajor.id],'2026-12-14').includes('R$'),'non-equivalent tasting pack remains unpriced');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,kit36,1,[other.id],'2026-12-14').includes('R$'),'unapproved cross-master composition not priced');
+ assert(!describePresentationPriceReference([expired],alfajor,kit36,1,[alfajor.id],'2026-12-14').includes('R$'),'expired table not revived by equivalence');
  console.log('registeredAvailability.test: OK');
 }
 run();
