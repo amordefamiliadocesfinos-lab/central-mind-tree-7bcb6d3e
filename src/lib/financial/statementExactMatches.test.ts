@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact} from './statementExactMatches.ts';
+import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact,distinctDailyBankFact,distinctDailyBatchRows} from './statementExactMatches.ts';
 const candidate=(id:string,value:string,extra:Record<string,unknown>={})=>({id,entryId:'e-'+id,mode:'movement' as const,date:'2026-12-01',value,accountId:'bank',eligible:true,description:'Movimento',...extra});
 const row=(id:string,value:number,candidates:ReturnType<typeof candidate>[],status='duplicada')=>({id,value,date:'2026-12-01',status,candidates});
 test('five unique exact movements are suggested, even with unrelated blocked obligations',()=>{
@@ -51,3 +51,19 @@ test('exact total or unpaid remainder still requires review, even with larger ob
  assert.equal(hasExistingStatementFact(123.76,[{value:'520.29',value_paid:'396.54'}],0),false);
  assert.equal(hasExistingStatementFact(123.76,[],0),false);
 });
+
+{
+ const account='bank', row={externalId:'daily-2',date:'2026-12-11'}, entry={id:'entry',account_id:account,lifecycle_status:'active',is_conciliated:true,import_source:'extrato_arquivo',value:'0.35',value_paid:'0.35',value_supplier_credit:0,due_date:'2026-12-10',payment_date:'2026-12-10'};
+ const m={id:'move',entry_id:entry.id,account_id:account,value:'0.35',movement_date:'2026-12-10',import_hash:'a'.repeat(64),import_source:'extrato_arquivo',import_file_type:'csv',imported_at:'2026-12-10',import_external_id:'daily-1'};
+ const check=(r=row,e=entry,movements=[m],format='csv',linked=new Set<string>())=>distinctDailyBankFact(r,e,movements,account,format,linked);
+ assert.equal(check(),true);
+ assert.equal(check({...row,externalId:'daily-1'}),false);
+ assert.equal(check({...row,date:m.movement_date}),false);
+ assert.equal(check(row,entry,[{...m,import_hash:''}]),false);
+ assert.equal(check(row,entry,[m,m]),false);
+ assert.equal(check(row,entry,[m],'ofx'),false);
+ assert.equal(check(row,entry,[m],'csv',new Set([m.id])),false);
+ assert.equal(distinctDailyBatchRows(row,{externalId:'daily-1',date:m.movement_date},'csv'),true);
+ assert.equal(distinctDailyBatchRows(row,{externalId:'daily-1',date:row.date},'csv'),false);
+ assert.equal(distinctDailyBatchRows(row,{...row,date:m.movement_date},'csv'),false);
+}
