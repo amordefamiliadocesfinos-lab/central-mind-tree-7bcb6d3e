@@ -90,13 +90,16 @@ BEGIN
   -- Preserve active-entry visibility for normal users.
   EXECUTE format('CREATE POLICY fin_mc_select ON public.%I FOR SELECT TO authenticated USING (public.fin_mc_can_access(context_id,false)%s)',t,
    CASE WHEN t='financial_entries' THEN ' AND lifecycle_status = ''active''' ELSE '' END);
-  -- No generic direct mutation for new contexts in this candidate.
-  -- Financial writes will be enabled by scoped writers after their validation.
+  -- Preserve the existing business UI mutation contract only for explicitly
+  -- authorized business members; no generic writes in the new contexts.
+  EXECUTE format('CREATE POLICY fin_mc_business_insert ON public.%I FOR INSERT TO authenticated WITH CHECK (context_id=%L::uuid AND public.fin_mc_can_access(context_id,true))',t,'10000000-0000-4000-8000-000000000001');
+  EXECUTE format('CREATE POLICY fin_mc_business_update ON public.%I FOR UPDATE TO authenticated USING (context_id=%L::uuid AND public.fin_mc_can_access(context_id,true)) WITH CHECK (context_id=%L::uuid AND public.fin_mc_can_access(context_id,true))',t,'10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001');
+  EXECUTE format('CREATE POLICY fin_mc_business_delete ON public.%I FOR DELETE TO authenticated USING (context_id=%L::uuid AND public.fin_mc_can_access(context_id,true))',t,'10000000-0000-4000-8000-000000000001');
   EXECUTE format('CREATE TRIGGER fin_mc_context_immutable BEFORE UPDATE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.fin_mc_prevent_context_change()',t);
  END LOOP;
 END $$;
--- Intentionally NO INSERT/UPDATE/DELETE policies: not deployable until
--- company and new context writers/consumers are migrated and regression-tested.
+-- Only business-member CRUD policies are present. New contexts use scoped writers.
+-- Not deployable until all company consumers and privileged paths are migrated.
 -- G3 remains unchanged. SECURITY DEFINER gateway and derived relations not yet scoped:
 -- do not insert real personal data or activate this candidate on production.
 
