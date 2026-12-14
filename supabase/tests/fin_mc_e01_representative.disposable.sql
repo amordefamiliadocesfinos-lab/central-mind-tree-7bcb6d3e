@@ -43,6 +43,7 @@ END $$;
 \ir ../../docs/architecture/proposals/FIN_MC_E01_CORPORATE_REMAINING_SCOPE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_UNIVERSAL_REMAINING_SCOPE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_FINAL_DIRECT_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_G3_AUTHORITY_SCOPE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_MANUAL_OBLIGATION_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_IMPORT_NEW_FACTS_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_RECONCILIATION_NAO_APLICAR.sql
@@ -62,6 +63,18 @@ DO $$
 DECLARE ctx uuid:='10000000-0000-4000-8000-000000000002'; acc uuid:='30000000-0000-4000-8000-000000000002'; cat uuid:='40000000-0000-4000-8000-000000000002'; req uuid:='70000000-0000-4000-8000-000000000001'; res jsonb; entry_id uuid;
 BEGIN
  IF (SELECT count(*) FROM public.financial_accounts)<>1 OR EXISTS(SELECT 1 FROM public.financial_entries) THEN RAISE EXCEPTION 'family visibility invalid'; END IF;
+ BEGIN
+  PERFORM public.list_fin_bank_account_management();
+  RAISE EXCEPTION 'family administrator inherited corporate banking';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM public.list_fin_credit_card_management();
+  RAISE EXCEPTION 'family administrator inherited corporate cards';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM public.record_fin_bank_account_observation('30000000-0000-4000-8000-000000000001',current_date-2,'fixture',80,'end_of_day');
+  RAISE EXCEPTION 'family administrator wrote corporate observation';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  res:=public.fin_mc_record_manual_obligation_v1(ctx,req,'pagar','Family obligation',30,current_date-2,acc,cat);
  entry_id:=(res->>'entry_id')::uuid;
  IF res->>'replayed'<>'false' THEN RAISE EXCEPTION 'manual writer did not create'; END IF;
@@ -80,5 +93,22 @@ BEGIN
   RAISE EXCEPTION 'family data accepted by legacy observation';
  EXCEPTION WHEN foreign_key_violation THEN NULL; END;
 END $$;
+-- Verify existing G3 capability cannot become a context bypass, even if the
+-- fixture explicitly gives the family administrator a capability.
+INSERT INTO public.app_admin_capabilities(auth_user_id,capability) VALUES ('20000000-0000-4000-8000-000000000002','finance_g3_owner');
+DO $$ BEGIN
+ PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
+ IF fin_e3_card_private.session_admin() OR fin_e3_card_private.owner_capability_id() IS NOT NULL THEN RAISE EXCEPTION 'G3 inherited by family administrator'; END IF;
+ PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000001',true);
+ IF NOT fin_e3_card_private.session_admin() OR fin_e3_card_private.owner_capability_id() IS NULL THEN RAISE EXCEPTION 'corporate G3 authority lost'; END IF;
+ PERFORM set_config('fixture.jwt','{"role":"authenticated","client_id":"90000000-0000-4000-8000-000000000001"}',true);
+ IF fin_e3_card_private.session_admin() OR fin_e3_card_private.owner_capability_id() IS NOT NULL THEN RAISE EXCEPTION 'OAuth inherited human G3'; END IF;
+ PERFORM set_config('fixture.jwt','{"role":"authenticated"}',true);
+END $$;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ IF jsonb_array_length(public.list_fin_bank_account_management())<>1 THEN RAISE EXCEPTION 'business banking availability lost'; END IF;
+END $$;
+RESET ROLE;
 \echo FIN-MC representative integrated test passed
 ROLLBACK;
