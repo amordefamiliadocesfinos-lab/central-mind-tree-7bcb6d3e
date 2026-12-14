@@ -151,5 +151,57 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
+
+-- V1.2: scope contract for standard bank/card imports, independent of G3.
+ALTER TABLE public.financial_accounts ADD COLUMN type text NOT NULL DEFAULT 'banco';
+INSERT INTO public.financial_accounts(id,current_balance,context_id,is_active,type)
+VALUES ('30000000-0000-4000-8000-000000000003',0,'10000000-0000-4000-8000-000000000002',true,'cartao');
+\ir ../docs/architecture/proposals/FIN_MC_E01_IMPORT_SCOPE_NAO_APLICAR.sql
+UPDATE public.financial_context_members SET active=true WHERE auth_user_id='20000000-0000-4000-8000-000000000002';
+INSERT INTO fin_mc_private.agent_import_grants(agent_id,context_id,account_id,granted_by,allow_bank)
+VALUES ('80000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002',true);
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000002',true);
+DO $$ DECLARE bank jsonb; card jsonb; BEGIN
+ bank:=public.fin_mc_import_scope_v1('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','bank');
+ card:=public.fin_mc_import_scope_v1('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000003','card');
+ IF bank->>'authorization_confirmed'<>'true' OR card->>'policy'<>'standard' OR bank->>'writer_enabled'<>'false' THEN RAISE EXCEPTION 'standard eligibility failed'; END IF;
+ BEGIN
+  PERFORM public.fin_mc_import_scope_v1('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000001','bank');
+  RAISE EXCEPTION 'cross account authorized'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM public.fin_mc_import_scope_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','bank');
+  RAISE EXCEPTION 'G3 company accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM public.fin_mc_import_scope_v1('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000003','bank');
+  RAISE EXCEPTION 'wrong origin accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ IF has_schema_privilege('authenticated','fin_mc_private','USAGE') OR has_function_privilege('authenticated','fin_mc_private.import_scope(uuid,uuid,text,uuid)','EXECUTE') THEN RAISE EXCEPTION 'agent identity injectable'; END IF;
+END $$;
+SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000003',true);
+DO $$ BEGIN
+ BEGIN
+  PERFORM public.fin_mc_import_scope_v1('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','bank');
+  RAISE EXCEPTION 'viewer authorized'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+-- This fixture invokes the private helper as trusted backend, not as actual ChatGPT.
+DO $$ DECLARE result jsonb; BEGIN
+ result:=fin_mc_private.import_scope('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','bank','80000000-0000-4000-8000-000000000001');
+ IF result->>'authorization_confirmed'<>'true' THEN RAISE EXCEPTION 'authorized agent denied'; END IF;
+ BEGIN
+  PERFORM fin_mc_private.import_scope('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','bank','80000000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'unknown agent accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM fin_mc_private.import_scope('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000003','card','80000000-0000-4000-8000-000000000001');
+  RAISE EXCEPTION 'ungranted card accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+UPDATE fin_mc_private.agent_import_grants SET active=false;
+DO $$ BEGIN
+ BEGIN
+  PERFORM fin_mc_private.import_scope('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','bank','80000000-0000-4000-8000-000000000001');
+  RAISE EXCEPTION 'revoked agent accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ IF (SELECT count(*) FROM public.financial_entries)<>5 OR (SELECT count(*) FROM public.financial_movements)<>2 OR (SELECT sum(current_balance) FROM public.financial_accounts)<>300 THEN RAISE EXCEPTION 'scope changed financial facts'; END IF;
+END $$;
+
 ROLLBACK;
 \echo FIN-MC E01 disposable foundation checks passed
