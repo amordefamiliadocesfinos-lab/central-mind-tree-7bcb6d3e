@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {handleRequest} from '../src/app.mjs';
 import {createD11RecurringRound,createD11ScheduledCycle} from '../src/shopee-d11-recurring-round.mjs';
 const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',L='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',I='cccccccc-cccc-4ccc-8ccc-cccccccccccc',O='dddddddd-dddd-4ddd-8ddd-dddddddddddd',S='D11SYNTHETIC1',N=Date.parse('2026-11-28T12:00:00Z');
-function fixture(){
+function fixture({probe}={}){
  const f={calls:[],diagnostics:[],flag:'true',candidate:S,proof:{ok:true,code:'d11_preflight_verified_existing',accountId:A,orderSn:S,orderId:O,observationId:I,rawId:L,ordersWritten:0,effects:0,outcome:'pending',effectAuthorized:false},effect:'ship',response:{ok:true,code:'ship_order_api_acknowledged_not_collected',effects:1}};
  const maker=effect=>({reconcile})=>async scope=>{
   f.calls.push(effect);
@@ -15,6 +15,7 @@ function fixture(){
  f.run=createD11RecurringRound({enabled:true,intakeCommitEnabled:true,now:()=>N,getEnv:k=>k==='SHOPEE_D11_RECURRING_ENABLED'?f.flag:undefined,
   adapters:{acquirePreflight:async()=>{f.calls.push('acquire');return {status:'acquired',channel_account_id:A,lease_id:L,policy_revision:1,work_budget_ms:48000,expires_at:new Date(N+120000).toISOString(),candidate_order_sn:f.candidate};},
    finishPreflight:async(s,code)=>{f.calls.push(code);assert.equal(s.leaseId,L);return f.loseFinish?null:{status:'finished'};},
+   ...(probe?{tryFinishAvailable:async s=>{f.calls.push('probe');assert.equal(s.leaseId,L);assert.equal(s.orderSn,S);assert.ok(s.remainingMs>=5000);return probe();}}:{}),
    readEffectScope:async s=>{assert.equal(s.observationId,I);return s.effect===f.effect?{status:'effect_scope',effect:s.effect}:null;}},
   refresh:async()=>f.oauth??{ok:true,code:'d11_oauth_current'},
   preflight:async()=>{f.calls.push('preflight');return f.proof;},
@@ -148,4 +149,32 @@ test('SHO-F12 private HTTP response reports two microcycles without inventing qu
  assert.equal(r.status,200);
  assert.deepEqual(JSON.parse(r.body),{status:'ok',code:'d11_microcycles_completed',orders_written:2,effects:0,
   queue_outcome:null,rounds:2,reconciliation_required:false,physical_handoff_confirmed:false});
+});
+
+test('SHO-F12 confirmed canonical PDF closes the integration queue without repeating label transport',async()=>{
+ const f=fixture({probe:()=>({status:'finished'})});f.effect='label';
+ const r=await f.run({accountId:A});
+ assert.equal(r.code,'already_available');assert.equal(r.effects,0);assert.equal(r.queueOutcome,'complete');
+ assert.equal(r.leaseReleased,true);assert.equal(r.physicalHandoffConfirmed,false);
+ assert.deepEqual(f.calls,['acquire','preflight','probe']);
+});
+test('SHO-F12 definitive refusal preserves normal label processing and independent validation',async()=>{
+ const f=fixture({probe:()=>({status:'refused'})});f.effect='label';
+ f.response={ok:false,code:'document_task_created_check_later',effects:1};
+ const r=await f.run({accountId:A});
+ assert.equal(r.queueOutcome,'pending');assert.equal(r.effects,1);
+ assert.deepEqual(f.calls,['acquire','preflight','probe','label','d11_effect_pending']);
+});
+test('SHO-F12 unknown conditional completion stops without label replay or second finish',async()=>{
+ for(const probe of [()=>({status:'unconfirmed'}),()=>{throw Error('transport');}]){
+  const f=fixture({probe});f.effect='label';
+  const r=await f.run({accountId:A});
+  assert.equal(r.leaseReleased,false);assert.equal(r.reconciliationRequired,true);assert.equal(r.effects,0);
+  assert.deepEqual(f.calls,['acquire','preflight','probe']);
+ }
+});
+test('SHO-F12 conditional PDF recovery never runs for shipment',async()=>{
+ const f=fixture({probe:()=>{throw Error('must not run');}});
+ await f.run({accountId:A});
+ assert.deepEqual(f.calls,['acquire','preflight','ship','d11_effect_pending']);
 });

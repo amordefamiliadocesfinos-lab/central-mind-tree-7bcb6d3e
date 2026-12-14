@@ -109,6 +109,23 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
     diagnostic('scope',within()?'d11_round_effect_not_eligible':'d11_round_budget_exhausted');
     return finish('d11_effect_pending',result(false,'d11_round_effect_not_eligible'));
    }
+   // A previous private label commit may have reached Core after the Hub
+   // stopped waiting. Use the existing conditional finish with a fresh
+   // observation, before downloading or claiming another label.
+   if(effect==='label'&&typeof adapters.tryFinishAvailable==='function'&&deadline-now()>=15000){
+    let recovered;
+    try{recovered=await adapters.tryFinishAvailable({...scope,remainingMs:deadline-now()-10000});}
+    catch{recovered={status:'unconfirmed'};}
+    diagnostic('label_completion_probe',recovered?.status==='finished'?'d11_label_recovered':
+     recovered?.status==='refused'?'d11_label_not_yet_confirmed':
+     recovered?.status==='not_attempted'?'d11_label_probe_not_attempted':'d11_label_probe_unconfirmed','label');
+    if(recovered?.status==='finished')return result(true,'already_available',{orderSn:scope.orderSn,leaseReleased:true,queueOutcome:'complete'});
+    if(!['refused','not_attempted'].includes(recovered?.status))
+     return result(false,'d11_round_finish_unconfirmed',{orderSn:scope.orderSn,leaseReleased:false,reconciliationRequired:true});
+    // A definite refusal does not authorize any effect. Continue only through
+    // the existing executor's independent scope, fiscal and claim checks.
+    if(deadline-now()<=5000)return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
+   }
    // Pass the already verified result, not another expensive read/observation.
    // Both executors independently recheck receipt and live detail before any
    // claim, transport, or attachment.
