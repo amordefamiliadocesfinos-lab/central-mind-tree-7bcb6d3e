@@ -458,6 +458,188 @@ END $r1133$;
 ROLLBACK TO SAVEPOINT r1133;
 \echo SHO_F12_R1133_EFFECT_WINDOW_PASS
 
+-- SHO-F12: exact 0069 selection, synthetic attempt records only (no external POST).
+SAVEPOINT f12_completion;
+\ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql
+\ir ../../../../drizzle/migrations/0069_sho_f12_prioridade_conclusao_etiquetas.sql
+SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
+DO $f12_completion$
+DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; b uuid:='f81cb160-badf-4382-863e-b8fd78bdfe7a';
+ x jsonb; cfg jsonb; shop bigint; other_shop bigint; fixture_account uuid; l uuid; sn text; oid uuid; base timestamptz:=clock_timestamp();
+BEGIN
+ cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',true,'label',true,'refresh',false),
+ 'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-120,
+ 'expires_at','infinity','fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff',
+ 'shipping_evidence_ref','fixture/logistics','document_type','NORMAL_AIR_WAYBILL');
+ SET LOCAL ROLE authenticated;
+ x:=public.append_shopee_cycle_policy_revision(a,1,gen_random_uuid(),'configure',cfg,'fixture/f12completion');
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'policy failed %',x; END IF;
+ shop:=(public.admit_shopee_cycle_policy(a,'label')->>'shop_id')::bigint;
+ other_shop:=(public.read_shopee_engine_scope(b)->>'shop_id')::bigint;
+ IF shop IS NULL OR other_shop IS NULL THEN RAISE EXCEPTION 'fixture scope missing'; END IF;
+ UPDATE public.shopee_cycle_orders SET state='complete' WHERE channel_account_id=a AND state='pending';
+ UPDATE public.shopee_cycle_state SET d11_next_discovery=false WHERE channel_account_id=a;
+ INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state,last_checked_at) VALUES
+ (a,'F12NORMAL1','pending',base-interval '70 minutes'),
+ (a,'F12SHIPPED','pending',base-interval '50 minutes'),
+ (a,'F12TASKPDF','pending',base-interval '10 minutes'),
+ (a,'F12UNSEEN1','pending',base-interval '140 minutes'),
+ (a,'F12BLOCKED','blocked',base-interval '200 minutes'),
+ (a,'F12FOREIGN','pending',base-interval '5 minutes'),
+ (a,'F12DELETED','pending',base-interval '5 minutes'),
+ (a,'F12UNCERTAIN','pending',base-interval '5 minutes');
+ -- Disposable fixtures intentionally seed ledger evidence; no production writer.
+ FOREACH sn IN ARRAY ARRAY['F12SHIPPED','F12TASKPDF','F12BLOCKED','F12FOREIGN','F12DELETED','F12UNCERTAIN'] LOOP
+  fixture_account:=CASE WHEN sn='F12FOREIGN' THEN b ELSE a END;
+  INSERT INTO public.orders(channel_account_id,order_number,channel,sale_origin,status,operational_status,deleted_at)
+  VALUES(fixture_account,sn,'shopee','shopee_open_platform','pendente','todo',CASE WHEN sn='F12DELETED' THEN base ELSE NULL END)
+  RETURNING id INTO oid;
+  IF sn='F12SHIPPED' THEN
+   INSERT INTO public.shopee_shipping_arrangement_attempts(channel_account_id,order_id,shop_id,order_sn,package_number,request_hash,state,resolved_at,outcome_source)
+   VALUES(a,oid,shop,sn,'PKG1',repeat('a',64),'succeeded',base-interval '50 minutes','api_success');
+  ELSE
+   INSERT INTO public.shopee_shipping_document_attempts(channel_account_id,order_id,shop_id,order_sn,package_number,document_type,request_hash,state,resolved_at,outcome_source)
+   VALUES(fixture_account,oid,CASE WHEN sn='F12FOREIGN' THEN other_shop ELSE shop END,sn,'PKG1','NORMAL_AIR_WAYBILL',repeat('b',64),
+   CASE WHEN sn='F12UNCERTAIN' THEN 'uncertain' ELSE 'succeeded' END,base-interval '10 minutes',
+   CASE WHEN sn='F12UNCERTAIN' THEN 'transport_uncertain' ELSE 'api_success' END);
+  END IF;
+ END LOOP;
+ -- Old ordinary work is never displaced beyond the finite age bonus.
+ -- Afterwards a task wins over organized shipment and ordinary checked work.
+ FOREACH sn IN ARRAY ARRAY['F12UNSEEN1','F12TASKPDF','F12SHIPPED','F12NORMAL1'] LOOP
+  SET LOCAL ROLE service_role;
+  x:=public.acquire_shopee_engine_preflight(a);
+  RESET ROLE;
+  IF x->>'status' IS DISTINCT FROM 'acquired' OR x->>'candidate_order_sn' IS DISTINCT FROM sn THEN
+   RAISE EXCEPTION 'completion selection expected % got %',sn,x; END IF;
+  l:=(x->>'lease_id')::uuid;
+  SET LOCAL ROLE service_role;
+  IF public.acquire_shopee_engine_preflight(a)->>'status' IS DISTINCT FROM 'busy' THEN RAISE EXCEPTION 'duplicate lease'; END IF;
+  x:=public.finish_shopee_d11_preflight(a,l,2,sn,'d11_effect_pending');
+  RESET ROLE;
+  IF x->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'release failed %',x; END IF;
+  UPDATE public.shopee_cycle_state SET d11_next_discovery=false WHERE channel_account_id=a;
+ END LOOP;
+ -- Finite age bonus: sufficiently old ordinary work wins even if a label
+ -- remains pending. The priority does not depend on a claim or new observation.
+ UPDATE public.shopee_cycle_orders SET last_checked_at=base-interval '3 hours' WHERE channel_account_id=a AND order_sn='F12NORMAL1';
+ UPDATE public.shopee_cycle_orders SET last_checked_at=base-interval '10 minutes' WHERE channel_account_id=a AND order_sn='F12TASKPDF';
+ SET LOCAL ROLE service_role;
+ x:=public.acquire_shopee_engine_preflight(a);
+ RESET ROLE;
+ IF x->>'candidate_order_sn' IS DISTINCT FROM 'F12NORMAL1' THEN RAISE EXCEPTION 'finite aging failed %',x; END IF;
+ l:=(x->>'lease_id')::uuid;
+ SET LOCAL ROLE service_role;
+ x:=public.finish_shopee_d11_preflight(a,l,2,'F12NORMAL1','d11_effect_pending');
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'release failed %',x; END IF;
+ -- Actual next turn remains discovery with no processing candidate.
+ SET LOCAL ROLE service_role;
+ x:=public.acquire_shopee_engine_preflight(a);
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'acquired' OR x->>'candidate_order_sn' IS NOT NULL THEN RAISE EXCEPTION 'discovery changed %',x; END IF;
+ IF (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn='F12BLOCKED') IS DISTINCT FROM 'blocked' THEN RAISE EXCEPTION 'blocked changed'; END IF;
+END $f12_completion$;
+ROLLBACK TO SAVEPOINT f12_completion;
+\echo SHO_F12_BOUNDED_COMPLETION_PRIORITY_PASS
+
+SAVEPOINT f12_journey;
+\ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql
+\ir ../../../../drizzle/migrations/0070_sho_f12_jornada_continua.sql
+SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
+DO $f12_journey$
+DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; b uuid:='f81cb160-badf-4382-863e-b8fd78bdfe7a';
+ x jsonb; cfg jsonb; shop bigint; other_shop bigint; fixture_account uuid; l uuid; sn text; oid uuid; base timestamptz:=clock_timestamp();
+BEGIN
+ cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',true,'label',true,'refresh',false),
+ 'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-120,
+ 'expires_at','infinity','fiscal_mode','cpf_no_invoice_step','shipping_mode','simple_dropoff',
+ 'shipping_evidence_ref','fixture/logistics','document_type','NORMAL_AIR_WAYBILL');
+ SET LOCAL ROLE authenticated;
+ x:=public.append_shopee_cycle_policy_revision(a,1,gen_random_uuid(),'configure',cfg,'fixture/f12journey');
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'policy failed %',x; END IF;
+ shop:=(public.admit_shopee_cycle_policy(a,'label')->>'shop_id')::bigint;
+ other_shop:=(public.read_shopee_engine_scope(b)->>'shop_id')::bigint;
+ IF shop IS NULL OR other_shop IS NULL THEN RAISE EXCEPTION 'fixture scope missing'; END IF;
+ UPDATE public.shopee_cycle_orders SET state='complete' WHERE channel_account_id=a AND state='pending';
+ UPDATE public.shopee_cycle_state SET d11_next_discovery=false WHERE channel_account_id=a;
+ INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state,last_checked_at) VALUES
+ (a,'F12NORMAL1','pending',base-interval '70 minutes'),
+ (a,'F12SHIPPED','pending',base-interval '50 minutes'),
+ (a,'F12TASKPDF','pending',base-interval '10 minutes'),
+ (a,'F12UNSEEN1','pending',base-interval '140 minutes'),
+ (a,'F12BLOCKED','blocked',base-interval '200 minutes'),
+ (a,'F12FOREIGN','pending',base-interval '5 minutes'),
+ (a,'F12DELETED','pending',base-interval '5 minutes'),
+ (a,'F12UNCERTAIN','pending',base-interval '5 minutes');
+ -- Disposable fixtures intentionally seed ledger evidence; no production writer.
+ FOREACH sn IN ARRAY ARRAY['F12SHIPPED','F12TASKPDF','F12BLOCKED','F12FOREIGN','F12DELETED','F12UNCERTAIN'] LOOP
+  fixture_account:=CASE WHEN sn='F12FOREIGN' THEN b ELSE a END;
+  INSERT INTO public.orders(channel_account_id,order_number,channel,sale_origin,status,operational_status,deleted_at)
+  VALUES(fixture_account,sn,'shopee','shopee_open_platform','pendente','todo',CASE WHEN sn='F12DELETED' THEN base ELSE NULL END)
+  RETURNING id INTO oid;
+  IF sn='F12SHIPPED' THEN
+   INSERT INTO public.shopee_shipping_arrangement_attempts(channel_account_id,order_id,shop_id,order_sn,package_number,request_hash,state,resolved_at,outcome_source)
+   VALUES(a,oid,shop,sn,'PKG1',repeat('a',64),'succeeded',base-interval '50 minutes','api_success');
+  ELSE
+   INSERT INTO public.shopee_shipping_document_attempts(channel_account_id,order_id,shop_id,order_sn,package_number,document_type,request_hash,state,resolved_at,outcome_source)
+   VALUES(fixture_account,oid,CASE WHEN sn='F12FOREIGN' THEN other_shop ELSE shop END,sn,'PKG1','NORMAL_AIR_WAYBILL',repeat('b',64),
+   CASE WHEN sn='F12UNCERTAIN' THEN 'uncertain' ELSE 'succeeded' END,base-interval '10 minutes',
+   CASE WHEN sn='F12UNCERTAIN' THEN 'transport_uncertain' ELSE 'api_success' END);
+  END IF;
+ END LOOP;
+ -- All selections below run through the existing U03 lease, never a Shopee call.
+ -- Initially isolate fresh shipment, fresh task wait, and ordinary work.
+ UPDATE public.shopee_cycle_orders SET state='complete' WHERE channel_account_id=a AND order_sn IN ('F12UNSEEN1','F12FOREIGN','F12DELETED','F12UNCERTAIN');
+ UPDATE public.shopee_cycle_orders SET last_checked_at=base-interval '20 minutes' WHERE channel_account_id=a AND order_sn='F12NORMAL1';
+ UPDATE public.shopee_cycle_orders SET last_checked_at=base WHERE channel_account_id=a AND order_sn IN ('F12SHIPPED','F12TASKPDF');
+ UPDATE public.shopee_shipping_arrangement_attempts SET resolved_at=base WHERE channel_account_id=a AND order_sn='F12SHIPPED';
+ SET LOCAL ROLE service_role;
+ x:=public.acquire_shopee_engine_preflight(a);
+ RESET ROLE;
+ IF x->>'candidate_order_sn' IS DISTINCT FROM 'F12SHIPPED' THEN RAISE EXCEPTION 'fresh continuation expected %',x; END IF;
+ l:=(x->>'lease_id')::uuid;
+ SET LOCAL ROLE service_role;
+ IF public.acquire_shopee_engine_preflight(a)->>'status' IS DISTINCT FROM 'busy' THEN RAISE EXCEPTION 'duplicate lease'; END IF;
+ x:=public.finish_shopee_d11_preflight(a,l,2,'F12SHIPPED','d11_effect_pending');
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'release failed %',x; END IF;
+ -- Discovery turn remains independent. Advance the synthetic fixture only.
+ UPDATE public.shopee_cycle_state SET d11_next_discovery=false WHERE channel_account_id=a;
+ UPDATE public.shopee_cycle_orders SET last_checked_at=base-interval '65 seconds' WHERE channel_account_id=a AND order_sn='F12TASKPDF';
+ SET LOCAL ROLE service_role;
+ x:=public.acquire_shopee_engine_preflight(a);
+ RESET ROLE;
+ IF x->>'candidate_order_sn' IS DISTINCT FROM 'F12TASKPDF' THEN RAISE EXCEPTION 'document recheck expected %',x; END IF;
+ l:=(x->>'lease_id')::uuid;
+ SET LOCAL ROLE service_role;
+ x:=public.finish_shopee_d11_preflight(a,l,2,'F12TASKPDF','d11_effect_pending');
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'release failed %',x; END IF;
+ UPDATE public.shopee_cycle_state SET d11_next_discovery=false WHERE channel_account_id=a;
+ UPDATE public.shopee_cycle_orders SET state='pending',last_checked_at=base-interval '4 hours' WHERE channel_account_id=a AND order_sn='F12UNSEEN1';
+ SET LOCAL ROLE service_role;
+ x:=public.acquire_shopee_engine_preflight(a);
+ RESET ROLE;
+ IF x->>'candidate_order_sn' IS DISTINCT FROM 'F12UNSEEN1' THEN RAISE EXCEPTION 'finite aging expected %',x; END IF;
+ l:=(x->>'lease_id')::uuid;
+ SET LOCAL ROLE service_role;
+ x:=public.finish_shopee_d11_preflight(a,l,2,'F12UNSEEN1','d11_effect_pending');
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'finished' THEN RAISE EXCEPTION 'release failed %',x; END IF;
+ SET LOCAL ROLE service_role;
+ x:=public.acquire_shopee_engine_preflight(a);
+ RESET ROLE;
+ IF x->>'status' IS DISTINCT FROM 'acquired' OR x->>'candidate_order_sn' IS NOT NULL THEN RAISE EXCEPTION 'discovery changed %',x; END IF;
+ IF (SELECT state FROM public.shopee_cycle_orders WHERE channel_account_id=a AND order_sn='F12BLOCKED') IS DISTINCT FROM 'blocked' THEN RAISE EXCEPTION 'blocked changed'; END IF;
+END $f12_journey$;
+ROLLBACK TO SAVEPOINT f12_journey;
+\echo SHO_F12_CONTINUOUS_JOURNEY_PASS
+
+
+
 
 
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);

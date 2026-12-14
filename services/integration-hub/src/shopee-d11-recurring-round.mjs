@@ -7,6 +7,7 @@ import {createD11DiscoveryPage} from './shopee-d11-discovery-page.mjs';
 import {createD11ShipExecutor} from './shopee-d11-ship-executor.mjs';
 import {createD11LabelExecutor} from './shopee-d11-label-executor.mjs';
 import {createD11Refresh} from './shopee-d11-refresh.mjs';
+import {createD11MicrocycleDriver,createD11SingleRoundObserver} from './shopee-d11-microcycles.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const id=v=>typeof v==='string'&&UUID.test(v);
 const SN=/^[A-Za-z0-9]{8,100}$/;
@@ -22,10 +23,12 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
  directedShadow=createDirectedDiscoveryShadow({getEnv,now,call,observe:x=>console.info(JSON.stringify(x))}),
  makeShip=createD11ShipExecutor,makeLabel=createD11LabelExecutor,
  logDiagnostic=entry=>console.info(JSON.stringify(entry))}={}){
- return async function run({accountId,discoveryTurn=false,outerDeadline=Infinity,onLease}={}){
+ return async function run({accountId,discoveryTurn=false,deadline:outerDeadline=Infinity}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_round_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||typeof discoveryTurn!=='boolean')return result(false,'d11_round_account_refused');
   const started=now();
+  if(outerDeadline!==Infinity&&(!Number.isFinite(outerDeadline)||outerDeadline-started<30000))
+   return result(false,'d11_round_budget_exhausted');
   let lease;
   try{lease=await adapters.acquirePreflight(accountId)}catch{return result(false,'d11_round_acquire_unconfirmed');}
   if(lease?.status!=='acquired'||lease.channel_account_id!==accountId||!id(lease.lease_id)
@@ -34,7 +37,6 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
     ||!Number.isFinite(Date.parse(lease.expires_at))
     ||!(lease.candidate_order_sn===null||SN.test(lease.candidate_order_sn)))
    return result(false,'d11_round_acquire_unconfirmed');
-  onLease?.();
   const scope={accountId,leaseId:lease.lease_id,revision:lease.policy_revision,orderSn:lease.candidate_order_sn};
   const deadline=Math.min(outerDeadline,started+lease.work_budget_ms,Date.parse(lease.expires_at)-1000);
   const within=()=>now()>=started&&now()<deadline;
@@ -107,6 +109,23 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
     diagnostic('scope',within()?'d11_round_effect_not_eligible':'d11_round_budget_exhausted');
     return finish('d11_effect_pending',result(false,'d11_round_effect_not_eligible'));
    }
+   // A previous private label commit may have reached Core after the Hub
+   // stopped waiting. Use the existing conditional finish with a fresh
+   // observation, before downloading or claiming another label.
+   if(effect==='label'&&typeof adapters.tryFinishAvailable==='function'&&deadline-now()>=15000){
+    let recovered;
+    try{recovered=await adapters.tryFinishAvailable({...scope,remainingMs:deadline-now()-10000});}
+    catch{recovered={status:'unconfirmed'};}
+    diagnostic('label_completion_probe',recovered?.status==='finished'?'d11_label_recovered':
+     recovered?.status==='refused'?'d11_label_not_yet_confirmed':
+     recovered?.status==='not_attempted'?'d11_label_probe_not_attempted':'d11_label_probe_unconfirmed','label');
+    if(recovered?.status==='finished')return result(true,'already_available',{orderSn:scope.orderSn,leaseReleased:true,queueOutcome:'complete'});
+    if(!['refused','not_attempted'].includes(recovered?.status))
+     return result(false,'d11_round_finish_unconfirmed',{orderSn:scope.orderSn,leaseReleased:false,reconciliationRequired:true});
+    // A definite refusal does not authorize any effect. Continue only through
+    // the existing executor's independent scope, fiscal and claim checks.
+    if(deadline-now()<=5000)return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
+   }
    // Pass the already verified result, not another expensive read/observation.
    // Both executors independently recheck receipt and live detail before any
    // claim, transport, or attachment.
@@ -150,57 +169,25 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
  adapters=createD11BridgeAdapters({enabled:getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true',call}),
  round=createD11RecurringRound({enabled:getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true',
   intakeCommitEnabled:getEnv('SHOPEE_D11_INTAKE_ENABLED')==='true',getEnv,now,call,adapters})}={}){
- return async function cycle(){
+ const admitted=()=>getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true'&&!competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true');
+ async function once({deadline}={}){
   if(getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_cycle_disabled');
   if(competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true'))
    return result(false,'d11_competing_writer_enabled');
-  if(getEnv('SHOPEE_D11_BATCH_ENABLED')==='true'&&getEnv('SHOPEE_U03_HUB_ENABLED')==='true'
-    &&getEnv('SHOPEE_U03_ADMISSION_ENABLED')==='true'){
-   return runAccountBatch({adapters,round,now,getEnv});
-  }
   try{
    const p=await adapters.selectAccount();
    if(p?.status==='no_admitted_account')return result(true,'d11_no_admitted_account');
    if(p?.status!=='selected'||!id(p.accountId)||(!universalAdmission()&&legacy.has(p.accountId.toLowerCase()))||typeof p.discoveryTurn!=='boolean')
     return result(false,'d11_account_selection_unconfirmed');
-   const r=await round({accountId:p.accountId,discoveryTurn:p.discoveryTurn});
+   const r=await round({accountId:p.accountId,discoveryTurn:p.discoveryTurn,...(deadline===undefined?{}:{deadline})});
    return {...r,accountId:p.accountId};
-  }catch{return result(false,'d11_cycle_unconfirmed',{reconciliationRequired:true});}
+  }catch{return {...result(false,'d11_cycle_unconfirmed',{reconciliationRequired:true}),...(deadline===undefined?{}:{ordersWritten:null,effects:null})};}
+ }
+ const multiple=createD11MicrocycleDriver({roundOnce:once,now,stillEnabled:()=>admitted()&&getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')==='true'});
+ const observeSingle=createD11SingleRoundObserver({roundOnce:once,now});
+ return async function cycle(){
+  if(!admitted())return once();
+  if(getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')!=='true')return observeSingle();
+  return multiple();
  };
-}
-
-// A batch spends a single wall-clock budget. Core selects after acquisition
-// so the prior worker's lease excludes its account. Never fan out one lease.
-async function runAccountBatch({adapters,round,now,getEnv}){
- const start=now(),outerDeadline=start+48000,seen=new Set(),running=new Set(),done=[];
- const parallel=getEnv('SHOPEE_D11_PARALLEL_ACCOUNTS')==='2'?2:1;
- let stop=false,estimate=15000;
- try{
-  while(!stop&&seen.size<3&&now()>=start&&outerDeadline-now()>=estimate){
-   if(running.size>=parallel){await Promise.race(running);continue}
-   const p=await adapters.selectAccount(outerDeadline-now());
-   if(p?.status==='no_admitted_account')break;
-   if(p?.status!=='selected'||!id(p.accountId)||typeof p.discoveryTurn!=='boolean'
-      ||(!universalAdmission()&&legacy.has(p.accountId.toLowerCase()))){stop=true;break}
-   const key=p.accountId.toLowerCase();
-   if(stop||seen.has(key)||outerDeadline-now()<estimate)break;
-   seen.add(key);
-   const began=now();
-   let release;
-   const admitted=new Promise(resolve=>{release=resolve});
-   const task=Promise.resolve().then(()=>round({accountId:p.accountId,discoveryTurn:p.discoveryTurn,
-    outerDeadline,onLease:release})).catch(()=>null).then(r=>{
-     done.push(r);
-     estimate=Math.max(15000,now()-began+5000);
-     if(!r?.ok||!r.leaseReleased||r.reconciliationRequired)stop=true;
-   }).finally(()=>{running.delete(task);release()});
-   running.add(task);
-   await admitted;
-  }
- }catch{stop=true}
- await Promise.all(running);
- const total=k=>done.every(r=>[0,1].includes(r?.[k]))?done.reduce((n,r)=>n+r[k],0):null;
- return result(!stop,stop?'d11_batch_stopped':done.length?'d11_batch_finished':'d11_no_admitted_account',
-  {batch:true,rounds:done.length,ordersWritten:total('ordersWritten'),effects:total('effects'),
-   reconciliationRequired:done.some(r=>!r||r.reconciliationRequired||!r.leaseReleased)});
 }

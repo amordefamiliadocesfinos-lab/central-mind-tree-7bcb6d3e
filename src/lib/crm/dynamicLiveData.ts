@@ -25,7 +25,16 @@ export function isCrmCurrentPriceQuestion(message: string | null | undefined): b
 }
 
 export function isCrmCurrentStockQuestion(message: string | null | undefined): boolean {
-  return /\b(estoque|disponibilidade|disponivel|disponiveis|tem pronta entrega|pronta entrega|tem agora)\b/.test(normalize(String(message ?? '')));
+  const text=normalize(String(message ?? '')).trim();
+  if (/\b(estoque|disponibilidade|disponivel|disponiveis|tem pronta entrega|pronta entrega|tem agora)\b/.test(text)) return true;
+  return isCrmShortCatalogAvailabilityQuestion(text);
+}
+
+export function isCrmShortCatalogAvailabilityQuestion(message:string):boolean {
+  const text=normalize(message).trim();
+  // Short catalog availability questions, including a greeting in the same
+  // unanswered block. Do not treat statements, negation or mixed requests as stock.
+  return /^(?:(?:oi|ola|bom dia|boa tarde|boa noite)[\s,.!?]+)*(?:(?:voces?|vc|vcs)\s+)?(?:tem|teria|teriam)\s+(?:(?:o|a|os|as)\s+)?(?:alfajor(?:es)?|trufas?|chocoim|caseirinho|torrao|pe de moca)(?:\s+\d+\s*g)?\s*\??$/u.test(text);
 }
 
 /** Production planning, not a confirmed delivery promise. */

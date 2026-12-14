@@ -11,7 +11,7 @@ import { toast } from 'sonner';
 import { normalizeCrmStage } from '@/lib/crm/model';
 import { completeCrmReactivationIfDue } from '@/lib/crm/reactivation';
 import { suggestCrmResultFromContext, classifyCrmAnalysisFailure, type CrmAnalysisFailure } from '@/lib/crm/aiResultSuggestion';
-import { buildCrmAiContext, isCrmAiPerformanceLoggingEnabled, normalizeCrmAiMessageContent } from '@/lib/crm/aiContext';
+import { buildCrmAiContext, defaultCrmAiContextSources, isCrmAiPerformanceLoggingEnabled, normalizeCrmAiMessageContent } from '@/lib/crm/aiContext';
 import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
 import { isCrmSimpleConfirmationCandidate } from '@/lib/crm/consultativeTriage';
@@ -577,7 +577,10 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   // F4.2/4.3/4.4/4.5 — Assistente CRM unificado: um único fluxo produz Resultado
   // sugerido, Próxima Ação canônica e resposta sugerida, a partir do mesmo
   // CrmAiContext. Nenhum efeito colateral: nada é gravado nem enviado.
-  const handleAnalyze = async () => {
+  const canConsultLocally = Boolean(!loading && conversationId && knownConversationId===conversationId && conversationMeta?.channel==='whatsapp' && knownCommercialOptOut===false && !commercialOptOut && isCustomerReply && !latestReviewableAudio);
+  const handleAnalyze = () => runAnalysis(false);
+  const handleLocalConsultation = () => { if(canConsultLocally) void runAnalysis(true); };
+  const runAnalysis = async (localOnly: boolean) => {
     onAssistantRequested?.();
     if(loading||!conversationId||(knownConversationId&&knownConversationId!==conversationId)||!isEpochCurrent(contextEpoch)||analysisRunRef.current)return;
     const requestedEpoch=contextEpoch;
@@ -589,8 +592,20 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     setAnalysisError(false);
     setAnalysis(null);
     try {
-      const context = await buildCrmAiContext(contactId, conversationId);
+      // A distinct sources object disables the first-use live-memory bootstrap.
+      // No model invocation, new context memory, or commercial writer in local mode.
+      const context = localOnly
+        ? await buildCrmAiContext(contactId, conversationId, {...defaultCrmAiContextSources, loadLiveContext: undefined})
+        : await buildCrmAiContext(contactId, conversationId);
       if (!isCurrent()) return;
+      if (localOnly) {
+        if (context.contact.id !== contactId || context.conversation?.id !== conversationId) throw new Error('Contexto divergente na consulta comercial');
+        const reply = await suggestCrmReplyFromContext(context, {localOnly:true});
+        if (!isCurrent()) return;
+        setAnalysis({localConsultation:true, result:null, nextAction:null, reply, postSale:null, repurchase:null});
+        setAnalyzedAt(requestedEpoch);
+        return;
+      }
       const [suggestion, repurchaseOrders, postSale] = await Promise.all([
         suggestCrmResultFromContext(context),
         loadRepurchaseOrders(contactId),
@@ -816,6 +831,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
       <div className="border-t pt-1.5 mt-1.5 space-y-1.5 bg-background/95">
         {/* F4.5 — card único do Assistente CRM (compacto, só aparece sob demanda). */}
         <CrmAssistantPortal target={assistantPortalTarget}>
+          {canConsultLocally && <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={analyzing||sending} onClick={handleLocalConsultation}>Consultar sem IA</Button>}
           {automaticPreparationReason!==undefined && <p className="text-xs text-muted-foreground" role="status">Preparação automática: {automaticLocalReason ?? (automaticClaimRefused===automaticMessageKey?'Tentativa já utilizada ou limite da sessão atingido.':'Atendimento elegível para preparação.')}</p>}
           {analysis && analyzedAt===contextEpoch && !analyzing && !analysisError && (
             <section className="rounded-md border p-2 text-xs space-y-1" aria-label="Prévia consultiva de execução controlada">
@@ -864,6 +880,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           }:undefined}
           onUseReply={reply=>{
             if(latestReviewableAudio)return;
+            if(analysis?.localConsultation && (!canConsultLocally || outboundBlocked || metaWindowClosed || windowEvidenceMismatch || sending))return;
             if(!reviewIsCurrent()||review.reply!=='pending'||!prepareSuggestedDraft(reply,contextEpoch))return;
             setReview(v=>decideCrmSuggestion(v,'reply','prepared'));composerRef.current?.focus();
             toast.success('Resposta no campo de mensagem — revise e envie');

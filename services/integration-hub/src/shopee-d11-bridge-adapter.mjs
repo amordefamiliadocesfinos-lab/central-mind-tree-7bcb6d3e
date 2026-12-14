@@ -24,6 +24,21 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
   acquirePreflight:accountId=>invoke('shopee.d11.preflight.acquire',{channel_account_id:accountId}),
   finishPreflight:(p,code,remainingMs,missing)=>scopedTimeout({remainingMs})===null?null:invoke('shopee.d11.preflight.finish',{...scopeData(p),candidate_order_sn:p.orderSn,code,
     ...(missing?{attempt_id:missing.attemptId,evidence:missing.evidence,effect:missing.effect}:{})},scopedTimeout({remainingMs})),
+  // Existing Core conditional completion: only exact PDF metadata and a fresh
+  // current lease/observation can close the integration queue. No Shopee POST.
+  // A bound 409 is a definitive refusal, not permission to claim an effect.
+  async tryFinishAvailable(p){
+   const timeoutMs=scopedTimeout(p);
+   if(enabled!==true||timeoutMs===null)return {status:'not_attempted'};
+   try{
+    const r=await call({action:'shopee.d11.preflight.finish',
+     data:{...scopeData(p),candidate_order_sn:p.orderSn,code:'d11_label_available'},timeoutMs});
+    const bound=typeof r?.requestId==='string'&&r.requestId.length>0&&r.payload?.request_id===r.requestId;
+    if(bound&&r.ok===true&&r.status===200&&r.payload.status==='finished')return {status:'finished'};
+    if(bound&&r.ok===false&&r.status===409&&r.payload.status==='blocked'&&r.payload.code==='d11_preflight_finish_refused')return {status:'refused'};
+    return {status:'unconfirmed'};
+   }catch{return {status:'unconfirmed'};}
+  },
   readScope:s=>scopedTimeout(s)===null?null:invoke('shopee.d11.scope.read',scopeData(s),scopedTimeout(s)),
   recordObservation:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.observation.record',{
    channel_account_id:p.p_account,lease_id:p.p_lease,revision:p.p_revision,

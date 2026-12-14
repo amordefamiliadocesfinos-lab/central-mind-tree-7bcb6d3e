@@ -29,10 +29,10 @@ async function run(){
   const base=expand('../../supabase/tests/p4_shopee_writer_fixture_disposable.sql');
   const script=fs.readFileSync(proof,'utf8');
   await exec('BEGIN;\n'+base+'\n'+expand(proof,script.replace(/^BEGIN;$/m,'')));
-  console.log('U03 through 0067 passed');
+  console.log('U03 through 0070 passed');
   const prefix=script.split('SAVEPOINT r113;')[0].replace(/^BEGIN;$/m,'');
   await exec('BEGIN;\n'+base+'\n'+expand(proof,prefix));
-  for(const tag of ['0061','0065','0067','0068']){
+  for(const tag of ['0061','0065','0067','0069','0070','0072']){
    const dir='../../drizzle/migrations/';
    await exec(expand(dir+fs.readdirSync(dir).find(f=>f.startsWith(tag+'_'))));
   }
@@ -46,7 +46,7 @@ async function run(){
     await exec('ROLLBACK TO loadcase');
    }
   }
-  for(const file of ['SHO_F12_CATALOGO.sql','SHO_F12_RECUPERACAO_0068.sql']){
+  for(const file of ['SHO_F12_CATALOGO.sql','SHO_F12_RECUPERACAO_0072.sql']){
    await exec(fs.readFileSync('sql/'+file,'utf8').replace('BEGIN READ ONLY;','').replace('ROLLBACK;',''));
   }
   await exec('SAVEPOINT history');

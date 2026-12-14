@@ -1,9 +1,11 @@
 import { supabase } from '@/integrations/supabase/client';
 import { isFinishedAvailabilityProduct, projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
-import { normalizeSaleSearch } from './saleProductSearch';
+import { normalizeSaleSearch, matchesSaleProduct } from './saleProductSearch';
+import { isSaleVariantAllowed } from '@/lib/orders/commercialOrderItem';
+import { validatePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
 import { directCommercialDate } from '@/lib/operations/commercialPricing';
-import { isCrmProductionQuestion } from './dynamicLiveData';
+import { isCrmProductionQuestion, isCrmShortCatalogAvailabilityQuestion } from './dynamicLiveData';
 
 export type AvailabilityLookupResult = {reply:string|null;reason:string};
 export type AvailabilityReader = {
@@ -71,6 +73,24 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     let variant:AvailabilityVariant|null=null;
     if(product.variation_mode==='variacoes_fisicas'){
       const matches=registeredVariants.filter(v=>contains(text,words(v.variant_name))||contains(text,words(v.sku)));
+      // A short availability question without variant or quantity is not a
+      // reservation. Show each active identity separately to the operator.
+      // Reuse one canonical snapshot; never combine balances or select a variant.
+      if(matches.length===0&&isCrmShortCatalogAvailabilityQuestion(question)
+        &&variants.length>0&&new Set(registeredVariants.map(v=>v.id)).size===registeredVariants.length
+        &&variants.every(v=>Boolean(v.variant_name.trim()))
+        &&new Set(variants.map(v=>words(v.variant_name))).size===variants.length){
+        const snapshot=await reader.snapshot(product.id);
+        const observations=variants.map(v=>{
+          const value=projectRegisteredAvailability(product,v,snapshot);
+          if(value.kind==='unknown')return v.variant_name+': saldo não confirmado ('+value.reason+')';
+          return v.variant_name+': saldo físico registrado '+value.physical+' un., demanda pendente '+value.committed+' un., saldo após demanda '+value.planningBalance+' un., última atualização '+(value.latestBalanceAt??'não informada')+(value.openIncidents?', ocorrência de falta em aberto':'');
+        });
+        return {
+          reply:'Qual opção você prefere: '+variants.map(v=>v.variant_name).join(' ou ')+'? Qual quantidade você precisa? Vou conferir a disponibilidade.',
+          reason:product.name+' · leitura '+snapshot.readAt+' · '+observations.join('; ')+'. Informe a variante e a quantidade antes de confirmar a disponibilidade. Saldos separados; leitura consultiva, sem reserva ou promessa de atendimento.',
+        };
+      }
       if(matches.length!==1||matches[0].is_active!==true){
         return reason('Confira a variante de '+product.name+'. Variantes ativas no cadastro: '+(variants.map(v=>v.variant_name).join(', ')||'nenhuma')+'. Catálogo não comprova disponibilidade.');
       }
@@ -122,6 +142,99 @@ async function allRows<T>(query:()=>any):Promise<T[]> {
     if(data.length!==200||rows.length>expected)throw Error('partial canonical read');
   }
   throw Error('canonical read exceeded bound');
+}
+type BiscuitPresentation={id:string;product_id:string;variant_id:string|null;name:string;commercial_unit_label:string;conversion_factor:number|string;composition_mode:string;is_active:boolean};
+type BiscuitCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:(id:string)=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>};
+/** Commercially registered input, not the finished sweet or internal raw stock.
+ * Read only the active master and its explicit single-variant sale presentations.
+ */
+export async function prepareRegisteredBiscuitOptions(reader:BiscuitCatalogReader):Promise<AvailabilityLookupResult>{
+  const unavailable=()=>reason('Não foi possível confirmar as apresentações comerciais do biscoito para alfajor. Confira o cadastro oficial; não utilizar preço ou estoque do alfajor pronto.');
+  try{
+    const products=(await reader.catalog()).filter(p=>p.is_active&&!p.deleted_at&&p.name==='BISCOITO PARA ALFAJOR'&&p.category==='MATÉRIA PRIMA'&&!p.is_intermediate&&p.variation_mode==='variacoes_fisicas');
+    if(products.length!==1)return unavailable();
+    const product=products[0];
+    const [allVariants,allPresentations]=await Promise.all([reader.variants(product.id),reader.presentations(product.id)]);
+    const variants=allVariants.filter(v=>v.product_id===product.id&&v.is_active);
+    const presentations=allPresentations.filter(p=>p.product_id===product.id&&p.is_active);
+    if(!variants.length||!presentations.length||new Set(variants.map(v=>v.id)).size!==variants.length||new Set(presentations.map(p=>p.id)).size!==presentations.length)return unavailable();
+    const descriptions:string[]=[];
+    for(const p of presentations){
+      const v=variants.find(v=>v.id===p.variant_id);
+      const conversion=Number(p.conversion_factor);
+      if(!v||!v.variant_name.trim()||!p.name.trim()||!p.commercial_unit_label.trim()||p.composition_mode!=='single'||!Number.isSafeInteger(conversion)||conversion<=0)return unavailable();
+      descriptions.push(v.variant_name+' — '+p.name);
+    }
+    if(new Set(descriptions).size!==descriptions.length)return unavailable();
+    return {reply:'Olá! Trabalhamos com biscoito para alfajor nas seguintes apresentações cadastradas: '+descriptions.join('; ')+'. Qual opção e quantidade você procura? Vou conferir a disponibilidade e os valores.',reason:'BISCOITO PARA ALFAJOR · apresentações comerciais ativas e variantes vinculadas: '+descriptions.join('; ')+'. Cadastro comercial, não comprovação de saldo, preço ou frete. Preserve a localização já informada; não pedir novamente a cidade. Não substituir pelo alfajor pronto.'};
+  }catch{return unavailable();}
+}
+export async function lookupRegisteredBiscuitOptions():Promise<AvailabilityLookupResult>{
+  return prepareRegisteredBiscuitOptions({
+    catalog:()=>allRows(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('name','BISCOITO PARA ALFAJOR').eq('is_active',true).is('deleted_at',null)),
+    variants:id=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('product_id',id)),
+    presentations:id=>allRows(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('product_id',id).eq('is_active',true)),
+  });
+}
+/** Generic, operator-only catalogue discovery. Existing commercial writers,
+ * price/availability rules and product restrictions remain sovereign. */
+type CommercialCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:()=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>};
+export function parseCrmCatalogDiscovery(messages:readonly string[]):string|null{
+  const lines=messages.flatMap(m=>m.split(/\r?\n/)).map(m=>normalizeSaleSearch(m).replace(/[.!?]+$/,'').trim()).filter(Boolean);
+  const greeting=/^(?:(?:oi|ola)[ ,]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi|ola)$/;
+  const introduction=/^(?:consegui|peguei|recebi) o contato de voces$/;
+  const location=/^sou (?:aqui )?(?:de|do|da) [a-z]+(?: [a-z]+){0,4}$/;
+  const query=/^(?:(?:gostaria de saber|queria saber|quero saber) se )?(?:(?:voces?|vc|vcs) )?(?:tem|teria|teriam|vendem|vende|trabalham com|trabalha com) (.+)$/;
+  const safe=(s:string)=>! /\b(?:e|mas|nao|nem|ou|precos?|valor(?:es)?|frete|prazo|entrega|desconto|pagamento|pix|pedido|producao|quantidade|amanha|hoje|quanto|estoque|disponivel|disponiveis|disponibilidade)\b/.test(s);
+  const queries=lines.map(l=>l.match(query)?.[1]).filter((q):q is string=>Boolean(q));
+  if(queries.length!==1||!lines.every(l=>query.test(l)||greeting.test(l)||introduction.test(l)||(location.test(l)&&safe(l))))return null;
+  const term=queries[0].replace(/^(?:o|a|os|as) /,'').trim();
+  if(!safe(term)||!/^[a-z0-9][a-z0-9 .-]{2,79}$/.test(term)||!/[a-z]{3}/.test(term))return null;
+  return term;
+}
+export async function prepareRegisteredCommercialCatalog(query:string,reader:CommercialCatalogReader):Promise<AvailabilityLookupResult|null>{
+  try{
+    const [products,variants]=await Promise.all([reader.catalog(),reader.variants()]);
+    const eligible=products.filter(p=>p.is_active&&!p.deleted_at&&!p.is_intermediate);
+    const active=variants.filter(v=>v.is_active&&isSaleVariantAllowed(v.product_id,v.id));
+    // Match complete words as well as the existing sale-search helper. No fuzzy
+    // selection, no name inferred from a different product, no SKU substitution.
+    const tokens=(s:string)=>words(s).split(' ').filter(Boolean);
+    const significant=tokens(query).filter(w=>!['de','do','da','para','pra','com'].includes(w));
+    if(!significant.length)return null;
+    const matches=eligible.filter(p=>{
+      const pv=active.filter(v=>v.product_id===p.id);
+      const base=p.name+' '+p.sku;
+      const identities=[base,...pv.map(v=>base+' '+v.variant_name+' '+v.sku)];
+      const normalizedQuery=significant.join(' ');
+      return matchesSaleProduct(p,pv,normalizedQuery)&&identities.some(i=>significant.every(w=>tokens(i).includes(w)));
+    });
+    if(!matches.length)return null;
+    if(matches.length>1)return reason('Consulta ao cadastro comercial · '+matches.length+' candidatos: '+matches.slice(0,12).map(p=>p.name+' ('+(p.category??'categoria não informada')+')').join('; ')+(matches.length>12?'; demais candidatos não exibidos':'')+'. Confirme a identidade antes de consultar condição comercial. Cadastro não comprova oferta ou estoque.');
+    const product=matches[0];
+    const pv=active.filter(v=>v.product_id===product.id);
+    const presentations=(await reader.presentations(product.id)).filter(p=>p.product_id===product.id&&p.is_active);
+    const names=pv.map(v=>v.variant_name+' ('+v.unit+')');
+    const validated:string[]=[];
+    let unresolved=0;
+    for(const p of presentations){
+      const v=pv.find(v=>v.id===p.variant_id);
+      if(p.composition_mode!=='single'||!p.name.trim()||!p.commercial_unit_label.trim()||!Number.isFinite(Number(p.conversion_factor))||Number(p.conversion_factor)<=0){unresolved++;continue;}
+      try{validatePhysicalIdentity(product,p.variant_id,v,{requireActiveVariant:true});}
+      catch{unresolved++;continue;}
+      if(!isSaleVariantAllowed(product.id,p.variant_id)){unresolved++;continue;}
+      validated.push(p.name+(v?' — '+v.variant_name:'')+' ['+p.commercial_unit_label+']');
+    }
+    const list=(items:string[])=>items.slice(0,12).join('; ')+(items.length>12?' · mais '+(items.length-12)+' não exibidos':'');
+    return reason('Consulta ao cadastro comercial · '+product.name+' · categoria: '+(product.category??'não informada')+' · unidade física do cadastro: '+product.unit+'. Variantes ativas elegíveis ('+names.length+'): '+(list(names)||'nenhuma variante listada')+'. Apresentações simples vinculadas ('+validated.length+'): '+(list(validated)||'nenhuma confirmada')+'.'+(unresolved?' Apresentações compostas, restritas ou não reconciliadas: '+unresolved+'; conferir no cadastro.':'')+' Informação interna: confirme oferta ao cliente, preço, saldo e condições pelo fluxo oficial. Nenhuma resposta automática ou preço inferido.');
+  }catch{return reason('Não foi possível completar a leitura do cadastro comercial. Confira a fonte oficial; nenhuma oferta, preço ou disponibilidade inferidos.');}
+}
+export async function lookupRegisteredCommercialCatalog(query:string):Promise<AvailabilityLookupResult|null>{
+  return prepareRegisteredCommercialCatalog(query,{
+    catalog:()=>allRows(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('is_intermediate',false)),
+    variants:()=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('is_active',true)),
+    presentations:id=>allRows(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('product_id',id).eq('is_active',true)),
+  });
 }
 /** Catalog-only read: no demand/stock access or claim of availability. */
 export async function lookupRegisteredCatalogOptions(question:string):Promise<string|null>{

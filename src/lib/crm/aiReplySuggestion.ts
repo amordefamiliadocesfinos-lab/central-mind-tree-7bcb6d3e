@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
-import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -44,10 +44,14 @@ export interface SuggestCrmReplyOptions {
   profile?: CommunicationProfile;
   knowledgeFetcher?: (platformId?: string | null) => Promise<CrmKnowledgeContext['items']>;
   invoke?: (payload: unknown) => Promise<any>;
+  /** Explicit operator consultation: never reach the generative gateway. */
+  localOnly?: boolean;
   priceLookup?: typeof lookupOfficialWhatsappPriceQuote;
   budgetLookup?: typeof lookupOfficialWhatsappBudgetAlternatives;
   availabilityLookup?: typeof lookupRegisteredAvailability;
   catalogLookup?: typeof lookupRegisteredCatalogOptions;
+  biscuitLookup?: typeof lookupRegisteredBiscuitOptions;
+  commercialCatalogLookup?: typeof lookupRegisteredCommercialCatalog;
   orderFactsLookup?: typeof lookupExistingOrderFacts;
 }
 
@@ -366,6 +370,18 @@ export async function suggestCrmReplyFromContext(
   context: CrmAiContext,
   options?: SuggestCrmReplyOptions,
 ): Promise<CrmReplySuggestion> {
+  if (options?.localOnly) {
+    const conversation = context.conversation;
+    const last = context.messages.at(-1);
+    const pending = context.messages.slice(context.messages.map(m => m.direction).lastIndexOf('outbound') + 1);
+    if (!conversation?.id || conversation.status !== 'open' || !conversation.needsReply
+      || context.contact?.optOut !== false || context.contact.relationshipType === 'fornecedor'
+      || !canUseCrmSalesContext(context) || !last || last.direction !== 'inbound'
+      || !pending.length || pending.some(m => m.direction !== 'inbound' || m.contentAvailability === 'audio_untranscribed' || !m.content?.trim() || /^\s*\[/.test(m.content))) {
+      const reason = 'Consulta comercial sem IA indisponível neste contexto. Confira o atendimento, a mensagem atual e as restrições comerciais; nenhuma classificação ou resposta foi inferida.';
+      return { reply: null, message: null, reason, rationale: reason, tone: null, intent: 'none', length: 'short' };
+    }
+  }
   const suggestion = await suggestCrmReplyCore(context, options);
   const reviewed = withOpenOccurrenceGuidance(context, suggestion);
   return options?.decision?.shouldReply === false ? reviewed : withCommercialContinuationGuidance(context, reviewed);
@@ -555,6 +571,24 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // The explicit raw input name takes precedence over the substring "alfajor".
+  // Only recognize a narrow complete pending request; mixed or unhandled facts
+  // stay with the operator and never enter the finished-sweet price/stock route.
+  if(options?.localOnly && /\b(?:bolachas?|biscoitos?)\s+(?:para|pra|de)\s+alfajor(?:es)?\b/.test(commercialText)){
+    const lines=pendingCommercial.flatMap(t=>t.split(/\r?\n/)).map(t=>t.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/[.!?]+$/,'').trim()).filter(Boolean);
+    const request=/^(?:(?:gostaria de saber|queria saber|quero saber)\s+se\s+)?(?:(?:voces?|vc|vcs)\s+)?(?:tem|teria|teriam|vendem|vende|trabalham com)\s+(?:(?:o|a|os|as)\s+)?(?:bolachas?|biscoitos?)\s+(?:para|pra|de)\s+alfajor(?:es)?$/;
+    const greeting=/^(?:(?:oi|ola)[ ,]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi|ola)$/;
+    const introduction=/^(?:consegui|peguei|recebi) o contato de voces$/;
+    const location=/^sou (?:aqui )?(?:de|do|da) [a-z]+(?: [a-z]+){0,4}$/;
+    const safeLocation=(line:string)=>location.test(line)&&! /\b(?:e|mas|quero|preciso|frete|preco|valor|pedido|pagamento|entrega)\b/.test(line);
+    if(salesContext&&!context.contact?.optOut&&context.contact?.relationshipType!=='fornecedor'
+      &&(!options.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))
+      &&lines.filter(line=>request.test(line)).length===1&&lines.every(line=>request.test(line)||greeting.test(line)||introduction.test(line)||safeLocation(line))){
+      try{return commercialResult(await (options.biscuitLookup??lookupRegisteredBiscuitOptions)());}
+      catch{/* no fabricated source */}
+    }
+    return commercialResult({reply:null,reason:'Solicitação de biscoito para alfajor exige conferência das apresentações e condições próprias. Não utilizar preço, disponibilidade ou variantes do alfajor pronto.'});
+  }
   // Explicit linked customer feedback can use the existing human-reviewed
   // response path. Mixed live-data requests remain with their official reader.
   if(!unsupportedLiveData&&(!options?.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))){
@@ -883,6 +917,22 @@ async function suggestCrmReplyCore(
     }, context.messages);
   }
 
+  if (options?.localOnly) {
+    // Last consultative route only: preserve the established commercial
+    // readers and approved answers above. Catalogue evidence is internal,
+    // not an assertion that every registered item is offered for sale.
+    const catalogQuery=salesContext&&lastIsInbound?parseCrmCatalogDiscovery(pendingCommercial):null;
+    if(catalogQuery){
+      try{
+        const catalog=await (options.commercialCatalogLookup??lookupRegisteredCommercialCatalog)(catalogQuery);
+        if(catalog)return commercialResult({...catalog,reply:null});
+      }catch{
+        return commercialResult({reply:null,reason:'Não foi possível consultar o cadastro comercial. Nenhuma oferta ou disponibilidade inferida.'});
+      }
+    }
+    const reason = 'A consulta local não encontrou uma regra ou fonte oficial suficiente para esta solicitação. A interpretação completa exige IA ou avaliação humana; nenhum Resultado ou Próxima Ação foi inferido.';
+    return { reply: null, message: null, reason, rationale: reason, tone: null, intent: 'none', length: 'short' };
+  }
   const raw = await invoke({
     mode: 'reply',
     context: buildCrmAiRequestContext(context, 'reply'),

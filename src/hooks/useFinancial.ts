@@ -36,6 +36,8 @@ export interface FinancialEntry {
   value: number;
   value_paid: number;
   value_supplier_credit?: number;
+  value_historical_settlement?: number;
+  lifecycle_status?: string;
   due_date: string;
   payment_date?: string;
   category_id?: string;

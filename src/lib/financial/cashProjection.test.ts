@@ -47,3 +47,5 @@ test('projection distinguishes account linkage without excluding open obligation
 });
 
 test('fully compensated supplier credit does not forecast a fictitious payment',()=>{const p=projectCash([account],[{...entry('ivoti','pagar','1471.60','962.20','2026-11-27'),value_supplier_credit:'509.40'}],today,30);assert.equal(p.overduePayables,0);assert.equal(p.closing,100);});
+
+test('historical purchase settlement does not forecast a second payment',()=>{const p=projectCash([account],[{...entry('historical','pagar',528.88,0,'2026-11-17'),value_historical_settlement:528.88}],today,30);assert.equal(p.overduePayables,0);assert.equal(p.outgoing,0);assert.equal(p.closing,100);});

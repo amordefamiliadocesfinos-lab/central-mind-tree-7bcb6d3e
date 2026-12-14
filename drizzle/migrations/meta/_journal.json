@@ -481,8 +481,36 @@
     {
       "idx": 68,
       "version": "7",
-      "when": 1797259800000,
-      "tag": "0068_sho_f12_recovery",
+      "when": 1797029241499,
+      "tag": "0068_fin_historical_purchase_settlement",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797029241500,
+      "tag": "0069_sho_f12_prioridade_conclusao_etiquetas",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797029241501,
+      "tag": "0070_sho_f12_jornada_continua",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797029241502,
+      "tag": "0071_fin_bank_statement_distinct_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797029241503,
+      "tag": "0072_sho_f12_recovery",
       "breakpoints": true
     }
   ]

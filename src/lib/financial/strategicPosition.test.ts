@@ -25,3 +25,5 @@ test('unavailable cash accounts are not confirmed zero liquidity; null money fai
 });
 
 test('supplier credit removes payable from open principal without altering cash balance',()=>{const p=strategicPosition([{id:'a',type:'banco',current_balance:100,is_active:true}],[{id:'ivoti',type:'pagar',value:'1471.60',value_paid:'962.20',value_supplier_credit:'509.40',due_date:'2026-12-08'}],'2026-12-09');assert.equal(p.cash,100);assert.equal(p.payable,0);});
+
+test('historical settlement is not a payable or cash outflow',()=>{const p=strategicPosition([{id:'b',type:'banco',current_balance:6344.95,is_active:true}],[{id:'historical',type:'pagar',value:1626.95,value_paid:0,value_historical_settlement:1626.95,due_date:'2026-10-30'}],'2026-12-14');assert.equal(p.payable,0);assert.equal(p.overduePayable,0);assert.equal(p.cash,6344.95);});

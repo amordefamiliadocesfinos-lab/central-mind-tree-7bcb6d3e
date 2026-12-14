@@ -10,3 +10,6 @@ test('Ivoti: exact amount before the first supplier credit',()=>{
   assert.equal(JSON.stringify({p_value:remainingPrincipal(e)}),'{"p_value":509.4}');
  }
 });
+
+// Historical principal is settled without inventing cash or supplier credit.
+test('quitação histórica preserva o pago em caixa',()=>{const e={value:1626.95,value_paid:0,value_historical_settlement:1626.95};assert.equal(settledPrincipal(e),1626.95);assert.equal(remainingPrincipal(e),0);assert.equal(e.value_paid,0);assert.throws(()=>settledPrincipal({...e,value_paid:1}));});

@@ -1,4 +1,4 @@
--- Run after 0068. Keep the original pre-migration inventory usable.
+-- Run after 0072. Keep the original pre-migration inventory usable.
 BEGIN READ ONLY;
 SELECT channel_account_id,state,recovered_from,last_code,
  confirmation_missing_effect,confirmation_missing_evidence,count(*) AS orders,

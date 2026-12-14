@@ -3331,6 +3331,7 @@ export type Database = {
           updated_at: string
           value: number
           value_paid: number
+          value_historical_settlement: number
           value_supplier_credit: number
         }
         ComputedFields: never
@@ -3381,6 +3382,7 @@ export type Database = {
           updated_at?: string
           value: number
           value_paid?: number
+          value_historical_settlement?: number
           value_supplier_credit?: number
         }
         Update: {
@@ -3430,6 +3432,7 @@ export type Database = {
           updated_at?: string
           value?: number
           value_paid?: number
+          value_historical_settlement?: number
           value_supplier_credit?: number
         }
         Relationships: [

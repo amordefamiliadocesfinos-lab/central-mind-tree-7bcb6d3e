@@ -307,6 +307,51 @@ async function run(){
   assert(textOnlyReview.differences===0&&textOnlyReview.rows.some(r=>r.label==='Composição'&&r.status==='unverified'),'free text not portrayed as complete comparison');
   assert(reviewAcceptedProposalDraft(termsRef!,[draft],catalog,flavors,{...reviewConditions,paymentMethod:'dinheiro'}).rows.some(r=>r.label==='Forma de pagamento'&&r.status==='difference'),'payment method compared without touching payment status');
   assert(draft.unit_price===1.25&&reviewConditions.discount===5,'review never mutates draft or terms');
+  // CRM20 — consultation with no model, including the abstention path.
+  const localOptions={...options,localOnly:true,knowledgeFetcher:async()=>[]};
+  const localPrice=await suggestCrmReplyFromContext(context([incoming('Quanto custa 100 trufas 30g?')]),localOptions);
+  assert(localPrice.reply?.includes('R$ 1,30 por unidade'),'local consultation uses canonical tier');
+  const localBudget=await suggestCrmReplyFromContext(context([incoming(budgetQuestion)]),{...localOptions,budgetLookup:async(message:string)=>getOfficialWhatsappBudgetAlternatives(rows,message,'2026-12-11')});
+  assert(localBudget.reply===null&&localBudget.reason.includes('76 unidades'),'budget remains operator-only reference');
+  const localUnknown=await suggestCrmReplyFromContext(context([incoming('Bom dia, tudo bem?')]),localOptions);
+  assert(localUnknown.reply===null&&localUnknown.reason.includes('consulta local não encontrou'),'unknown intent abstains before model');
+  const localMissing=await suggestCrmReplyFromContext(context([incoming('Quanto custa 100 trufas 30g?')]),{...localOptions,priceLookup:async()=>null});
+  assert(localMissing.reply===null,'no guessed price on missing source');
+  const localMixed=await suggestCrmReplyFromContext(context([incoming('Quanto custa 100 trufas 30g?'),incoming('Qual o frete?')]),localOptions);
+  assert(localMixed.reply===null,'mixed live sources not replaced by isolated price');
+  const active=context([incoming('Quanto custa 100 trufas 30g?')]);
+  const blockedContexts:CrmAiContext[]=[
+    {...active,contact:{...active.contact,optOut:true}},
+    {...active,contact:{...active.contact,relationshipType:'fornecedor'}},
+    {...active,conversation:{...active.conversation!,status:'closed'}},
+    {...active,conversation:{...active.conversation!,needsReply:false}},
+    {...active,conversation:null},
+    {...active,messages:[{...active.messages[0],contentAvailability:'audio_untranscribed'}]},
+    {...active,messages:[...active.messages,{...active.messages[0],direction:'outbound'}]},
+  ];
+  let blockedReads=0;
+  for(const blockedContext of blockedContexts){
+    const result=await suggestCrmReplyFromContext(blockedContext,{...localOptions,priceLookup:async()=>{blockedReads++;return 'não deve ler';}});
+    assert(result.reply===null&&result.reason.includes('indisponível neste contexto'),'blocked consultation never generates reply');
+  }
+  assert(blockedReads===0,'blocked scope never reads price');
+  // CRM20 real operational evidence, anonymized: greeting + short availability.
+  for(const question of ['Tem alfajor','Tem alfajor?','Bom dia\nTem alfajor','Vocês têm trufas?','Tem trufa 30g?','Tem pé de moça?']){
+    assert(route(question)?.kind==='current_stock','short availability recognized: '+question);
+  }
+  for(const statement of ['Não tem alfajor','Tem alfajor no pedido anterior','Tem alfajor mas não quero','Tem alfajor e preciso de nota fiscal','Tem cliente']){
+    assert(route(statement)?.kind!=='current_stock','do not infer standalone availability: '+statement);
+  }
+  assert(route('Tem alfajor?\nQual o frete?')?.kind==='current_freight','mixed freight preserves precedence');
+  let shortAvailabilityReads=0;
+  const shortQuestion=await suggestCrmReplyFromContext(context([incoming('Bom dia'),incoming('Tem alfajor')]),{
+    ...localOptions,availabilityLookup:async(question:string)=>{
+      shortAvailabilityReads++;
+      assert(question==='Bom dia Tem alfajor','full pending block reaches official reader');
+      return {reply:null,reason:'Confira a variante e quantidade; catálogo não comprova disponibilidade.'};
+    }
+  });
+  assert(shortAvailabilityReads===1&&shortQuestion.reply===null&&shortQuestion.reason.includes('Confira a variante'),'short question uses existing reader and preserves abstention');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }

@@ -1,4 +1,5 @@
 import {SupplierCreditDialog} from './SupplierCreditDialog';
+import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
 import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
 import {toast} from 'sonner';
 import { Link } from 'react-router-dom';
@@ -95,6 +96,7 @@ export function FinancialEntriesList({
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<FinancialEntry | undefined>();
   const [creditEntry,setCreditEntry]=useState<FinancialEntry|null>(null);
+  const [historyEntry,setHistoryEntry]=useState<FinancialEntry|null>(null);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | undefined>();
   const [advancedPaymentEntries, setAdvancedPaymentEntries] = useState<FinancialEntry[]>([]);
   const [isPartialPayment, setIsPartialPayment] = useState(false);
@@ -707,8 +709,9 @@ export function FinancialEntriesList({
                         </TableCell>
                         <TableCell>
                           <Badge className={cn("text-xs", statusColors[status])}>
-                            {supplierCredit(entry)>0?'Liquidada por crédito':getStatusLabel(status)}
+                            {Number(entry.value_historical_settlement??0)>0?'Quitada por histórico':supplierCredit(entry)>0?'Liquidada por crédito':getStatusLabel(status)}
                           </Badge>
+                          {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">Quitação histórica · sem nova movimentação</p>}
                           {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
                           {entry.is_conciliated && (
                             <span className="ml-1 text-muted-foreground">🔄</span>
@@ -740,8 +743,9 @@ export function FinancialEntriesList({
                                   </DropdownMenuItem>
                                 </>
                               )}
+                              {onRefreshEntries&&(canRecognizeHistoricalPurchase(entry)||Number(entry.value_historical_settlement??0)>0)&&<DropdownMenuItem onClick={()=>setHistoryEntry(entry)}>{Number(entry.value_historical_settlement??0)>0?'Reverter quitação histórica':'Regularizar quitação histórica'}</DropdownMenuItem>}
                               {status!=='pago'&&entry.type==='pagar'&&entry.purchase_order_id&&onRefreshEntries&&<DropdownMenuItem onClick={()=>setCreditEntry(entry)}>Compensar crédito do fornecedor</DropdownMenuItem>}
-                              {status === 'pago' && !entry.is_conciliated && (
+                              {status === 'pago' && !entry.is_conciliated && !Number(entry.value_historical_settlement??0) && (
                                 <DropdownMenuItem onClick={() => onConciliate(entry.id)}>
                                   <CheckCircle className="mr-2 h-4 w-4" />
                                   Conciliar
@@ -1072,6 +1076,7 @@ export function FinancialEntriesList({
         </DialogContent>
       </Dialog>
 
+      {historyEntry&&<HistoricalPurchaseSettlementDialog entry={historyEntry} onClose={()=>setHistoryEntry(null)} onApplied={()=>onRefreshEntries?.()}/>}
       {creditEntry&&<SupplierCreditDialog entry={creditEntry} onClose={()=>setCreditEntry(null)} onApplied={()=>onRefreshEntries?.()}/>}
       {paymentEntry && (
         <PaymentDialog

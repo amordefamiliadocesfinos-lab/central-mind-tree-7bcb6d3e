@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -54,6 +54,68 @@ async function run(){
  assert((await suggestCrmReplyFromContext(context(question),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null&&reads===before,'operator decision preserved');
  catalog=[{...product,is_active:false},other];variants=[];
  assert(resolveAvailabilityProduct(catalog,'Tem trufa artesanal 30g?').length===0,'inactive product excluded');
+ // CRM20: real question shape, synthetic balances; no model or commercial writer.
+ const alfajor:AvailabilityProduct={...product,id:'a',name:'ALFAJOR ARTESANAL 60G DOCE DE LEITE',sku:'ALF-060-M'};
+ const white:AvailabilityVariant={...variant,id:'aw',product_id:'a',variant_name:'Chocolate Branco',sku:'ALF-BR'};
+ const dark:AvailabilityVariant={...white,id:'ad',variant_name:'Chocolate Meio Amargo',sku:'ALF-MA'};
+ const unavailable:AvailabilityVariant={...white,id:'ax',variant_name:'Outra opção',is_active:false};
+ const alfSnapshot:AvailabilitySnapshot={
+  balances:[{id:'aw-bal',product_id:'a',variant_id:'aw',quantity:100,updated_at:null}],
+  demand:[{id:'aw-demand',product_id:'a',variant_id:'aw',quantity:20,order:{status:'pendente',operational_status:'todo',deleted_at:null}}],
+  incidents:[{id:'aw-incident',product_id:'a',variant_id:'aw'}],readAt:'2026-12-14T15:00:00Z'
+ };
+ let alfReads=0;
+ const alfReader:AvailabilityReader={catalog:async()=>[alfajor],variants:async()=>[white,dark,unavailable],snapshot:async()=>{alfReads++;return alfSnapshot}};
+ const short=await suggestCrmReplyFromContext(context('Bom dia\nTem alfajor'),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,alfReader)});
+ assert(short.reply?.includes('Chocolate Branco')&&short.reply.includes('Chocolate Meio Amargo')&&short.reply.includes('Qual quantidade')&&short.reply.includes('Vou conferir')&&!short.reply.includes('Outra opção'),'clarification uses active options without claiming availability');
+ assert(short.reason.includes('saldo após demanda 80')&&short.reason.includes('ocorrência de falta')&&short.reason.includes('Chocolate Meio Amargo: saldo não confirmado')&&alfReads===1,'separate canonical variant observations; missing balance never becomes zero');
+ assert(!short.reply.includes('80')&&!short.reply.includes('100'),'internal balance stays out of customer draft');
+ const blocked=await prepareRegisteredAvailability('Tem alfajor?',{...alfReader,variants:async()=>[white,{...dark,variant_name:white.variant_name}]});
+ assert(blocked?.reply===null&&alfReads===1,'ambiguous names do not prompt or query stock');
+ const failure=await prepareRegisteredAvailability('Tem alfajor?',{...alfReader,snapshot:async()=>{throw Error('read failure')}});
+ assert(failure?.reply===null&&failure.reason.includes('Não foi possível'),'source failure no invented availability');
+ // CRM20: distinguish the traded biscuit from the finished sweet.
+ const biscuit:AvailabilityProduct={...alfajor,id:'bis',name:'BISCOITO PARA ALFAJOR',category:'MATÉRIA PRIMA',is_manufactured:false};
+ const traditional:AvailabilityVariant={...white,id:'bt',product_id:'bis',variant_name:'Tradicional'};
+ const chocolate:AvailabilityVariant={...white,id:'bc',product_id:'bis',variant_name:'Chocolate'};
+ const presentation={id:'p1',product_id:'bis',variant_id:'bt',name:'Pacote 22 un',commercial_unit_label:'pacote',conversion_factor:22,composition_mode:'single',is_active:true};
+ const biscuitReader={catalog:async()=>[biscuit,alfajor],variants:async()=>[traditional,chocolate],presentations:async()=>[presentation,{...presentation,id:'p2',variant_id:'bc'}]};
+ const biscuitResult=await prepareRegisteredBiscuitOptions(biscuitReader);
+ assert(biscuitResult.reply?.includes('Tradicional — Pacote 22 un')&&biscuitResult.reply.includes('Chocolate — Pacote 22 un')&&biscuitResult.reply.includes('conferir a disponibilidade')&&!biscuitResult.reply.includes('60G'),'catalog options are distinct from finished sweet');
+ assert((await prepareRegisteredBiscuitOptions({...biscuitReader,presentations:async()=>[{...presentation,variant_id:'missing'}]})).reply===null,'unlinked presentation blocked');
+ assert((await prepareRegisteredBiscuitOptions({...biscuitReader,catalog:async()=>[alfajor]})).reply===null,'finished alfajor never substituted');
+ let biscuitReads=0,finishedReads=0;
+ const biscuitOptions={...options,localOnly:true,biscuitLookup:async()=>{biscuitReads++;return biscuitResult;},priceLookup:async()=>{finishedReads++;return null;},availabilityLookup:async()=>{finishedReads++;return null;}};
+ const realShape=context('Olá boa tarde\nConsegui o contato de vocês\nGostaria de saber se tem bolacha pra alfajor\nSou aqui de cachoeirinha');
+ const recognized=await suggestCrmReplyFromContext(realShape,biscuitOptions);
+ assert(recognized.reply===biscuitResult.reply&&biscuitReads===1&&finishedReads===0,'natural request resolves traded input without model or finished-stock reader');
+ for(const query of ['Quanto custa bolacha pra alfajor?','Tem bolacha pra alfajor?\nQual o frete?','Não quero bolacha pra alfajor','Tem bolacha pra alfajor e alfajor pronto?']){
+   const blocked=await suggestCrmReplyFromContext(context(query),biscuitOptions);
+   assert(blocked.reply===null&&biscuitReads===1&&finishedReads===0,'mixed or unsupported request must not quote finished sweet');
+ }
+ // Generic catalogue route uses current identities, not an exhaustive hardcoded family list.
+ const glucose:AvailabilityProduct={...biscuit,id:'788f7d5a-276c-49c8-8171-cccf7621e2fe',name:'GLUCOSE DE MILHO',sku:'GLU-M',unit:'un'};
+ const g1:AvailabilityVariant={...traditional,product_id:glucose.id,id:'g1',variant_name:'1 kg',sku:'GLU1'};
+ const productionOnly:AvailabilityVariant={...g1,id:'222c4ec7-45da-4a1c-961e-d61ac2a914d4',variant_name:'75 kg',sku:'GLU75'};
+ const packaging:AvailabilityProduct={...biscuit,id:'packaging',name:'CAIXA DE PAPELÃO',sku:'CX-1',category:'Embalagens',variation_mode:'sem_variacao'};
+ const internal:AvailabilityProduct={...glucose,id:'internal',name:'GLUCOSE INTERMEDIARIA',is_intermediate:true};
+ const dehydrated:AvailabilityProduct={...glucose,id:'dry',name:'GLUCOSE DE MILHO DESIDRATADA',sku:'DRY',variation_mode:'sem_variacao'};
+ const catalogReader={
+   catalog:async()=>[glucose,packaging,internal,{...dehydrated,is_active:false}],
+   variants:async()=>[g1,productionOnly,{...g1,id:'inactive-g',variant_name:'5 kg',is_active:false}],
+   presentations:async()=>[{...presentation,product_id:glucose.id,variant_id:g1.id,name:'Pote de 1 kg',commercial_unit_label:'pote',conversion_factor:1},{...presentation,id:'restricted',product_id:glucose.id,variant_id:productionOnly.id,name:'75 kg'},{...presentation,id:'composite',product_id:glucose.id,variant_id:null,composition_mode:'composite'}]
+ };
+ const discovery=await prepareRegisteredCommercialCatalog('glucose',catalogReader);
+ assert(discovery?.reply===null&&discovery.reason.includes('GLUCOSE DE MILHO')&&discovery.reason.includes('Pote de 1 kg')&&!discovery.reason.includes('75 kg')&&!discovery.reason.includes('5 kg')&&discovery.reason.includes('não reconciliadas: 2'),'generic catalogue preserves sale restriction, physical identity and composite limitation');
+ const ambiguousCatalog=await prepareRegisteredCommercialCatalog('glucose',{...catalogReader,catalog:async()=>[glucose,dehydrated,internal]});
+ assert(ambiguousCatalog?.reply===null&&ambiguousCatalog.reason.includes('2 candidatos')&&!ambiguousCatalog.reason.includes('INTERMEDIARIA'),'ambiguous families remain candidates');
+ assert((await prepareRegisteredCommercialCatalog('glucose 75 kg',catalogReader))===null,'production-only variant cannot identify an offer');
+ assert((await prepareRegisteredCommercialCatalog('papelão',{...catalogReader,presentations:async()=>[]}))?.reason.includes('confirme oferta'),'internal product never offered automatically');
+ for(const bad of [['Tem glucose e açúcar?'],['Não tem glucose'],['Tem glucose?','Qual o frete?'],['Tem glucose?','Tem chocolate?']])assert(parseCrmCatalogDiscovery(bad)===null,'mixed intent not a generic lookup');
+ assert(parseCrmCatalogDiscovery(['Olá boa tarde','Consegui o contato de vocês','Gostaria de saber se tem glucose','Sou aqui de cachoeirinha'])==='glucose','complete pending block recognizes catalogue query');
+ let genericReads=0;
+ const generic=await suggestCrmReplyFromContext(context('Vocês vendem glucose?'),{...options,localOnly:true,knowledgeFetcher:async()=>[],commercialCatalogLookup:async q=>{genericReads++;return prepareRegisteredCommercialCatalog(q,catalogReader);}});
+ assert(generic.reply===null&&generic.reason.includes('GLUCOSE DE MILHO')&&genericReads===1,'local fallback uses catalogue without external model');
  console.log('registeredAvailability.test: OK');
 }
 run();

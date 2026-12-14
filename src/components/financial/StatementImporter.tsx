@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,legacyEvidenceState,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
-import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact} from '@/lib/financial/statementExactMatches';
+import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact,distinctDailyBankFact,distinctDailyBatchRows} from '@/lib/financial/statementExactMatches';
 import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -556,7 +556,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       minDate && maxDate
         ? paged(supabase
             .from('financial_entries')
-            .select('id,type,value:value::text,value_paid:value_paid::text,due_date,description,import_hash,account_id,is_conciliated,order_id,purchase_order_id,external_freight_purchase_order_id,value_supplier_credit', {count:'exact'})
+            .select('id,type,value:value::text,value_paid:value_paid::text,due_date,payment_date,description,import_hash,import_source,lifecycle_status,account_id,is_conciliated,order_id,purchase_order_id,external_freight_purchase_order_id,value_supplier_credit', {count:'exact'})
             .eq('lifecycle_status','active')
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('due_date', rangeStart!)
@@ -566,7 +566,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       minDate && maxDate && !isCreditCard
         ? paged((supabase as any)
             .from('financial_movements')
-            .select('id,entry_id,account_id,value:value::text,movement_date,notes,import_hash,entry:financial_entries!inner(id,type,description,lifecycle_status,account_id,is_conciliated,value:value::text,value_paid:value_paid::text,import_hash,import_transaction_date,import_source)', {count:'exact'})
+            .select('id,entry_id,account_id,value:value::text,movement_date,notes,import_hash,import_source,import_external_id,import_file_type,imported_at,entry:financial_entries!inner(id,type,description,lifecycle_status,account_id,is_conciliated,value:value::text,value_paid:value_paid::text,import_hash,import_transaction_date,import_source)', {count:'exact'})
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('movement_date', rangeStart!)
             .lte('movement_date', rangeEnd!))
@@ -581,6 +581,16 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     ]) as Promise<any[]>);
 
     if([existingByRange,existingByHash,movementByRange,movementByHash].some(r=>r.error || (r.count!=null && r.count!==(r.data||[]).length))) throw new Error('Não foi possível verificar todas as duplicidades. Nenhuma importação liberada.');
+    const externalFrequency=new Map<string,number>();
+    for(const r of rowsWithHash)if(r.externalId?.trim())externalFrequency.set(r.externalId,(externalFrequency.get(r.externalId)||0)+1);
+    const existingExternal=new Map<string,Set<string>>();
+    if(!isCreditCard){
+      const ids=[...externalFrequency.keys()];
+      for(let i=0;i<ids.length;i+=50){
+        const observed=await paged((supabase as any).from('financial_movements').select('id,import_external_id,import_hash',{count:'exact'}).eq('account_id',accountId).in('import_external_id',ids.slice(i,i+50)));
+        for(const m of observed.data){if(!existingExternal.has(m.import_external_id))existingExternal.set(m.import_external_id,new Set());existingExternal.get(m.import_external_id)!.add(m.import_hash??'');}
+      }
+    }
     const frequency=new Map<string,number>();
     for(const h of hashes)frequency.set(h,(frequency.get(h)||0)+1);
     // Build suggestion maps from history
@@ -679,6 +689,12 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     const existingList = (existingByRange.data || []) as any[];
     const movementList = (movementByRange.data || []) as any[];
     const linkedIds=new Set(evidenceIds);
+    // Fetch every movement of candidate entries, not only the date window.
+    const completeMovements:any[]=[];
+    if(!isCreditCard){
+      const ids=[...new Set(existingList.filter(e=>e.import_source==='extrato_arquivo'&&e.is_conciliated).map(e=>e.id))];
+      for(let i=0;i<ids.length;i+=50){const observed=await paged((supabase as any).from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,import_hash,import_source,import_external_id,import_file_type,imported_at',{count:'exact'}).in('entry_id',ids.slice(i,i+50)));completeMovements.push(...observed.data);}
+    }
     const rawPool:EvidenceMovement[]=movementList.flatMap(m=>{
       const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
       return e&&['receber','pagar'].includes(e.type)?[{id:m.id,entryId:m.entry_id,date:m.movement_date,description:e.description||'Movimento existente',type:e.type==='receber'?'entrada' as const:'saida' as const,value:String(m.value),accountId:m.account_id,eligible:!m.import_hash&&!linkedIds.has(m.id)&&m.account_id===accountId&&e.lifecycle_status==='active',legacyHash:e.import_hash,legacyDate:e.import_transaction_date,legacyValue:String(e.value),legacySource:e.import_source,notes:m.notes}]:[];
@@ -695,8 +711,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       if (!r.date || !isValid(parseISO(r.date)) || !Number.isFinite(r.value) || r.value <= 0 || Math.abs(r.value*100-Math.round(r.value*100))>0.000001) {
         status = 'erro';
         statusMessage = !r.date||!isValid(parseISO(r.date)) ? 'Data inválida' : 'Valor inválido ou fora de centavos';
-      } else if ((frequency.get(r.hash)||0)>1) {
+      } else if ((frequency.get(r.hash)||0)>1||(!isCreditCard&&r.externalId&&(externalFrequency.get(r.externalId)||0)>1)) {
         status='erro';statusMessage='Linhas idênticas no arquivo: confira a origem e separe transações legítimas antes de importar.';
+      } else if (!isCreditCard&&r.externalId&&[...(existingExternal.get(r.externalId)??[])].some(h=>h!==r.hash)) {
+        status='erro';statusMessage='Identificador bancário existente com dados diferentes. Confira o documento original.';
       } else if (legacy.reviewRows.has(r.id)) {
         status='legado';statusMessage='Realocação legada documentada no movimento, com FITID correspondente. Preservar o vínculo anterior; não criar nova associação.';
       } else if (importedHashSet.has(r.hash)) {
@@ -704,7 +722,9 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         statusMessage = 'Já importada anteriormente';
       } else {
         const dbType = r.type === 'entrada' ? 'receber' : 'pagar';
+        const distinctEntries=new Set(isCreditCard?[]:existingList.filter(e=>distinctDailyBankFact(r,e,completeMovements,accountId,fileExtension(file?.name||''),linkedIds)).map(e=>e.id));
         const entryCandidates = existingList.filter(e =>
+          !distinctEntries.has(e.id) &&
           e.type === dbType &&
           (Number(e.value)===r.value || Number(e.value)-Number(e.value_paid||0)+0.005>=r.value) &&
           e.due_date>=format(addDays(parseISO(r.date),-7),'yyyy-MM-dd') &&
@@ -712,7 +732,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         );
         const movementCandidates = movementList.filter(m => {
           const entry = Array.isArray(m.entry) ? m.entry[0] : m.entry;
-          return entry?.type === dbType &&
+          return !distinctEntries.has(m.entry_id) && entry?.type === dbType &&
             Math.abs(Number(m.value)-r.value)<0.005 &&
             m.movement_date>=format(addDays(parseISO(r.date),-7),'yyyy-MM-dd') &&
             m.movement_date<=format(addDays(parseISO(r.date),7),'yyyy-MM-dd');
@@ -1060,7 +1080,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     if(selected.some(r=>['erro','ja_importada','legado','ignorada'].includes(r.status)||(r.status==='duplicada'&&(!r.reconciliationMode||r.reconciliationMode==='new')))){
       toast({title:'Revise as correspondências antes de importar',variant:'destructive'});return;
     }
-    if(!isCreditCard&&selected.some((a,i)=>selected.slice(i+1).some(b=>(a.reconciliationMode!=='movement'||b.reconciliationMode!=='movement')&&a.type===b.type&&exactMoneyCents(a.value)===exactMoneyCents(b.value)&&b.date>=format(addDays(parseISO(a.date),-7),'yyyy-MM-dd')&&b.date<=format(addDays(parseISO(a.date),7),'yyyy-MM-dd')))){
+    if(!isCreditCard&&selected.some((a,i)=>selected.slice(i+1).some(b=>(a.reconciliationMode!=='movement'||b.reconciliationMode!=='movement')&&a.type===b.type&&exactMoneyCents(a.value)===exactMoneyCents(b.value)&&b.date>=format(addDays(parseISO(a.date),-7),'yyyy-MM-dd')&&b.date<=format(addDays(parseISO(a.date),7),'yyyy-MM-dd')&&!distinctDailyBatchRows(a,b,fileExtension(file?.name||''))))){
       toast({title:'Linhas de mesmo valor e direção em datas próximas. Confira e processe separadamente.',variant:'destructive'});return;
     }
     // A linked order is a separate business contract; do not discard the
