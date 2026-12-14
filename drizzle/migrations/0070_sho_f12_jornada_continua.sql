@@ -78,7 +78,7 @@ BEGIN
     WITH candidate AS (
       SELECT q.order_sn,q.last_checked_at,q.last_code,
         raw.first_seen,raw.created_epoch,raw.deadline_epoch,
-        coalesce(evidence.ship_done,false) AS ship_done,
+        (evidence.ship_at IS NOT NULL) AS ship_done,evidence.ship_at,
         coalesce(evidence.task_done,false) AS task_done,
         coalesce(evidence.active_order,false) AS active_order
       FROM public.shopee_cycle_orders q
@@ -97,9 +97,9 @@ BEGIN
       ) raw ON true
       LEFT JOIN LATERAL (
         SELECT true AS active_order,
-          EXISTS (SELECT 1 FROM public.shopee_shipping_arrangement_attempts t
+          (SELECT max(t.resolved_at) FROM public.shopee_shipping_arrangement_attempts t
             WHERE t.order_id=o.id AND t.channel_account_id=q.channel_account_id AND t.order_sn=q.order_sn
-              AND t.shop_id=(v_policy->>'shop_id')::bigint AND t.state='succeeded') AS ship_done,
+              AND t.shop_id=(v_policy->>'shop_id')::bigint AND t.state='succeeded') AS ship_at,
           EXISTS (SELECT 1 FROM public.shopee_shipping_document_attempts t
             WHERE t.order_id=o.id AND t.channel_account_id=q.channel_account_id AND t.order_sn=q.order_sn
               AND t.shop_id=(v_policy->>'shop_id')::bigint AND t.state='succeeded') AS task_done
@@ -121,7 +121,11 @@ BEGIN
         END AS continuation_bonus,
         CASE WHEN deadline_epoch<=v_now+7200 THEN interval '30 minutes' ELSE interval '0 minutes' END AS deadline_bonus,
         CASE WHEN last_checked_at IS NULL THEN true
-          WHEN NOT task_done AND (ship_done OR (active_order AND last_code='d11_intake_written')) THEN true
+          WHEN NOT task_done AND (
+            (coalesce(v_policy->'capabilities'->>'label','false')='true' AND ship_done
+              AND ship_at>=last_checked_at-interval '10 seconds')
+            OR (coalesce(v_policy->'capabilities'->>'ship','false')='true' AND active_order AND last_code='d11_intake_written')
+          ) THEN true
           ELSE last_checked_at<=to_timestamp(v_now)-interval '60 seconds' END AS ready_hint
       FROM candidate
     )
