@@ -1,7 +1,7 @@
 import { supabase } from '@/integrations/supabase/client';
 import { isFinishedAvailabilityProduct, projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { normalizeSaleSearch, matchesSaleProduct } from './saleProductSearch';
-import { isSaleVariantAllowed } from '@/lib/orders/commercialOrderItem';
+import { expandCommercialOrderItem, isSaleVariantAllowed } from '@/lib/orders/commercialOrderItem';
 import { validatePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
 import { directCommercialDate } from '@/lib/operations/commercialPricing';
@@ -178,7 +178,36 @@ export async function lookupRegisteredBiscuitOptions():Promise<AvailabilityLooku
 }
 /** Generic, operator-only catalogue discovery. Existing commercial writers,
  * price/availability rules and product restrictions remain sovereign. */
-type CommercialCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:()=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>};
+type CatalogComponent={id:string;presentation_id:string;product_id:string;variant_id:string;quantity:number|string};
+type CommercialCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:()=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>;components?:(ids:string[])=>Promise<CatalogComponent[]>};
+/** Read-only composition explanation via the canonical sale expansion. The
+ * zero price is solely an internal validation argument, never a price quote.
+ * No expanded line is persisted or passed to a commercial writer. */
+export function describeRegisteredComposite(
+  product:AvailabilityProduct,presentation:BiscuitPresentation,components:CatalogComponent[],
+  products:AvailabilityProduct[],variants:AvailabilityVariant[],
+):string|null{
+  try{
+    if(presentation.composition_mode!=='composite'||presentation.variant_id!==null||!presentation.name.trim()||!presentation.commercial_unit_label.trim()||!presentation.is_active||presentation.product_id!==product.id)return null;
+    const linked=components.filter(c=>c.presentation_id===presentation.id);
+    if(!linked.length||new Set(linked.map(c=>c.id)).size!==linked.length)return null;
+    const physicalProducts=products.filter(p=>p.is_active&&!p.deleted_at&&!p.is_intermediate&&p.variation_mode==='variacoes_fisicas');
+    const physicalVariants=variants.filter(v=>v.is_active&&isSaleVariantAllowed(v.product_id,v.id));
+    if(new Set(physicalProducts.map(p=>p.id)).size!==physicalProducts.length||new Set(physicalVariants.map(v=>v.id)).size!==physicalVariants.length)return null;
+    const rows=expandCommercialOrderItem(product,null,1,0,{
+      ...presentation,composition_mode:'composite',conversion_factor:Number(presentation.conversion_factor),
+      components:linked.map(c=>({product_id:c.product_id,variant_id:c.variant_id,quantity:Number(c.quantity)})),
+      notes:null,created_at:'',updated_at:''
+    },null,{products:physicalProducts,variants:physicalVariants});
+    const parts=rows.map(row=>{
+      const p=physicalProducts.find(p=>p.id===row.product_id);
+      const v=physicalVariants.find(v=>v.id===row.variant_id);
+      if(!p||!v||!p.name.trim()||!v.variant_name.trim()||!(v.unit||p.unit)?.trim())throw Error('incomplete component identity');
+      return row.quantity+' '+row.physical_unit_label+' '+(p.id===product.id?'':p.name+' / ')+v.variant_name;
+    });
+    return presentation.name+' ['+presentation.commercial_unit_label+']: '+parts.join(' + ');
+  }catch{return null;}
+}
 export function parseCrmCatalogDiscovery(messages:readonly string[]):string|null{
   const lines=messages.flatMap(m=>m.split(/\r?\n/)).map(m=>normalizeSaleSearch(m).replace(/[.!?]+$/,'').trim()).filter(Boolean);
   const greeting=/^(?:(?:oi|ola)[ ,]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi|ola)$/;
@@ -216,8 +245,16 @@ export async function prepareRegisteredCommercialCatalog(query:string,reader:Com
     const presentations=(await reader.presentations(product.id)).filter(p=>p.product_id===product.id&&p.is_active);
     const names=pv.map(v=>v.variant_name+' ('+v.unit+')');
     const validated:string[]=[];
+    const composites:string[]=[];
+    const compositeIds=presentations.filter(p=>p.composition_mode==='composite').map(p=>p.id);
+    const components=compositeIds.length&&reader.components?await reader.components(compositeIds):[];
     let unresolved=0;
     for(const p of presentations){
+      if(p.composition_mode==='composite'){
+        const description=describeRegisteredComposite(product,p,components,eligible,active);
+        if(description)composites.push(description);else unresolved++;
+        continue;
+      }
       const v=pv.find(v=>v.id===p.variant_id);
       if(p.composition_mode!=='single'||!p.name.trim()||!p.commercial_unit_label.trim()||!Number.isFinite(Number(p.conversion_factor))||Number(p.conversion_factor)<=0){unresolved++;continue;}
       try{validatePhysicalIdentity(product,p.variant_id,v,{requireActiveVariant:true});}
@@ -226,7 +263,7 @@ export async function prepareRegisteredCommercialCatalog(query:string,reader:Com
       validated.push(p.name+(v?' — '+v.variant_name:'')+' ['+p.commercial_unit_label+']');
     }
     const list=(items:string[])=>items.slice(0,12).join('; ')+(items.length>12?' · mais '+(items.length-12)+' não exibidos':'');
-    return reason('Consulta ao cadastro comercial · '+product.name+' · categoria: '+(product.category??'não informada')+' · unidade física do cadastro: '+product.unit+'. Variantes ativas elegíveis ('+names.length+'): '+(list(names)||'nenhuma variante listada')+'. Apresentações simples vinculadas ('+validated.length+'): '+(list(validated)||'nenhuma confirmada')+'.'+(unresolved?' Apresentações compostas, restritas ou não reconciliadas: '+unresolved+'; conferir no cadastro.':'')+' Informação interna: confirme oferta ao cliente, preço, saldo e condições pelo fluxo oficial. Nenhuma resposta automática ou preço inferido.');
+    return reason('Consulta ao cadastro comercial · '+product.name+' · categoria: '+(product.category??'não informada')+' · unidade física do cadastro: '+product.unit+'. Variantes ativas elegíveis ('+names.length+'): '+(list(names)||'nenhuma variante listada')+'. Apresentações simples vinculadas ('+validated.length+'): '+(list(validated)||'nenhuma confirmada')+'. Apresentações compostas reconciliadas ('+composites.length+'): '+(list(composites)||'nenhuma confirmada')+'.'+(unresolved?' Apresentações compostas, restritas ou não reconciliadas: '+unresolved+'; conferir no cadastro.':'')+' Informação interna: confirme oferta ao cliente, preço, saldo e condições pelo fluxo oficial. Nenhuma resposta automática ou preço inferido.');
   }catch{return reason('Não foi possível completar a leitura do cadastro comercial. Confira a fonte oficial; nenhuma oferta, preço ou disponibilidade inferidos.');}
 }
 export async function lookupRegisteredCommercialCatalog(query:string):Promise<AvailabilityLookupResult|null>{
@@ -234,6 +271,14 @@ export async function lookupRegisteredCommercialCatalog(query:string):Promise<Av
     catalog:()=>allRows(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('is_intermediate',false)),
     variants:()=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('is_active',true)),
     presentations:id=>allRows(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('product_id',id).eq('is_active',true)),
+    components:async ids=>{
+      const rows:CatalogComponent[]=[];
+      for(let offset=0;offset<ids.length;offset+=100){
+        const chunk=ids.slice(offset,offset+100);
+        rows.push(...await allRows<CatalogComponent>(()=>db.from('commercial_presentation_components').select('id,presentation_id,product_id,variant_id,quantity',{count:'exact'}).in('presentation_id',chunk)));
+      }
+      return rows;
+    },
   });
 }
 /** Catalog-only read: no demand/stock access or claim of availability. */
