@@ -101,8 +101,10 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    // Choose by the Core's current receipt and capability, not caller order
    // status. At most one external effect per round, never ship then label
    // on the same observation.
-   const shipScope=await adapters.readEffectScope({...pin,effect:'ship',remainingMs:deadline-now()-5000});
-   const labelScope=within()&&!shipScope?await adapters.readEffectScope({...pin,effect:'label',remainingMs:deadline-now()-5000}):null;
+   // A hint may only suppress an incompatible lookup. The matching Core
+   // receipt, live preflight and claim are still independently required.
+   const shipScope=p.effectHint==='label'?null:await adapters.readEffectScope({...pin,effect:'ship',remainingMs:deadline-now()-5000});
+   const labelScope=within()&&p.effectHint!=='ship'&&!shipScope?await adapters.readEffectScope({...pin,effect:'label',remainingMs:deadline-now()-5000}):null;
    const effect=shipScope?.status==='effect_scope'&&shipScope.effect==='ship'?'ship':
     labelScope?.status==='effect_scope'&&labelScope.effect==='label'?'label':null;
    if(!within()||!effect){

@@ -114,6 +114,7 @@ export function createD11OfficialObservation({
    if(prepared.terminal===true||!within()||receipt?.status!=='observation_recorded'||!UUID.test(receipt.observation_id??'')||!UUID.test(receipt.raw_id??''))
     return fail('observation_receipt_unconfirmed');
    return {ok:true,code:'observation_recorded',observationId:receipt.observation_id,rawId:receipt.raw_id,
+    effectHint:prepared.payload.response.order_list[0].order_status==='PROCESSED'?'label':'ship',
     orderSn:s.orderSn,shopId:s.shopId,ordersWritten:0};
   }catch{return fail('observation_transport_unavailable');}
  };

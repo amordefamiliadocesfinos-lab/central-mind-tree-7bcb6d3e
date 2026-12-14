@@ -16,7 +16,7 @@ function fixture({probe}={}){
   adapters:{acquirePreflight:async()=>{f.calls.push('acquire');return {status:'acquired',channel_account_id:A,lease_id:L,policy_revision:1,work_budget_ms:48000,expires_at:new Date(N+120000).toISOString(),candidate_order_sn:f.candidate};},
    finishPreflight:async(s,code)=>{f.calls.push(code);assert.equal(s.leaseId,L);return f.loseFinish?null:{status:'finished'};},
    ...(probe?{tryFinishAvailable:async s=>{f.calls.push('probe');assert.equal(s.leaseId,L);assert.equal(s.orderSn,S);assert.ok(s.remainingMs>=5000);return probe();}}:{}),
-   readEffectScope:async s=>{assert.equal(s.observationId,I);return s.effect===f.effect?{status:'effect_scope',effect:s.effect}:null;}},
+   readEffectScope:async s=>{(f.lookups??=[]).push(s.effect);assert.equal(s.observationId,I);return s.effect===f.effect?{status:'effect_scope',effect:s.effect}:null;}},
   refresh:async()=>f.oauth??{ok:true,code:'d11_oauth_current'},
   preflight:async()=>{f.calls.push('preflight');return f.proof;},
   discover:async()=>{f.calls.push('discover');return {ok:true,code:'d11_discovery_checkpointed',ordersWritten:0,effects:0,leaseReleased:true};},
@@ -183,4 +183,14 @@ test('ship reserves the same five seconds as label for finalization',async()=>{
  const f=fixture();
  assert.equal((await f.run({accountId:A})).ok,true);
  assert.equal(f.effectDeadline,N+43000);
+});
+
+test('receipt hints remove incompatible lookups without authorizing a fallback effect',async()=>{
+ for(const hint of ['label','ship']){
+  const f=fixture();f.proof.effectHint=hint;f.effect=hint==='label'?'ship':'label';
+  const r=await f.run({accountId:A});
+  assert.deepEqual(f.lookups,[hint]);
+  assert.equal(r.effects,0);assert.equal(r.code,'d11_round_effect_not_eligible');
+  assert.ok(!f.calls.includes('ship')&&!f.calls.includes('label'));
+ }
 });

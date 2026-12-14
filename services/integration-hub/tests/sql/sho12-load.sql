@@ -9,8 +9,8 @@ DECLARE ids uuid[]:=ARRAY['b4027369-5abf-4ac1-ab24-862334fae892','8a8ad166-0317-
 BEGIN
  ASSERT current_database()='p4_shopee_writer_disposable';
  UPDATE public.shopee_cycle_orders SET state='complete' WHERE state='pending' AND channel_account_id=ANY(ids);
- INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state)
- SELECT ids[g%4+1],'LOAD12SN'||g,'pending' FROM generate_series(1,volume) g;
+ INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state,last_checked_at)
+ SELECT ids[g%4+1],'LOAD12SN'||g,'pending',clock_timestamp()-interval '90 seconds' FROM generate_series(1,volume) g;
  started:=clock_timestamp();
  WHILE n<volume LOOP
   lap:=clock_timestamp();

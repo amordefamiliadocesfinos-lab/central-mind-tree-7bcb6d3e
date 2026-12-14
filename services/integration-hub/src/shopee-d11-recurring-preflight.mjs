@@ -132,6 +132,7 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
     }
    return {ok:true,code:'d11_preflight_verified_existing',accountId,orderSn:s.orderSn,orderId,
     observationId:observed.observationId,rawId:observed.rawId,ordersWritten:0,effects:0,
+    ...(['ship','label'].includes(observed.effectHint)?{effectHint:observed.effectHint}:{}),
     outcome:'pending',effectAuthorized:false};
   }catch{
    diagnostic(diagnosticStage,'exception');

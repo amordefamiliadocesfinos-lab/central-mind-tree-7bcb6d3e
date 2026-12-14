@@ -45,6 +45,14 @@ WITH params AS (
 )
 SELECT a.name,m.since,m.as_of,
  count(*) AS observed_packages,
+ -- Same 24h cohort. Preserve NULL when no attributable billing is available.
+ count(DISTINCT order_id) FILTER (WHERE queue_state='complete' AND exact_package
+   AND ship_at<=task_at AND task_at<=pdf_at AND intake_at<=ship_at
+   AND exact_pdf_count=1 AND pdf_at BETWEEN since AND as_of) AS full_journeys,
+ percentile_cont(ARRAY[0.5,0.95,0.99]) WITHIN GROUP (ORDER BY intake_to_pdf)
+   FILTER (WHERE queue_state='complete' AND exact_package AND ship_at<=task_at
+    AND task_at<=pdf_at AND intake_at<=ship_at AND exact_pdf_count=1
+    AND pdf_at BETWEEN since AND as_of) AS full_latency_minutes,
  count(*) FILTER (WHERE NOT exact_package) AS package_identity_unconfirmed,
  count(*) FILTER (WHERE ship_at>=since AND exact_package) AS new_ship_cohort,
  count(*) FILTER (WHERE ship_at>=since AND exact_package AND ship_to_pdf IS NOT NULL) AS new_ship_with_pdf,
