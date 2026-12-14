@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredBiscuitOptions, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -74,6 +74,25 @@ async function run(){
  assert(blocked?.reply===null&&alfReads===1,'ambiguous names do not prompt or query stock');
  const failure=await prepareRegisteredAvailability('Tem alfajor?',{...alfReader,snapshot:async()=>{throw Error('read failure')}});
  assert(failure?.reply===null&&failure.reason.includes('Não foi possível'),'source failure no invented availability');
+ // CRM20: distinguish the traded biscuit from the finished sweet.
+ const biscuit:AvailabilityProduct={...alfajor,id:'bis',name:'BISCOITO PARA ALFAJOR',category:'MATÉRIA PRIMA',is_manufactured:false};
+ const traditional:AvailabilityVariant={...white,id:'bt',product_id:'bis',variant_name:'Tradicional'};
+ const chocolate:AvailabilityVariant={...white,id:'bc',product_id:'bis',variant_name:'Chocolate'};
+ const presentation={id:'p1',product_id:'bis',variant_id:'bt',name:'Pacote 22 un',commercial_unit_label:'pacote',conversion_factor:22,composition_mode:'single',is_active:true};
+ const biscuitReader={catalog:async()=>[biscuit,alfajor],variants:async()=>[traditional,chocolate],presentations:async()=>[presentation,{...presentation,id:'p2',variant_id:'bc'}]};
+ const biscuitResult=await prepareRegisteredBiscuitOptions(biscuitReader);
+ assert(biscuitResult.reply?.includes('Tradicional — Pacote 22 un')&&biscuitResult.reply.includes('Chocolate — Pacote 22 un')&&biscuitResult.reply.includes('conferir a disponibilidade')&&!biscuitResult.reply.includes('60G'),'catalog options are distinct from finished sweet');
+ assert((await prepareRegisteredBiscuitOptions({...biscuitReader,presentations:async()=>[{...presentation,variant_id:'missing'}]})).reply===null,'unlinked presentation blocked');
+ assert((await prepareRegisteredBiscuitOptions({...biscuitReader,catalog:async()=>[alfajor]})).reply===null,'finished alfajor never substituted');
+ let biscuitReads=0,finishedReads=0;
+ const biscuitOptions={...options,localOnly:true,biscuitLookup:async()=>{biscuitReads++;return biscuitResult;},priceLookup:async()=>{finishedReads++;return null;},availabilityLookup:async()=>{finishedReads++;return null;}};
+ const realShape=context('Olá boa tarde\nConsegui o contato de vocês\nGostaria de saber se tem bolacha pra alfajor\nSou aqui de cachoeirinha');
+ const recognized=await suggestCrmReplyFromContext(realShape,biscuitOptions);
+ assert(recognized.reply===biscuitResult.reply&&biscuitReads===1&&finishedReads===0,'natural request resolves traded input without model or finished-stock reader');
+ for(const query of ['Quanto custa bolacha pra alfajor?','Tem bolacha pra alfajor?\nQual o frete?','Não quero bolacha pra alfajor','Tem bolacha pra alfajor e alfajor pronto?']){
+   const blocked=await suggestCrmReplyFromContext(context(query),biscuitOptions);
+   assert(blocked.reply===null&&biscuitReads===1&&finishedReads===0,'mixed or unsupported request must not quote finished sweet');
+ }
  console.log('registeredAvailability.test: OK');
 }
 run();
