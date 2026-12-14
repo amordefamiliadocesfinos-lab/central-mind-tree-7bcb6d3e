@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision, describeCurrentCrmConditionEvidence, describeCurrentCrmFreightInputs } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
-import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, parseRegisteredPresentationProposalQuestion } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, lookupStableCommercialPolicies, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -607,7 +607,7 @@ async function suggestCrmReplyCore(
     &&lastMessage?.contentAvailability!=='audio_untranscribed'
     &&pendingCommercial.length===1&&canUsePendingFactualKnowledge(options,lastIsInbound)
     &&(!options.decision||(options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))
-    &&(parseRegisteredPresentationBudgetQuestion(pendingCommercial[0])||parseRegisteredPresentationMixQuestion(pendingCommercial[0]))){
+    &&(parseRegisteredPresentationBudgetQuestion(pendingCommercial[0])||parseRegisteredPresentationMixQuestion(pendingCommercial[0])||parseRegisteredPresentationProposalQuestion(pendingCommercial[0]))){
     const prior=context.messages.slice(0,-1).some(m=>m.direction==='outbound'
       &&/(?:R\$\s*\d|\b(?:desconto|parcelamento|pre[cç]o negociado|valor combinado)\b)/i.test(m.content));
     if(prior)return commercialResult({reply:null,reason:'Existe referência comercial anterior nesta conversa. Confira as condições negociadas antes de recalcular o orçamento; nenhum valor substituído.'});
