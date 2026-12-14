@@ -11,9 +11,9 @@ test('intake lookup considers previously deleted Shopee orders', () => {
   const end = bridge.indexOf("if (existingError)", start);
   assert.ok(start > 0 && end > start);
   const query = bridge.slice(start, end);
-  assert.match(query, /\.eq\('channel_account_id', channelAccountId\)/);
-  assert.match(query, /\.in\('order_number', orderNumbers\)/);
-  assert.doesNotMatch(query, /\.is\('deleted_at', null\)/);
+  assert.match(query, /\.eq\((['"])channel_account_id\1,\s*channelAccountId\)/);
+  assert.match(query, /\.in\((['"])order_number\1,\s*orderNumbers\)/);
+  assert.doesNotMatch(query, /\.is\((['"])deleted_at\1,\s*null\)/);
 });
 
 test('writer rejects a soft-deleted record before creating a new order', { skip: migration === null ? 'SQL migrations are intentionally absent from the runtime-only container image' : false }, () => {
