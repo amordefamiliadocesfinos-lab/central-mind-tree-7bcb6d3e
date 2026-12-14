@@ -38,6 +38,7 @@ import Reunioes from "./pages/Reunioes";
 import ReuniaoDetalhe from "./pages/ReuniaoDetalhe";
 import MinhaArea from "./pages/MinhaArea";
 import Financeiro from "./pages/Financeiro";
+import FinancialContextCentral from "./pages/FinancialContextCentral";
 import Assistente from "./pages/Assistente";
 import Contatos from "./pages/Contatos";
 import ContatosInbox from "./pages/ContatosInbox";
@@ -118,6 +119,7 @@ function AnimatedRoutes() {
           <Route path="/reunioes/:id" element={<ReuniaoDetalhe />} />
           <Route path="/minha-area" element={<MinhaArea />} />
           <Route path="/financeiro" element={<Financeiro />} />
+          <Route path="/financeiro/central" element={<FinancialContextCentral />} />
           <Route path="/assistente" element={<Assistente />} />
           <Route path="/contatos" element={<Contatos />} />
           <Route path="/contatos/inbox" element={<ContatosInbox />} />
