@@ -32,6 +32,7 @@ AS $$
    JOIN auth.users u ON u.id=m.auth_user_id
    WHERE m.context_id=p_context AND m.auth_user_id=auth.uid()
    AND m.active AND c.active AND u.is_anonymous IS FALSE
+   AND (nullif(auth.jwt()->>'client_id','') IS NULL OR (c.id='10000000-0000-4000-8000-000000000001'::uuid AND NOT p_write))
    AND (NOT p_write OR m.access_level IN ('owner','editor'))
  )
 $$;
