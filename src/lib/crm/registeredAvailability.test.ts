@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, prepareRegisteredPresentationMix, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationProductionQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, prepareRegisteredPresentationMix, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -317,6 +317,43 @@ async function run(){
  const deniedMix=await suggestCrmReplyFromContext(mixContext,{...sharedOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
  assert(deniedMix.reply===null&&sharedStockReads===beforeMixNegotiated,'operator decision preserved');
  assert((await prepareRegisteredPresentationMix({names:['Bandeja mista','Bandeja mista'],budgetCents:50000},sharedReader)).reason.includes('nenhuma composição calculada'),'duplicate direct request rejected');
+ // B04: existing OP schedule is not current stock or a delivery promise.
+ const plannedItem=(variant_id:string,planned_quantity:number)=>({product_id:alfajor.id,variant_id,planned_quantity});
+ const b04Orders=[
+   {id:'scheduled-op',product_id:alfajor.id,variant_id:white.id,target_quantity:380,status:'producao',physical_flow_mode:'production_facts',scheduled_date:'2099-12-31',items:[plannedItem(white.id,200),plannedItem(dark.id,180)],facts:[{product_id:alfajor.id,variant_id:white.id,quantity:20,status:'confirmed'},{product_id:alfajor.id,variant_id:dark.id,quantity:10,status:'reversed'}]},
+   {id:'overdue-op',product_id:alfajor.id,variant_id:dark.id,target_quantity:900,status:'aberto',physical_flow_mode:'production_facts',scheduled_date:'2000-01-01',items:[plannedItem(dark.id,900)],facts:[]},
+   {id:'undated-op',product_id:alfajor.id,variant_id:dark.id,target_quantity:450,status:'aberto',physical_flow_mode:'production_facts',scheduled_date:null,items:[plannedItem(dark.id,450)],facts:[]}
+ ];
+ const b04Plan={orders:b04Orders,componentCount:2,readAt:'2026-12-11T12:00:00Z'};
+ let b04ProductionReads=0;
+ const b04Reader:AvailabilityReader={...b01Reader,production:async()=>{b04ProductionReads++;return b04Plan;}};
+ const b04Question='Produção programada de 100 da apresentação Bandeja mista';
+ const b04Options={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,b04Reader)};
+ const planned=await suggestCrmReplyFromContext(context(b04Question),b04Options);
+ assert(planned.reply===null&&planned.reason.includes('Capacidade atual: 70 apresentações completas')&&planned.reason.includes('Capacidade teórica com produção de data vigente: 90 apresentações completas')&&planned.reason.includes('Ainda faltariam 10 apresentações completas')&&planned.reason.includes('vencida 900 un.')&&planned.reason.includes('sem data 450 un.')&&planned.reason.includes('produção restante com data vigente 180 un.')&&planned.reason.includes('Programação não é estoque')&&b04ProductionReads===2,'canonical remainder only, limiting component, current vs projected stock, no outbound draft');
+ const covered=await prepareRegisteredAvailability('Produção programada de 90 da apresentação Bandeja mista',b04Reader);
+ assert(covered?.reason.includes('O cenário programado comportaria a solicitação')&&covered.reason.includes('prazo de entrega'),'projection remains hypothetical at exact boundary');
+ const noScheduled=await prepareRegisteredAvailability(b04Question,{...b04Reader,production:async()=>({...b04Plan,orders:[]})});
+ assert(noScheduled?.reason.includes('Capacidade teórica com produção de data vigente: 70 apresentações completas')&&noScheduled.reason.includes('Ainda faltariam 30'),'observed empty plan distinct from unavailable plan');
+ const negativeStock=await prepareRegisteredAvailability(b04Question,{...b04Reader,snapshot:async()=>({...b01Snapshot,balances:[{...b01Snapshot.balances[0],quantity:0},b01Snapshot.balances[1]]})});
+ assert(negativeStock?.reason.includes('saldo projetado após demanda 160 un.')&&negativeStock.reason.includes('Capacidade teórica com produção de data vigente: 17 apresentações completas'),'negative planning balance must be offset before future supply');
+ const unknownPlan=await prepareRegisteredAvailability(b04Question,{...b04Reader,production:async(_p,v)=>v===dark.id?{...b04Plan,orders:[{...b04Orders[0],physical_flow_mode:'legacy'}]}:b04Plan});
+ assert(unknownPlan?.reason.includes('Capacidade futura não confirmada')&&!unknownPlan.reason.includes('Capacidade teórica com produção de data vigente:'),'unreconciled relevant OP blocks joint projection');
+ const failedPlan=await prepareRegisteredAvailability(b04Question,{...b04Reader,production:async()=>{throw Error('offline')}});
+ assert(failedPlan?.reason.includes('Capacidade futura não confirmada')&&failedPlan.reason.includes('70 apresentações completas'),'stock evidence survives production reader failure');
+ const absentPlan=await prepareRegisteredAvailability(b04Question,b01Reader);
+ assert(absentPlan?.reason.includes('Programação oficial indisponível'),'missing plan reader is not zero production');
+ const beforeB04Unknown=b04ProductionReads;
+ const unknownB04Stock=await prepareRegisteredAvailability(b04Question,{...b04Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(unknownB04Stock?.reason.includes('Capacidade completa não confirmada')&&b04ProductionReads===beforeB04Unknown,'unknown stock prevents future projection');
+ const incidentB04=await prepareRegisteredAvailability(b04Question,{...b04Reader,snapshot:async()=>({...b01Snapshot,incidents:[{id:'b04-incident',product_id:alfajor.id,variant_id:dark.id}]})});
+ assert(incidentB04?.reason.includes('Capacidade completa não confirmada')&&b04ProductionReads===beforeB04Unknown,'open shortage incident prevents future projection');
+ assert(parseRegisteredPresentationProductionQuestion(b04Question)?.quantity===100,'explicit presentation and integer quantity parsed');
+ for(const q of ['Produção programada de 0 da apresentação Bandeja mista','Produção programada de 2,5 da apresentação Bandeja mista','Produção programada de 100 da apresentação Bandeja mista até amanhã','Produção programada de 100 da apresentação Bandeja mista? Qual o preço?'])assert(parseRegisteredPresentationProductionQuestion(q)===null,'mixed or invalid request not simplified');
+ const invalidB04=await prepareRegisteredAvailability('Produção programada de 0 da apresentação Bandeja mista',b04Reader);
+ assert(invalidB04?.reason.includes('Nenhuma projeção presumida')&&b04ProductionReads===beforeB04Unknown,'invalid presentation quantity no unit fallback');
+ const deniedB04=await suggestCrmReplyFromContext(context(b04Question),{...b04Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedB04.reply===null&&b04ProductionReads===beforeB04Unknown,'decision not to reply remains sovereign');
  console.log('registeredAvailability.test: OK');
 }
 run();
