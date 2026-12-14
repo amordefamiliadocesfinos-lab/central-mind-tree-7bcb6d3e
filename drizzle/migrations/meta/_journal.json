@@ -498,6 +498,13 @@
       "when": 1797029241501,
       "tag": "0070_sho_f12_jornada_continua",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797029241502,
+      "tag": "0071_fin_bank_statement_distinct_identity",
+      "breakpoints": true
     }
   ]
 }

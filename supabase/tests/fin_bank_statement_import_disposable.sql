@@ -230,4 +230,28 @@ BEGIN
   RAISE EXCEPTION 'unexpected success';
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'movimento ou documento já associado; releia o extrato' THEN RAISE;END IF;END;
 END $evidence$;
+\ir ../../drizzle/migrations/0071_fin_bank_statement_distinct_identity.sql
+DO $daily$
+DECLARE b uuid:='00000000-0000-0000-0000-000000000012'; actor uuid; d date:=(now() AT TIME ZONE 'America/Sao_Paulo')::date-2; bal numeric; n int; rows jsonb; r jsonb; e uuid;
+BEGIN
+ SELECT auth_user_id INTO actor FROM app_admin_capabilities WHERE capability='finance_g3_owner';
+ PERFORM set_config('fixture.uid',actor::text,true);
+ SELECT current_balance INTO bal FROM financial_accounts WHERE id=b;
+ SELECT count(*) INTO n FROM financial_movements;
+ rows:=jsonb_build_array(jsonb_build_object('mode','new','type','receber','value','0.35','movement_date',d,'description','Rendimentos','external_id','daily-1','hash',fin_e3_card_private.statement_hash(b,d,0.35,'receber','Rendimentos','daily-1')),jsonb_build_object('mode','new','type','receber','value','0.35','movement_date',d+1,'description','Rendimentos','external_id','daily-2','hash',fin_e3_card_private.statement_hash(b,d+1,0.35,'receber','Rendimentos','daily-2')));
+ r:=public.fin_e3_import_statement_batch_v1(b,'daily.csv','csv',rows);
+ IF (r->>'count')::int<>2 OR (SELECT current_balance FROM financial_accounts WHERE id=b)<>bal+0.70 OR (SELECT count(*) FROM financial_movements)<>n+2 THEN RAISE EXCEPTION 'distinct daily rows not posted'; END IF;
+ r:=public.fin_e3_import_statement_batch_v1(b,'daily.csv','csv',rows);
+ IF EXISTS(SELECT 1 FROM jsonb_array_elements(r->'rows') x WHERE (x->>'replayed')::boolean IS DISTINCT FROM true) THEN RAISE EXCEPTION 'daily replay changed'; END IF;
+ r:=public.fin_e3_import_statement_batch_v1(b,'daily.csv','csv',jsonb_build_array((rows->0)||jsonb_build_object('movement_date',d-1,'external_id','daily-0','hash',fin_e3_card_private.statement_hash(b,d-1,0.35,'receber','Rendimentos','daily-0'))));
+ IF (SELECT current_balance FROM financial_accounts WHERE id=b)<>bal+1.05 THEN RAISE EXCEPTION 'daily subsequent row not posted'; END IF;
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'daily.csv','csv',jsonb_build_array((rows->0)||jsonb_build_object('movement_date',d-2,'hash',fin_e3_card_private.statement_hash(b,d-2,0.35,'receber','Rendimentos','daily-1')))); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement external identity already observed; review original' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'daily.csv','csv',jsonb_build_array((rows->0)||jsonb_build_object('external_id','daily-same-date','hash',fin_e3_card_private.statement_hash(b,d,0.35,'receber','Rendimentos','daily-same-date')))); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement possible existing fact requires review' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'daily.ofx','ofx',jsonb_build_array((rows->0)||jsonb_build_object('movement_date',d-2,'external_id','daily-other-format','hash',fin_e3_card_private.statement_hash(b,d-2,0.35,'receber','Rendimentos','daily-other-format')))); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement possible existing fact requires review' THEN RAISE; END IF; END;
+ INSERT INTO financial_entries(type,description,value,due_date,account_id) VALUES('receber','Legacy without identity',0.99,d,b) RETURNING id INTO e;
+ INSERT INTO financial_movements(entry_id,account_id,value,movement_date) VALUES(e,b,0.99,d);
+ BEGIN PERFORM public.fin_e3_import_statement_batch_v1(b,'daily.csv','csv',jsonb_build_array(jsonb_build_object('mode','new','type','receber','value','0.99','movement_date',d+1,'description','Rendimentos','external_id','ambiguous','hash',fin_e3_card_private.statement_hash(b,d+1,0.99,'receber','Rendimentos','ambiguous')))); RAISE EXCEPTION 'unexpected success'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'statement possible existing fact requires review' THEN RAISE; END IF; END;
+ IF (SELECT count(*) FROM financial_movements)<>n+4 OR (SELECT current_balance FROM financial_accounts WHERE id=b)<>bal+2.04 THEN RAISE EXCEPTION 'rejected duplicate changed ledger'; END IF;
+ IF has_function_privilege('authenticated','fin_e3_card_private.bank_distinct_statement_entry(uuid,uuid,text,text,date)','EXECUTE') THEN RAISE EXCEPTION 'helper ACL leak'; END IF;
+END $daily$;
 ROLLBACK;
