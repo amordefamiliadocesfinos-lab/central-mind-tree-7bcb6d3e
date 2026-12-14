@@ -171,6 +171,14 @@ async function run(){
  let priceDiscoveryReads=0;
  const localBiscuitPrice=await suggestCrmReplyFromContext(context('Quanto custa bolacha pra alfajor?'),{...biscuitOptions,commercialCatalogLookup:async q=>{priceDiscoveryReads++;return prepareRegisteredCommercialCatalog(q,priceReader);}});
  assert(localBiscuitPrice.reply===null&&localBiscuitPrice.reason.includes('5,50')&&priceDiscoveryReads===1&&finishedReads===0,'input price evidence does not cross into finished-sweet quote');
+ const directReader={catalog:async()=>[direct],variants:async()=>[],presentations:async()=>[],priceRows:async()=>[{id:direct.id,name:direct.name,is_active:true,attributes:null}]};
+ let genericPriceReads=0;
+ const localGenericPrice=await suggestCrmReplyFromContext(context('Qual o preço da glucose?'),{...options,localOnly:true,priceLookup:async()=>null,commercialCatalogLookup:async q=>{genericPriceReads++;return prepareRegisteredCommercialCatalog(q,directReader);}});
+ assert(localGenericPrice.reply===null&&localGenericPrice.reason.includes('0,01999')&&genericPriceReads===1,'generic price question reaches internal evidence, no model');
+ const cb={...pricedBiscuit,id:'c70dd4b4-bc59-4d88-81ef-1a8c47315560'};
+ const cbVariant={...pricedTrad,product_id:cb.id,id:'f6588f52-6e28-4ce9-b492-a95c847d5c0c'};
+ const cbPresentation={...gdPresentation,id:'c8b30000-0000-4000-8000-000000000001',product_id:cb.id,variant_id:cbVariant.id};
+ assert(describeCatalogDefaultPrice(cb,cbVariant,cbPresentation)?.includes('preço negociado'),'CB3 uses negotiated price rather than gram reference');
  console.log('registeredAvailability.test: OK');
 }
 run();
