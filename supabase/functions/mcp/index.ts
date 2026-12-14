@@ -221,7 +221,7 @@ function summarizeDuePeriod(rows, from, to) {
     const credit = units(r.value_supplier_credit ?? 0);
     if (credit > 0n && (t !== "pagar" || p + credit !== v)) throw Error("Cr\xE9dito de fornecedor inconsistente.");
     const historical = units(r.value_historical_settlement ?? 0);
-    if (historical > 0n && (t !== 'pagar' || historical !== v || p !== 0n || credit !== 0n)) throw Error('Quitação histórica inconsistente.');
+    if (historical > 0n && (t !== "pagar" || historical !== v || p !== 0n || credit !== 0n)) throw Error("Quita\xE7\xE3o hist\xF3rica inconsistente.");
     supplierCredits += credit;
     historicalSettlements += historical;
     sums[t + "_total"] += v;
