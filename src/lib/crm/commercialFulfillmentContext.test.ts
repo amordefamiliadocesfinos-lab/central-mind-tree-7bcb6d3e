@@ -1,5 +1,6 @@
 import { prepareExistingOrderFacts,lookupCommercialInstructions,lookupStableCommercialPolicies,specialConditionGuidance,type CommercialOrder,type OrderFactReader } from './commercialFulfillmentContext';
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
+import { describeCurrentCrmConditionEvidence, describeCurrentCrmFreightInputs } from './recentCommercialReference';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 import type { PaymentReadback } from '@/lib/financial/paymentReadback';
@@ -122,6 +123,42 @@ async function run(){
  assert(unsafePolicy.reply===null,'credential guard preserved');
  const noPolicy=await suggestCrmReplyFromContext(ctx('Tem pedido mínimo?'),{...local,decision:{shouldReply:false,reason:'Sem resposta'} as any});
  assert(noPolicy.reply===null,'operator decision remains sovereign');
+ // A06.2: prior conditions are internal references, not approved commitments.
+ const turn=(previous:string,question:string)=>[
+   {...msg('outbound',previous),createdAt:'2026-12-10T12:00:00Z'},
+   msg('inbound',question)
+ ];
+ const conditionCases=[
+   ['current_discount','Desconto: 5%','Mantém o desconto?','5%'],
+   ['current_payment_terms','Parcelamento: 3x sem juros','Mantém o parcelamento?','3x sem juros'],
+   ['current_freight','Frete: R$ 35,00','Esse frete ainda é válido?','35,00'],
+   ['current_delivery_eta','Prazo de entrega: 3 dias úteis','O prazo de entrega continua o mesmo?','3 dias uteis'],
+ ] as const;
+ for(const [kind,previous,question,value] of conditionCases){
+   const messages=turn(previous,question);
+   const evidence=describeCurrentCrmConditionEvidence(messages,kind);
+   assert(evidence?.includes(value)&&evidence.includes('não comprova vigência'),'prior condition is review evidence only: '+kind);
+   const localCondition=await suggestCrmReplyFromContext({...ctx(question),messages},local);
+   assert(localCondition.reply===null&&localCondition.reason.includes(value)&&localCondition.reason.includes('Referência interna'),'local route preserves prior condition without offering it: '+kind);
+   assert(describeCurrentCrmConditionEvidence([{...messages[0],createdAt:'2026-10-01T12:00:00Z'},messages[1]],kind)===null,'stale reference not used');
+   assert(describeCurrentCrmConditionEvidence([{...messages[0],sender:'system'},messages[1]],kind)===null,'non-operator reference not used');
+   assert(describeCurrentCrmConditionEvidence([{...messages[0],content:previous+'\n'+previous},messages[1]],kind)===null,'duplicate reference not chosen');
+   assert(describeCurrentCrmConditionEvidence([...messages,msg('inbound','Qual o valor?')],kind)===null,'mixed block not simplified');
+ }
+ assert(describeCurrentCrmConditionEvidence(turn('Desconto: 5%\nDesconsidera esse desconto','Mantém o desconto?'),'current_discount')===null,'withdrawn condition not reused');
+ const noReference=await suggestCrmReplyFromContext(ctx('Mantém o desconto?'),local);
+ assert(noReference.reply===null&&!noReference.reason.includes('Referência interna'),'no previous statement does not imply discount');
+ const freightMessages=[msg('inbound','Quanto custa o frete?'),msg('inbound','Produto: Biscoito para alfajor\nQuantidade: 2 caixas\nCEP: 94000-000')];
+ const freightEvidence=describeCurrentCrmFreightInputs(freightMessages);
+ assert(freightEvidence?.includes('produto, quantidade, CEP')&&freightEvidence.includes('campos explícitos: apresentação')&&!freightEvidence.includes('94000'),'preparation recognizes provided fields without repeating location');
+ const freightLocal=await suggestCrmReplyFromContext({...ctx('Quanto custa o frete?'),messages:freightMessages},local);
+ assert(freightLocal.reply===null&&freightLocal.reason.includes('Preparação de frete')&&freightLocal.reason.includes('Nenhuma cotação'),'no freight quote without live source');
+ const conflict=describeCurrentCrmFreightInputs([...freightMessages,msg('inbound','CEP: 95000-000')]);
+ assert(conflict?.includes('Informações divergentes: CEP'),'conflicting destination must be verified');
+ assert(describeCurrentCrmFreightInputs([...freightMessages,msg('inbound','E o desconto?')])===null,'mixed freight and discount preserved');
+ assert(describeCurrentCrmFreightInputs([msg('inbound','CEP: 94000-000'),msg('outbound','Certo'),msg('inbound','Quanto custa o frete?')])===null,'older CEP not reused by inference');
+ const localNoAction=await suggestCrmReplyFromContext({...ctx('Mantém o desconto?'),messages:turn('Desconto: 5%','Mantém o desconto?')},{...local,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(localNoAction.reply===null&&!localNoAction.reason.includes('Referência interna'),'no-action decision remains sovereign');
  console.log('commercialFulfillmentContext.test: OK');
 }
 run();
