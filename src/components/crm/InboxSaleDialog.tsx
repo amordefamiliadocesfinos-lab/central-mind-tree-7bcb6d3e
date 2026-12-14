@@ -213,7 +213,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
       const selected=line.commercial_presentation;
       if(!selected)return true;
       if(selected.product_id!==line.product_id||!selected.is_active)return false;
-      if(selected.composition_mode==='single')return selected.variant_id===line.variant_id;
+      if((selected.composition_mode??'single')==='single')return selected.variant_id===line.variant_id;
       if(selected.composition_mode!=='composite'||line.variant_id!==null&&line.variant_id!==undefined&&line.variant_id!=='')return false;
       const parts=selected.components??[];
       return parts.length>0&&parts.every(c=>c.product_id===line.product_id&&Number.isSafeInteger(Number(c.quantity))&&Number(c.quantity)>0)&&parts.reduce((n,c)=>n+Number(c.quantity),0)===Number(selected.conversion_factor);
@@ -312,6 +312,17 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             Number(live.conversion_factor)!==Number(selected.conversion_factor)||live.composition_mode!==selected.composition_mode;
         });
         if(mismatch){toast.info('A apresentação cadastrada mudou. Selecione a apresentação atual antes de aplicar preços.');return;}
+        const compositeIds=[...new Set(draft.items.flatMap(item=>item.commercial_presentation?.composition_mode==='composite'&&item.commercial_presentation.id?[item.commercial_presentation.id]:[]))];
+        if(compositeIds.length){
+          const {data:components,error:componentError}=await (supabase as any).from('commercial_presentation_components')
+            .select('presentation_id,product_id,variant_id,quantity').in('presentation_id',compositeIds);
+          if(componentError||!Array.isArray(components))throw Error('componentes indisponíveis');
+          const key=(parts:Array<{product_id:string;variant_id:string|null;quantity:number}>)=>parts.map(c=>JSON.stringify([c.product_id,c.variant_id,Number(c.quantity)])).sort().join('|');
+          if(draft.items.some(item=>{
+            const p=item.commercial_presentation;
+            return p?.composition_mode==='composite'&&key(p.components??[])!==key(components.filter((c:any)=>c.presentation_id===p.id));
+          })){toast.info('A composição cadastrada mudou. Selecione a apresentação atual antes de aplicar preços.');return;}
+        }
       }
       const current=priceDraftRef.current;
       if(!current.open||current.items!==draft.items||current.channel!==draft.channel||
