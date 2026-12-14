@@ -335,6 +335,23 @@ async function run(){
     assert(result.reply===null&&result.reason.includes('indisponível neste contexto'),'blocked consultation never generates reply');
   }
   assert(blockedReads===0,'blocked scope never reads price');
+  // CRM20 real operational evidence, anonymized: greeting + short availability.
+  for(const question of ['Tem alfajor','Tem alfajor?','Bom dia\nTem alfajor','Vocês têm trufas?','Tem trufa 30g?','Tem pé de moça?']){
+    assert(route(question)?.kind==='current_stock','short availability recognized: '+question);
+  }
+  for(const statement of ['Não tem alfajor','Tem alfajor no pedido anterior','Tem alfajor mas não quero','Tem alfajor e preciso de nota fiscal','Tem cliente']){
+    assert(route(statement)?.kind!=='current_stock','do not infer standalone availability: '+statement);
+  }
+  assert(route('Tem alfajor?\nQual o frete?')?.kind==='current_freight','mixed freight preserves precedence');
+  let shortAvailabilityReads=0;
+  const shortQuestion=await suggestCrmReplyFromContext(context([incoming('Bom dia'),incoming('Tem alfajor')]),{
+    ...localOptions,availabilityLookup:async(question:string)=>{
+      shortAvailabilityReads++;
+      assert(question==='Bom dia Tem alfajor','full pending block reaches official reader');
+      return {reply:null,reason:'Confira a variante e quantidade; catálogo não comprova disponibilidade.'};
+    }
+  });
+  assert(shortAvailabilityReads===1&&shortQuestion.reply===null&&shortQuestion.reason.includes('Confira a variante'),'short question uses existing reader and preserves abstention');
   assert(gatewayCalls===0,'zero external calls');
   console.log('commercialQuestionRouting.test: OK');
 }
