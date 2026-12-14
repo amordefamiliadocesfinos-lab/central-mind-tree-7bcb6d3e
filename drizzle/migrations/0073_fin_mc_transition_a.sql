@@ -2,7 +2,9 @@
 -- Draft migration, based on ledger predecessor 0072. No updates to existing facts.
 -- Must be executed within the migration transaction; lock timeout protects live operation.
 SET LOCAL lock_timeout='3s';
+--> statement-breakpoint
 LOCK TABLE public.financial_accounts,public.financial_categories,public.financial_entries,public.financial_movements IN ACCESS EXCLUSIVE MODE;
+--> statement-breakpoint
 DO $$
 BEGIN
  IF to_regclass('public.financial_contexts') IS NOT NULL OR EXISTS(
@@ -10,6 +12,7 @@ BEGIN
  AND table_name IN ('financial_accounts','financial_categories','financial_entries','financial_movements') AND column_name='context_id')
  THEN RAISE EXCEPTION 'Schema já transicionado ou divergente'; END IF;
 END $$;
+--> statement-breakpoint
 CREATE TABLE public.financial_contexts(
  id uuid PRIMARY KEY,
  name text NOT NULL CHECK(length(btrim(name))>0),
@@ -19,10 +22,14 @@ CREATE TABLE public.financial_contexts(
  CHECK(model='business' OR policy='standard'),
  CONSTRAINT fin_mc_stage_a_context_gate CHECK(id='10000000-0000-4000-8000-000000000001'::uuid AND model='business' AND policy='g3' AND active)
 );
+--> statement-breakpoint
 ALTER TABLE public.financial_contexts ENABLE ROW LEVEL SECURITY;
+--> statement-breakpoint
 REVOKE ALL ON public.financial_contexts FROM PUBLIC,anon,authenticated;
+--> statement-breakpoint
 INSERT INTO public.financial_contexts(id,name,model,policy)
 VALUES('10000000-0000-4000-8000-000000000001','Amor de Família','business','g3');
+--> statement-breakpoint
 -- Constant NOT NULL DEFAULT adds the legacy identity without rewriting business
 -- values or firing per-row payment/salary/purchase triggers.
 -- The default is safe ONLY while the singleton gate remains enforced.
