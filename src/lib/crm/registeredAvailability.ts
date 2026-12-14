@@ -61,6 +61,7 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
   try{
     const mix=parseRegisteredPresentationMixQuestion(question);
     if(mix)return await prepareRegisteredPresentationMix(mix,reader);
+    if(/^orcamento com producao programada\b/.test(normalizeSaleSearch(question)))return reason('Informe o orçamento de produtos e os dois nomes exatos das apresentações; nenhuma projeção presumida.');
     const explicitPresentation=parseRegisteredPresentationProductionQuestion(question)??parseRegisteredPresentationBudgetQuestion(question)??parseRegisteredPresentationPriceQuestion(question)??parseRegisteredPresentationStockQuestion(question);
     if(explicitPresentation)return await prepareRegisteredPresentationAvailability(explicitPresentation,reader);
     if(/^producao programada\b/.test(normalizeSaleSearch(question))&&/\bapresentacao\b/.test(normalizeSaleSearch(question)))return reason('Informe a quantidade comercial inteira positiva e o nome exato da apresentação para consultar a programação. Nenhuma projeção presumida.');
@@ -530,19 +531,22 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
   const prefix='Cenário atual (apenas saldo após demanda): '+current.reason;
   if(!reader.production)return reason(prefix+' | Programação oficial indisponível; cenário futuro não calculado.'+caveat);
   const futureBalances=new Map<string,{label:string;saldo:number}>();
-  const productionEvidence:string[]=[];
-  let unknown=false;
-  await Promise.all([...signedBalances].map(async([k,c])=>{
+  const observations=await Promise.all([...signedBalances].map(async([k,c])=>{
    const item=balances.get(k)!;
    let plan:ProductionPlanObservation;
    try{plan=observeProductionPlan(c.productId,c.variantId,await reader.production!(c.productId,c.variantId),today);}
    catch{plan={kind:'unknown',reason:'Não foi possível consultar a programação oficial.'};}
-   if(plan.kind==='unknown'){unknown=true;productionEvidence.push(item.label+': '+plan.reason);return;}
+   return {k,c,item,plan};
+  }));
+  const productionEvidence:string[]=[];
+  let unknown=false;
+  for(const {k,c,item,plan} of observations){
+   if(plan.kind==='unknown'){unknown=true;productionEvidence.push(item.label+': '+plan.reason);continue;}
    const projected=c.balance+plan.scheduled;
-   if(!Number.isSafeInteger(projected)){unknown=true;productionEvidence.push(item.label+': saldo projetado inválido');return;}
+   if(!Number.isSafeInteger(projected)){unknown=true;productionEvidence.push(item.label+': saldo projetado inválido');continue;}
    futureBalances.set(k,{label:item.label,saldo:Math.max(0,projected)});
    productionEvidence.push(item.label+' · saldo atual após demanda '+c.balance+' un. · produção restante com data vigente '+plan.scheduled+' un. · vencida '+plan.overdue+' un. · sem data '+plan.undated+' un. · saldo projetado '+projected+' un. · datas '+(plan.scheduledDates.join(', ')||'nenhuma')+' · leitura '+plan.readAt);
-  }));
+  }
   const evidence=' | Programação por identidade física: '+productionEvidence.join('; ')+'. Ordens vencidas ou sem data excluídas da projeção.';
   if(unknown||futureBalances.size!==balances.size)return reason(prefix+evidence+' Cenário futuro não calculado: programação não reconciliada integralmente.'+caveat);
   const future=solve(futureBalances);
