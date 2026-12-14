@@ -135,7 +135,9 @@ CREATE OR REPLACE FUNCTION public.list_fin_bank_account_management()
 AS $function$
 DECLARE v_result jsonb;
 BEGIN
- IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador' THEN
+ IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador'
+ OR NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001'::uuid,false)
+ OR nullif(auth.jwt()->>'client_id','') IS NOT NULL THEN
   RAISE EXCEPTION 'bank_position_admin_required' USING ERRCODE='42501';
  END IF;
  SELECT coalesce(jsonb_agg(to_jsonb(b) ORDER BY b.name,b.id),'[]'::jsonb) INTO v_result
@@ -186,7 +188,9 @@ CREATE OR REPLACE FUNCTION public.list_fin_credit_card_management()
 AS $function$
 DECLARE v_result jsonb;
 BEGIN
- IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador' THEN
+ IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador'
+ OR NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001'::uuid,false)
+ OR nullif(auth.jwt()->>'client_id','') IS NOT NULL THEN
    RAISE EXCEPTION 'credit_card_admin_required' USING ERRCODE='42501';
  END IF;
  SELECT COALESCE(jsonb_agg(to_jsonb(card) ORDER BY card.name,card.id),'[]'::jsonb) INTO v_result
