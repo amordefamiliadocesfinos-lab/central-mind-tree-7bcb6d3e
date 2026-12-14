@@ -1,5 +1,6 @@
 // Reuse the D10-proven synchronizer; only the protected D11 scope changes.
 // Internal factory, default off. No route, scheduler or direct DB writes.
+import {CLAIM_NOT_DISPATCHED} from './shopee-u03-engine-adapter.mjs';
 import {createD11BridgeAdapters} from './shopee-d11-bridge-adapter.mjs';
 import {createD11RecurringPreflight} from './shopee-d11-recurring-preflight.mjs';
 import {createShopeeLabelSynchronizer} from './shopee-live-label.mjs';
@@ -74,8 +75,11 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
     if(!exact(m)||!await same())return {ok:false};
     if(action==='shopee.shipping_document.claim'){
      if(attempted||m.document_type!=='NORMAL_AIR_WAYBILL'||!validHash(m.request_hash))return {ok:false};
+     const remainingMs=deadline-now()-1500;
+     if(!Number.isFinite(remainingMs)||remainingMs<1)return {ok:false};
      attempted=true;hash=m.request_hash;
-     const r=await adapters.claimEffect({...pin,remainingMs:deadline-now()-1500,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:hash});
+     const r=await adapters.claimEffect({...pin,remainingMs,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:hash});
+     if(r===CLAIM_NOT_DISPATCHED){attempted=false;return {ok:false};}
      if(r?.status!=='claimed'||r.fresh!==true||!id(r.attempt_id))return {ok:false};
      attemptId=r.attempt_id;return {ok:true,payload:r};
     }
