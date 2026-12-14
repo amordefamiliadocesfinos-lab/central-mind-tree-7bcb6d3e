@@ -44,6 +44,8 @@ export interface SuggestCrmReplyOptions {
   profile?: CommunicationProfile;
   knowledgeFetcher?: (platformId?: string | null) => Promise<CrmKnowledgeContext['items']>;
   invoke?: (payload: unknown) => Promise<any>;
+  /** Explicit operator consultation: never reach the generative gateway. */
+  localOnly?: boolean;
   priceLookup?: typeof lookupOfficialWhatsappPriceQuote;
   budgetLookup?: typeof lookupOfficialWhatsappBudgetAlternatives;
   availabilityLookup?: typeof lookupRegisteredAvailability;
@@ -366,6 +368,18 @@ export async function suggestCrmReplyFromContext(
   context: CrmAiContext,
   options?: SuggestCrmReplyOptions,
 ): Promise<CrmReplySuggestion> {
+  if (options?.localOnly) {
+    const conversation = context.conversation;
+    const last = context.messages.at(-1);
+    const pending = context.messages.slice(context.messages.map(m => m.direction).lastIndexOf('outbound') + 1);
+    if (!conversation?.id || conversation.status !== 'open' || !conversation.needsReply
+      || context.contact?.optOut !== false || context.contact.relationshipType === 'fornecedor'
+      || !canUseCrmSalesContext(context) || !last || last.direction !== 'inbound'
+      || !pending.length || pending.some(m => m.direction !== 'inbound' || m.contentAvailability === 'audio_untranscribed' || !m.content?.trim() || /^\s*\[/.test(m.content))) {
+      const reason = 'Consulta comercial sem IA indisponível neste contexto. Confira o atendimento, a mensagem atual e as restrições comerciais; nenhuma classificação ou resposta foi inferida.';
+      return { reply: null, message: null, reason, rationale: reason, tone: null, intent: 'none', length: 'short' };
+    }
+  }
   const suggestion = await suggestCrmReplyCore(context, options);
   const reviewed = withOpenOccurrenceGuidance(context, suggestion);
   return options?.decision?.shouldReply === false ? reviewed : withCommercialContinuationGuidance(context, reviewed);
@@ -883,6 +897,10 @@ async function suggestCrmReplyCore(
     }, context.messages);
   }
 
+  if (options?.localOnly) {
+    const reason = 'A consulta local não encontrou uma regra ou fonte oficial suficiente para esta solicitação. A interpretação completa exige IA ou avaliação humana; nenhum Resultado ou Próxima Ação foi inferido.';
+    return { reply: null, message: null, reason, rationale: reason, tone: null, intent: 'none', length: 'short' };
+  }
   const raw = await invoke({
     mode: 'reply',
     context: buildCrmAiRequestContext(context, 'reply'),
