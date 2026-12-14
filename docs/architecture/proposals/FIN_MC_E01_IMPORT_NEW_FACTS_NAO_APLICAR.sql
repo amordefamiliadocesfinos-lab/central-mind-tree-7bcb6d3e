@@ -26,6 +26,30 @@ CREATE TABLE fin_mc_private.import_fact_receipts (
 ALTER TABLE fin_mc_private.import_fact_receipts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON fin_mc_private.import_fact_receipts FROM PUBLIC,anon,authenticated;
 
+-- Preserve the approved daily-distinct-identity behavior without calling G3.
+-- Only a prior, fully reconciled standard-context receipt with a different
+-- stable external ID and day in the same file format can disambiguate a fact.
+CREATE FUNCTION fin_mc_private.distinct_standard_bank_entry(
+ p_context uuid,p_entry uuid,p_account uuid,p_external text,p_file_type text,p_date date
+) RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT p_file_type IN ('csv','ofx') AND nullif(btrim(p_external),'') IS NOT NULL AND EXISTS(
+  SELECT 1 FROM fin_mc_private.import_fact_receipts r
+  JOIN public.financial_entries e ON e.context_id=r.context_id AND e.id=r.entry_id
+  JOIN public.financial_movements m ON m.context_id=r.context_id AND m.id=r.movement_id AND m.entry_id=e.id
+  WHERE r.context_id=p_context AND r.account_id=p_account AND r.entry_id=p_entry
+  AND r.kind='bank' AND r.mode='new' AND e.lifecycle_status='active' AND e.account_id=p_account
+  AND e.is_conciliated AND e.value>0 AND e.value_paid=e.value
+  AND e.import_source='extrato_arquivo' AND e.import_hash=r.canonical_hash
+  AND m.account_id=p_account AND m.value=e.value AND m.movement_date<>p_date
+  AND e.due_date=m.movement_date AND e.payment_date=m.movement_date
+  AND m.import_source='extrato_arquivo' AND m.import_file_type=p_file_type
+  AND m.import_hash=r.canonical_hash AND m.imported_at IS NOT NULL
+  AND m.import_external_id=r.external_id AND r.external_id<>p_external
+  AND (SELECT count(*) FROM public.financial_movements x WHERE x.context_id=p_context AND x.entry_id=e.id)=1
+ );
+$$;
+REVOKE ALL ON FUNCTION fin_mc_private.distinct_standard_bank_entry(uuid,uuid,uuid,text,text,date) FROM PUBLIC,anon,authenticated;
+
 CREATE FUNCTION fin_mc_private.import_new_facts(
  p_context uuid,p_account uuid,p_kind text,p_file_name text,p_file_type text,
  p_file_digest text,p_rows jsonb,p_agent uuid DEFAULT NULL
@@ -89,9 +113,11 @@ BEGIN
    IF EXISTS(SELECT 1 FROM public.financial_entries x WHERE x.import_hash=hash)
     OR EXISTS(SELECT 1 FROM public.financial_movements x WHERE x.import_hash=hash OR (x.context_id=p_context AND x.account_id=p_account AND x.import_external_id=r.external_id))
     OR EXISTS(SELECT 1 FROM public.financial_entries x WHERE x.context_id=p_context AND x.lifecycle_status='active' AND x.type=r.type AND (x.account_id=p_account OR x.account_id IS NULL)
-      AND coalesce(x.import_transaction_date,x.due_date) BETWEEN r.movement_date-7 AND r.movement_date+7 AND (x.value=r.value OR x.value-x.value_paid=r.value))
+      AND coalesce(x.import_transaction_date,x.due_date) BETWEEN r.movement_date-7 AND r.movement_date+7 AND (x.value=r.value OR x.value-x.value_paid=r.value)
+      AND NOT (p_kind='bank' AND fin_mc_private.distinct_standard_bank_entry(p_context,x.id,p_account,r.external_id,p_file_type,r.movement_date)))
     OR EXISTS(SELECT 1 FROM public.financial_movements x JOIN public.financial_entries y ON y.id=x.entry_id AND y.context_id=x.context_id
-       WHERE x.context_id=p_context AND (x.account_id=p_account OR x.account_id IS NULL) AND y.type=r.type AND x.value=r.value AND x.movement_date BETWEEN r.movement_date-7 AND r.movement_date+7)
+       WHERE x.context_id=p_context AND (x.account_id=p_account OR x.account_id IS NULL) AND y.type=r.type AND x.value=r.value AND x.movement_date BETWEEN r.movement_date-7 AND r.movement_date+7
+       AND NOT (p_kind='bank' AND fin_mc_private.distinct_standard_bank_entry(p_context,y.id,p_account,r.external_id,p_file_type,r.movement_date)))
    THEN RAISE EXCEPTION 'Possível fato existente; revisão necessária' USING ERRCODE='23505'; END IF;
   END IF;
  END LOOP;
