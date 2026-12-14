@@ -383,6 +383,15 @@ async function run(){
  assert(priorFutureMix.reply===null&&priorFutureMix.reason.includes('referência comercial anterior')&&futureMixReads===beforeFutureGuard,'previous negotiated terms preserved');
  const deniedFutureMix=await suggestCrmReplyFromContext(futureMixContext,{...futureMixOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
  assert(deniedFutureMix.reply===null&&futureMixReads===beforeFutureGuard,'operator decision preserved');
+ const distinctFuture=await prepareRegisteredAvailability('Orçamento com produção programada de R$ 100 para as apresentações Bandeja branca 18; Trufa brigadeiro avulsa',{
+   ...distinctReader,
+   snapshot:async id=>id===alfajor.id?b01Snapshot:{...trufaStock,balances:[{...trufaStock.balances[0],quantity:20}]},
+   production:async id=>id===alfajor.id?{...b04Plan,orders:[]}:{...b04Plan,orders:[{id:'trufa-future',product_id:product.id,variant_id:variant.id,target_quantity:30,status:'aberto',physical_flow_mode:'production_facts',scheduled_date:'2099-12-31',items:[{product_id:product.id,variant_id:variant.id,planned_quantity:30}],facts:[]}]}
+ });
+ const distinctFutureText=distinctFuture?.reason.split(' | Cenário futuro (produção programada, sem garantia): ')[1];
+ assert(distinctFutureText?.includes('Bandeja branca 18 — 1 a R$ 35,00')&&distinctFutureText.includes('Trufa brigadeiro avulsa — 50 a R$ 1,30')&&distinctFutureText.includes('Total dos produtos R$ 100,00')&&distinctFutureText.includes('Faixas calculadas separadamente'),'future mix of distinct families retains independent pricing tables');
+ const ordinaryMix=await prepareRegisteredAvailability(mixQuestion,futureMixReader);
+ assert(ordinaryMix?.reason.includes('Total dos produtos R$ 2465,00')&&!ordinaryMix.reason.includes('Cenário futuro')&&futureMixReads===beforeFutureGuard,'ordinary budget does not read production');
  console.log('registeredAvailability.test: OK');
 }
 run();
