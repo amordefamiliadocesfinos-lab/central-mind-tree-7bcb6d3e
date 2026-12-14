@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
-import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -587,6 +587,13 @@ async function suggestCrmReplyCore(
       try{return commercialResult(await (options.biscuitLookup??lookupRegisteredBiscuitOptions)());}
       catch{/* no fabricated source */}
     }
+    const priceQuery=parseCrmCatalogPriceDiscovery(pendingCommercial);
+    if(salesContext&&priceQuery&&(!options.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))){
+      try{
+        const evidence=await (options.commercialCatalogLookup??lookupRegisteredCommercialCatalog)(priceQuery);
+        if(evidence)return commercialResult({reply:null,reason:evidence.reason+' Preserve a identidade do biscoito; não utilizar preço do alfajor pronto.'});
+      }catch{/* existing abstention remains */}
+    }
     return commercialResult({reply:null,reason:'Solicitação de biscoito para alfajor exige conferência das apresentações e condições próprias. Não utilizar preço, disponibilidade ou variantes do alfajor pronto.'});
   }
   // Explicit linked customer feedback can use the existing human-reviewed
@@ -847,6 +854,16 @@ async function suggestCrmReplyCore(
     }
   }
   if (unsupportedLiveData) {
+    if(options?.localOnly&&salesContext&&unsupportedLiveData.kind==='current_price'
+      &&(!options.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))){
+      const query=parseCrmCatalogPriceDiscovery(pendingCommercial);
+      if(query){
+        try{
+          const evidence=await (options.commercialCatalogLookup??lookupRegisteredCommercialCatalog)(query);
+          if(evidence)return commercialResult({reply:null,reason:evidence.reason+' Não substituir condições já negociadas.'});
+        }catch{/* existing live-data abstention remains */}
+      }
+    }
     const reason = unsupportedLiveData.kind==='current_discount'?specialConditionGuidance():unsupportedLiveData.kind==='current_payment_terms'?unsupportedLiveData.reason+' Confira a condição específica antes de assumir compromisso.':unsupportedLiveData.kind==='current_freight'?unsupportedLiveData.reason+' Confira produtos, quantidades, apresentação e CEP de destino antes de solicitar cotação; não reutilizar custo ou frete histórico.':`${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
     return {
       reply: null,
