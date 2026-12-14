@@ -1,6 +1,8 @@
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import FinancialContextCentral from './FinancialContextCentral';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
@@ -34,6 +36,12 @@ import { FinancialIntegrityDialog } from '@/components/financial/FinancialIntegr
 import { MarketplaceSettlementDialog } from '@/components/financial/MarketplaceSettlementDialog';
 import { useIsMobile } from '@/hooks/use-mobile';
 export default function Financeiro() {
+  const [params] = useSearchParams();
+  // Candidate preview only. Never interpret a query parameter as a data permission.
+  return params.get('central') === '1' ? <FinancialContextCentral /> : <BusinessFinanceiro />;
+}
+
+function BusinessFinanceiro() {
   const isMobile = useIsMobile();
   const [receiptAssistOpen,setReceiptAssistOpen]=useState(false);
   const [receiptInitial,setReceiptInitial]=useState<{shop:string;date:string;amount:string}|null>(null);
