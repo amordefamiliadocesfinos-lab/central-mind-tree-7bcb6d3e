@@ -55,3 +55,5 @@ jobs:
       - run: node --test tests/performance/deferred-routes.test.mjs
       - run: node --experimental-strip-types --test src/lib/financial/contextPosition.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts
       - run: npm run build
+        env:
+          VITE_FIN_MC_OAUTH_ENABLED: 'true'
