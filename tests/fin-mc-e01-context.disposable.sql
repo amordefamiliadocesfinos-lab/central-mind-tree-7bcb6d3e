@@ -175,7 +175,10 @@ DO $$ DECLARE bank jsonb; card jsonb; BEGIN
  BEGIN
   PERFORM public.fin_mc_import_scope_v1('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000003','bank');
   RAISE EXCEPTION 'wrong origin accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
- IF has_schema_privilege('authenticated','fin_mc_private','USAGE') OR has_function_privilege('authenticated','fin_mc_private.import_scope(uuid,uuid,text,uuid)','EXECUTE') THEN RAISE EXCEPTION 'agent identity injectable'; END IF;
+ IF has_schema_privilege('authenticated','fin_mc_private','USAGE') THEN RAISE EXCEPTION 'agent identity injectable'; END IF;
+ BEGIN
+  PERFORM fin_mc_private.import_scope('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','bank','80000000-0000-4000-8000-000000000001');
+  RAISE EXCEPTION 'private resolver callable by authenticated'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000003',true);
 DO $$ BEGIN
@@ -184,6 +187,10 @@ DO $$ BEGIN
   RAISE EXCEPTION 'viewer authorized'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
+-- Inspect ACL by OID as fixture administrator; authenticated cannot resolve private names.
+DO $ BEGIN
+ IF has_function_privilege('authenticated','fin_mc_private.import_scope(uuid,uuid,text,uuid)'::regprocedure::oid,'EXECUTE') THEN RAISE EXCEPTION 'private resolver grant exposed'; END IF;
+END $;
 -- This fixture invokes the private helper as trusted backend, not as actual ChatGPT.
 DO $$ DECLARE result jsonb; BEGIN
  result:=fin_mc_private.import_scope('10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','bank','80000000-0000-4000-8000-000000000001');
