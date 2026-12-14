@@ -1,0 +1,36 @@
+name: FIN-MC transition A migration
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0073_fin_mc_transition_a.sql'
+      - 'drizzle/migrations/meta/_journal.json'
+      - 'tests/fin-mc-e01-transition-a.disposable.sql'
+      - 'tests/fin-mc-e01-canonical-motor.fixture.sql'
+      - '.github/workflows/fin-mc-transition-a.yml'
+permissions:
+  contents: read
+jobs:
+  migration-a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: fin_mc_a_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fin_mc_a_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d fin_mc_a_fixture -f tests/fin-mc-e01-transition-a.disposable.sql
+        env:
+          PGPASSWORD: disposable
+      - run: |
+          node -e 'const j=require("./drizzle/migrations/meta/_journal.json").entries,a=j.at(-2),b=j.at(-1);if(a.tag!=="0072_sho_f12_recovery"||b.tag!=="0073_fin_mc_transition_a"||b.idx!==a.idx+1||b.when!==a.when+1)process.exit(1);console.log("PASS journal order")'
+          sha256sum drizzle/migrations/0073_fin_mc_transition_a.sql
