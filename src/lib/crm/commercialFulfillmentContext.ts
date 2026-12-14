@@ -91,6 +91,43 @@ export function specialConditionGuidance():string{
   const condition=resolveUnconfiguredSpecialCondition();
   return condition.kind==='not_configured'?'Não há condição especial individual confirmada por esta fonte. Preserve eventual proposta negociada e confira a aprovação comercial; não reutilize desconto de pedido anterior.':'Confira a condição comercial vigente.';
 }
+/** Explicit stable commercial policies. Only the identity of each official
+ * FAQ is mapped here; its content remains in the active knowledge base.
+ * No terms, discount, price, ETA, payment confirmation or credential inferred.
+ */
+const policyText=(s:string)=>norm(s).replace(/[?!.,]+$/,'').replace(/\s+/g,' ').trim();
+const commercialPolicies=[
+  {category:'Comercial',question:'Tem pedido mínimo?',match:/^(?:tem|existe|ha|voces tem) (?:um )?pedido minimo$|^qual (?:e )?o pedido minimo$/},
+  {category:'Comercial',question:'Com quanto tempo de antecedência devo fazer o pedido para um evento?',match:/^com quanto tempo de antecedencia (?:devo|preciso) fazer o pedido para (?:um )?evento$|^qual (?:e )?a antecedencia recomendada para eventos?$/},
+  {category:'Entrega',question:'Como faço para saber o valor do frete?',match:/^como (?:faco para saber|faco para calcular|calcular) o (?:valor do )?frete$|^quais dados (?:precisam|sao necessarios) para calcular o frete$/},
+  {category:'Entrega',question:'Posso mandar um Uber buscar meu pedido?',match:/^posso (?:mandar|chamar|enviar) (?:um )?uber (?:buscar|retirar) (?:o|meu) pedido$/},
+  {category:'Entrega',question:'Quais são as formas de entrega?',match:/^quais (?:sao )?(?:as )?(?:formas|opcoes) de entrega$/},
+  {category:'Pagamento',question:'Quais são as formas de pagamento?',match:/^quais (?:sao )?(?:as )?(?:formas|meios|opcoes) de pagamento$|^como (?:posso|podemos) pagar$/},
+  {category:'Retirada',question:'Onde posso retirar meu pedido?',match:/^onde (?:posso|podemos) retirar (?:o|meu) pedido$|^qual (?:e )?o endereco (?:da fabrica|de retirada)$/},
+  {category:'Revenda',question:'Por quanto posso revender os produtos?',match:/^por quanto (?:posso|podemos) revender (?:os )?produtos$|^qual (?:e )?a margem de referencia para revenda$/},
+] as const;
+
+export async function lookupStableCommercialPolicies(messages:readonly string[],platformId:string|null,fetcher:CrmKnowledgeFetcher):Promise<FulfillmentSuggestion|null>{
+  const clauses=messages.flatMap(m=>m.split(/(?<=[?!])\s+|\r?\n/)).map(policyText).filter(Boolean);
+  const greeting=/^(?:(?:oi|ola)[ ,]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi|ola)$/;
+  const questions=clauses.filter(c=>!greeting.test(c));
+  if(!questions.length||questions.length>4)return null;
+  const requested=questions.map(c=>commercialPolicies.find(p=>p.match.test(c)));
+  if(requested.some(p=>!p))return null;
+  try{
+    const items=await fetcher(platformId);
+    const answers:string[]=[],references:string[]=[];
+    for(const policy of [...new Set(requested)]){
+      if(!policy)continue;
+      const matches=items.filter(i=>(!i.platformId||i.platformId===platformId)&&norm(i.category)===norm(policy.category)&&policyText(i.question)===policyText(policy.question));
+      if(matches.length!==1||!matches[0].answer.trim())return no('Orientação comercial oficial ausente ou ambígua. Confira todas as políticas solicitadas; nenhuma resposta parcial foi preparada.');
+      answers.push(matches[0].answer.trim());
+      references.push(policy.category+' / '+policy.question);
+    }
+    return {reply:answers.join('\n\n'),reason:'Políticas gerais consultadas na base oficial ativa: '+references.join('; ')+'. Não confirmam desconto, margem garantida, crédito, prazo de entrega, recebimento, estoque ou cotação individual.'};
+  }catch{return no('Não foi possível consultar as políticas comerciais oficiais; nenhuma condição foi presumida.');}
+}
+
 /** Stable instructions only, selected from the existing active official FAQ. */
 export async function lookupCommercialInstructions(question:string,platformId:string|null,fetcher:CrmKnowledgeFetcher):Promise<FulfillmentSuggestion|null>{
   const freight=isFreightPreparationQuestion(question),payment=isPaymentMethodsQuestion(question);
