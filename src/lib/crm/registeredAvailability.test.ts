@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -179,6 +179,43 @@ async function run(){
  const cbVariant={...pricedTrad,product_id:cb.id,id:'f6588f52-6e28-4ce9-b492-a95c847d5c0c'};
  const cbPresentation={...gdPresentation,id:'c8b30000-0000-4000-8000-000000000001',product_id:cb.id,variant_id:cbVariant.id};
  assert(describeCatalogDefaultPrice(cb,cbVariant,cbPresentation)?.includes('preço negociado'),'CB3 uses negotiated price rather than gram reference');
+ // B01: exact commercial identity, physical projection and limiting component.
+ const b01Snapshot:AvailabilitySnapshot={
+   balances:[{id:'bw',product_id:alfajor.id,variant_id:white.id,quantity:920,updated_at:'2026-12-11T10:00:00Z'},{id:'bd',product_id:alfajor.id,variant_id:dark.id,quantity:650,updated_at:'2026-12-11T10:00:00Z'}],
+   demand:[{id:'dw',product_id:alfajor.id,variant_id:white.id,quantity:20,order:{status:'pendente',operational_status:'todo',deleted_at:null}},{id:'dd',product_id:alfajor.id,variant_id:dark.id,quantity:20,order:{status:'pendente',operational_status:'todo',deleted_at:null}}],
+   incidents:[],readAt:'2026-12-11T12:00:00Z'
+ };
+ const simple={...mix,id:'single',name:'Bandeja branca 18',variant_id:white.id,composition_mode:'single'};
+ let stockReads=0;
+ const b01Reader:AvailabilityReader={catalog:async()=>[alfajor],variants:async()=>[white,dark],presentations:async()=>[mix,simple],components:async id=>{assert(id===mix.id,'components read by exact presentation');return mixParts;},snapshot:async()=>{stockReads++;return b01Snapshot;}};
+ const b01Query='Estoque da apresentação Bandeja mista';
+ const projection=await suggestCrmReplyFromContext(context(b01Query),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,b01Reader)});
+ assert(projection.reply===null&&projection.reason.includes('70 apresentações completas')&&projection.reason.includes('saldo após demanda 900')&&projection.reason.includes('saldo após demanda 630')&&stockReads===1,'canonical mixed projection uses limiting component and one product snapshot, no outbound draft');
+ const insufficient=await prepareRegisteredAvailability('Disponibilidade de 71 da apresentação Bandeja mista',b01Reader);
+ assert(insufficient?.reply===null&&insufficient.reason.includes('faltam 1 apresentações completas'),'requested commercial quantity compared without reservation');
+ const sufficient=await prepareRegisteredAvailability('Disponibilidade de 70 da apresentação Bandeja mista',b01Reader);
+ assert(sufficient?.reason.includes('comporta a quantidade informada'),'exact boundary');
+ const singleProjection=await prepareRegisteredAvailability('Estoque da apresentação Bandeja branca 18',b01Reader);
+ assert(singleProjection?.reason.includes('50 apresentações completas'),'simple presentation factor and correct variant');
+ const missingComponent=await prepareRegisteredAvailability(b01Query,{...b01Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(missingComponent?.reply===null&&missingComponent.reason.includes('Capacidade completa não confirmada')&&!missingComponent.reason.includes('Capacidade teórica'),'missing stock never becomes zero');
+ const zeroComponent=await prepareRegisteredAvailability(b01Query,{...b01Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0],{...b01Snapshot.balances[1],quantity:0}]})});
+ assert(zeroComponent?.reason.includes('0 apresentações completas'),'negative planning balance clamps to zero capacity');
+ const incident=await prepareRegisteredAvailability(b01Query,{...b01Reader,snapshot:async()=>({...b01Snapshot,incidents:[{id:'incident',product_id:alfajor.id,variant_id:dark.id}]})});
+ assert(incident?.reason.includes('Capacidade completa não confirmada')&&!incident.reason.includes('Capacidade teórica'),'incident prevents complete projection');
+ const previousReads=stockReads;
+ const duplicate=await prepareRegisteredAvailability(b01Query,{...b01Reader,presentations:async()=>[mix,{...mix,id:'duplicate'}]});
+ assert(duplicate?.reason.includes('ambíguo')&&stockReads===previousReads,'duplicate name does not select or read stock');
+ const mismatch=await prepareRegisteredAvailability(b01Query,{...b01Reader,components:async()=>[{...mixParts[0],quantity:8},mixParts[1]]});
+ assert(mismatch?.reason.includes('Nenhuma capacidade foi presumida')&&stockReads===previousReads,'invalid physical composition rejected before stock');
+ const inactive=await prepareRegisteredAvailability(b01Query,{...b01Reader,variants:async()=>[white,{...dark,is_active:false}]});
+ assert(inactive?.reason.includes('Nenhuma capacidade foi presumida')&&stockReads===previousReads,'inactive component not projected');
+ const inputOnly=await prepareRegisteredPresentationAvailability({name:'Pacote 22 un',quantity:null},{...b01Reader,catalog:async()=>[biscuit],presentations:async()=>[presentation]});
+ assert(inputOnly.reason.includes('não localizada')&&stockReads===previousReads,'finished product scope excludes inputs');
+ const readFailure=await prepareRegisteredAvailability(b01Query,{...b01Reader,snapshot:async()=>{throw Error('offline')}});
+ assert(readFailure?.reason.includes('Nenhuma capacidade foi presumida'),'failed source does not return capacity');
+ assert(parseRegisteredPresentationStockQuestion('Disponibilidade de 0 da apresentação Bandeja mista')===null,'invalid quantity not inferred');
+ assert((await suggestCrmReplyFromContext(context(b01Query+'? Qual o preço?'),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,b01Reader)})).reply===null&&stockReads===previousReads,'mixed live-data request not simplified');
  console.log('registeredAvailability.test: OK');
 }
 run();
