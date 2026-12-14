@@ -7,6 +7,7 @@ CREATE TABLE fin_mc_private.import_fact_receipts (
  account_id uuid NOT NULL,
  external_id text NOT NULL,
  kind text NOT NULL CHECK(kind IN ('bank','card')),
+ mode text NOT NULL DEFAULT 'new' CHECK(mode IN ('new','entry','movement')),
  canonical_hash text NOT NULL CHECK(canonical_hash ~ '^[a-f0-9]{64}$'),
  file_digest text NOT NULL CHECK(file_digest ~ '^[a-f0-9]{64}$'),
  entry_id uuid NOT NULL,
@@ -75,7 +76,7 @@ BEGIN
   SELECT * INTO old FROM fin_mc_private.import_fact_receipts x WHERE x.context_id=p_context AND x.account_id=p_account AND x.external_id=r.external_id;
   IF FOUND THEN
    SELECT * INTO e FROM public.financial_entries x WHERE x.id=old.entry_id AND x.context_id=p_context;
-   IF old.canonical_hash IS DISTINCT FROM hash OR old.kind<>p_kind OR e.id IS NULL OR e.lifecycle_status<>'active' OR e.account_id IS DISTINCT FROM p_account OR e.type<>r.type OR e.value<>r.value OR e.due_date<>r.due_date OR e.import_hash IS DISTINCT FROM hash THEN
+   IF old.mode<>'new' OR old.canonical_hash IS DISTINCT FROM hash OR old.kind<>p_kind OR e.id IS NULL OR e.lifecycle_status<>'active' OR e.account_id IS DISTINCT FROM p_account OR e.type<>r.type OR e.value<>r.value OR e.due_date<>r.due_date OR e.import_hash IS DISTINCT FROM hash THEN
     RAISE EXCEPTION 'Identidade já registrada com fato diferente; conferir' USING ERRCODE='23505';
    END IF;
    IF p_kind='bank' THEN
