@@ -543,10 +543,11 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
    const ra=resolveDirectPriceReference(rows,ea.product.name,same?result.qa+result.qb:result.qa,today);
    const rb=resolveDirectPriceReference(rows,eb.product.name,same?result.qa+result.qb:result.qb,today);
    if(!ra||!rb||Math.abs(ra.unitPrice*100-result.ca)>1e-7||Math.abs(rb.unitPrice*100-result.cb)>1e-7)return fail();
-   const line=(product:AvailabilityProduct,p:BiscuitPresentation,qty:number,cents:number)=>[
+   const line=(product:AvailabilityProduct,p:BiscuitPresentation,qty:number,cents:number,needs:Map<string,number>)=>[
     'Produto: '+product.name,
     'Apresentação: '+p.name+' ['+p.commercial_unit_label+']',
     'Quantidade comercial: '+qty,
+    'Composição física: '+[...needs].map(([k,n])=>balances.get(k)!.label+': '+n*qty+' un.').join('; '),
     'Preço por apresentação: '+money(cents),
     'Subtotal da linha: '+money(qty*cents),
    ].join('\n');
@@ -555,10 +556,10 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
     'Orçamento de produtos: '+money(request.budgetCents),
     '',
     'ITEM 1',
-    line(ea.product,a,result.qa,result.ca),
+    line(ea.product,a,result.qa,result.ca,needsA),
     '',
     'ITEM 2',
-    line(eb.product,b,result.qb,result.cb),
+    line(eb.product,b,result.qb,result.cb,needsB),
     '',
     'Subtotal dos produtos: '+money(result.total),
     'Saldo do orçamento: '+money(request.budgetCents-result.total),
