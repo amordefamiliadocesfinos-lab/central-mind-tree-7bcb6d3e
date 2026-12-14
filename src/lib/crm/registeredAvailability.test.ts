@@ -138,10 +138,7 @@ async function run(){
  assert(missingMix?.reply===null&&missingMix.reason.includes('Apresentações compostas reconciliadas (0)')&&missingMix.reason.includes('não reconciliadas: 1'),'missing component evidence does not become a valid composition');
  // A05: source absence and source failure do not become a commercial price.
  const noPrice=await prepareRegisteredCommercialCatalog('glucose',{...catalogReader,priceRows:async()=>[{id:glucose.id,name:glucose.name,is_active:true,attributes:null}]});
- assert(noPrice?.reply===null&&noPrice.reason.includes('sem tabela específica registrada')&&!noPrice.reason.includes('R
-}
-run();
-),'catalogue discovery cannot quote unapproved price');
+ assert(noPrice?.reply===null&&noPrice.reason.includes('sem tabela específica registrada')&&!noPrice.reason.includes('R$'),'catalogue discovery cannot quote unapproved price');
  const priceUnavailable=await prepareRegisteredCommercialCatalog('glucose',{...catalogReader,priceRows:async()=>{throw Error('source unavailable')}});
  assert(priceUnavailable?.reply===null&&priceUnavailable.reason.includes('GLUCOSE DE MILHO')&&priceUnavailable.reason.includes('leitura da fonte indisponível'),'price failure preserves catalogue evidence');
  console.log('registeredAvailability.test: OK');
