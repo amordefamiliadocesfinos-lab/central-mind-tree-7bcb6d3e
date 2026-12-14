@@ -512,6 +512,13 @@
       "when": 1797029241503,
       "tag": "0072_sho_f12_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797029241504,
+      "tag": "0073_sho_f12_prioridade_comercial",
+      "breakpoints": true
     }
   ]
 }
