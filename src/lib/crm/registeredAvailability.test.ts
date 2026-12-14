@@ -483,6 +483,35 @@ async function run(){
    assert(calculation.reason.includes('Bandeja mista — '+oracle.a+' a '+oracleMoney(oracle.p))&&calculation.reason.includes('Bandeja branca 18 — '+oracle.b+' a '+oracleMoney(oracle.p))&&calculation.reason.includes('Total dos produtos '+oracleMoney(oracle.total)),label+' exact maximum with independent enumeration and tie criterion');
    assert(draftCheck.reason.startsWith('RASCUNHO DE PROPOSTA COMPOSTA')&&draftCheck.reason.includes('Quantidade comercial: '+oracle.a+'\n')&&draftCheck.reason.includes('Quantidade comercial: '+oracle.b+'\n')&&draftCheck.reason.includes('Subtotal dos produtos: '+oracleMoney(oracle.total))&&draftCheck.reason.includes('Saldo do orçamento: '+oracleMoney(budget-oracle.total))&&draftCheck.reason.includes('consumo '+(oracle.a*9+oracle.b*18)+' de '+w)&&draftCheck.reason.includes('consumo '+oracle.a*9+' de '+d),label+' proposal agrees with independent total and physical consumption');
  }
+ // B06 coverage: actual catalogue duplicate-name shape, resolved by exact variant.
+ const namedWhite={...simple,id:'named-w',name:'Bandeja com 18'};
+ const namedDark={...simple,id:'named-d',name:'Bandeja com 18',variant_id:dark.id};
+ let identityReads=0;
+ const namedReader:AvailabilityReader={...b02Reader,presentations:async()=>[namedWhite,namedDark,mix],snapshot:async()=>{identityReads++;return b01Snapshot;}};
+ const ambiguousName=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18',namedReader);
+ assert(ambiguousName?.reason.includes('ambíguo')&&ambiguousName.reason.includes('Bandeja com 18 — Chocolate Branco')&&ambiguousName.reason.includes('Bandeja com 18 — Chocolate Meio Amargo')&&identityReads===0,'show exact registered choices without guessing stock');
+ const namedQuery='Estoque e preço de 11 da apresentação Bandeja com 18 — Chocolate Branco';
+ const namedResult=await suggestCrmReplyFromContext(context(namedQuery),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,namedReader)});
+ assert(namedResult.reply===null&&namedResult.reason.includes('50 apresentações completas')&&namedResult.reason.includes('R$ 341,00')&&identityReads===1,'qualified actual catalogue shape reaches official table');
+ const namedDarkResult=await prepareRegisteredAvailability('Proposta de 11 da apresentação Bandeja com 18 - Chocolate Meio Amargo',namedReader);
+ assert(namedDarkResult?.reason.startsWith('RASCUNHO DE PROPOSTA')&&namedDarkResult.reason.includes('Subtotal dos produtos: R$ 341,00')&&namedDarkResult.reason.includes('Chocolate Meio Amargo: 198 un.')&&identityReads===2,'dark variant has independent physical quantity and official price');
+ const namedMix=await prepareRegisteredAvailability('Proposta com orçamento de R$ 500 para as apresentações Bandeja com 18 — Chocolate Branco; Bandeja com 18 — Chocolate Meio Amargo',namedReader);
+ assert(namedMix?.reason.startsWith('RASCUNHO DE PROPOSTA COMPOSTA')&&namedMix.reason.includes('Subtotal dos produtos: R$ 496,00')&&namedMix.reason.includes('consumo 144 de 900')&&namedMix.reason.includes('consumo 144 de 630')&&identityReads===3,'qualified names also resolve in shared-stock proposal');
+ const namedUnknown=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18 — Chocolate Rosado',namedReader);
+ assert(namedUnknown?.reason.includes('não localizada')&&identityReads===3,'unknown qualifier never silently selects');
+ const namedInactive=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18 — Chocolate Meio Amargo',{...namedReader,variants:async()=>[white,{...dark,is_active:false}]});
+ assert(namedInactive?.reason.includes('não localizada')&&identityReads===3,'inactive qualifier not offered');
+ const namedCollision=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18 — Chocolate Branco',{...namedReader,presentations:async()=>[namedWhite,namedDark,{...namedWhite,id:'collision',name:'Bandeja com 18 — Chocolate Branco'}]});
+ assert(namedCollision?.reason.includes('ambíguo')&&identityReads===3,'literal name and qualified alias collision remain ambiguous');
+ const namedSameId=await prepareRegisteredPresentationMix({names:['Bandeja com 18 — Chocolate Branco','Bandeja com 18 — '+alfajor.name+' — Chocolate Branco'],budgetCents:50000},namedReader);
+ assert(namedSameId.reason.includes('nenhuma composição calculada')&&identityReads===3,'two labels for the same presentation cannot form a mix');
+ const displayA={...simple,id:'display-a',name:'Display com 20',variant_id:null,commercial_unit_label:'display',conversion_factor:20};
+ const displayProduct={...alfajor,id:'display-product',name:'Pé de Moça Artesanal 35g',variation_mode:'sem_variacao' as const};
+ const displayB={...displayA,id:'display-b',product_id:displayProduct.id};
+ const displayStock:AvailabilitySnapshot={balances:[{id:'display-stock',product_id:displayProduct.id,variant_id:null,quantity:100,updated_at:'2026-12-11T10:00:00Z'}],demand:[],incidents:[],readAt:'2026-12-11T12:00:00Z'};
+ const displayReader:AvailabilityReader={...namedReader,catalog:async()=>[alfajor,displayProduct],variants:async id=>id===alfajor.id?[white,dark]:[],presentations:async()=>[displayA,displayB],snapshot:async id=>{assert(id===displayProduct.id,'qualified product selected');return displayStock;}};
+ const namedDisplay=await prepareRegisteredAvailability('Estoque da apresentação Display com 20 — Pé de Moça Artesanal 35g',displayReader);
+ assert(namedDisplay?.reason.includes('5 apresentações completas'),'duplicate presentation name can be qualified by exact product without price conversion');
  console.log('registeredAvailability.test: OK');
 }
 run();

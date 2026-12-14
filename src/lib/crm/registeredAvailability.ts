@@ -430,6 +430,40 @@ export function describePresentationBudgetReference(rows:CrmCommercialPriceRow[]
  const alternatives=candidates.slice(0,2).map(c=>c.qty+' apresentações completas a '+money(c.unitCents)+' · subtotal '+money(c.totalCents)+' · saldo do orçamento '+money(budgetCents-c.totalCents));
  return 'Orçamento de produtos: '+money(budgetCents)+' · alternativas limitadas pelo estoque e pela tabela vigente, em ordem de maior quantidade: '+alternatives.join(' | ')+'.'+caveat;
 }
+/** Resolve existing presentation names, optionally qualified by the exact
+ * registered variant or product. Do not infer a package or choose a variant.
+ * The same resolver serves stock, pricing, budgets, production and drafts.
+ */
+const presentationIdentityKey=(value:string)=>normalizeSaleSearch(value).replace(/\s+[—–-]\s+/g,' — ').replace(/\s+/g,' ').trim();
+function memoPresentationReader(reader:AvailabilityReader):AvailabilityReader{
+ const cache=new Map<string,Promise<AvailabilityVariant[]>>();
+ return {...reader,variants:id=>{
+  let entry=cache.get(id);if(!entry){entry=reader.variants(id);cache.set(id,entry);}return entry;
+ }};
+}
+async function presentationIdentityLabels(p:BiscuitPresentation,products:AvailabilityProduct[],reader:AvailabilityReader):Promise<string[]>{
+ const product=products.find(x=>x.id===p.product_id);
+ if(!product)return [];
+ if(p.variant_id===null)return [p.name+' — '+product.name];
+ const variants=(await reader.variants(p.product_id)).filter(v=>v.id===p.variant_id&&v.product_id===p.product_id&&v.is_active===true);
+ if(variants.length!==1||!isSaleVariantAllowed(p.product_id,p.variant_id))return [];
+ return [p.name+' — '+variants[0].variant_name,p.name+' — '+product.name+' — '+variants[0].variant_name];
+}
+async function resolvePresentationIdentity(name:string,registered:BiscuitPresentation[],products:AvailabilityProduct[],reader:AvailabilityReader){
+ const requested=presentationIdentityKey(name);
+ const exact=registered.filter(p=>presentationIdentityKey(p.name)===requested);
+ const prefixes=registered.filter(p=>requested.startsWith(presentationIdentityKey(p.name)+' — '));
+ const qualified=(await Promise.all(prefixes.map(async p=>({p,labels:await presentationIdentityLabels(p,products,reader)})))).filter(entry=>entry.labels.some(label=>presentationIdentityKey(label)===requested)).map(entry=>entry.p);
+ const matches=[...new Map([...exact,...qualified].map(p=>[p.id,p])).values()];
+ // Duplicated rows or an ambiguous qualified label never select a record.
+ if(new Set(registered.map(p=>p.id)).size!==registered.length)throw Error('duplicate presentation records');
+ let options:string[]=[];
+ if(matches.length>1){
+  const labels=(await Promise.all(matches.map(p=>presentationIdentityLabels(p,products,reader)))).flat();
+  options=labels.filter(label=>labels.filter(other=>presentationIdentityKey(other)===presentationIdentityKey(label)).length===1).slice(0,8);
+ }
+ return {matches,options};
+}
 type PresentationMixRequest={names:[string,string];budgetCents:number;includeProduction?:boolean;prepareProposal?:boolean};
 /** Two explicit presentation identities, no inferred mix or additional terms. */
 export function parseRegisteredPresentationMixQuestion(question:string):PresentationMixRequest|null{
@@ -455,15 +489,14 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
   if(!reader.presentations||!reader.priceRows||request.names.length!==2||!Number.isSafeInteger(request.budgetCents)||request.budgetCents<=0||request.prepareProposal&&request.includeProduction)return fail();
   const products=(await reader.catalog()).filter(isFinishedAvailabilityProduct);
   const registered=(await reader.presentations()).filter(p=>p.is_active&&products.some(x=>x.id===p.product_id));
-  const key=(s:string)=>normalizeSaleSearch(s).trim().replace(/\s+/g,' ');
-  const matches=request.names.map(name=>registered.filter(p=>key(p.name)===key(name)));
-  if(matches.some(m=>m.length!==1))return reason('Apresentação não localizada de forma única no cadastro; confira os dois nomes exatos. Nenhuma composição calculada.');
-  const [a,b]=matches.map(m=>m[0]);
+  const memoReader=memoPresentationReader(reader);
+  const identities=await Promise.all(request.names.map(name=>resolvePresentationIdentity(name,registered,products,memoReader)));
+  if(identities.some(i=>i.matches.length!==1)){
+   const options=identities.flatMap(i=>i.options);
+   return reason('Apresentação não localizada de forma única no cadastro; confira os dois nomes exatos. Nenhuma composição calculada.'+(options.length?' Opções cadastradas: '+options.join('; ')+'.':''));
+  }
+  const [a,b]=identities.map(i=>i.matches[0]);
   if(a.id===b.id)return fail();
-  const variantCache=new Map<string,Promise<AvailabilityVariant[]>>();
-  const memoReader:AvailabilityReader={...reader,variants:id=>{
-   let cached=variantCache.get(id);if(!cached){cached=reader.variants(id);variantCache.set(id,cached);}return cached;
-  }};
   const [ea,eb]=await Promise.all([expandRegisteredPresentation(a,products,memoReader),expandRegisteredPresentation(b,products,memoReader)]);
   const all=[...ea.expanded,...eb.expanded];
   const snapshots=new Map(await Promise.all([...new Set(all.map(r=>r.product_id))].map(async id=>[id,await reader.snapshot(id)] as const)));
@@ -677,12 +710,12 @@ export async function prepareRegisteredPresentationAvailability(
  try{
   if(!reader.presentations||(request.includePrice||request.includeProduction||request.prepareProposal)&&request.quantity===null||request.quantity!==null&&(!Number.isSafeInteger(request.quantity)||request.quantity<=0))return reason('Apresentação ou quantidade comercial não reconciliada.');
   const products=(await reader.catalog()).filter(isFinishedAvailabilityProduct);
-  const key=(s:string)=>normalizeSaleSearch(s).trim().replace(/\s+/g,' ');
   const registered=(await reader.presentations()).filter(p=>p.is_active&&products.some(x=>x.id===p.product_id));
-  const matches=registered.filter(p=>key(p.name)===key(request.name));
-  if(matches.length!==1)return reason(matches.length?'Nome da apresentação ambíguo no cadastro. Confira a identidade comercial e a variante; nenhum saldo foi calculado.':'Apresentação comercial ativa não localizada pelo nome exato; nenhuma conversão presumida.');
+  const memoReader=memoPresentationReader(reader);
+  const {matches,options}=await resolvePresentationIdentity(request.name,registered,products,memoReader);
+  if(matches.length!==1)return reason(matches.length?'Nome da apresentação ambíguo no cadastro. Confira a identidade comercial e a variante; nenhum saldo foi calculado.'+(options.length?' Opções cadastradas: '+options.join('; ')+'.':''):'Apresentação comercial ativa não localizada pelo nome exato; nenhuma conversão presumida.');
   const selected=matches[0];
-  const {product,variants,expanded}=await expandRegisteredPresentation(selected,products,reader);
+  const {product,variants,expanded}=await expandRegisteredPresentation(selected,products,memoReader);
   const snapshots=new Map(await Promise.all([...new Set(expanded.map(r=>r.product_id))].map(async id=>[id,await reader.snapshot(id)] as const)));
   const detail:string[]=[],limits:number[]=[];
   const observed:Array<{productId:string;variantId:string|null;label:string;pieces:number;balance:number}>=[];
