@@ -12,6 +12,6 @@ export function financialOperationError(error:unknown){
 }
 
 /** The backend also checks administrator identity and actual movements. */
-export function canEditPurchaseDueDate(entry?: {purchase_order_id?: string|null;type?:string;value_paid?:number;value_supplier_credit?:number;payment_date?:string|null;is_conciliated?:boolean;lifecycle_status?:string}|null) {
- return !entry?.purchase_order_id || (entry.type==='pagar' && (entry.lifecycle_status===undefined||entry.lifecycle_status==='active') && Number(entry.value_paid)===0 && Number(entry.value_supplier_credit??0)===0 && !entry.payment_date && entry.is_conciliated===false);
+export function canEditPurchaseDueDate(entry?: {purchase_order_id?: string|null;type?:string;value_paid?:number;value_supplier_credit?:number;value_historical_settlement?:number;payment_date?:string|null;is_conciliated?:boolean;lifecycle_status?:string}|null) {
+ return !entry?.purchase_order_id || (entry.type==='pagar' && (entry.lifecycle_status===undefined||entry.lifecycle_status==='active') && Number(entry.value_paid)===0 && Number(entry.value_supplier_credit??0)===0 && Number(entry.value_historical_settlement??0)===0 && !entry.payment_date && entry.is_conciliated===false);
 }

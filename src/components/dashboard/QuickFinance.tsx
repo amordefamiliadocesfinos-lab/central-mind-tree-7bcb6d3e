@@ -65,7 +65,7 @@ export function QuickFinance() {
         // Entradas previstas hoje (a receber, vence hoje, não pago)
         supabase
           .from('financial_entries')
-          .select('value, value_paid, value_supplier_credit')
+          .select('value, value_paid, value_supplier_credit, value_historical_settlement')
           .eq('type', 'receber')
           .eq('due_date', todayStr)
           .is('payment_date', null),
@@ -73,7 +73,7 @@ export function QuickFinance() {
         // Pagamentos pendentes (a pagar até hoje, não pago)
         supabase
           .from('financial_entries')
-          .select('value, value_paid, value_supplier_credit')
+          .select('value, value_paid, value_supplier_credit, value_historical_settlement')
           .eq('type', 'pagar')
           .lte('due_date', todayStr)
           .is('payment_date', null),
@@ -81,7 +81,7 @@ export function QuickFinance() {
         // Clientes em atraso (a receber vencido)
         supabase
           .from('financial_entries')
-          .select('contact_id, value, value_paid')
+          .select('contact_id, value, value_paid, value_supplier_credit, value_historical_settlement')
           .eq('type', 'receber')
           .lt('due_date', todayStr)
           .is('payment_date', null),
@@ -113,7 +113,7 @@ export function QuickFinance() {
       const overdueClientSet = new Set<string>();
       let overdueValue = 0;
       overdueRows.forEach((r) => {
-        const pendente = Number(r.value) - Number(r.value_paid || 0);
+        const pendente = remainingPrincipal(r);
         if (pendente > 0) {
           overdueValue += pendente;
           if (r.contact_id) overdueClientSet.add(r.contact_id);

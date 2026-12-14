@@ -1,3 +1,4 @@
+import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Card } from '@/components/ui/card';
@@ -122,7 +123,7 @@ export function CompanyStatus() {
       supabase.from('orders').select('id, operational_status, total_value, created_at').is('deleted_at', null),
       supabase.from('production_orders').select('id, status, created_at'),
       supabase.from('tasks').select('id, status, due_date').is('deleted_at', null),
-      supabase.from('financial_entries').select('type, value, value_paid, due_date, payment_date'),
+      supabase.from('financial_entries').select('type, value, value_paid, value_supplier_credit, value_historical_settlement, due_date, payment_date'),
     ]);
 
     const cashBalance = (accounts.data || []).reduce((s, a: any) => s + (Number(a.current_balance) || 0), 0);
@@ -146,8 +147,8 @@ export function CompanyStatus() {
 
     const receivablesLate = (entries.data || [])
       .filter((e: any) => e.type === 'receber' && !e.payment_date && inPeriod(e.due_date) && e.due_date < today
-        && ((Number(e.value) || 0) - (Number(e.value_paid) || 0)) > 0.009)
-      .reduce((s, e: any) => s + ((Number(e.value) || 0) - (Number(e.value_paid) || 0)), 0);
+        && remainingPrincipal(e) > 0.009)
+      .reduce((s, e: any) => s + remainingPrincipal(e), 0);
 
     setSnap({ cashBalance, salesMonth, productionPending, ordersPending, tasksLate, receivablesLate });
     setUpdatedAt(new Date());

@@ -1,5 +1,5 @@
 import {settledPrincipal} from './supplierCredit.ts';
-export type ClosingEntry={id:string;type:string;value:number;value_paid:number;value_supplier_credit?:number|string|null;due_date:string;category_id:string|null;is_conciliated:boolean;payment_date:string|null;description?:string;notes?:string|null;order_id?:string|null;purchase_order_id?:string|null;contact_id?:string|null;production_origin?:{closing_id:string}|null};
+export type ClosingEntry={id:string;type:string;value:number;value_paid:number;value_supplier_credit?:number|string|null;value_historical_settlement?:number|string|null;due_date:string;category_id:string|null;is_conciliated:boolean;payment_date:string|null;description?:string;notes?:string|null;order_id?:string|null;purchase_order_id?:string|null;contact_id?:string|null;production_origin?:{closing_id:string}|null};
 export type ClosingIssue='uncategorized'|'unconfirmed'|'overpaid';
 export const closingIssueLabels:Record<ClosingIssue,string>={uncategorized:'Sem categoria',unconfirmed:'Pagamento sem marca de conciliação',overpaid:'Pago acima do valor'};
 export function reviewPeriodEntries(rows:ClosingEntry[],start:string,end:string){

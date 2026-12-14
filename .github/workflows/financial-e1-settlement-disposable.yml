@@ -7,6 +7,8 @@ on:
       - 'supabase/tests/fin01_supplier_credit_disposable.sql'
       - 'supabase/tests/fin01_supplier_credit_migration_disposable.sql'
       - 'drizzle/migrations/0042_fin01_supplier_credit.sql'
+      - 'drizzle/migrations/0068_fin_historical_purchase_settlement.sql'
+      - 'supabase/tests/fin_historical_purchase_settlement_disposable.sql'
       - 'docs/architecture/proposals/FIN01_SUPPLIER_CREDIT_CANDIDATE_NAO_APLICAR.sql'
       - 'supabase/tests/fin_e1_settlement_concurrency_disposable.sh'
       - 'supabase/tests/fin_e1_rectification_disposable.sql'
@@ -67,3 +69,8 @@ jobs:
         env:
           PGPASSWORD: localtest
         run: psql -h localhost -U postgres -d fin_e1_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin01_supplier_credit_migration_disposable.sql
+
+      - name: Verify historical purchase settlement without cash
+        env:
+          PGPASSWORD: localtest
+        run: psql -h localhost -U postgres -d fin_e1_disposable -v ON_ERROR_STOP=1 -f supabase/tests/fin_historical_purchase_settlement_disposable.sql

@@ -477,6 +477,13 @@
       "when": 1797029241498,
       "tag": "0067_sho_f12_r1133_ship_observation_window",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797029241499,
+      "tag": "0068_fin_historical_purchase_settlement",
+      "breakpoints": true
     }
   ]
 }
