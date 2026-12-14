@@ -3,7 +3,7 @@ import { isFinishedAvailabilityProduct, projectRegisteredAvailability, type Avai
 import { normalizeSaleSearch } from './saleProductSearch';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
 import { directCommercialDate } from '@/lib/operations/commercialPricing';
-import { isCrmProductionQuestion } from './dynamicLiveData';
+import { isCrmProductionQuestion, isCrmShortCatalogAvailabilityQuestion } from './dynamicLiveData';
 
 export type AvailabilityLookupResult = {reply:string|null;reason:string};
 export type AvailabilityReader = {
@@ -71,6 +71,24 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     let variant:AvailabilityVariant|null=null;
     if(product.variation_mode==='variacoes_fisicas'){
       const matches=registeredVariants.filter(v=>contains(text,words(v.variant_name))||contains(text,words(v.sku)));
+      // A short availability question without variant or quantity is not a
+      // reservation. Show each active identity separately to the operator.
+      // Reuse one canonical snapshot; never combine balances or select a variant.
+      if(matches.length===0&&isCrmShortCatalogAvailabilityQuestion(question)
+        &&variants.length>0&&new Set(registeredVariants.map(v=>v.id)).size===registeredVariants.length
+        &&variants.every(v=>Boolean(v.variant_name.trim()))
+        &&new Set(variants.map(v=>words(v.variant_name))).size===variants.length){
+        const snapshot=await reader.snapshot(product.id);
+        const observations=variants.map(v=>{
+          const value=projectRegisteredAvailability(product,v,snapshot);
+          if(value.kind==='unknown')return v.variant_name+': saldo não confirmado ('+value.reason+')';
+          return v.variant_name+': saldo físico registrado '+value.physical+' un., demanda pendente '+value.committed+' un., saldo após demanda '+value.planningBalance+' un., última atualização '+(value.latestBalanceAt??'não informada')+(value.openIncidents?', ocorrência de falta em aberto':'');
+        });
+        return {
+          reply:'Qual opção você prefere: '+variants.map(v=>v.variant_name).join(' ou ')+'? Qual quantidade você precisa? Vou conferir a disponibilidade.',
+          reason:product.name+' · leitura '+snapshot.readAt+' · '+observations.join('; ')+'. Informe a variante e a quantidade antes de confirmar a disponibilidade. Saldos separados; leitura consultiva, sem reserva ou promessa de atendimento.',
+        };
+      }
       if(matches.length!==1||matches[0].is_active!==true){
         return reason('Confira a variante de '+product.name+'. Variantes ativas no cadastro: '+(variants.map(v=>v.variant_name).join(', ')||'nenhuma')+'. Catálogo não comprova disponibilidade.');
       }

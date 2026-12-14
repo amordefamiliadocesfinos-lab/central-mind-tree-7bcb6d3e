@@ -54,6 +54,26 @@ async function run(){
  assert((await suggestCrmReplyFromContext(context(question),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null&&reads===before,'operator decision preserved');
  catalog=[{...product,is_active:false},other];variants=[];
  assert(resolveAvailabilityProduct(catalog,'Tem trufa artesanal 30g?').length===0,'inactive product excluded');
+ // CRM20: real question shape, synthetic balances; no model or commercial writer.
+ const alfajor:AvailabilityProduct={...product,id:'a',name:'ALFAJOR ARTESANAL 60G DOCE DE LEITE',sku:'ALF-060-M'};
+ const white:AvailabilityVariant={...variant,id:'aw',product_id:'a',variant_name:'Chocolate Branco',sku:'ALF-BR'};
+ const dark:AvailabilityVariant={...white,id:'ad',variant_name:'Chocolate Meio Amargo',sku:'ALF-MA'};
+ const unavailable:AvailabilityVariant={...white,id:'ax',variant_name:'Outra opção',is_active:false};
+ const alfSnapshot:AvailabilitySnapshot={
+  balances:[{id:'aw-bal',product_id:'a',variant_id:'aw',quantity:100,updated_at:null}],
+  demand:[{id:'aw-demand',product_id:'a',variant_id:'aw',quantity:20,order:{status:'pendente',operational_status:'todo',deleted_at:null}}],
+  incidents:[{id:'aw-incident',product_id:'a',variant_id:'aw'}],readAt:'2026-12-14T15:00:00Z'
+ };
+ let alfReads=0;
+ const alfReader:AvailabilityReader={catalog:async()=>[alfajor],variants:async()=>[white,dark,unavailable],snapshot:async()=>{alfReads++;return alfSnapshot}};
+ const short=await suggestCrmReplyFromContext(context('Bom dia\nTem alfajor'),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,alfReader)});
+ assert(short.reply?.includes('Chocolate Branco')&&short.reply.includes('Chocolate Meio Amargo')&&short.reply.includes('Qual quantidade')&&short.reply.includes('Vou conferir')&&!short.reply.includes('Outra opção'),'clarification uses active options without claiming availability');
+ assert(short.reason.includes('saldo após demanda 80')&&short.reason.includes('ocorrência de falta')&&short.reason.includes('Chocolate Meio Amargo: saldo não confirmado')&&alfReads===1,'separate canonical variant observations; missing balance never becomes zero');
+ assert(!short.reply.includes('80')&&!short.reply.includes('100'),'internal balance stays out of customer draft');
+ const blocked=await prepareRegisteredAvailability('Tem alfajor?',{...alfReader,variants:async()=>[white,{...dark,variant_name:white.variant_name}]});
+ assert(blocked?.reply===null&&alfReads===1,'ambiguous names do not prompt or query stock');
+ const failure=await prepareRegisteredAvailability('Tem alfajor?',{...alfReader,snapshot:async()=>{throw Error('read failure')}});
+ assert(failure?.reply===null&&failure.reason.includes('Não foi possível'),'source failure no invented availability');
  console.log('registeredAvailability.test: OK');
 }
 run();
