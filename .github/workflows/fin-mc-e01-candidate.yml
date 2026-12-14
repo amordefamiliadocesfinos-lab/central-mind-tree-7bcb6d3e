@@ -1,0 +1,44 @@
+name: FIN-MC E01 Candidate
+on:
+  pull_request:
+    paths:
+      - 'src/pages/FinancialContextCentral.tsx'
+      - 'src/App.tsx'
+      - 'docs/architecture/proposals/FIN_MC_E01_CONTEXT_FOUNDATION_NAO_APLICAR.sql'
+      - 'tests/fin-mc-e01-context.disposable.sql'
+      - '.github/workflows/fin-mc-e01-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: fin_mc_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fin_mc_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d fin_mc_fixture -f tests/fin-mc-e01-context.disposable.sql
+        env:
+          PGPASSWORD: disposable
+  preview-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
