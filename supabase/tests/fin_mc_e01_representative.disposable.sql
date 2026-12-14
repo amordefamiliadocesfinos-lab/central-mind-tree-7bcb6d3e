@@ -95,10 +95,12 @@ BEGIN
 END $$;
 -- Verify existing G3 capability cannot become a context bypass, even if the
 -- fixture explicitly gives the family administrator a capability.
-INSERT INTO public.app_admin_capabilities(auth_user_id,capability) VALUES ('20000000-0000-4000-8000-000000000002','finance_g3_owner');
 DO $$ BEGIN
+ -- Move the single synthetic designation temporarily; never create a second G3 owner.
+ UPDATE public.app_admin_capabilities SET auth_user_id='20000000-0000-4000-8000-000000000002' WHERE capability='finance_g3_owner';
  PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
  IF fin_e3_card_private.session_admin() OR fin_e3_card_private.owner_capability_id() IS NOT NULL THEN RAISE EXCEPTION 'G3 inherited by family administrator'; END IF;
+ UPDATE public.app_admin_capabilities SET auth_user_id='20000000-0000-4000-8000-000000000001' WHERE capability='finance_g3_owner';
  PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000001',true);
  IF NOT fin_e3_card_private.session_admin() OR fin_e3_card_private.owner_capability_id() IS NULL THEN RAISE EXCEPTION 'corporate G3 authority lost'; END IF;
  PERFORM set_config('fixture.jwt','{"role":"authenticated","client_id":"90000000-0000-4000-8000-000000000001"}',true);
