@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationPriceQuestion, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -216,6 +216,39 @@ async function run(){
  assert(readFailure?.reason.includes('Nenhuma capacidade foi presumida'),'failed source does not return capacity');
  assert(parseRegisteredPresentationStockQuestion('Disponibilidade de 0 da apresentação Bandeja mista')===null,'invalid quantity not inferred');
  assert((await suggestCrmReplyFromContext(context(b01Query+'? Qual o preço?'),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,b01Reader)})).reply===null&&stockReads===previousReads,'mixed live-data request not simplified');
+ // B02: exact sale unit, official tier and stock evidence remain independent.
+ const tiers=[{min_qty:1,max_qty:1,price_brl:35},{min_qty:2,max_qty:10,price_brl:32},{min_qty:11,max_qty:25,price_brl:31},{min_qty:26,max_qty:50,price_brl:30},{min_qty:51,max_qty:100,price_brl:29},{min_qty:101,max_qty:null,price_brl:27.5}].map((t,i)=>({...t,level:i?'atacado_'+i:'varejo'}));
+ const approvedTable={version:1,channel:'whatsapp_direto',approved_on:'2026-11-04',valid_from:'2026-11-04',valid_until:null,unit:'bandeja' as const,prices:tiers};
+ const approvedRow={id:alfajor.id,name:alfajor.name,is_active:true,deleted_at:null,attributes:{crm_direct_whatsapp_price_table:approvedTable}};
+ let pricingReads=0;
+ const b02Reader:AvailabilityReader={...b01Reader,priceRows:async()=>{pricingReads++;return [approvedRow];}};
+ const combinedQuestion='Estoque e preço de 11 da apresentação Bandeja mista';
+ const b02Options={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,b02Reader)};
+ const combined=await suggestCrmReplyFromContext(context(combinedQuestion),b02Options);
+ assert(combined.reply===null&&combined.reason.includes('70 apresentações completas')&&combined.reason.includes('11 bandeja(s) a R$ 31,00')&&combined.reason.includes('R$ 341,00')&&combined.reason.includes('Frete e demais condições não incluídos')&&pricingReads===1,'stock and exact approved tier combined in internal evidence');
+ const insufficientPrice=await prepareRegisteredAvailability('Disponibilidade e preço de 80 da apresentação Bandeja mista',b02Reader);
+ assert(insufficientPrice?.reply===null&&insufficientPrice.reason.includes('faltam 10 apresentações completas')&&insufficientPrice.reason.includes('R$ 2320,00')&&insufficientPrice.reason.includes('não apresentar como oferta disponível'),'insufficient stock is explicit, price not a feasible offer');
+ const wrongUnit=describePresentationPriceReference([approvedRow],alfajor,{...mix,commercial_unit_label:'caixa'},11,[alfajor.id],'2026-12-14');
+ assert(!wrongUnit.includes('R$'),'same factor but different unit is not a price equivalence');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,{...mix,conversion_factor:36},11,[alfajor.id],'2026-12-14').includes('R$'),'different factor never converted');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,mix,11,[alfajor.id,other.id],'2026-12-14').includes('R$'),'cross-product composition not priced by master table');
+ assert(!describePresentationPriceReference([approvedRow,approvedRow],alfajor,mix,11,[alfajor.id],'2026-12-14').includes('R$'),'duplicate price source blocked');
+ assert(!describePresentationPriceReference([{...approvedRow,id:'different'}],alfajor,mix,11,[alfajor.id],'2026-12-14').includes('R$'),'wrong price identity blocked');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,mix,11,[alfajor.id],'2026-11-03').includes('R$'),'future table excluded');
+ const expired={...approvedRow,attributes:{crm_direct_whatsapp_price_table:{...approvedTable,valid_until:'2026-11-30'}}};
+ assert(!describePresentationPriceReference([expired],alfajor,mix,11,[alfajor.id],'2026-12-14').includes('R$'),'expired table excluded');
+ const unavailablePrice=await prepareRegisteredAvailability(combinedQuestion,{...b02Reader,priceRows:async()=>{throw Error('offline')}});
+ assert(unavailablePrice?.reason.includes('70 apresentações completas')&&unavailablePrice.reason.includes('nenhum total calculado'),'stock evidence retained if price read fails');
+ const beforePricing=pricingReads;
+ const missingStock=await prepareRegisteredAvailability(combinedQuestion,{...b02Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(missingStock?.reason.includes('Capacidade completa não confirmada')&&pricingReads===beforePricing,'unresolved stock does not generate a joint calculation');
+ for(const q of ['Estoque e preço de 0 da apresentação Bandeja mista','Estoque e preço de 2,5 da apresentação Bandeja mista','Estoque e preço de 11 da apresentação Bandeja mista com frete','Estoque e preço de 11 da apresentação Bandeja mista? Qual o desconto?'])assert(parseRegisteredPresentationPriceQuestion(q)===null,'mixed or invalid joint inquiry rejected');
+ const priorContext=context(combinedQuestion);
+ const negotiatedContext={...priorContext,messages:[{...priorContext.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...priorContext.messages]};
+ const negotiatedProjection=await suggestCrmReplyFromContext(negotiatedContext,b02Options);
+ assert(negotiatedProjection.reply===null&&negotiatedProjection.reason.includes('referência comercial anterior')&&pricingReads===beforePricing,'previous commercial terms protected');
+ const deniedProjection=await suggestCrmReplyFromContext(context(combinedQuestion),{...b02Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedProjection.reply===null&&pricingReads===beforePricing,'operator decision respected');
  console.log('registeredAvailability.test: OK');
 }
 run();
