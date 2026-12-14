@@ -7,6 +7,7 @@ import {createD11DiscoveryPage} from './shopee-d11-discovery-page.mjs';
 import {createD11ShipExecutor} from './shopee-d11-ship-executor.mjs';
 import {createD11LabelExecutor} from './shopee-d11-label-executor.mjs';
 import {createD11Refresh} from './shopee-d11-refresh.mjs';
+import {createD11MicrocycleDriver} from './shopee-d11-microcycles.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const id=v=>typeof v==='string'&&UUID.test(v);
 const SN=/^[A-Za-z0-9]{8,100}$/;
@@ -22,10 +23,12 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
  directedShadow=createDirectedDiscoveryShadow({getEnv,now,call,observe:x=>console.info(JSON.stringify(x))}),
  makeShip=createD11ShipExecutor,makeLabel=createD11LabelExecutor,
  logDiagnostic=entry=>console.info(JSON.stringify(entry))}={}){
- return async function run({accountId,discoveryTurn=false}={}){
+ return async function run({accountId,discoveryTurn=false,deadline:outerDeadline=Infinity}={}){
   if(enabled!==true||getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_round_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||typeof discoveryTurn!=='boolean')return result(false,'d11_round_account_refused');
   const started=now();
+  if(outerDeadline!==Infinity&&(!Number.isFinite(outerDeadline)||outerDeadline-started<30000))
+   return result(false,'d11_round_budget_exhausted');
   let lease;
   try{lease=await adapters.acquirePreflight(accountId)}catch{return result(false,'d11_round_acquire_unconfirmed');}
   if(lease?.status!=='acquired'||lease.channel_account_id!==accountId||!id(lease.lease_id)
@@ -35,7 +38,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
     ||!(lease.candidate_order_sn===null||SN.test(lease.candidate_order_sn)))
    return result(false,'d11_round_acquire_unconfirmed');
   const scope={accountId,leaseId:lease.lease_id,revision:lease.policy_revision,orderSn:lease.candidate_order_sn};
-  const deadline=Math.min(started+lease.work_budget_ms,Date.parse(lease.expires_at)-1000);
+  const deadline=Math.min(outerDeadline,started+lease.work_budget_ms,Date.parse(lease.expires_at)-1000);
   const within=()=>now()>=started&&now()<deadline;
   let writes=0,effects=0;
   const diagnostic=(stage,code,effect=null)=>{
@@ -149,7 +152,8 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
  adapters=createD11BridgeAdapters({enabled:getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true',call}),
  round=createD11RecurringRound({enabled:getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true',
   intakeCommitEnabled:getEnv('SHOPEE_D11_INTAKE_ENABLED')==='true',getEnv,now,call,adapters})}={}){
- return async function cycle(){
+ const admitted=()=>getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true'&&!competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true');
+ async function once({deadline}={}){
   if(getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_cycle_disabled');
   if(competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true'))
    return result(false,'d11_competing_writer_enabled');
@@ -158,8 +162,13 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
    if(p?.status==='no_admitted_account')return result(true,'d11_no_admitted_account');
    if(p?.status!=='selected'||!id(p.accountId)||(!universalAdmission()&&legacy.has(p.accountId.toLowerCase()))||typeof p.discoveryTurn!=='boolean')
     return result(false,'d11_account_selection_unconfirmed');
-   const r=await round({accountId:p.accountId,discoveryTurn:p.discoveryTurn});
+   const r=await round({accountId:p.accountId,discoveryTurn:p.discoveryTurn,...(deadline===undefined?{}:{deadline})});
    return {...r,accountId:p.accountId};
-  }catch{return result(false,'d11_cycle_unconfirmed',{reconciliationRequired:true});}
+  }catch{return {...result(false,'d11_cycle_unconfirmed',{reconciliationRequired:true}),...(deadline===undefined?{}:{ordersWritten:null,effects:null})};}
+ }
+ const multiple=createD11MicrocycleDriver({roundOnce:once,now,stillEnabled:()=>admitted()&&getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')==='true'});
+ return async function cycle(){
+  if(!admitted()||getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')!=='true')return once();
+  return multiple();
  };
 }
