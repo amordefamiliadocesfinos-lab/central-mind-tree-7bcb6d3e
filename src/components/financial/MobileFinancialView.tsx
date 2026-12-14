@@ -224,6 +224,9 @@ export function MobileFinancialView({
     return [...list].sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
   }, [entries, section, statusFilter, channelFilter, channelAccountFilter, search]);
   const channelAccounts = Array.from(new Set(entries.map(e => e.marketplace_account).filter(Boolean))) as string[];
+  const upcomingEntries = useMemo(() => [...entries].filter(e => getEntryStatus(e) !== 'pago')
+    .sort((a, b) => (a.due_date < b.due_date ? -1 : 1)).slice(0, 8), [entries]);
+
 
   const cash = useRealizedCash(filters, entries);
   // Totals
@@ -364,9 +367,14 @@ export function MobileFinancialView({
               <div className="border-t p-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Abrir fechamento financeiro</Button></div>
             </details>
           </div>
-          <StrategicPositionPanel refreshToken={entries}/>
-          <StrategicAnalysisPanel cash={cash}/>
           {!loading&&!readError&&<ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />}
+          <details className="mx-3 mt-3 rounded-lg border bg-card">
+            <summary className="cursor-pointer p-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Ver posição financeira e análises completas</summary>
+            <div className="space-y-3 border-t p-3">
+              <StrategicPositionPanel refreshToken={entries}/>
+              <StrategicAnalysisPanel cash={cash}/>
+            </div>
+          </details>
         </>
       )}
 
@@ -438,35 +446,44 @@ export function MobileFinancialView({
             </div>
           )}
 
-          {/* Entries list as cards */}
+          {/* A home mostra somente três compromissos; mais cinco seguem disponíveis. */}
           <div className="px-3 py-3 space-y-2">
-            {(section === 'resumo'
-              ? [...entries].filter(e => getEntryStatus(e) !== 'pago')
-                  .sort((a, b) => (a.due_date < b.due_date ? -1 : 1))
-                  .slice(0, 8)
-              : visibleEntries
-            ).length === 0 ? (
-              <div className="text-center py-10 text-sm text-muted-foreground">
-                Nenhum lançamento.
-              </div>
-            ) : (
-              (section === 'resumo'
-                ? [...entries].filter(e => getEntryStatus(e) !== 'pago')
-                    .sort((a, b) => (a.due_date < b.due_date ? -1 : 1))
-                    .slice(0, 8)
-                : visibleEntries
-              ).map(entry => (
-                <EntryCard
-                  key={entry.id}
-                  entry={entry}
+            {section === 'resumo' ? (
+              <section aria-label="Agenda compacta" className="space-y-2">
+                {upcomingEntries.length === 0 ? <p className="rounded-lg border p-3 text-sm text-muted-foreground">Nenhum compromisso pendente no período consultado.</p> :
+                  upcomingEntries.slice(0, 3).map((entry: FinancialEntry) => (
+                <EntryCard key={entry.id} entry={entry}
                   onEdit={() => openEdit(entry)}
                   onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
                   onPay={() => setPaymentEntry(entry)}
                   onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
                   onHistory={onRefreshEntries?()=>setHistoryEntry(entry):undefined}
                 />
-              ))
-            )}
+              ))}
+                {upcomingEntries.length > 3 && <details className="rounded-lg border bg-card">
+                  <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Ver mais {upcomingEntries.length - 3} compromisso(s)</summary>
+                  <div className="space-y-2 border-t p-3">{upcomingEntries.slice(3).map((entry: FinancialEntry) => (
+                <EntryCard key={entry.id} entry={entry}
+                  onEdit={() => openEdit(entry)}
+                  onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
+                  onPay={() => setPaymentEntry(entry)}
+                  onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
+                  onHistory={onRefreshEntries?()=>setHistoryEntry(entry):undefined}
+                />
+              ))}</div>
+                </details>}
+              </section>
+            ) : visibleEntries.length === 0 ? (
+              <div className="text-center py-10 text-sm text-muted-foreground">Nenhum lançamento.</div>
+            ) : visibleEntries.map((entry: FinancialEntry) => (
+                <EntryCard key={entry.id} entry={entry}
+                  onEdit={() => openEdit(entry)}
+                  onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
+                  onPay={() => setPaymentEntry(entry)}
+                  onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
+                  onHistory={onRefreshEntries?()=>setHistoryEntry(entry):undefined}
+                />
+              ))}
           </div>
         </>
       )}
