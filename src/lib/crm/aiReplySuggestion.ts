@@ -23,7 +23,7 @@ import { currentCrmProposalRevision, currentCrmProposalDecision } from './recent
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery } from './registeredAvailability';
-import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
+import { lookupExistingOrderFacts, lookupCommercialInstructions, lookupStableCommercialPolicies, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
@@ -719,6 +719,17 @@ async function suggestCrmReplyCore(
         ? 'Vou confirmar se a embalagem é individual e verificar a possibilidade de parcelamento do valor já informado, incluindo as condições.'
         : 'Vou verificar a possibilidade de parcelamento do valor já informado e as condições.';
       return commercialResult({reply,reason:'A conversa contém um valor total comunicado pelo operador. Preservar esse orçamento como referência; conferir a condição de parcelamento vigente'+(packing.length?' e a apresentação individual do produto':'')+' antes de confirmar. Não recalcular preço, presumir crédito ou afirmar embalagem sem fonte.'});
+    }
+  }
+  // A06: exact, complete sets of stable commercial policy questions.
+  // Never use a general policy as evidence of a live order or special terms.
+  if(options?.localOnly&&salesContext&&lastIsInbound
+    &&(!unsupportedLiveData||unsupportedLiveData.kind==='current_freight')
+    &&canUsePendingFactualKnowledge(options,lastIsInbound)&&!isCrmPixKeyRequest(context.messages)){
+    const policies=await lookupStableCommercialPolicies(pendingCommercial,context.conversation?.platformId??null,options.knowledgeFetcher??defaultCrmKnowledgeFetcher);
+    if(policies){
+      if(policies.reply&&hasUnverifiedPaymentCredentials(policies.reply))return blockedPixReply('Orientação comercial exige conferência de credenciais pela fonte oficial; nenhuma resposta preparada.');
+      return guardShippingDataRepeat(commercialResult(policies),context.messages);
     }
   }
   if(unsupportedLiveData?.kind==='current_order'){
