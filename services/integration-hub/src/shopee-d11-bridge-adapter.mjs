@@ -1,6 +1,6 @@
 // Internal client adapter; never invoked by a live route in this candidate.
 import {callCoreBridgeAction} from './core-bridge.mjs';
-import {createU03EngineAdapter} from './shopee-u03-engine-adapter.mjs';
+import {createU03EngineAdapter,CLAIM_NOT_DISPATCHED} from './shopee-u03-engine-adapter.mjs';
 import {createD11OfficialObservation} from './shopee-d11-official-observation.mjs';
 const scopeData=s=>({channel_account_id:s.accountId,lease_id:s.leaseId,revision:s.revision});
 export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false,
@@ -86,11 +86,14 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
   },
   claimEffect:async p=>{
    const start=performance.now();
-   if(scopedTimeout(p)===null)return null;
+   if(enabled!==true||scopedTimeout(p)===null)return CLAIM_NOT_DISPATCHED;
    if(universal){
-    const s=await u03.readScope(p);
-    if(!s||s.shopId!==p.shopId)return null;
-    return u03.claimEffect(s,{...p,remainingMs:p.remainingMs===undefined?undefined:p.remainingMs-(performance.now()-start)});
+    let s;
+    try{s=await u03.readScope(p);}catch{return CLAIM_NOT_DISPATCHED;}
+    if(!s||s.shopId!==p.shopId)return CLAIM_NOT_DISPATCHED;
+    const remainingMs=p.remainingMs===undefined?undefined:p.remainingMs-(performance.now()-start);
+    if(scopedTimeout({remainingMs})===null)return CLAIM_NOT_DISPATCHED;
+    return u03.claimEffect(s,{...p,remainingMs});
    }
    return invoke('shopee.d11.effect.claim',{
     ...scopeData(p),shop_id:p.shopId,order_sn:p.orderSn,package_number:p.packageNumber,
