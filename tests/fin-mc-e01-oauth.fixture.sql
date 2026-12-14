@@ -25,6 +25,11 @@ BEGIN
  IF res->>'new_count'<>'1' OR (res->>'balance_after')::numeric<>258.66 THEN RAISE EXCEPTION 'OAuth import failed'; END IF;
  res:=public.fin_mc_oauth_reconcile_v1(ctx,acc,'entry','50000000-0000-4000-8000-000000000103','oauth.ofx','ofx',repeat('1',64),'oauth-settle','pagar','OAuth baixa',6,'2025-12-24');
  IF (res->>'balance_after')::numeric<>252.66 OR res->>'replayed'<>'false' THEN RAISE EXCEPTION 'OAuth reconciliation failed'; END IF;
+ res:=public.fin_mc_oauth_account_state_v1(ctx,acc,'bank','2025-12-01','2025-12-31');
+ IF (res->>'current_balance')::numeric<>252.66 OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(res->'movements') x WHERE x->>'import_external_id'='oauth-settle') OR EXISTS(SELECT 1 FROM jsonb_array_elements(res->'entries') x WHERE x->>'id'='50000000-0000-4000-8000-000000000001') THEN RAISE EXCEPTION 'OAuth account state incorrect'; END IF;
+ BEGIN
+  PERFORM public.fin_mc_oauth_account_state_v1(ctx,'30000000-0000-4000-8000-000000000003','card','2025-12-01','2025-12-31');
+  RAISE EXCEPTION 'ungranted account read'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN
   PERFORM public.fin_mc_import_new_facts_v1(ctx,acc,'bank','oauth.ofx','ofx',repeat('1',64),'[]');
   RAISE EXCEPTION 'OAuth accepted human import path'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
