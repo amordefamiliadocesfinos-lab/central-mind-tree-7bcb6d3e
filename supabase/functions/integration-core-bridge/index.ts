@@ -1,5 +1,5 @@
 import { executeLabelAction } from "./label-storage.mjs";
-// SHO-F12 R1.13.2 - Consolidated label recovery deployment.
+// SHO-F12 0072 - D11 worker recovery deployment (default off).
 import { DIRECTED_ACTION, executeDirectedAction } from "./directed-shadow-bridge.mjs";
 import { U03_ACTIONS, executeU03Action } from "./u03-engine-bridge.mjs";
 import { D11_ACTIONS, executeD11BridgeAction, isD11BridgeActionEnabled } from "./d11-bridge.mjs";
