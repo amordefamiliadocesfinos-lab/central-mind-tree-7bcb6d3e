@@ -121,3 +121,31 @@ test('SHO-F12 label executor leaves five seconds for Core queue confirmation wit
  const r=await run({accountId:A});assert.equal(passedDeadline,N+43000);assert.ok(finishedAt<N+43000);
  assert.ok(t<N+48000);assert.equal(r.queueOutcome,'complete');assert.equal(r.physicalHandoffConfirmed,false);
 });
+
+test('SHO-F12 optional microcycles select fresh Core scope on each round and preserve caller isolation',async()=>{
+ const calls=[];let t=N;
+ const run=createD11ScheduledCycle({now:()=>t,
+  getEnv:k=>['SHOPEE_D11_RECURRING_ENABLED','SHOPEE_D11_MICROCYCLES_ENABLED'].includes(k)?'true':undefined,
+  adapters:{selectAccount:async()=>{const n=calls.filter(x=>x==='select').length;calls.push('select');
+   return {status:'selected',accountId:n===0?A:O,discoveryTurn:n===0};}},
+  round:async q=>{calls.push(q);t+=1000;return {ok:true,code:q.discoveryTurn?'d11_discovery_checkpointed':'ship_order_api_acknowledged_not_collected',
+   ordersWritten:0,effects:q.discoveryTurn?0:1,leaseReleased:true};}});
+ const r=await run({accountId:I});
+ assert.deepEqual(calls,['select',{accountId:A,discoveryTurn:true,deadline:N+48000},'select',{accountId:O,discoveryTurn:false,deadline:N+48000}]);
+ assert.equal(r.rounds,2);assert.equal(r.effects,1);assert.equal(r.queueOutcome,null);
+});
+test('SHO-F12 shortened invocation refuses lease before acquisition if insufficient budget',async()=>{
+ let acquired=0;
+ const run=createD11RecurringRound({enabled:true,now:()=>N,getEnv:k=>k==='SHOPEE_D11_RECURRING_ENABLED'?'true':undefined,
+  adapters:{acquirePreflight:async()=>{acquired++;throw Error('fixture');}}});
+ const r=await run({accountId:A,deadline:N+29000});
+ assert.equal(r.code,'d11_round_budget_exhausted');assert.equal(acquired,0);
+});
+test('SHO-F12 private HTTP response reports two microcycles without inventing queue completion',async()=>{
+ const r=await handleRequest({path:'/internal/shopee/d11/cycle/run',method:'POST',headers:{'content-length':'0'}},
+ {handleShopeeLive:async()=>null,getEnv:k=>k==='SHOPEE_D11_RECURRING_ENABLED'?'true':undefined,
+  runD11:async()=>({ok:true,code:'d11_microcycles_completed',ordersWritten:2,effects:0,rounds:2,queueOutcome:null})});
+ assert.equal(r.status,200);
+ assert.deepEqual(JSON.parse(r.body),{status:'ok',code:'d11_microcycles_completed',orders_written:2,effects:0,
+  queue_outcome:null,rounds:2,reconciliation_required:false,physical_handoff_confirmed:false});
+});
