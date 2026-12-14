@@ -40,6 +40,6 @@ BEGIN
  IF (SELECT count(*) FROM public.financial_entries)<>8 OR (SELECT count(*) FROM public.financial_movements)<>7 THEN RAISE EXCEPTION 'unexpected duplicate entries or movements'; END IF;
 END $$;
 RESET ROLE;
-DO $ BEGIN
+DO $$ BEGIN
  IF (SELECT count(*) FROM public.financial_entries)<>11 OR (SELECT count(*) FROM public.financial_movements)<>8 OR (SELECT sum(current_balance) FROM public.financial_accounts)<>353.66 OR (SELECT count(*) FROM fin_mc_private.import_fact_receipts)<>7 THEN RAISE EXCEPTION 'final reconciliation totals mismatch'; END IF;
-END $;
+END $$;
