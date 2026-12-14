@@ -8,6 +8,8 @@ const str=(v,re)=>typeof v==='string'&&re.test(v);
 const iso=v=>typeof v==='string'&&v.length<=40&&Number.isFinite(Date.parse(v));
 const pin=s=>id(s?.accountId)&&pos(s.shopId)&&s.partnerId===2047685&&gen(s.generation)&&id(s.leaseId)&&pos(s.revision)&&s.mode==='d11';
 const scope=s=>({channel_account_id:s.accountId,shop_id:s.shopId,partner_id:s.partnerId,engine_generation:s.generation,lease_id:s.leaseId,revision:s.revision});
+// Local-only sentinel: a remote response cannot manufacture this identity.
+export const CLAIM_NOT_DISPATCHED=Symbol('claim_not_dispatched');
 export const U03_ACTIONS=Object.freeze({
  readScope:'shopee.u03.scope.read',claimEffect:'shopee.u03.effect.claim',claimRefresh:'shopee.u03.refresh.claim',
  persistRefresh:'shopee.u03.refresh.persist',uncertainRefresh:'shopee.u03.refresh.uncertain'
@@ -28,8 +30,9 @@ export function createU03EngineAdapter({enabled=false,call=callCoreBridgeAction}
    return pin(v)?Object.freeze(v):null;
   },
   async claimEffect(s,p){
-   if(!pin(s)||!['ship','label'].includes(p?.effect)||!id(p.observationId)
-   ||!str(p.orderSn,/^[A-Za-z0-9]{8,100}$/)||!str(p.packageNumber,/^[A-Za-z0-9_-]{1,100}$/)||!str(p.requestHash,/^[0-9a-f]{64}$/))return null;
+   if(enabled!==true||!pin(s)||!['ship','label'].includes(p?.effect)||!id(p.observationId)
+   ||!str(p.orderSn,/^[A-Za-z0-9]{8,100}$/)||!str(p.packageNumber,/^[A-Za-z0-9_-]{1,100}$/)||!str(p.requestHash,/^[0-9a-f]{64}$/)
+   ||(p.remainingMs!==undefined&&(!Number.isFinite(p.remainingMs)||p.remainingMs<1)))return CLAIM_NOT_DISPATCHED;
    return invoke(U03_ACTIONS.claimEffect,{...scope(s),effect:p.effect,observation_id:p.observationId,
     order_sn:p.orderSn,package_number:p.packageNumber,request_hash:p.requestHash},p.remainingMs);
   },
