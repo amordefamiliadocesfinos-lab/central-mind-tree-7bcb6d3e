@@ -112,5 +112,55 @@ DO $$ BEGIN
  IF jsonb_array_length(public.list_fin_bank_account_management())<>1 THEN RAISE EXCEPTION 'business banking availability lost'; END IF;
 END $$;
 RESET ROLE;
+
+-- OAuth delegated access on the reconstructed Auth schema, not only the minimal fixture.
+INSERT INTO auth.oauth_clients(id,registration_type,redirect_uris,grant_types,client_type,token_endpoint_auth_method)
+VALUES ('90000000-0000-4000-8000-000000000001','manual','https://fixture.invalid/callback','authorization_code','public','none');
+INSERT INTO auth.sessions(id,user_id,oauth_client_id,not_after) VALUES
+ ('91000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002','90000000-0000-4000-8000-000000000001',now()+interval '1 hour');
+INSERT INTO auth.oauth_consents(id,user_id,client_id,scopes) VALUES
+ ('92000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002','90000000-0000-4000-8000-000000000001','openid');
+INSERT INTO fin_mc_private.oauth_agent_bindings(actor_id,oauth_client_id,agent_id)
+VALUES ('20000000-0000-4000-8000-000000000002','90000000-0000-4000-8000-000000000001','80000000-0000-4000-8000-000000000001');
+INSERT INTO fin_mc_private.agent_import_grants(agent_id,context_id,account_id,granted_by,allow_bank)
+VALUES ('80000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002','30000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002',true);
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
+SELECT set_config('fixture.jwt','{"role":"authenticated","client_id":"90000000-0000-4000-8000-000000000001","session_id":"91000000-0000-4000-8000-000000000001"}',true);
+DO $$
+DECLARE ctx uuid:='10000000-0000-4000-8000-000000000002'; acc uuid:='30000000-0000-4000-8000-000000000002'; d date:=current_date-3; rows jsonb; res jsonb;
+BEGIN
+ res:=public.fin_mc_oauth_references_v1();
+ IF jsonb_array_length(res->'accounts')<>1 OR res#>>'{accounts,0,account_id}'<>acc::text THEN RAISE EXCEPTION 'OAuth references wrong'; END IF;
+ rows:=jsonb_build_array(jsonb_build_object('external_id','family-daily-1','type','receber','description','Daily income','value','0.35','movement_date',d,'due_date',d));
+ res:=public.fin_mc_oauth_import_new_v1(ctx,acc,'bank','family.csv','csv',repeat('b',64),rows);
+ IF res->>'new_count'<>'1' OR (res->>'balance_after')::numeric<>170.35 THEN RAISE EXCEPTION 'OAuth daily 1 failed'; END IF;
+ rows:=jsonb_build_array((rows->0)||jsonb_build_object('external_id','family-daily-2','movement_date',d+1,'due_date',d+1));
+ res:=public.fin_mc_oauth_import_new_v1(ctx,acc,'bank','family-next.csv','csv',repeat('c',64),rows);
+ IF res->>'new_count'<>'1' OR (res->>'balance_after')::numeric<>170.70 THEN RAISE EXCEPTION 'distinct day blocked'; END IF;
+ res:=public.fin_mc_oauth_import_new_v1(ctx,acc,'bank','family-next.csv','csv',repeat('c',64),rows);
+ IF res->>'new_count'<>'0' OR (res->>'balance_after')::numeric<>170.70 THEN RAISE EXCEPTION 'OAuth daily replay'; END IF;
+ BEGIN
+  PERFORM public.fin_mc_oauth_import_new_v1(ctx,acc,'bank','family-next.csv','csv',repeat('c',64),jsonb_build_array((rows->0)||jsonb_build_object('external_id','family-same-day')));
+  RAISE EXCEPTION 'ambiguous same day accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ res:=public.fin_mc_oauth_account_state_v1(ctx,acc,'bank',current_date-10,current_date);
+ IF (res->>'current_balance')::numeric<>170.70 OR jsonb_array_length(res->'movements')<>3 THEN RAISE EXCEPTION 'OAuth readback wrong'; END IF;
+ BEGIN
+  PERFORM public.fin_mc_oauth_account_state_v1('10000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','bank',current_date-10,current_date);
+  RAISE EXCEPTION 'OAuth read crossed company';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+UPDATE auth.oauth_consents SET revoked_at=now() WHERE client_id='90000000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+ BEGIN PERFORM public.fin_mc_oauth_references_v1(); RAISE EXCEPTION 'revoked consent accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000001')<>80 OR (SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000002')<>170.70 THEN RAISE EXCEPTION 'integrated context balance mismatch'; END IF;
+END $$;
+
 \echo FIN-MC representative integrated test passed
 ROLLBACK;
