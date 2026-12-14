@@ -446,6 +446,43 @@ async function run(){
  assert(parseRegisteredPresentationMixQuestion(composedDraftQuestion)?.prepareProposal===true&&!parseRegisteredPresentationMixQuestion(mixQuestion)?.prepareProposal,'draft explicitly requested');
  for(const q of [composedDraftQuestion+' com frete',composedDraftQuestion+' com produção programada',composedDraftQuestion+'; Outra','Proposta com orçamento de R$ 0 para as apresentações Bandeja mista; Bandeja branca 18'])assert(parseRegisteredPresentationMixQuestion(q)===null,'invalid or mixed request not simplified');
  assert(!(await prepareRegisteredPresentationMix({names:['Bandeja mista','Bandeja branca 18'],budgetCents:300000,prepareProposal:true,includeProduction:true},composedDraftReader)).reason.includes('RASCUNHO DE PROPOSTA'),'mutually exclusive future and draft modes');
+ // B06: independent exhaustive oracle for the same-product mix and its draft.
+ // No use of the production optimizer or its candidate helper to compute expectations.
+ const oraclePrice=(n:number)=>n===1?3500:n<=10?3200:n<=25?3100:n<=50?3000:n<=100?2900:2750;
+ const oracleMoney=(c:number)=>'R$ '+(c/100).toFixed(2).replace('.',',');
+ const scenarios=[
+   [0,630,300000],[900,0,300000],[27,9,6399],[27,9,6400],
+   [36,18,9600],[90,45,15999],[90,45,16000],[180,180,31999],
+   [270,180,34100],[450,270,50000],[900,630,246499],[900,630,246500],
+   [900,630,300000],[1080,810,288750],[1800,1800,277750],
+ ] as const;
+ for(const [w,d,budget] of scenarios){
+   let oracle:{a:number;b:number;p:number;total:number}|null=null;
+   for(let a=1;a<=Math.floor(Math.min(w,d)/9);a++){
+     for(let b=1;b<=Math.floor(w/18);b++){
+       if(a*9+b*18>w||a*9>d)continue;
+       const p=oraclePrice(a+b),total=(a+b)*p;
+       if(total>budget)continue;
+       if(!oracle||a+b>oracle.a+oracle.b||a+b===oracle.a+oracle.b&&(Math.min(a,b)>Math.min(oracle.a,oracle.b)||Math.min(a,b)===Math.min(oracle.a,oracle.b)&&total>oracle.total))oracle={a,b,p,total};
+     }
+   }
+   let stockReadsB06=0,productionReadsB06=0;
+   const r:AvailabilityReader={...sharedReader,
+     snapshot:async()=>{stockReadsB06++;return {...b01Snapshot,balances:[{...b01Snapshot.balances[0],quantity:w+20},{...b01Snapshot.balances[1],quantity:d+20}]};},
+     production:async()=>{productionReadsB06++;throw Error('not allowed in current scenario');}
+   };
+   const request={names:['Bandeja mista','Bandeja branca 18'] as [string,string],budgetCents:budget};
+   const calculation=await prepareRegisteredPresentationMix(request,r);
+   const draftCheck=await prepareRegisteredPresentationMix({...request,prepareProposal:true},r);
+   const label='B06 independent oracle '+w+'/'+d+'/'+budget;
+   assert(calculation.reply===null&&draftCheck.reply===null&&stockReadsB06===2&&productionReadsB06===0,label+' internal-only, one snapshot per consultation, no future supply');
+   if(!oracle){
+     assert(calculation.reason.includes('Nenhuma composição')&&draftCheck.reason.includes('Nenhuma composição')&&!draftCheck.reason.includes('RASCUNHO DE PROPOSTA'),label+' no feasible mix');
+     continue;
+   }
+   assert(calculation.reason.includes('Bandeja mista — '+oracle.a+' a '+oracleMoney(oracle.p))&&calculation.reason.includes('Bandeja branca 18 — '+oracle.b+' a '+oracleMoney(oracle.p))&&calculation.reason.includes('Total dos produtos '+oracleMoney(oracle.total)),label+' exact maximum with independent enumeration and tie criterion');
+   assert(draftCheck.reason.startsWith('RASCUNHO DE PROPOSTA COMPOSTA')&&draftCheck.reason.includes('Quantidade comercial: '+oracle.a+'\n')&&draftCheck.reason.includes('Quantidade comercial: '+oracle.b+'\n')&&draftCheck.reason.includes('Subtotal dos produtos: '+oracleMoney(oracle.total))&&draftCheck.reason.includes('Saldo do orçamento: '+oracleMoney(budget-oracle.total))&&draftCheck.reason.includes('consumo '+(oracle.a*9+oracle.b*18)+' de '+w)&&draftCheck.reason.includes('consumo '+oracle.a*9+' de '+d),label+' proposal agrees with independent total and physical consumption');
+ }
  console.log('registeredAvailability.test: OK');
 }
 run();
