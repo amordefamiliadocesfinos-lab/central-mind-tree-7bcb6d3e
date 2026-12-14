@@ -14,7 +14,9 @@ on:
       - 'docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql'
       - 'src/components/financial/StrategicPositionPanel.tsx'
       - 'src/lib/financial/businessContext.ts'
-      - 'docs/architecture/proposals/FIN_MC_E01_BUSINESS_RPC_SCOPE_NAO_APLICAR.sql'
+      - 'docs/architecture/proposals/FIN_MC_E01_*_SCOPE_NAO_APLICAR.sql'
+      - 'supabase/tests/fin_mc_e01_bank_scope_disposable.sql'
+      - 'supabase/tests/fin_bank_statement_import_disposable.sql'
       - 'src/lib/financial/contextPosition*.ts'
       - 'docs/architecture/proposals/FIN_MC_E01_MANUAL_OBLIGATION_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E01_IMPORT_SCOPE_NAO_APLICAR.sql'
@@ -52,6 +54,9 @@ jobs:
         env:
           PGPASSWORD: disposable
       - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d fin_mc_fixture -f tests/fin-mc-e01-transition-a.disposable.sql
+        env:
+          PGPASSWORD: disposable
+      - run: psql -X -v ON_ERROR_STOP=1 -v FIN_MC_SCOPE=1 -h 127.0.0.1 -U postgres -d fin_mc_fixture -f supabase/tests/fin_bank_statement_import_disposable.sql
         env:
           PGPASSWORD: disposable
   preview-build:
