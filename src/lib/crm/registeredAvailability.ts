@@ -5,6 +5,7 @@ import { expandCommercialOrderItem, isSaleVariantAllowed } from '@/lib/orders/co
 import { validatePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
 import { directCommercialDate } from '@/lib/operations/commercialPricing';
+import { describeRegisteredDirectPrice, readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, type PricePresentation } from './commercialPriceContext';
 import { isCrmProductionQuestion, isCrmShortCatalogAvailabilityQuestion } from './dynamicLiveData';
 
 export type AvailabilityLookupResult = {reply:string|null;reason:string};
@@ -179,7 +180,7 @@ export async function lookupRegisteredBiscuitOptions():Promise<AvailabilityLooku
 /** Generic, operator-only catalogue discovery. Existing commercial writers,
  * price/availability rules and product restrictions remain sovereign. */
 type CatalogComponent={id:string;presentation_id:string;product_id:string;variant_id:string;quantity:number|string};
-type CommercialCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:()=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>;components?:(ids:string[])=>Promise<CatalogComponent[]>};
+type CommercialCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:()=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>;components?:(ids:string[])=>Promise<CatalogComponent[]>;priceRows?:()=>Promise<CrmCommercialPriceRow[]>};
 /** Read-only composition explanation via the canonical sale expansion. The
  * zero price is solely an internal validation argument, never a price quote.
  * No expanded line is persisted or passed to a commercial writer. */
@@ -246,6 +247,7 @@ export async function prepareRegisteredCommercialCatalog(query:string,reader:Com
     const names=pv.map(v=>v.variant_name+' ('+v.unit+')');
     const validated:string[]=[];
     const composites:string[]=[];
+    const pricePresentations:PricePresentation[]=[];
     const compositeIds=presentations.filter(p=>p.composition_mode==='composite').map(p=>p.id);
     const components=compositeIds.length&&reader.components?await reader.components(compositeIds):[];
     let unresolved=0;
@@ -261,9 +263,15 @@ export async function prepareRegisteredCommercialCatalog(query:string,reader:Com
       catch{unresolved++;continue;}
       if(!isSaleVariantAllowed(product.id,p.variant_id)){unresolved++;continue;}
       validated.push(p.name+(v?' — '+v.variant_name:'')+' ['+p.commercial_unit_label+']');
+      pricePresentations.push({...p,conversion_factor:Number(p.conversion_factor)});
+    }
+    let priceEvidence='';
+    if(reader.priceRows){
+      try{priceEvidence=' '+describeRegisteredDirectPrice(await reader.priceRows(),product,pricePresentations);}
+      catch{priceEvidence=' Preço WhatsApp direto: leitura da fonte indisponível; nenhum valor inferido.';}
     }
     const list=(items:string[])=>items.slice(0,12).join('; ')+(items.length>12?' · mais '+(items.length-12)+' não exibidos':'');
-    return reason('Consulta ao cadastro comercial · '+product.name+' · categoria: '+(product.category??'não informada')+' · unidade física do cadastro: '+product.unit+'. Variantes ativas elegíveis ('+names.length+'): '+(list(names)||'nenhuma variante listada')+'. Apresentações simples vinculadas ('+validated.length+'): '+(list(validated)||'nenhuma confirmada')+'. Apresentações compostas reconciliadas ('+composites.length+'): '+(list(composites)||'nenhuma confirmada')+'.'+(unresolved?' Apresentações compostas, restritas ou não reconciliadas: '+unresolved+'; conferir no cadastro.':'')+' Informação interna: confirme oferta ao cliente, preço, saldo e condições pelo fluxo oficial. Nenhuma resposta automática ou preço inferido.');
+    return reason('Consulta ao cadastro comercial · '+product.name+' · categoria: '+(product.category??'não informada')+' · unidade física do cadastro: '+product.unit+'. Variantes ativas elegíveis ('+names.length+'): '+(list(names)||'nenhuma variante listada')+'. Apresentações simples vinculadas ('+validated.length+'): '+(list(validated)||'nenhuma confirmada')+'. Apresentações compostas reconciliadas ('+composites.length+'): '+(list(composites)||'nenhuma confirmada')+'.'+(unresolved?' Apresentações compostas, restritas ou não reconciliadas: '+unresolved+'; conferir no cadastro.':'')+priceEvidence+' Informação interna: confirme oferta ao cliente, preço, saldo e condições pelo fluxo oficial. Nenhuma resposta automática ou preço inferido.');
   }catch{return reason('Não foi possível completar a leitura do cadastro comercial. Confira a fonte oficial; nenhuma oferta, preço ou disponibilidade inferidos.');}
 }
 export async function lookupRegisteredCommercialCatalog(query:string):Promise<AvailabilityLookupResult|null>{
@@ -271,6 +279,7 @@ export async function lookupRegisteredCommercialCatalog(query:string):Promise<Av
     catalog:()=>allRows(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('is_intermediate',false)),
     variants:()=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('is_active',true)),
     presentations:id=>allRows(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('product_id',id).eq('is_active',true)),
+    priceRows:readOfficialWhatsappPriceRows,
     components:async ids=>{
       const rows:CatalogComponent[]=[];
       for(let offset=0;offset<ids.length;offset+=100){
