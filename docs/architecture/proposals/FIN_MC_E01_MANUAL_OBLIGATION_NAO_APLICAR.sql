@@ -20,7 +20,7 @@ SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=auth.uid(); payload jsonb; prior public.fin_mc_manual_receipts%ROWTYPE; new_id uuid;
 BEGIN
  -- Authorization is determined on the server, never by UI policy or arbitrary actor ID.
- IF actor IS NULL OR p_context IS NULL OR p_request IS NULL THEN RAISE EXCEPTION 'Contexto ou autorização inválida' USING ERRCODE='42501'; END IF;
+ IF actor IS NULL OR nullif(auth.jwt()->>'client_id','') IS NOT NULL OR p_context IS NULL OR p_request IS NULL THEN RAISE EXCEPTION 'Contexto ou autorização inválida' USING ERRCODE='42501'; END IF;
  PERFORM 1 FROM public.financial_contexts c JOIN public.financial_context_members m ON m.context_id=c.id
  JOIN auth.users u ON u.id=m.auth_user_id
  WHERE c.id=p_context AND c.active AND c.policy='standard' AND c.model<>'business'
