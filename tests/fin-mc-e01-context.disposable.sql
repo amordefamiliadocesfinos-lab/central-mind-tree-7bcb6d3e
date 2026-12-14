@@ -215,5 +215,6 @@ END $$;
 \ir fin-mc-e01-new-facts.fixture.sql
 \ir fin-mc-e01-reconciliation.fixture.sql
 \ir fin-mc-e01-oauth.fixture.sql
+\ir fin-mc-e01-business-consumers.fixture.sql
 ROLLBACK;
 \echo FIN-MC E01 disposable foundation checks passed
