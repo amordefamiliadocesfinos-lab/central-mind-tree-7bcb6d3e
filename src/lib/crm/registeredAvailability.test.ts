@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredBiscuitOptions, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -93,6 +93,29 @@ async function run(){
    const blocked=await suggestCrmReplyFromContext(context(query),biscuitOptions);
    assert(blocked.reply===null&&biscuitReads===1&&finishedReads===0,'mixed or unsupported request must not quote finished sweet');
  }
+ // Generic catalogue route uses current identities, not an exhaustive hardcoded family list.
+ const glucose:AvailabilityProduct={...biscuit,id:'788f7d5a-276c-49c8-8171-cccf7621e2fe',name:'GLUCOSE DE MILHO',sku:'GLU-M',unit:'un'};
+ const g1:AvailabilityVariant={...traditional,product_id:glucose.id,id:'g1',variant_name:'1 kg',sku:'GLU1'};
+ const productionOnly:AvailabilityVariant={...g1,id:'222c4ec7-45da-4a1c-961e-d61ac2a914d4',variant_name:'75 kg',sku:'GLU75'};
+ const packaging:AvailabilityProduct={...biscuit,id:'packaging',name:'CAIXA DE PAPELÃO',sku:'CX-1',category:'Embalagens',variation_mode:'sem_variacao'};
+ const internal:AvailabilityProduct={...glucose,id:'internal',name:'GLUCOSE INTERMEDIARIA',is_intermediate:true};
+ const dehydrated:AvailabilityProduct={...glucose,id:'dry',name:'GLUCOSE DE MILHO DESIDRATADA',sku:'DRY',variation_mode:'sem_variacao'};
+ const catalogReader={
+   catalog:async()=>[glucose,packaging,internal,{...dehydrated,is_active:false}],
+   variants:async()=>[g1,productionOnly,{...g1,id:'inactive-g',variant_name:'5 kg',is_active:false}],
+   presentations:async()=>[{...presentation,product_id:glucose.id,variant_id:g1.id,name:'Pote de 1 kg',commercial_unit_label:'pote',conversion_factor:1},{...presentation,id:'restricted',product_id:glucose.id,variant_id:productionOnly.id,name:'75 kg'},{...presentation,id:'composite',product_id:glucose.id,variant_id:null,composition_mode:'composite'}]
+ };
+ const discovery=await prepareRegisteredCommercialCatalog('glucose',catalogReader);
+ assert(discovery?.reply===null&&discovery.reason.includes('GLUCOSE DE MILHO')&&discovery.reason.includes('Pote de 1 kg')&&!discovery.reason.includes('75 kg')&&!discovery.reason.includes('5 kg')&&discovery.reason.includes('não reconciliadas: 2'),'generic catalogue preserves sale restriction, physical identity and composite limitation');
+ const ambiguousCatalog=await prepareRegisteredCommercialCatalog('glucose',{...catalogReader,catalog:async()=>[glucose,dehydrated,internal]});
+ assert(ambiguousCatalog?.reply===null&&ambiguousCatalog.reason.includes('2 candidatos')&&!ambiguousCatalog.reason.includes('INTERMEDIARIA'),'ambiguous families remain candidates');
+ assert((await prepareRegisteredCommercialCatalog('glucose 75 kg',catalogReader))===null,'production-only variant cannot identify an offer');
+ assert((await prepareRegisteredCommercialCatalog('papelão',{...catalogReader,presentations:async()=>[]}))?.reason.includes('confirme oferta'),'internal product never offered automatically');
+ for(const bad of [['Tem glucose e açúcar?'],['Não tem glucose'],['Tem glucose?','Qual o frete?'],['Tem glucose?','Tem chocolate?']])assert(parseCrmCatalogDiscovery(bad)===null,'mixed intent not a generic lookup');
+ assert(parseCrmCatalogDiscovery(['Olá boa tarde','Consegui o contato de vocês','Gostaria de saber se tem glucose','Sou aqui de cachoeirinha'])==='glucose','complete pending block recognizes catalogue query');
+ let genericReads=0;
+ const generic=await suggestCrmReplyFromContext(context('Vocês vendem glucose?'),{...options,localOnly:true,knowledgeFetcher:async()=>[],commercialCatalogLookup:async q=>{genericReads++;return prepareRegisteredCommercialCatalog(q,catalogReader);}});
+ assert(generic.reply===null&&generic.reason.includes('GLUCOSE DE MILHO')&&genericReads===1,'local fallback uses catalogue without external model');
  console.log('registeredAvailability.test: OK');
 }
 run();

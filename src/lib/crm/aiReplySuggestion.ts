@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
-import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -51,6 +51,7 @@ export interface SuggestCrmReplyOptions {
   availabilityLookup?: typeof lookupRegisteredAvailability;
   catalogLookup?: typeof lookupRegisteredCatalogOptions;
   biscuitLookup?: typeof lookupRegisteredBiscuitOptions;
+  commercialCatalogLookup?: typeof lookupRegisteredCommercialCatalog;
   orderFactsLookup?: typeof lookupExistingOrderFacts;
 }
 
@@ -917,6 +918,18 @@ async function suggestCrmReplyCore(
   }
 
   if (options?.localOnly) {
+    // Last consultative route only: preserve the established commercial
+    // readers and approved answers above. Catalogue evidence is internal,
+    // not an assertion that every registered item is offered for sale.
+    const catalogQuery=salesContext&&lastIsInbound?parseCrmCatalogDiscovery(pendingCommercial):null;
+    if(catalogQuery){
+      try{
+        const catalog=await (options.commercialCatalogLookup??lookupRegisteredCommercialCatalog)(catalogQuery);
+        if(catalog)return commercialResult({...catalog,reply:null});
+      }catch{
+        return commercialResult({reply:null,reason:'Não foi possível consultar o cadastro comercial. Nenhuma oferta ou disponibilidade inferida.'});
+      }
+    }
     const reason = 'A consulta local não encontrou uma regra ou fonte oficial suficiente para esta solicitação. A interpretação completa exige IA ou avaliação humana; nenhum Resultado ou Próxima Ação foi inferido.';
     return { reply: null, message: null, reason, rationale: reason, tone: null, intent: 'none', length: 'short' };
   }
