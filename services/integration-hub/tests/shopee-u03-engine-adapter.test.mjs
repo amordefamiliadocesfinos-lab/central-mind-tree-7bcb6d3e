@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createU03EngineAdapter,U03_ACTIONS} from '../src/shopee-u03-engine-adapter.mjs';
+import {createU03EngineAdapter,U03_ACTIONS,CLAIM_NOT_DISPATCHED} from '../src/shopee-u03-engine-adapter.mjs';
 const s={accountId:'d26c7a30-aa4a-4441-8012-600d70453689',shopId:1357031949,partnerId:2047685,generation:0,
  leaseId:'11111111-2222-4333-8444-555555555555',revision:1,mode:'d11'};
 const attempt='99999999-9999-4999-8999-999999999999';
@@ -43,4 +43,26 @@ test('U03 shipping/label requests retain canonical scope and observation',async(
  for(const effect of ['ship','label'])await x.claimEffect(s,{effect,orderSn:'U03SYNTHETIC1',packageNumber:'PKG1',requestHash:'a'.repeat(64),observationId:attempt});
  assert.equal(calls.length,2);
  assert.ok(calls.every(q=>q.action===U03_ACTIONS.claimEffect&&q.data.engine_generation===0&&q.data.observation_id===attempt&&q.data.channel_account_id===s.accountId));
+});
+
+test('SHO20 only a local no-dispatch boundary proves no commercial reservation was sent',async()=>{
+ const calls=[];const claim={effect:'ship',orderSn:'U03SYNTHETIC1',packageNumber:'PKG1',requestHash:'a'.repeat(64),observationId:attempt};
+ const x=createU03EngineAdapter({enabled:true,call:async q=>{calls.push(q.action);throw Error('lost response');}});
+ for(const remainingMs of [0,-1,NaN,Infinity])assert.equal(await x.claimEffect(s,{...claim,remainingMs}),CLAIM_NOT_DISPATCHED);
+ assert.equal(await x.claimEffect({...s,mode:'legacy'},claim),CLAIM_NOT_DISPATCHED);
+ assert.deepEqual(calls,[]);
+ assert.equal(await x.claimEffect(s,claim),null);
+ assert.deepEqual(calls,[U03_ACTIONS.claimEffect]);
+});
+test('SHO20 preparatory scope failure cannot become a dispatched claim',async()=>{
+ const {createD11BridgeAdapters}=await import('../src/shopee-d11-bridge-adapter.mjs');
+ const p={...s,effect:'ship',orderSn:'U03SYNTHETIC1',packageNumber:'PKG1',requestHash:'a'.repeat(64),observationId:attempt,remainingMs:5000};
+ for(const readScope of [async()=>null,async()=>{throw Error('read failure');},async()=>({...s,shopId:456})]){
+  let claims=0;
+  const a=createD11BridgeAdapters({enabled:true,getEnv:()=> 'true',u03:{readScope,claimEffect:async()=>{claims++;}}});
+  assert.equal(await a.claimEffect(p),CLAIM_NOT_DISPATCHED);
+  assert.equal(claims,0);
+ }
+ const a=createD11BridgeAdapters({enabled:true,getEnv:()=> 'true',u03:{readScope:async()=>s,claimEffect:async()=>null}});
+ assert.equal(await a.claimEffect(p),null);
 });
