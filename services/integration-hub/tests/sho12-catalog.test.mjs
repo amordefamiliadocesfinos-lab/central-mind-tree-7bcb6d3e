@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {auditCatalog} from '../scripts/sho12-catalog.mjs';
+import {auditCatalog} from './sho12-catalog.mjs';
 import {DU_PORTO_PRODUCT_ID as product_id,DU_PORTO_FLAVOR_VARIANTS as flavors} from '../src/shopee-po-sorvete-adao-v12-contract.mjs';
 import {DU_PORTO_VIVIANE_ACCOUNT_ID as account,DU_PORTO_VIVIANE_ITEM as item,DU_PORTO_VIVIANE_MODELS as models} from '../src/shopee-po-sorvete-viviane-v40-contract.mjs';
 
