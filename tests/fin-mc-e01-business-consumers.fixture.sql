@@ -264,3 +264,26 @@ DO $$ BEGIN
  OR (SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000002')<>252.66 THEN RAISE EXCEPTION 'business gateway readback failed'; END IF;
  IF has_function_privilege('authenticated','public.finance_agent_dispatch_v1(uuid,text,jsonb,text)','EXECUTE') THEN RAISE EXCEPTION 'gateway ACL changed'; END IF;
 END $$;
+
+-- Corporate relation guards: minimal structures corresponding to live columns.
+ALTER TABLE public.financial_entries ADD COLUMN contact_id uuid, ADD COLUMN platform_id uuid,
+ ADD COLUMN channel_account_id uuid, ADD COLUMN sales_channel text, ADD COLUMN marketplace_account text;
+CREATE TABLE public.orders(financial_account_id uuid);
+CREATE TABLE public.marketplace_settlements(financial_account_id uuid);
+CREATE TABLE public.economic_financial_attributions(financial_entry_id uuid);
+CREATE TABLE public.economic_prediction_reconciliations(financial_entry_id uuid);
+\ir ../docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql
+DO $$
+BEGIN
+ INSERT INTO public.orders(financial_account_id) VALUES ('30000000-0000-4000-8000-000000000001');
+ INSERT INTO public.production_closing_financial_entries(financial_entry_id) VALUES ('50000000-0000-4000-8000-000000000001');
+ BEGIN
+  INSERT INTO public.orders(financial_account_id) VALUES ('30000000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'cross-context order accepted'; EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO public.production_closing_financial_entries(financial_entry_id) VALUES ('50000000-0000-4000-8000-000000000004');
+  RAISE EXCEPTION 'cross-context production accepted'; EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ BEGIN
+  UPDATE public.financial_entries SET purchase_order_id=gen_random_uuid() WHERE id='50000000-0000-4000-8000-000000000004';
+  RAISE EXCEPTION 'family entry linked to commercial purchase'; EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
