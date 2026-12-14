@@ -7,7 +7,7 @@ import {createD11DiscoveryPage} from './shopee-d11-discovery-page.mjs';
 import {createD11ShipExecutor} from './shopee-d11-ship-executor.mjs';
 import {createD11LabelExecutor} from './shopee-d11-label-executor.mjs';
 import {createD11Refresh} from './shopee-d11-refresh.mjs';
-import {createD11MicrocycleDriver} from './shopee-d11-microcycles.mjs';
+import {createD11MicrocycleDriver,createD11SingleRoundObserver} from './shopee-d11-microcycles.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const id=v=>typeof v==='string'&&UUID.test(v);
 const SN=/^[A-Za-z0-9]{8,100}$/;
@@ -184,8 +184,10 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
   }catch{return {...result(false,'d11_cycle_unconfirmed',{reconciliationRequired:true}),...(deadline===undefined?{}:{ordersWritten:null,effects:null})};}
  }
  const multiple=createD11MicrocycleDriver({roundOnce:once,now,stillEnabled:()=>admitted()&&getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')==='true'});
+ const observeSingle=createD11SingleRoundObserver({roundOnce:once,now});
  return async function cycle(){
-  if(!admitted()||getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')!=='true')return once();
+  if(!admitted())return once();
+  if(getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')!=='true')return observeSingle();
   return multiple();
  };
 }
