@@ -12,6 +12,7 @@ END $$;
 CREATE TABLE finance_agent_private.actions(id uuid DEFAULT gen_random_uuid(),actor_id uuid,action text,idempotency_key text,request_hash text,summary jsonb,affected_count int,receipt jsonb,UNIQUE(actor_id,idempotency_key));
 CREATE TABLE public.purchase_orders(id uuid PRIMARY KEY,internal_purchase_number text);
 ALTER TABLE public.financial_entries ADD COLUMN purchase_installment_number integer;
+ALTER TABLE public.financial_entries ALTER COLUMN lifecycle_status SET DEFAULT 'active';
 ALTER TABLE public.financial_accounts ADD COLUMN initial_balance numeric NOT NULL DEFAULT 0;
 CREATE TABLE public.fin_bank_account_observations(id uuid,account_id uuid,observed_on date,source text,observed_balance numeric,cutoff_kind text,recorded_at timestamptz);
 CREATE TABLE public.fin_credit_card_observations(id uuid,account_id uuid,observed_on date,source text,total_limit numeric,available_limit numeric,observed_invoice_amount numeric,invoice_state text,closing_date date,due_date date,recorded_at timestamptz);
