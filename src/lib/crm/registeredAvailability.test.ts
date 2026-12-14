@@ -416,6 +416,36 @@ async function run(){
  assert(deniedDraft.reply===null&&proposalPriceReads===1,'decision preserved');
  assert(parseRegisteredPresentationProposalQuestion(draftQuestion)?.quantity===11,'explicit quantity and presentation');
  for(const q of ['Proposta de 0 da apresentação Bandeja mista','Proposta de 2,5 da apresentação Bandeja mista',draftQuestion+' com frete',draftQuestion+' para entrega amanhã'])assert(parseRegisteredPresentationProposalQuestion(q)===null,'invalid or mixed proposal request rejected');
+ // B05.2: proposal uses current-stock optimized quantities, never future production.
+ const composedDraftQuestion='Proposta com orçamento de R$ 3000 para as apresentações Bandeja mista; Bandeja branca 18';
+ let composedDraftStockReads=0,composedDraftProductionReads=0;
+ const composedDraftReader:AvailabilityReader={...sharedReader,snapshot:async()=>{composedDraftStockReads++;return b01Snapshot;},production:async()=>{composedDraftProductionReads++;return b04Plan;}};
+ const composedDraftOptions={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,composedDraftReader)};
+ const composedDraft=await suggestCrmReplyFromContext(context(composedDraftQuestion),composedDraftOptions);
+ assert(composedDraft.reply===null&&composedDraft.reason.startsWith('RASCUNHO DE PROPOSTA COMPOSTA — REVISÃO DO OPERADOR')&&composedDraft.reason.includes('Quantidade comercial: 70')&&composedDraft.reason.includes('Quantidade comercial: 15')&&composedDraft.reason.includes('Subtotal da linha: R$ 2030,00')&&composedDraft.reason.includes('Subtotal da linha: R$ 435,00')&&composedDraft.reason.includes('Subtotal dos produtos: R$ 2465,00')&&composedDraft.reason.includes('Saldo do orçamento: R$ 535,00')&&composedDraft.reason.includes('consumo 900 de 900')&&composedDraft.reason.includes('consumo 630 de 630')&&composedDraft.reason.includes('total final não calculado')&&composedDraftStockReads===1&&composedDraftProductionReads===0,'internal draft retains exact optimization, shared stock, no production or send');
+ const composedDistinct=await prepareRegisteredAvailability('Proposta com orçamento de R$ 100 para as apresentações Bandeja branca 18; Trufa brigadeiro avulsa',distinctReader);
+ assert(composedDistinct?.reason.includes('RASCUNHO DE PROPOSTA COMPOSTA')&&composedDistinct.reason.includes('Subtotal da linha: R$ 35,00')&&composedDistinct.reason.includes('Subtotal da linha: R$ 65,00')&&composedDistinct.reason.includes('Subtotal dos produtos: R$ 100,00')&&composedDistinct.reason.includes('Faixas calculadas separadamente'),'distinct products preserve own official prices');
+ const composedTooSmall=await prepareRegisteredAvailability('Proposta com orçamento de R$ 30 para as apresentações Bandeja mista; Bandeja branca 18',composedDraftReader);
+ assert(composedTooSmall?.reason.includes('Nenhuma composição')&&!composedTooSmall.reason.includes('RASCUNHO DE PROPOSTA'),'cannot omit one requested item');
+ const composedMissing=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(composedMissing?.reason.includes('Capacidade conjunta não confirmada')&&!composedMissing.reason.includes('RASCUNHO DE PROPOSTA'),'unknown stock blocks draft');
+ const composedExpired=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,priceRows:async()=>[expired]});
+ assert(composedExpired?.reason.includes('nenhuma composição calculada')&&!composedExpired.reason.includes('RASCUNHO DE PROPOSTA'),'expired table blocks proposal');
+ const composedOffline=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,priceRows:async()=>{throw Error('offline')}});
+ assert(composedOffline?.reason.includes('nenhuma composição calculada')&&!composedOffline.reason.includes('RASCUNHO DE PROPOSTA'),'failed source blocks proposal');
+ const composedAmbiguous=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,presentations:async()=>[mix,simple,{...simple,id:'duplicate'}]});
+ assert(composedAmbiguous?.reason.includes('não localizada de forma única'),'ambiguous identity blocks proposal');
+ const composedNoFuture=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0],{...b01Snapshot.balances[1],quantity:0}]})});
+ assert(composedNoFuture?.reason.includes('Nenhuma composição')&&!composedNoFuture.reason.includes('RASCUNHO DE PROPOSTA')&&composedDraftProductionReads===0,'future production cannot rescue a current draft');
+ const beforeComposedGuard=composedDraftStockReads;
+ const composedContext=context(composedDraftQuestion);
+ const composedNegotiated=await suggestCrmReplyFromContext({...composedContext,messages:[{...composedContext.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...composedContext.messages]},composedDraftOptions);
+ assert(composedNegotiated.reply===null&&composedNegotiated.reason.includes('referência comercial anterior')&&composedDraftStockReads===beforeComposedGuard,'negotiated terms not overwritten');
+ const composedDenied=await suggestCrmReplyFromContext(composedContext,{...composedDraftOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(composedDenied.reply===null&&composedDraftStockReads===beforeComposedGuard,'operator decision preserved');
+ assert(parseRegisteredPresentationMixQuestion(composedDraftQuestion)?.prepareProposal===true&&!parseRegisteredPresentationMixQuestion(mixQuestion)?.prepareProposal,'draft explicitly requested');
+ for(const q of [composedDraftQuestion+' com frete',composedDraftQuestion+' com produção programada',composedDraftQuestion+'; Outra','Proposta com orçamento de R$ 0 para as apresentações Bandeja mista; Bandeja branca 18'])assert(parseRegisteredPresentationMixQuestion(q)===null,'invalid or mixed request not simplified');
+ assert(!(await prepareRegisteredPresentationMix({names:['Bandeja mista','Bandeja branca 18'],budgetCents:300000,prepareProposal:true,includeProduction:true},composedDraftReader)).reason.includes('RASCUNHO DE PROPOSTA'),'mutually exclusive future and draft modes');
  console.log('registeredAvailability.test: OK');
 }
 run();
