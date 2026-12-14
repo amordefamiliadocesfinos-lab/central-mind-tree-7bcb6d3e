@@ -324,26 +324,46 @@ export function MobileFinancialView({
         </div>
       </div>
 
-      <div className="px-3 pt-3"><Button variant="outline" className="w-full justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button></div>
+      <div className="px-3 pt-3 space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">Financeiro empresarial atual · outros contextos ainda não habilitados</p>
+        <Button variant="outline" className="w-full min-h-11 justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button>
+      </div>
       {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={onRefreshEntries}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
       {(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
-      {section==='resumo'&&<div className="px-3 pt-3"><CreditCardsManagement/><BankAccountsManagement/></div>}
+
       {/* Section content */}
       {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
       {importerOpen&&<StatementImporter open={importerOpen} onOpenChange={setImporterOpen} accounts={accounts} categories={categories} onImported={onRefreshEntries}/>}
       {categoryReviewOpen&&<UncategorizedReviewDialog open={categoryReviewOpen} onOpenChange={setCategoryReviewOpen} categories={categories} onChanged={onRefreshEntries}/>}
       {integrityOpen&&<FinancialIntegrityDialog open={integrityOpen} onOpenChange={setIntegrityOpen} onChanged={onRefreshEntries}/>}
-      {section==='resumo'&&<div className="px-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>}
+
       {section === 'resumo' && (
         <>
-          <section aria-label="Operações rápidas" className="grid grid-cols-2 gap-2 px-3 pt-3">
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Nova conta a receber</Button>
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Nova conta a pagar</Button>
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => { setQuickTransfer(true); setSubSection('contas'); }}><ArrowRightLeft className="h-4 w-4 text-blue-600" /> Transferir</Button>
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600" /> Preparar repasse</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
+          <section aria-label="Operações rápidas" className="space-y-2 px-3 pt-3">
+            <h2 className="text-sm font-semibold">Operações do dia a dia</h2>
+            <div className="grid grid-cols-3 gap-2">
+            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Nova conta a receber</Button>
+            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Nova conta a pagar</Button>
+            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => { setQuickTransfer(true); setSubSection('contas'); }}><ArrowRightLeft className="h-4 w-4 text-blue-600" /> Transferir</Button>
+
+            </div>
+            <details className="rounded-lg border">
+              <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Marketplace e repasses</summary>
+              <div className="grid gap-2 border-t p-3">
+                <Button variant="outline" className="min-h-11 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600"/> Preparar repasse</Button>
+                <Button variant="outline" className="min-h-11 justify-start gap-2 text-xs" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
+              </div>
+            </details>
           </section>
+          <div className="px-3 pt-3 space-y-2">
+            <h2 className="text-sm font-semibold">Acessos frequentes</h2>
+            <div className="grid grid-cols-2 gap-2"><CreditCardsManagement/><BankAccountsManagement/></div>
+            <details className="rounded-lg border">
+              <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Fechamento financeiro</summary>
+              <div className="border-t p-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Abrir fechamento financeiro</Button></div>
+            </details>
+          </div>
           <StrategicPositionPanel refreshToken={entries}/>
           <StrategicAnalysisPanel cash={cash}/>
           {!loading&&!readError&&<ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />}
