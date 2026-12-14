@@ -1,4 +1,4 @@
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappTierPrice, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { describeRegisteredDirectPrice, getOfficialWhatsappPriceQuote, getOfficialWhatsappTierPrice, type CrmCommercialPriceRow } from './commercialPriceContext';
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error('Tabela WhatsApp CRM: ' + message);
@@ -30,6 +30,22 @@ const rows: CrmCommercialPriceRow[] = products.map(([name, unit, prices]) => ({
 
 function run() {
   const today = '2026-11-04';
+  // A05: approved tables discovered by product identity, not family aliases.
+  const genericProduct={id:'new-product',name:'PRODUTO NOVO'};
+  const source={...rows[0],...genericProduct};
+  const unitPresentation={product_id:genericProduct.id,is_active:true,commercial_unit_label:'un',conversion_factor:1};
+  const reference=describeRegisteredDirectPrice([source],genericProduct,[unitPresentation],today);
+  assert(reference.includes('1–20: R$ 1,40')&&reference.includes('21–200: R$ 1,30')&&reference.includes('2001+: R$ 1,10')&&reference.includes('Referência interna')&&reference.includes('unidade comercial compatível'),'generic canonical table tiers, no quantity inferred');
+  assert(!describeRegisteredDirectPrice([source],genericProduct,[],'2026-11-03').includes('R$'),'future table not quoted');
+  const expired={...source,attributes:{crm_direct_whatsapp_price_table:{...source.attributes!.crm_direct_whatsapp_price_table!,valid_until:'2026-11-05'}}};
+  assert(!describeRegisteredDirectPrice([expired],genericProduct,[],'2026-11-06').includes('R$'),'expired table not quoted');
+  assert(!describeRegisteredDirectPrice([source,source],genericProduct,[],today).includes('R$'),'duplicate source blocked');
+  assert(!describeRegisteredDirectPrice([{...source,id:'other'}],genericProduct,[],today).includes('R$'),'different product identity blocked');
+  assert(describeRegisteredDirectPrice([{...source,attributes:null}],genericProduct,[],today).includes('sem tabela específica'),'no default price substituted');
+  const bandejaSource={...rows[3],...genericProduct};
+  assert(describeRegisteredDirectPrice([bandejaSource],genericProduct,[{...unitPresentation,commercial_unit_label:'caixa',conversion_factor:18}],today).includes('precisa ser conferida'),'same factor is not equivalent commercial unit');
+  assert(describeRegisteredDirectPrice([bandejaSource],genericProduct,[{...unitPresentation,commercial_unit_label:'bandeja',conversion_factor:18}],today).includes('unidade comercial compatível'),'canonical bandeja equivalence');
+
   assert(getOfficialWhatsappPriceQuote(rows, 'Qual o valor das trufas e sabores?', today)?.includes('30g: R$ 1,40'), 'Eduarda deve receber varejo 30g');
   assert(getOfficialWhatsappPriceQuote(rows, 'Qual o valor das trufas e sabores?', today)?.includes('40g: R$ 1,60'), 'Eduarda deve receber varejo 40g');
   assert(getOfficialWhatsappPriceQuote(rows, 'Quero 60 trufas', today)?.includes('30g: R$ 1,30'), '60 unidades deve corresponder ao Atacado 1');

@@ -118,6 +118,32 @@ export function getOfficialWhatsappPriceQuote(
   return lines.join('; ')+(needsPresentationCheck ? '. Unidade comercial da tabela: bandeja; equivalência com a apresentação cadastrada ainda precisa ser confirmada' : '')+(mixedFamilies || ambiguousPresentation || (qty!==null && families.some(f=>!f.name.includes('TRUFA')&&!f.name.includes('CHOCOIM')) && !/\b\d+\s*bandejas?\b/.test(text)) ? '. Valores de referência: confirme a quantidade por produto e a apresentação comercial antes de calcular o total' : '');
 }
 
+/** Internal, identity-bound evidence for catalogue discovery. No assumed
+ * commercial quantity, no quotation, no catalogue/variant default price,
+ * no marketplace or negotiated-price substitution. Reuses the direct table
+ * validator and tier resolver; a new approved product needs no family alias.
+ */
+export function describeRegisteredDirectPrice(
+  rows:CrmCommercialPriceRow[],product:{id:string;name:string},
+  presentations:PricePresentation[],today=directCommercialDate(),
+):string{
+  const matches=rows.filter(r=>r.name===product.name&&r.is_active&&!r.deleted_at);
+  if(matches.length!==1||matches[0].id!==product.id)return 'Preço WhatsApp direto: identidade da fonte não reconciliada; conferir.';
+  const table=matches[0].attributes?.crm_direct_whatsapp_price_table;
+  if(!table)return 'Preço WhatsApp direto: sem tabela específica registrada. Preço cadastral, marketplace ou histórico não equivalem a condição aprovada; confira o valor no fluxo de venda.';
+  try{
+    if(!validateDirectPriceTable(table,1,today))return 'Preço WhatsApp direto: tabela fora da vigência ou inválida; conferir.';
+    const tiers=[...table.prices].sort((a,b)=>a.min_qty-b.min_qty).map(t=>{
+      const ref=resolveDirectPriceReference(rows,product.name,t.min_qty,today);
+      if(!ref||ref.unit!==table.unit)throw Error('unreconciled tier');
+      return t.min_qty+(t.max_qty===null?'+':t.max_qty===t.min_qty?'':'–'+t.max_qty)+': '+currency(ref.unitPrice);
+    });
+    const unit=table.unit==='bandeja'?'bandeja':'unidade';
+    const compatible=presentations.some(p=>p.product_id===product.id&&p.is_active&&matchesDirectCommercialUnit({product_id:product.id,commercial_quantity:1,commercial_presentation:p},table.unit));
+    return 'Tabela WhatsApp direto vigente desde '+table.valid_from+(table.valid_until?' até '+table.valid_until:'')+' · preço por '+unit+' · faixas de quantidade: '+tiers.join(' | ')+'. '+(compatible?'Existe apresentação simples com unidade comercial compatível.':'Equivalência com a apresentação comercial solicitada precisa ser conferida.')+' Referência interna da tabela, não cotação, total, desconto ou condição negociada.';
+  }catch{return 'Preço WhatsApp direto: tabela inválida ou não reconciliada; conferir.';}
+}
+
 /** Leitura compartilhada para sugestão e formulário; sem preço em cache como autoridade. */
 export async function readOfficialWhatsappPriceRows():Promise<CrmCommercialPriceRow[]> {
   const {data,error,count}=await supabase.from('products')
