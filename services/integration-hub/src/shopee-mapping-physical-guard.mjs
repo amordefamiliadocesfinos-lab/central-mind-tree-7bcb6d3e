@@ -10,7 +10,7 @@ import { MALTO_ADAO_MODELS, maltoAdaoPhysicalBlocker } from './shopee-maltodextr
 import { GLUCODRY_ADAO_MODELS, glucodryAdaoPhysicalBlocker } from './shopee-glucodry-adao-v13-guard.mjs';
 import { DU_PORTO_ADAO_V12_MODELS } from './shopee-po-sorvete-adao-v12-contract.mjs';
 import { duPortoPhysicalBlocker, duPortoPackCompositionBlocker } from './shopee-po-sorvete-adao-v12-guard.mjs';
-import { DU_PORTO_VIVIANE_ACCOUNT_ID, DU_PORTO_VIVIANE_ITEM, DU_PORTO_VIVIANE_MODELS } from './shopee-po-sorvete-viviane-v40-contract.mjs';
+import { DU_PORTO_VIVIANE_ACCOUNT_ID, DU_PORTO_VIVIANE_ITEM, DU_PORTO_VIVIANE_MODELS, DU_PORTO_VIVIANE_PS2_ITEM, DU_PORTO_VIVIANE_PS2_MODELS } from './shopee-po-sorvete-viviane-v40-contract.mjs';
 const MASS_IN_GRAMS = { g: 1, kg: 1000, mg: 0.001 };
 
 // Accept only one explicit mass. Ranges/multiple sizes are deliberately not
@@ -138,11 +138,12 @@ export function mappingPhysicalBlocker(item, mapping, scope = {}) {
     return chocoimPhysicalBlocker(item, components, scope, CHOCOIM_ADAO_MODELS[amendoimKey]);
   }
   if (Object.hasOwn(DU_PORTO_ADAO_V12_MODELS, amendoimKey)) return duPortoPhysicalBlocker(item, components, scope, DU_PORTO_ADAO_V12_MODELS[amendoimKey]);
-  if (String(item?.itemId) === DU_PORTO_VIVIANE_ITEM) {
+  if ([DU_PORTO_VIVIANE_ITEM, DU_PORTO_VIVIANE_PS2_ITEM].includes(String(item?.itemId))) {
     if (scope?.channelAccountId !== DU_PORTO_VIVIANE_ACCOUNT_ID || mapping?.channel_account_id !== DU_PORTO_VIVIANE_ACCOUNT_ID)
       return 'du_porto_account_unverified';
-    if (!Object.hasOwn(DU_PORTO_VIVIANE_MODELS, String(item?.modelId))) return 'du_porto_model_unverified';
-    return duPortoPackCompositionBlocker(item, components, DU_PORTO_VIVIANE_MODELS[String(item.modelId)]);
+    const models = String(item.itemId) === DU_PORTO_VIVIANE_ITEM ? DU_PORTO_VIVIANE_MODELS : DU_PORTO_VIVIANE_PS2_MODELS;
+    if (!Object.hasOwn(models, String(item?.modelId))) return 'du_porto_model_unverified';
+    return duPortoPackCompositionBlocker(item, components, models[String(item.modelId)]);
   }
   if (Object.hasOwn(GLUCODRY_ADAO_MODELS, amendoimKey)) {
     return glucodryAdaoPhysicalBlocker(item, components, scope, GLUCODRY_ADAO_MODELS[amendoimKey]);
