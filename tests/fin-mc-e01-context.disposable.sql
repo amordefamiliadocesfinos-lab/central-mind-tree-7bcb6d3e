@@ -210,5 +210,6 @@ DO $$ BEGIN
  IF (SELECT count(*) FROM public.financial_entries)<>5 OR (SELECT count(*) FROM public.financial_movements)<>2 OR (SELECT sum(current_balance) FROM public.financial_accounts)<>300 THEN RAISE EXCEPTION 'scope changed financial facts'; END IF;
 END $$;
 
+\ir fin-mc-e01-new-facts.fixture.sql
 ROLLBACK;
 \echo FIN-MC E01 disposable foundation checks passed
