@@ -15,6 +15,8 @@ export type AvailabilityReader = {
   variants:(productId:string)=>Promise<AvailabilityVariant[]>;
   snapshot:(productId:string)=>Promise<AvailabilitySnapshot>;
   production?:(productId:string,variantId:string|null)=>Promise<ProductionPlanSnapshot>;
+  presentations?:()=>Promise<BiscuitPresentation[]>;
+  components?:(presentationId:string)=>Promise<CatalogComponent[]>;
 };
 const normalize=(s:string)=>normalizeSaleSearch(s).replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor').replace(/\bartesanais\b/g,'artesanal').replace(/\b(\d+)\s*g\b/g,'$1g');
 const words=(s:string)=>normalize(s).replace(/[^a-z0-9]+/g,' ').trim();
@@ -56,6 +58,8 @@ function requestedPieces(question:string):number|null {
 /** Read fresh sources. Production plan is consultative, not a capacity/ETA promise. No writes. */
 export async function prepareRegisteredAvailability(question:string,reader:AvailabilityReader):Promise<AvailabilityLookupResult|null> {
   try{
+    const explicitPresentation=parseRegisteredPresentationStockQuestion(question);
+    if(explicitPresentation&&reader.presentations)return await prepareRegisteredPresentationAvailability(explicitPresentation,reader);
     const text=words(question);
     if(/\b(?:caixas?|kits?|bandejas?|pacotes?|displays?|sacos?|kg|quilos?|duzias?)\b/.test(text))return reason('A disponibilidade desta apresentação exige conferir a composição comercial oficial; nenhuma conversão presumida.');
     const products=resolveAvailabilityProduct(await reader.catalog(),question);
@@ -343,6 +347,77 @@ export async function lookupRegisteredCommercialCatalog(query:string):Promise<Av
     },
   });
 }
+/** B01: explicit identity, not a fuzzy package conversion. A quantity, when
+ * present, is a positive integer number of commercial presentations. */
+export function parseRegisteredPresentationStockQuestion(question:string):{name:string;quantity:number|null}|null{
+ const normalized=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
+ const match=/^(?:estoque (?:da|de) apresentacao|disponibilidade (?:da|de) apresentacao)\s+(.+)$/.exec(normalized);
+ const quantityMatch=/^disponibilidade de ([1-9]\d{0,5}) da apresentacao\s+(.+)$/.exec(normalized);
+ const name=quantityMatch?.[2]??match?.[1];
+ if(!name||name.length>180||/[?\n\r]/.test(name))return null;
+ return {name,quantity:quantityMatch?Number(quantityMatch[1]):null};
+}
+/** Read-only projection, scoped to finished sweets. Expand one exact sale
+ * presentation using the canonical order contract, then project every
+ * physical identity independently using the existing MRP stock reader. */
+export async function prepareRegisteredPresentationAvailability(
+ request:{name:string;quantity:number|null},reader:AvailabilityReader,
+):Promise<AvailabilityLookupResult>{
+ try{
+  if(!reader.presentations||request.quantity!==null&&(!Number.isSafeInteger(request.quantity)||request.quantity<=0))return reason('Apresentação ou quantidade comercial não reconciliada.');
+  const products=(await reader.catalog()).filter(isFinishedAvailabilityProduct);
+  const key=(s:string)=>normalizeSaleSearch(s).trim().replace(/\s+/g,' ');
+  const registered=(await reader.presentations()).filter(p=>p.is_active&&products.some(x=>x.id===p.product_id));
+  const matches=registered.filter(p=>key(p.name)===key(request.name));
+  if(matches.length!==1)return reason(matches.length?'Nome da apresentação ambíguo no cadastro. Confira a identidade comercial e a variante; nenhum saldo foi calculado.':'Apresentação comercial ativa não localizada pelo nome exato; nenhuma conversão presumida.');
+  const selected=matches[0];
+  const product=products.find(p=>p.id===selected.product_id)!;
+  if(new Set(products.map(p=>p.id)).size!==products.length||!selected.name.trim()||!selected.commercial_unit_label.trim())throw Error('invalid identity');
+  const factor=Number(selected.conversion_factor);
+  if(!Number.isSafeInteger(factor)||factor<=0)throw Error('invalid factor');
+  const linked=selected.composition_mode==='composite'&&reader.components?await reader.components(selected.id):[];
+  if(selected.composition_mode!=='single'&&selected.composition_mode!=='composite')throw Error('invalid composition mode');
+  if(selected.composition_mode==='composite'&&(selected.variant_id!==null||!linked.length||linked.some(c=>c.presentation_id!==selected.id)||new Set(linked.map(c=>c.id)).size!==linked.length))throw Error('invalid components');
+  const ids=[...new Set([product.id,...linked.map(c=>c.product_id)])];
+  if(ids.some(id=>!products.some(p=>p.id===id)))throw Error('component outside finished goods');
+  const variants=(await Promise.all(ids.map(id=>reader.variants(id)))).flat();
+  if(new Set(variants.map(v=>v.id)).size!==variants.length)throw Error('duplicate variants');
+  const variant=selected.variant_id===null?null:variants.find(v=>v.id===selected.variant_id)??null;
+  if(selected.composition_mode==='single'){
+   if(!isSaleVariantAllowed(product.id,selected.variant_id))throw Error('restricted variant');
+   validatePhysicalIdentity(product,selected.variant_id,variant,{requireActiveVariant:true});
+  }
+  const expanded=expandCommercialOrderItem(product,variant,1,0,{
+    ...selected,conversion_factor:factor,composition_mode:selected.composition_mode,
+    components:linked.map(c=>({product_id:c.product_id,variant_id:c.variant_id,quantity:Number(c.quantity)})),
+    notes:null,created_at:'',updated_at:''
+  },null,{products,variants});
+  if(!expanded.length||new Set(expanded.map(r=>r.product_id+':'+r.variant_id)).size!==expanded.length
+   ||expanded.some(r=>!Number.isSafeInteger(r.quantity)||r.quantity<=0)||expanded.reduce((n,r)=>n+r.quantity,0)!==factor)throw Error('invalid expansion');
+  const snapshots=new Map(await Promise.all([...new Set(expanded.map(r=>r.product_id))].map(async id=>[id,await reader.snapshot(id)] as const)));
+  const detail:string[]=[],limits:number[]=[];
+  let unresolved=false;
+  for(const row of expanded){
+   const p=products.find(x=>x.id===row.product_id);
+   const v=row.variant_id===null?null:variants.find(x=>x.id===row.variant_id)??null;
+   const snapshot=snapshots.get(row.product_id);
+   if(!p||!snapshot||!isSaleVariantAllowed(p.id,row.variant_id)||row.variant_id!==null&&!v)throw Error('invalid expanded identity');
+   const label=p.name+(v?' — '+v.variant_name:'');
+   const value=projectRegisteredAvailability(p,v,snapshot);
+   if(value.kind==='unknown'){unresolved=true;detail.push(label+': '+value.reason);continue;}
+   const capacity=Math.floor(Math.max(0,value.planningBalance)/row.quantity);
+   if(value.openIncidents)unresolved=true;
+   limits.push(capacity);
+   detail.push(label+' · '+row.quantity+' un. por apresentação · saldo físico '+value.physical+' · demanda pendente '+value.committed+' · saldo após demanda '+value.planningBalance+' · capacidade isolada '+capacity+' · leitura '+value.readAt+' · última atualização '+(value.latestBalanceAt??'não informada')+(value.openIncidents?' · ocorrência aberta de falta':''));
+  }
+  const evidence=selected.name+' ['+selected.commercial_unit_label+'] · '+detail.join('; ')+'.';
+  if(unresolved||limits.length!==expanded.length)return reason(evidence+' Capacidade completa não confirmada; conferir componentes ou ocorrências em Operações.');
+  const capacity=Math.min(...limits);
+  const quantity=request.quantity===null?'':' Solicitação: '+request.quantity+' apresentações; '+(capacity>=request.quantity?'saldo registrado comporta a quantidade informada.':'saldo registrado insuficiente; faltam '+(request.quantity-capacity)+' apresentações completas.');
+  return reason(evidence+' Capacidade teórica pelo componente limitante: '+capacity+' apresentações completas.'+quantity+' Leitura consultiva de doces acabados, não reserva, contagem física, disponibilidade de embalagem ou promessa de entrega. Não somar capacidades de apresentações que compartilham estoque.');
+ }catch{return reason('Não foi possível reconciliar integralmente a apresentação e suas fontes de estoque. Nenhuma capacidade foi presumida.');}
+}
+
 /** Catalog-only read: no demand/stock access or claim of availability. */
 export async function lookupRegisteredCatalogOptions(question:string):Promise<string|null>{
   const products=await allRows<AvailabilityProduct>(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('category','Doces').eq('is_manufactured',true).eq('is_intermediate',false));
@@ -384,6 +459,8 @@ async function readProductionPlan(productId:string,variantId:string|null):Promis
 export const lookupRegisteredAvailability=async(question:string):Promise<AvailabilityLookupResult|null>=>{
   const reader:AvailabilityReader={
     production:readProductionPlan,
+    presentations:()=>allRows<BiscuitPresentation>(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('is_active',true)),
+    components:id=>allRows<CatalogComponent>(()=>db.from('commercial_presentation_components').select('id,presentation_id,product_id,variant_id,quantity',{count:'exact'}).eq('presentation_id',id)),
     catalog:async()=>{
       const {data:role,error}=await db.rpc('current_app_user_role');
       // Exact roles from the existing Operational users can read orders policy.
