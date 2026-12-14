@@ -254,4 +254,7 @@ BEGIN
  IF (SELECT count(*) FROM financial_movements)<>n+4 OR (SELECT current_balance FROM financial_accounts WHERE id=b)<>bal+2.04 THEN RAISE EXCEPTION 'rejected duplicate changed ledger'; END IF;
  IF has_function_privilege('authenticated','fin_e3_card_private.bank_distinct_statement_entry(uuid,uuid,text,text,date)','EXECUTE') THEN RAISE EXCEPTION 'helper ACL leak'; END IF;
 END $daily$;
+\if :{?FIN_MC_SCOPE}
+\ir fin_mc_e01_bank_scope_disposable.sql
+\endif
 ROLLBACK;
