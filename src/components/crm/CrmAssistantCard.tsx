@@ -282,6 +282,12 @@ export function CrmAssistantCard({
               <p className="whitespace-pre-wrap text-foreground/90">{reply.reply}</p>
               {review?.reply==='prepared' && <p role="status">Texto preparado · não enviado por esta ação.</p>}
               {review?.reply==='rejected' && <p role="status">Resposta rejeitada · nenhum envio.</p>}
+              {analysis?.localConsultation && !replyPresentation && reply.reason && (
+                <div className="mt-2 border-t border-dashed pt-1.5 text-xs text-muted-foreground">
+                  <p className="font-medium">Base consultada · informação interna</p>
+                  <p>{reply.reason}</p>
+                </div>
+              )}
               {replyPresentation && (
                 <div className="mt-2 space-y-0.5 border-t border-dashed pt-1.5 text-xs text-muted-foreground">
                   <p><span className="font-medium text-foreground/80">Objetivo sugerido:</span> {replyPresentation.objective}</p>
