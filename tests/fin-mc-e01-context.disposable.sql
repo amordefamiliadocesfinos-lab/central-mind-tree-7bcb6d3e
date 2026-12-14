@@ -110,7 +110,7 @@ ALTER TABLE public.financial_entries ALTER COLUMN id SET DEFAULT gen_random_uuid
 UPDATE public.financial_context_members SET active=true WHERE auth_user_id='20000000-0000-4000-8000-000000000002';
 SET LOCAL ROLE authenticated;
 SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000002',true);
-DO $
+DO $$
 DECLARE first_result jsonb; replay jsonb;
 BEGIN
  first_result:=public.fin_mc_record_manual_obligation_v1('10000000-0000-4000-8000-000000000002','70000000-0000-4000-8000-000000000001','pagar','Despesa sintética',25.50,'2026-12-20','30000000-0000-4000-8000-000000000002','40000000-0000-4000-8000-000000000002');
@@ -126,29 +126,29 @@ BEGIN
  BEGIN
   PERFORM public.fin_mc_record_manual_obligation_v1('10000000-0000-4000-8000-000000000002','70000000-0000-4000-8000-000000000003','pagar','fraction',1.001,'2026-12-20');
   RAISE EXCEPTION 'fraction accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
-END $;
+END $$;
 SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000001',true);
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN
   PERFORM public.fin_mc_record_manual_obligation_v1('10000000-0000-4000-8000-000000000001','70000000-0000-4000-8000-000000000004','pagar','company',1,'2026-12-20');
   RAISE EXCEPTION 'G3 company accepted by standard writer'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  IF (SELECT count(*) FROM public.financial_entries)<>2 OR (SELECT sum(current_balance) FROM public.financial_accounts)<>100 THEN RAISE EXCEPTION 'company regression'; END IF;
-END $;
+END $$;
 SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000003',true);
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN
   PERFORM public.fin_mc_record_manual_obligation_v1('10000000-0000-4000-8000-000000000002','70000000-0000-4000-8000-000000000005','pagar','viewer',1,'2026-12-20');
   RAISE EXCEPTION 'viewer can write'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-END $;
+END $$;
 RESET ROLE;
 UPDATE public.financial_context_members SET active=false WHERE auth_user_id='20000000-0000-4000-8000-000000000002';
 SET LOCAL ROLE authenticated;
 SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000002',true);
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN
   PERFORM public.fin_mc_record_manual_obligation_v1('10000000-0000-4000-8000-000000000002','70000000-0000-4000-8000-000000000001','pagar','Despesa sintética',25.50,'2026-12-20','30000000-0000-4000-8000-000000000002','40000000-0000-4000-8000-000000000002');
   RAISE EXCEPTION 'revoked replay accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-END $;
+END $$;
 RESET ROLE;
 
 ROLLBACK;
