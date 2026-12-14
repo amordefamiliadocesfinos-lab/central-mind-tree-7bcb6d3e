@@ -1,7 +1,6 @@
 -- Candidate only, after context foundation, import scope and new-facts writer.
 -- Preserve the FIN-E3 distinction between creating a movement for an obligation
 -- and attaching bank evidence to an existing movement. No G3 business access.
-ALTER TABLE fin_mc_private.import_fact_receipts ADD COLUMN mode text NOT NULL DEFAULT 'new' CHECK(mode IN ('new','entry','movement'));
 CREATE FUNCTION fin_mc_private.reconcile_bank_fact(
  p_context uuid,p_account uuid,p_mode text,p_target uuid,
  p_file_name text,p_file_type text,p_file_digest text,p_external text,
