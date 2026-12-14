@@ -141,6 +141,39 @@ async function allRows<T>(query:()=>any):Promise<T[]> {
   }
   throw Error('canonical read exceeded bound');
 }
+type BiscuitPresentation={id:string;product_id:string;variant_id:string|null;name:string;commercial_unit_label:string;conversion_factor:number|string;composition_mode:string;is_active:boolean};
+type BiscuitCatalogReader={catalog:()=>Promise<AvailabilityProduct[]>;variants:(id:string)=>Promise<AvailabilityVariant[]>;presentations:(id:string)=>Promise<BiscuitPresentation[]>};
+/** Commercially registered input, not the finished sweet or internal raw stock.
+ * Read only the active master and its explicit single-variant sale presentations.
+ */
+export async function prepareRegisteredBiscuitOptions(reader:BiscuitCatalogReader):Promise<AvailabilityLookupResult>{
+  const unavailable=()=>reason('Não foi possível confirmar as apresentações comerciais do biscoito para alfajor. Confira o cadastro oficial; não utilizar preço ou estoque do alfajor pronto.');
+  try{
+    const products=(await reader.catalog()).filter(p=>p.is_active&&!p.deleted_at&&p.name==='BISCOITO PARA ALFAJOR'&&p.category==='MATÉRIA PRIMA'&&!p.is_intermediate&&p.variation_mode==='variacoes_fisicas');
+    if(products.length!==1)return unavailable();
+    const product=products[0];
+    const [allVariants,allPresentations]=await Promise.all([reader.variants(product.id),reader.presentations(product.id)]);
+    const variants=allVariants.filter(v=>v.product_id===product.id&&v.is_active);
+    const presentations=allPresentations.filter(p=>p.product_id===product.id&&p.is_active);
+    if(!variants.length||!presentations.length||new Set(variants.map(v=>v.id)).size!==variants.length||new Set(presentations.map(p=>p.id)).size!==presentations.length)return unavailable();
+    const descriptions:string[]=[];
+    for(const p of presentations){
+      const v=variants.find(v=>v.id===p.variant_id);
+      const conversion=Number(p.conversion_factor);
+      if(!v||!v.variant_name.trim()||!p.name.trim()||!p.commercial_unit_label.trim()||p.composition_mode!=='single'||!Number.isSafeInteger(conversion)||conversion<=0)return unavailable();
+      descriptions.push(v.variant_name+' — '+p.name);
+    }
+    if(new Set(descriptions).size!==descriptions.length)return unavailable();
+    return {reply:'Olá! Trabalhamos com biscoito para alfajor nas seguintes apresentações cadastradas: '+descriptions.join('; ')+'. Qual opção e quantidade você procura? Vou conferir a disponibilidade e os valores.',reason:'BISCOITO PARA ALFAJOR · apresentações comerciais ativas e variantes vinculadas: '+descriptions.join('; ')+'. Cadastro comercial, não comprovação de saldo, preço ou frete. Preserve a localização já informada; não pedir novamente a cidade. Não substituir pelo alfajor pronto.'};
+  }catch{return unavailable();}
+}
+export async function lookupRegisteredBiscuitOptions():Promise<AvailabilityLookupResult>{
+  return prepareRegisteredBiscuitOptions({
+    catalog:()=>allRows(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('name','BISCOITO PARA ALFAJOR').eq('is_active',true).is('deleted_at',null)),
+    variants:id=>allRows(()=>db.from('product_variants').select('id,product_id,variant_name,sku,unit,is_active',{count:'exact'}).eq('product_id',id)),
+    presentations:id=>allRows(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('product_id',id).eq('is_active',true)),
+  });
+}
 /** Catalog-only read: no demand/stock access or claim of availability. */
 export async function lookupRegisteredCatalogOptions(question:string):Promise<string|null>{
   const products=await allRows<AvailabilityProduct>(()=>db.from('products').select('id,name,sku,unit,variation_mode,is_active,deleted_at,category,is_manufactured,is_intermediate',{count:'exact'}).eq('is_active',true).is('deleted_at',null).eq('category','Doces').eq('is_manufactured',true).eq('is_intermediate',false));

@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
-import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -50,6 +50,7 @@ export interface SuggestCrmReplyOptions {
   budgetLookup?: typeof lookupOfficialWhatsappBudgetAlternatives;
   availabilityLookup?: typeof lookupRegisteredAvailability;
   catalogLookup?: typeof lookupRegisteredCatalogOptions;
+  biscuitLookup?: typeof lookupRegisteredBiscuitOptions;
   orderFactsLookup?: typeof lookupExistingOrderFacts;
 }
 
@@ -569,6 +570,24 @@ async function suggestCrmReplyCore(
     reply:live.reply,message:live.reply,reason:live.reason,rationale:live.reason,
     tone:live.reply?'objetivo':null,intent:live.reply?'answer':'none',length:live.reply?'medium':'short'
   });
+  // The explicit raw input name takes precedence over the substring "alfajor".
+  // Only recognize a narrow complete pending request; mixed or unhandled facts
+  // stay with the operator and never enter the finished-sweet price/stock route.
+  if(options?.localOnly && /\b(?:bolachas?|biscoitos?)\s+(?:para|pra|de)\s+alfajor(?:es)?\b/.test(commercialText)){
+    const lines=pendingCommercial.flatMap(t=>t.split(/\r?\n/)).map(t=>t.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/[.!?]+$/,'').trim()).filter(Boolean);
+    const request=/^(?:(?:gostaria de saber|queria saber|quero saber)\s+se\s+)?(?:(?:voces?|vc|vcs)\s+)?(?:tem|teria|teriam|vendem|vende|trabalham com)\s+(?:(?:o|a|os|as)\s+)?(?:bolachas?|biscoitos?)\s+(?:para|pra|de)\s+alfajor(?:es)?$/;
+    const greeting=/^(?:(?:oi|ola)[ ,]+)?(?:bom dia|boa tarde|boa noite)$|^(?:oi|ola)$/;
+    const introduction=/^(?:consegui|peguei|recebi) o contato de voces$/;
+    const location=/^sou (?:aqui )?(?:de|do|da) [a-z]+(?: [a-z]+){0,4}$/;
+    const safeLocation=(line:string)=>location.test(line)&&! /\b(?:e|mas|quero|preciso|frete|preco|valor|pedido|pagamento|entrega)\b/.test(line);
+    if(salesContext&&!context.contact?.optOut&&context.contact?.relationshipType!=='fornecedor'
+      &&(!options.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))
+      &&lines.filter(line=>request.test(line)).length===1&&lines.every(line=>request.test(line)||greeting.test(line)||introduction.test(line)||safeLocation(line))){
+      try{return commercialResult(await (options.biscuitLookup??lookupRegisteredBiscuitOptions)());}
+      catch{/* no fabricated source */}
+    }
+    return commercialResult({reply:null,reason:'Solicitação de biscoito para alfajor exige conferência das apresentações e condições próprias. Não utilizar preço, disponibilidade ou variantes do alfajor pronto.'});
+  }
   // Explicit linked customer feedback can use the existing human-reviewed
   // response path. Mixed live-data requests remain with their official reader.
   if(!unsupportedLiveData&&(!options?.decision||(options.decision.shouldReply&&options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))){
