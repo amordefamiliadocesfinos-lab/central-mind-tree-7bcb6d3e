@@ -48,7 +48,10 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
      }
      return adapters.readScope(q);
     }});
-   const observed=await observeOnce({...scope,deadline});
+   // The observation may consume its entire transport allowance. Keep the
+   // round's final release reserve outside that allowance.
+   if(deadline-now()<=5000)return fail('d11_preflight_budget_exhausted');
+   const observed=await observeOnce({...scope,deadline:deadline-5000});
    if(observed?.ok===true&&observed.code==='observation_terminal_closed'&&observed.leaseReleased===true&&observed.orderSn===s.orderSn&&observed.shopId===s.shopId&&id(observed.observationId)&&id(observed.rawId)&&observed.ordersWritten===0)
     return {ok:true,code:'external_order_terminal',accountId,orderSn:s.orderSn,observationId:observed.observationId,rawId:observed.rawId,ordersWritten:0,effects:0,leaseReleased:true};
    if(!within())return fail('d11_preflight_budget_exhausted');
@@ -81,8 +84,12 @@ export function createD11RecurringPreflight({enabled=false,intakeCommitEnabled=f
        m.id===i.mapping_id&&m.channel_account_id===accountId&&m.marketplace==='shopee'
        &&String(m.external_item_id??'')===i.item_id&&String(m.external_model_id??'')===i.model_id)))
       return {ok:false};
+     const remainingMs=deadline-now()-5000;
+     // The adapter refuses a nonpositive budget without sending a request.
+     // Do not quarantine a candidate for an attempt that never started.
+     if(!Number.isFinite(remainingMs)||remainingMs<1)return {ok:false};
      commitAttempted=true;
-     const p=await adapters.commitIntake({...pinned,remainingMs:deadline-now()-5000},projection);
+     const p=await adapters.commitIntake({...pinned,remainingMs},projection);
      if(p?.status!=='intake_written'||p.channel_account_id!==accountId||p.order_number!==s.orderSn
       ||p.observation_id!==observed.observationId||!id(p.order_id)||!id(p.separation_id))return {ok:false};
      confirmedWrite=p;
