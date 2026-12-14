@@ -53,7 +53,9 @@ CREATE OR REPLACE FUNCTION public.record_fin_bank_account_observation(p_account_
 AS $function$
 DECLARE v_id uuid; v_today date:=(now() AT TIME ZONE 'America/Sao_Paulo')::date;
 BEGIN
- IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador' THEN
+ IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador'
+ OR NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001'::uuid,true)
+ OR nullif(auth.jwt()->>'client_id','') IS NOT NULL THEN
   RAISE EXCEPTION 'bank_position_admin_required' USING ERRCODE='42501';
  END IF;
  IF p_observed_on IS NULL OR NOT isfinite(p_observed_on) OR p_observed_on>v_today
@@ -78,7 +80,9 @@ CREATE OR REPLACE FUNCTION public.record_fin_credit_card_observation(p_account_i
 AS $function$
 DECLARE v_id uuid;
 BEGIN
- IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador' THEN
+ IF auth.uid() IS NULL OR auth.role() IS DISTINCT FROM 'authenticated' OR public.current_app_user_role() IS DISTINCT FROM 'Administrador'
+ OR NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001'::uuid,true)
+ OR nullif(auth.jwt()->>'client_id','') IS NOT NULL THEN
    RAISE EXCEPTION 'credit_card_admin_required' USING ERRCODE='42501';
  END IF;
  IF p_observed_on IS NULL OR NOT isfinite(p_observed_on) OR p_observed_on > (now() AT TIME ZONE 'America/Sao_Paulo')::date THEN
