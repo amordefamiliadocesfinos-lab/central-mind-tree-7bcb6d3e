@@ -361,7 +361,7 @@ export function MobileFinancialView({
           </section>
           <div className="px-3 pt-3 space-y-2">
             <h2 className="text-sm font-semibold">Acessos frequentes</h2>
-            <div className="grid grid-cols-2 gap-2"><CreditCardsManagement/><BankAccountsManagement/></div>
+            <div className="grid grid-cols-1 gap-2" aria-label="Gestão de cartões e contas bancárias"><CreditCardsManagement/><BankAccountsManagement/></div>
             <details className="rounded-lg border">
               <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Fechamento financeiro</summary>
               <div className="border-t p-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Abrir fechamento financeiro</Button></div>
