@@ -19,7 +19,7 @@ import {
 } from './communication';
 import { getUnsupportedCrmLiveDataRequirement, isCrmCurrentPriceQuestion, type CrmUnsupportedLiveDataRequirement } from './dynamicLiveData';
 import { describeCrmWaitingReferences } from './contextContinuity';
-import { currentCrmProposalRevision, currentCrmProposalDecision } from './recentCommercialReference';
+import { currentCrmProposalRevision, currentCrmProposalDecision, describeCurrentCrmConditionEvidence, describeCurrentCrmFreightInputs } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
 import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery } from './registeredAvailability';
@@ -875,7 +875,18 @@ async function suggestCrmReplyCore(
         }catch{/* existing live-data abstention remains */}
       }
     }
-    const reason = unsupportedLiveData.kind==='current_discount'?specialConditionGuidance():unsupportedLiveData.kind==='current_payment_terms'?unsupportedLiveData.reason+' Confira a condição específica antes de assumir compromisso.':unsupportedLiveData.kind==='current_freight'?unsupportedLiveData.reason+' Confira produtos, quantidades, apresentação e CEP de destino antes de solicitar cotação; não reutilizar custo ou frete histórico.':`${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
+    // A06.2: add evidence for the operator, never promote a prior message
+    // to an approved condition or issue a new quote.
+    let localConditionEvidence='';
+    const kind=unsupportedLiveData.kind;
+    if(options?.localOnly&&salesContext&&lastIsInbound&&canUsePendingFactualKnowledge(options,lastIsInbound)
+      &&(kind==='current_discount'||kind==='current_payment_terms'||kind==='current_freight'||kind==='current_delivery_eta')){
+      const evidence=describeCurrentCrmConditionEvidence(context.messages,kind);
+      const freightInputs=kind==='current_freight'?describeCurrentCrmFreightInputs(context.messages):null;
+      localConditionEvidence=[evidence,freightInputs].filter(Boolean).join(' ');
+    }
+    const baseReason = unsupportedLiveData.kind==='current_discount'?specialConditionGuidance():unsupportedLiveData.kind==='current_payment_terms'?unsupportedLiveData.reason+' Confira a condição específica antes de assumir compromisso.':unsupportedLiveData.kind==='current_freight'?unsupportedLiveData.reason+' Confira produtos, quantidades, apresentação e CEP de destino antes de solicitar cotação; não reutilizar custo ou frete histórico.':`${unsupportedLiveData.reason} O Assistente não sugere esse dado sem fonte viva disponível.`;
+    const reason=[baseReason,localConditionEvidence].filter(Boolean).join(' ');
     return {
       reply: null,
       message: null,
