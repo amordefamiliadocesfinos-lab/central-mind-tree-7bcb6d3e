@@ -46,3 +46,5 @@ BEGIN
  IF (SELECT current_balance FROM public.financial_accounts WHERE id=family)<>100 OR (SELECT value_paid FROM public.financial_entries WHERE id='50000000-0000-4000-8000-000000000002')<>0 THEN RAISE EXCEPTION 'family ledger modified'; END IF;
 END $scope$;
 \echo FIN-MC corporate G3 bank scope regression passed
+
+\ir fin_mc_e01_card_scope_disposable.sql
