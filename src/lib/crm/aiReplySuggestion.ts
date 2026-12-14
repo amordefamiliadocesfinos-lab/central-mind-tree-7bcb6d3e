@@ -594,7 +594,12 @@ async function suggestCrmReplyCore(
         if(evidence)return commercialResult({reply:null,reason:evidence.reason+' Preserve a identidade do biscoito; não utilizar preço do alfajor pronto.'});
       }catch{/* existing abstention remains */}
     }
-    return commercialResult({reply:null,reason:'Solicitação de biscoito para alfajor exige conferência das apresentações e condições próprias. Não utilizar preço, disponibilidade ou variantes do alfajor pronto.'});
+    // Preserve the input-product identity even when the request is freight.
+    // A06.2's preparation evidence is independent of any product-price reader.
+    const freightEvidence=salesContext&&unsupportedLiveData?.kind==='current_freight'
+      &&canUsePendingFactualKnowledge(options,lastIsInbound)
+      ?describeCurrentCrmFreightInputs(context.messages):null;
+    return commercialResult({reply:null,reason:['Solicitação de biscoito para alfajor exige conferência das apresentações e condições próprias. Não utilizar preço, disponibilidade ou variantes do alfajor pronto.',freightEvidence].filter(Boolean).join(' ')});
   }
   // Explicit linked customer feedback can use the existing human-reviewed
   // response path. Mixed live-data requests remain with their official reader.
