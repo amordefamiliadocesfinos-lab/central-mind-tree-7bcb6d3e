@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { supabase } from '@/integrations/supabase/client';
 import { resolvePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
@@ -122,8 +123,8 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
   if(order.payment_status==='pago'&&order.contact_id&&order.financial_account_id&&!result.already_registered){
     try{
       const [entry,movements]=await Promise.all([
-        supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id').eq('id',result.financial_entry_id).maybeSingle(),
-        supabase.from('financial_movements').select('entry_id,account_id,value,movement_date').eq('entry_id',result.financial_entry_id).limit(2),
+        scopeBusinessQuery(supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id')).eq('id',result.financial_entry_id).maybeSingle(),
+        scopeBusinessQuery(supabase.from('financial_movements').select('entry_id,account_id,value,movement_date')).eq('entry_id',result.financial_entry_id).limit(2),
       ]);
       if(!entry.error&&!movements.error&&movements.data)receipt=confirmedUnifiedReceipt(entry.data,movements.data,{entryId:result.financial_entry_id,contactId:order.contact_id,orderId:result.order_id,accountId:order.financial_account_id,value:result.total_value,date:order.payment_date||undefined});
       if(!receipt)console.warn('F6-I: recebimento da venda não confirmado por readback; fato CRM não emitido.');
