@@ -20,6 +20,7 @@ import type { RepurchaseSignal } from '@/lib/crm/repurchase';
  * Estados tratados: analisando, sugestão pronta, sem sugestão suficiente, erro controlado.
  */
 export interface CrmAssistantAnalysis {
+  localConsultation?: boolean;
   linkedFeedback?: {code:string;orderId:string;number:string};
   simpleConfirmationCandidate?: boolean;
   result: CrmResultSuggestion | null;
@@ -206,6 +207,7 @@ export function CrmAssistantCard({
 
       {!analyzing && !error && analysis && hasAnything && (
         <div className="space-y-1.5">
+          {analysis.localConsultation && <p role="status" className="text-xs font-medium text-muted-foreground">Consulta sem IA · regras e fontes comerciais existentes. Resultado e Próxima Ação não avaliados. Revise antes de usar; envio manual.</p>}
           {result?.code && (
             <div className="space-y-0.5">
               <div className="text-xs uppercase tracking-wide text-muted-foreground">Resultado provável</div>
@@ -286,7 +288,7 @@ export function CrmAssistantCard({
                   {reply.reason && <p><span className="font-medium text-foreground/80">Motivo:</span> {reply.reason}</p>}
                   <p><span className="font-medium text-foreground/80">Base consultada:</span> {replyPresentation.basis}</p>
                   {replyPresentation.limitation && <p role="status" className="font-medium text-amber-700 dark:text-amber-300">{replyPresentation.limitation}</p>}
-                  <p>Texto sugerido pela IA · revise antes de usar. O envio permanece manual.</p>
+                  <p>{analysis?.localConsultation?'Texto baseado na consulta local · revise antes de usar.':'Texto sugerido pela IA · revise antes de usar.'} O envio permanece manual.</p>
                 </div>
               )}
             </div>
