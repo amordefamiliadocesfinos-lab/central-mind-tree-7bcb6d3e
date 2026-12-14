@@ -470,6 +470,13 @@
       "when": 1797029241497,
       "tag": "0066_sho_f12_r1132_label_observation_window",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1797029241498,
+      "tag": "0067_sho_f12_r1133_ship_observation_window",
+      "breakpoints": true
     }
   ]
 }
