@@ -1,0 +1,103 @@
+\set ON_ERROR_STOP on
+-- Disposable PostgreSQL only. Never execute on an existing application database.
+BEGIN;
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE SCHEMA auth;
+CREATE TABLE auth.users(id uuid PRIMARY KEY,is_anonymous boolean NOT NULL);
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT nullif(current_setting('fixture.user_id',true),'')::uuid$$;
+GRANT USAGE ON SCHEMA auth TO authenticated;
+GRANT EXECUTE ON FUNCTION auth.uid() TO authenticated;
+INSERT INTO auth.users VALUES
+ ('20000000-0000-4000-8000-000000000001',false),
+ ('20000000-0000-4000-8000-000000000002',false),
+ ('20000000-0000-4000-8000-000000000003',false),
+ ('20000000-0000-4000-8000-000000000004',true);
+CREATE TABLE public.financial_accounts(id uuid PRIMARY KEY,current_balance numeric NOT NULL);
+CREATE TABLE public.financial_categories(id uuid PRIMARY KEY,name text NOT NULL);
+CREATE TABLE public.financial_entries(id uuid PRIMARY KEY,account_id uuid REFERENCES public.financial_accounts(id),category_id uuid REFERENCES public.financial_categories(id),parent_entry_id uuid REFERENCES public.financial_entries(id) ON DELETE SET NULL,lifecycle_status text NOT NULL,value numeric NOT NULL);
+CREATE TABLE public.financial_movements(id uuid PRIMARY KEY,entry_id uuid REFERENCES public.financial_entries(id) ON DELETE CASCADE,account_id uuid REFERENCES public.financial_accounts(id),value numeric NOT NULL);
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.financial_accounts,public.financial_categories,public.financial_entries,public.financial_movements TO authenticated;
+CREATE POLICY "Allow all on financial_accounts" ON public.financial_accounts USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all on financial_categories" ON public.financial_categories USING (true) WITH CHECK (true);
+CREATE POLICY "Allow all on financial_movements" ON public.financial_movements USING (true) WITH CHECK (true);
+CREATE POLICY "Active financial entries are readable" ON public.financial_entries FOR SELECT USING (lifecycle_status='active');
+CREATE POLICY "Financial entries can be deleted" ON public.financial_entries FOR DELETE USING (true);
+CREATE POLICY "Financial entries can be inserted" ON public.financial_entries FOR INSERT WITH CHECK (true);
+CREATE POLICY "Financial entries can be updated" ON public.financial_entries FOR UPDATE USING (true) WITH CHECK (true);
+INSERT INTO public.financial_accounts VALUES ('30000000-0000-4000-8000-000000000001',100);
+INSERT INTO public.financial_categories VALUES ('40000000-0000-4000-8000-000000000001','Empresa');
+INSERT INTO public.financial_entries VALUES
+ ('50000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001',NULL,'active',40),
+ ('50000000-0000-4000-8000-000000000002',NULL,NULL,NULL,'active',15),
+ ('50000000-0000-4000-8000-000000000003',NULL,NULL,NULL,'cancelled',5);
+INSERT INTO public.financial_movements VALUES ('60000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001',40);
+\ir ../docs/architecture/proposals/FIN_MC_E01_CONTEXT_FOUNDATION_NAO_APLICAR.sql
+DO $$ BEGIN
+ IF (SELECT current_balance FROM public.financial_accounts)<>100 OR
+ (SELECT count(*) FROM public.financial_entries)<>3 OR
+ (SELECT sum(value) FROM public.financial_entries)<>60 OR
+ (SELECT sum(value) FROM public.financial_movements)<>40 THEN RAISE EXCEPTION 'legacy not preserved'; END IF;
+END $$;
+INSERT INTO public.financial_contexts(id,name,model,policy) VALUES ('10000000-0000-4000-8000-000000000002','Synthetic family','family','standard');
+INSERT INTO public.financial_context_members(context_id,auth_user_id,access_level) VALUES
+ ('10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','owner'),
+ ('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002','owner'),
+ ('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000003','viewer'),
+ ('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000004','owner');
+INSERT INTO public.financial_accounts VALUES ('30000000-0000-4000-8000-000000000002',200,'10000000-0000-4000-8000-000000000002');
+INSERT INTO public.financial_categories VALUES ('40000000-0000-4000-8000-000000000002','Family','10000000-0000-4000-8000-000000000002');
+INSERT INTO public.financial_entries VALUES ('50000000-0000-4000-8000-000000000004','30000000-0000-4000-8000-000000000002','40000000-0000-4000-8000-000000000002',NULL,'active',80,'10000000-0000-4000-8000-000000000002');
+INSERT INTO public.financial_movements VALUES ('60000000-0000-4000-8000-000000000002','50000000-0000-4000-8000-000000000004','30000000-0000-4000-8000-000000000002',80,'10000000-0000-4000-8000-000000000002');
+DO $$ BEGIN
+ BEGIN
+  INSERT INTO public.financial_entries VALUES ('50000000-0000-4000-8000-000000000005','30000000-0000-4000-8000-000000000001',NULL,NULL,'active',1,'10000000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'cross account accepted';
+ EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO public.financial_entries VALUES ('50000000-0000-4000-8000-000000000005',NULL,'40000000-0000-4000-8000-000000000001',NULL,'active',1,'10000000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'cross category accepted';
+ EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO public.financial_movements VALUES ('60000000-0000-4000-8000-000000000003','50000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000002',1,'10000000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'cross movement accepted';
+ EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+ BEGIN
+  UPDATE public.financial_entries SET context_id='10000000-0000-4000-8000-000000000002' WHERE id='50000000-0000-4000-8000-000000000002';
+  RAISE EXCEPTION 'context change accepted';
+ EXCEPTION WHEN check_violation THEN NULL; END;
+END $$;
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000001',true);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.financial_contexts)<>1 OR (SELECT sum(current_balance) FROM public.financial_accounts)<>100 OR
+ (SELECT count(*) FROM public.financial_entries)<>2 OR (SELECT sum(value) FROM public.financial_movements)<>40 OR (SELECT count(*) FROM public.financial_categories)<>1 THEN RAISE EXCEPTION 'company isolation failed'; END IF;
+ IF NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001',true) OR public.fin_mc_can_access('10000000-0000-4000-8000-000000000002',false) THEN RAISE EXCEPTION 'company access failed'; END IF;
+END $$;
+SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000002',true);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.financial_contexts)<>1 OR (SELECT sum(current_balance) FROM public.financial_accounts)<>200 OR
+ (SELECT count(*) FROM public.financial_entries)<>1 OR (SELECT sum(value) FROM public.financial_movements)<>80 OR (SELECT count(*) FROM public.financial_categories)<>1 THEN RAISE EXCEPTION 'family isolation failed'; END IF;
+ BEGIN
+  INSERT INTO public.financial_entries VALUES ('50000000-0000-4000-8000-000000000006',NULL,NULL,NULL,'active',1,'10000000-0000-4000-8000-000000000002');
+  RAISE EXCEPTION 'direct write accepted before writer validation';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000003',true);
+DO $$ BEGIN
+ IF NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000002',false) OR public.fin_mc_can_access('10000000-0000-4000-8000-000000000002',true) THEN RAISE EXCEPTION 'viewer authorization failed'; END IF;
+END $$;
+SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000004',true);
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.financial_accounts) OR EXISTS(SELECT 1 FROM public.financial_contexts) THEN RAISE EXCEPTION 'anonymous auth identity accepted'; END IF;
+END $$;
+RESET ROLE;
+UPDATE public.financial_context_members SET active=false WHERE auth_user_id='20000000-0000-4000-8000-000000000002';
+SET LOCAL ROLE authenticated;
+SELECT set_config('fixture.user_id','20000000-0000-4000-8000-000000000002',true);
+DO $$ BEGIN
+ IF EXISTS(SELECT 1 FROM public.financial_accounts) OR EXISTS(SELECT 1 FROM public.financial_entries) THEN RAISE EXCEPTION 'revocation ignored'; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+\echo FIN-MC E01 disposable foundation checks passed
