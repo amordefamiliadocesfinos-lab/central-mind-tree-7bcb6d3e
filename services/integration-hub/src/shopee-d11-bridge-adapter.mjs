@@ -43,8 +43,19 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
    return invoke('shopee.d11.reconcile.verify',{...scopeData(p),observation_id:p.observationId,projection},timeoutMs);
   },
   readEffectScope:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.effect.scope',{...scopeData(p),observation_id:p.observationId,effect:p.effect},scopedTimeout(p)),
-  resolveEffect:p=>invoke('shopee.d11.effect.resolve',{...scopeData(p),observation_id:p.observationId,effect:p.effect,
-   attempt_id:p.attemptId,request_hash:p.requestHash,outcome:p.outcome}),
+  async resolveEffect(p){
+   if(enabled!==true)return null;
+   const data={...scopeData(p),observation_id:p.observationId,effect:p.effect,
+    attempt_id:p.attemptId,request_hash:p.requestHash,outcome:p.outcome};
+   // Retry only the idempotent Core confirmation with the original binding.
+   const start=performance.now();
+   const action='shopee.d11.effect.resolve';
+   const r=await call({action,data,timeoutMs:5000});
+   if(r?.ok===true)return r.payload;
+   const left=Math.floor(p.remainingMs-(performance.now()-start));
+   if(![502,503,504].includes(r?.status)||!Number.isFinite(left)||left<1500)return null;
+   return invoke(action,data,Math.min(5000,left-1000));
+  },
   claimEffect:async p=>{
    if(universal){
     const s=await u03.readScope(p);

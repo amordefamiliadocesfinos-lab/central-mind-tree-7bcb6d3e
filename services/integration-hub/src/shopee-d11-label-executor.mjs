@@ -65,7 +65,7 @@ export function createD11LabelExecutor({enabled=false,now=Date.now,call=callCore
    const scopedCore=async({action,data:m})=>{
     if(action==='shopee.shipping_document.resolve'){
      if(!attemptId||resolved!==null||m?.attempt_id!==attemptId||m.request_hash!==hash||!['succeeded','uncertain'].includes(m.outcome))return {ok:false};
-     const r=await adapters.resolveEffect({...pin,attemptId,requestHash:hash,outcome:m.outcome});
+     const r=await adapters.resolveEffect({...pin,remainingMs:deadline-now(),attemptId,requestHash:hash,outcome:m.outcome});
      if(!['resolved','already_resolved'].includes(r?.status)||r.state!==m.outcome)return {ok:false};
      resolved=r.state;return {ok:true,payload:r};
     }

@@ -14,7 +14,7 @@ function fixture(accountId=A, fiscalMode='cpf_no_invoice_step', universal=false)
  f.run=createD11ShipExecutor({enabled:true,now:()=>f.time,getEnv:env,
  adapters:{
   readScope:async()=>f.base,
-  readEffectScope:async()=>f.effect,
+  readEffectScope:async()=>{f.reads=(f.reads??0)+1;return f.effect},
   claimEffect:async p=>{f.calls.push('claim');assert.equal(p.observationId,I);assert.equal(p.packageNumber,'PKG1');f.hash=p.requestHash;
    if(f.pauseAfterClaim)f.effect=null;if(f.expireAfterClaim)f.time=N+48001;return f.claim;},
   resolveEffect:async p=>{f.calls.push('resolve:'+p.outcome);assert.equal(p.attemptId,T);assert.equal(p.requestHash,f.hash);assert.equal(p.observationId,I);return f.resolveMissing?null:{status:'resolved',state:p.outcome};}
@@ -22,7 +22,7 @@ function fixture(accountId=A, fiscalMode='cpf_no_invoice_step', universal=false)
  reconcile:async()=>{f.calls.push('reconcile');return f.reconciliation;},
  makePreflight:()=>async()=>{f.calls.push('preflight');return f.proof;},
  readConnection:async()=>({ok:true,payload:{shop_id:123,partner_id:2047685,access_token_expires_at:iso(N+120000),access_token_ciphertext:'fixture'}}),
- guardOptions:{decryptToken:async()=> 'synthetic',logDiagnostic:()=>{},
+ guardOptions:{decryptToken:async()=> 'synthetic',logDiagnostic:e=>(f.logs??=[]).push(e),
  ship:async p=>{assert.equal(p.omitPackageNumber,!f.effect?.splitUp);const response=await p.fetchImpl('https://partner.shopeemobile.com/api/v2/logistics/ship_order',{method:'POST'});return {response,payload:await response.json()};}},
  fetchImpl:async()=>{f.calls.push('post');if(f.transportFailure)throw Error('fixture');return new Response(JSON.stringify({error:'',request_id:'synthetic'}),{status:200});}
  });
@@ -72,4 +72,59 @@ test('R1.12 PJ without fiscal confirmation returns exact waiting reason and neve
  const r=await f.run({...scope,accountId});
  assert.equal(r.code,'fiscal_not_confirmed_by_shopee');assert.equal(r.effects,0);
  assert.deepEqual(f.calls,['reconcile','preflight']);
+});
+
+test('D11 validates scope three times and distinguishes local refusal from dispatch',async()=>{
+ for(const mode of ['pauseAfterClaim','transportFailure','resolveMissing','success']){
+  const f=fixture(); f[mode]=true;
+  await f.run(scope);
+  assert.equal(f.reads,3);
+  assert.equal(f.logs.some(e=>e.phase==='fetch_invoked'),mode!=='pauseAfterClaim');
+  assert.equal(f.logs.at(-1).category,({pauseAfterClaim:'pre_transport_exception',transportFailure:'transport_exception',
+   resolveMissing:'acknowledged_unconfirmed',success:'api_acknowledged'})[mode]);
+ }
+});
+
+import {createD11BridgeAdapters} from '../src/shopee-d11-bridge-adapter.mjs';
+test('only transient Core confirmation loss with budget permits one identical replay',async()=>{
+ for(const effect of ['ship','label'])for(const status of [409,429,502,503,504])for(const remainingMs of [100,8000]){
+  const calls=[];
+  const adapter=createD11BridgeAdapters({enabled:true,call:async q=>{
+   calls.push(structuredClone(q));
+   return calls.length===1?{ok:false,status}:{ok:true,payload:{status:'already_resolved',state:'succeeded'}};
+  }});
+  const r=await adapter.resolveEffect({...scope,effect,attemptId:T,observationId:I,requestHash:'a'.repeat(64),outcome:'succeeded',remainingMs});
+  const retry=status>=502&&remainingMs===8000;
+  assert.equal(calls.length,retry?2:1);
+  if(retry){assert.deepEqual(calls[0],calls[1]);assert.equal(r.status,'already_resolved')}
+  else assert.equal(r,null);
+ }
+});
+
+if(process.env.SHO12_BENCH==='1')test('synthetic D11 burst with interrupted workers and skew',async()=>{
+ for(const count of [100,400,1000,2000])for(const shops of [4,6,10,20]){
+  const queues=Array.from({length:shops},()=>[]);
+  for(let i=0;i<count;i++)queues[i%2?0:(i/2)%shops].push(i);
+  const seen=new Set(),times=[];
+  let reads=0,posts=0,interruptions=0;
+  const start=performance.now();
+  while(queues.some(q=>q.length))for(const [index,q] of queues.entries()){
+   if(!q.length)continue;
+   const key=q.shift(),accountId=A.slice(0,-4)+String(index).padStart(4,'0');
+   const begin=performance.now();
+   if(key%50===0){
+    const stopped=fixture(accountId); stopped.reconciliation.ok=false;
+    await stopped.run({...scope,accountId});assert.ok(!stopped.calls.includes('post'));interruptions++;
+   }
+   const f=fixture(accountId);
+   assert.equal((await f.run({...scope,accountId})).ok,true);
+   reads+=f.reads;posts+=f.calls.filter(x=>x==='post').length;
+   assert.ok(!seen.has(key));seen.add(key);times.push(performance.now()-begin);
+  }
+  const ms=performance.now()-start;
+  assert.equal(posts,count);assert.equal(seen.size,count);
+  times.sort((a,b)=>a-b);
+  console.log('BENCH',count,shops,reads,posts,interruptions,ms.toFixed(2),
+   ...[.5,.95,.99].map(p=>times[Math.ceil(p*count)-1].toFixed(3)));
+ }
 });
