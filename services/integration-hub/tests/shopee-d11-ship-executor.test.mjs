@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {CLAIM_NOT_DISPATCHED} from '../src/shopee-u03-engine-adapter.mjs';
 import {createD11ShipExecutor} from '../src/shopee-d11-ship-executor.mjs';
 const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',L='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',I='cccccccc-cccc-4ccc-8ccc-cccccccccccc',O='dddddddd-dddd-4ddd-8ddd-dddddddddddd',T='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',S='D11SYNTHETIC1';
 const N=Date.parse('2026-11-28T12:00:00Z'),iso=t=>new Date(t).toISOString(),scope={accountId:A,leaseId:L,revision:1};
@@ -147,4 +148,13 @@ test('D11 confirmation bounds both attempts and handles truncated JSON, timeout 
   for(const remainingMs of [0,-1,NaN,Infinity])assert.equal(await adapter.resolveEffect({...p,remainingMs}),null);
   assert.equal(calls.length,2);
  }
+});
+
+test('SHO20 ship claim not dispatched stays pending, a lost claim remains uncertain',async()=>{
+ const f=fixture();f.claim=CLAIM_NOT_DISPATCHED;const r=await f.run(scope);
+ assert.equal(r.ok,false);assert.equal(r.effects,0);assert.equal(r.reconciliationRequired,false);
+ assert.deepEqual(f.calls,['reconcile','preflight','claim']);
+ const g=fixture();g.claim={status:'not_dispatched'};const uncertain=await g.run(scope);
+ assert.equal(uncertain.reconciliationRequired,true);assert.equal(uncertain.effects,null);
+ assert.deepEqual(g.calls,['reconcile','preflight','claim']);
 });
