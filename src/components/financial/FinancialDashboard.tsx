@@ -435,8 +435,17 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
 
   return (
     <div className="space-y-3">
-      <StrategicPositionPanel refreshToken={entries}/>
-      <p className="text-xs text-muted-foreground">Caixa realizado pela data do movimento. Inclui transferências internas; não é lucro. O filtro de estado e a base temporal das obrigações não se aplicam ao caixa.</p>
+      <section aria-label="Obrigações do período" className="space-y-2">
+        <h2 className="text-base font-semibold">O que exige atenção</h2>
+        <p className="text-xs text-muted-foreground">Valores em aberto e atrasados conforme a base temporal selecionada. Não representam saldo disponível.</p>
+        {!entriesUnavailable ? <div className="grid gap-2 md:grid-cols-2">
+          <TypeSummary title="A pagar — compromissos" summary={summary.pagar} type="pagar" />
+          <TypeSummary title="A receber — recebíveis" summary={summary.receber} type="receber" />
+        </div> : <p role="status" className="text-sm text-muted-foreground">Obrigações indisponíveis enquanto a leitura não é confirmada.</p>}
+      </section>
+      <section aria-label="Caixa realizado — não é lucro" className="space-y-2">
+        <h2 className="text-base font-semibold">Movimentação de caixa realizada</h2>
+        <p className="text-xs text-muted-foreground">Caixa realizado pela data do movimento. Inclui transferências internas; não é lucro. O filtro de estado e a base temporal das obrigações não se aplicam ao caixa.</p>
       {cash.loading && <p role="status">Consultando movimentos financeiros…</p>}
       {cash.error && <p role="alert" className="text-destructive text-sm">Caixa indisponível: {cash.error}</p>}
       {cash.report && <div className="grid gap-2 grid-cols-3">
@@ -451,6 +460,11 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
           icon={<Wallet />} variant={cash.report.net >= 0 ? 'success' : 'danger'} />
       </div>}
 
+      </section>
+      <details className="rounded-lg border bg-card">
+        <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Análises completas, marketplace e saldos por conta</summary>
+        <div className="space-y-3 border-t p-3">
+          <StrategicPositionPanel refreshToken={entries}/>
       <div className="grid gap-2 grid-cols-3">
         <SummaryCard title="Marketplace bruto conciliado" value={settlementTotals.gross} icon={<TrendingUp />} />
         <SummaryCard title="Taxas de marketplace" value={settlementTotals.fees} icon={<TrendingDown />} variant="danger" />
@@ -458,10 +472,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       </div>
       {!entriesUnavailable&&<><div className={`rounded-md border px-3 py-2 text-xs ${withoutChannel ? 'border-amber-400 bg-amber-500/10' : 'text-muted-foreground'}`}>{withoutChannel ? `${withoutChannel} venda(s) sem canal precisam de classificação.` : 'Todas as vendas do período possuem canal informado.'}</div>
 
-      <div className="grid gap-2 md:grid-cols-2">
-        <TypeSummary title="A receber — recorte selecionado" summary={summary.receber} type="receber" />
-        <TypeSummary title="A pagar — recorte selecionado" summary={summary.pagar} type="pagar" />
-      </div>
+
 
       </>}
       {entriesUnavailable&&<p role="status" className="text-sm text-muted-foreground">Indicadores de obrigações indisponíveis enquanto a leitura não é confirmada.</p>}
@@ -505,6 +516,8 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
           )}
         </CardContent>
       </Card>
+        </div>
+      </details>
     </div>
   );
 
