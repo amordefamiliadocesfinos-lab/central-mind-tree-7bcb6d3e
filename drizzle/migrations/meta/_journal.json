@@ -484,6 +484,13 @@
       "when": 1797029241499,
       "tag": "0068_fin_historical_purchase_settlement",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797029241500,
+      "tag": "0069_sho_f12_prioridade_conclusao_etiquetas",
+      "breakpoints": true
     }
   ]
 }
