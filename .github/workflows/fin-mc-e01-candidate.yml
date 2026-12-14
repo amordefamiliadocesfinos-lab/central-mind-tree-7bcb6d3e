@@ -4,6 +4,9 @@ on:
     paths:
       - 'src/pages/FinancialContextCentral.tsx'
       - 'src/App.tsx'
+      - 'src/pages/Financeiro.tsx'
+      - 'src/lib/financial/contextPosition*.ts'
+      - 'docs/architecture/proposals/FIN_MC_E01_MANUAL_OBLIGATION_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E01_CONTEXT_FOUNDATION_NAO_APLICAR.sql'
       - 'tests/fin-mc-e01-context.disposable.sql'
       - '.github/workflows/fin-mc-e01-candidate.yml'
@@ -41,4 +44,5 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: node --experimental-strip-types --test src/lib/financial/contextPosition.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts
       - run: npm run build
