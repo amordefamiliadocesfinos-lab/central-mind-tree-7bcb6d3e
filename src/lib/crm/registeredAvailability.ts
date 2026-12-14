@@ -6,7 +6,7 @@ import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { validatePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
 import { directCommercialDate, matchesDirectCommercialUnit, resolveDirectPriceReference } from '@/lib/operations/commercialPricing';
-import { describeRegisteredDirectPrice, readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, type PricePresentation } from './commercialPriceContext';
+import { boundedBudgetCandidates, describeRegisteredDirectPrice, readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, type PricePresentation } from './commercialPriceContext';
 import { isCrmProductionQuestion, isCrmShortCatalogAvailabilityQuestion } from './dynamicLiveData';
 
 export type AvailabilityLookupResult = {reply:string|null;reason:string};
@@ -59,7 +59,7 @@ function requestedPieces(question:string):number|null {
 /** Read fresh sources. Production plan is consultative, not a capacity/ETA promise. No writes. */
 export async function prepareRegisteredAvailability(question:string,reader:AvailabilityReader):Promise<AvailabilityLookupResult|null> {
   try{
-    const explicitPresentation=parseRegisteredPresentationPriceQuestion(question)??parseRegisteredPresentationStockQuestion(question);
+    const explicitPresentation=parseRegisteredPresentationBudgetQuestion(question)??parseRegisteredPresentationPriceQuestion(question)??parseRegisteredPresentationStockQuestion(question);
     if(explicitPresentation)return await prepareRegisteredPresentationAvailability(explicitPresentation,reader);
     if(/^(?:estoque|disponibilidade)\b/.test(normalizeSaleSearch(question))&&/\bapresentacao\b/.test(normalizeSaleSearch(question)))return reason('Informe o nome exato da apresentação e, se houver, a quantidade comercial inteira positiva. Nenhuma conversão presumida.');
     const text=words(question);
@@ -351,7 +351,16 @@ export async function lookupRegisteredCommercialCatalog(query:string):Promise<Av
 }
 /** B01: explicit identity, not a fuzzy package conversion. A quantity, when
  * present, is a positive integer number of commercial presentations. */
-type PresentationStockRequest={name:string;quantity:number|null;includePrice?:boolean};
+type PresentationStockRequest={name:string;quantity:number|null;includePrice?:boolean;budgetCents?:number};
+/** Explicit goods budget + exact presentation; no assumed product or mix. */
+export function parseRegisteredPresentationBudgetQuestion(question:string):PresentationStockRequest|null{
+ const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
+ const m=/^orcamento de r\$\s*(\d{1,7})(?:,(\d{1,2}))?\s+para a apresentacao\s+(.+)$/.exec(text);
+ if(!m||m[3].length>180||/[?!\n\r]/.test(m[3])||/\b(?:frete|desconto|parcelamento|pagamento|pix|prazo|entrega|negociado|combinado|orcamento|restante)\b/.test(m[3]))return null;
+ const budgetCents=Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'));
+ if(!Number.isSafeInteger(budgetCents)||budgetCents<=0)return null;
+ return {name:m[3],quantity:null,budgetCents};
+}
 /** B02: complete explicit joint inquiry; do not split unrelated questions. */
 export function parseRegisteredPresentationPriceQuestion(question:string):PresentationStockRequest|null{
  const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
@@ -361,14 +370,20 @@ export function parseRegisteredPresentationPriceQuestion(question:string):Presen
 }
 /** Use the same exact commercial-unit contract as the existing sale form.
  * No implicit factor conversion to a different pricing tier. */
+function presentationPriceBasis(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,componentProductIds:string[]){
+ if(!isFinishedAvailabilityProduct(product)||selected.product_id!==product.id||!selected.is_active||!componentProductIds.length||componentProductIds.some(id=>id!==product.id))return null;
+ const exact=rows.filter(r=>r.is_active&&!r.deleted_at&&r.name===product.name);
+ if(exact.length!==1||exact[0].id!==product.id)return null;
+ const table=exact[0].attributes?.crm_direct_whatsapp_price_table;
+ const factor=Number(selected.conversion_factor);
+ if(!table||!Number.isSafeInteger(factor)||factor<=0||!['unit','bandeja'].includes(table.unit)||!matchesDirectCommercialUnit({product_id:product.id,commercial_quantity:1,commercial_presentation:{commercial_unit_label:selected.commercial_unit_label,conversion_factor:factor}},table.unit))return null;
+ return table;
+}
 export function describePresentationPriceReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,quantity:number,componentProductIds:string[],today=directCommercialDate()):string{
  const absent='Preço oficial da apresentação não confirmado; não calcular total nem substituir por preço cadastral, histórico ou negociado.';
- if(!isFinishedAvailabilityProduct(product)||selected.product_id!==product.id||!selected.is_active||!Number.isSafeInteger(quantity)||quantity<=0||!componentProductIds.length||componentProductIds.some(id=>id!==product.id))return absent;
- const exact=rows.filter(r=>r.is_active&&!r.deleted_at&&r.name===product.name);
- if(exact.length!==1||exact[0].id!==product.id)return absent;
- const unit=exact[0].attributes?.crm_direct_whatsapp_price_table?.unit;
- const factor=Number(selected.conversion_factor);
- if(!Number.isSafeInteger(factor)||factor<=0||(unit!=='unit'&&unit!=='bandeja')||!matchesDirectCommercialUnit({product_id:product.id,commercial_quantity:quantity,commercial_presentation:{commercial_unit_label:selected.commercial_unit_label,conversion_factor:factor}},unit))return absent;
+ const table=presentationPriceBasis(rows,product,selected,componentProductIds);
+ if(!table||!Number.isSafeInteger(quantity)||quantity<=0)return absent;
+ const unit=table.unit;
  const ref=resolveDirectPriceReference(rows,product.name,quantity,today);
  if(!ref||ref.unit!==unit)return absent;
  const scaled=ref.unitPrice*100;
@@ -376,6 +391,19 @@ export function describePresentationPriceReference(rows:CrmCommercialPriceRow[],
  if(!Number.isSafeInteger(cents)||cents<=0||Math.abs(scaled-cents)>1e-7||!Number.isSafeInteger(cents*quantity))return absent;
  const money=(n:number)=>'R$ '+(n/100).toFixed(2).replace('.',',');
  return 'Tabela WhatsApp direto · faixa '+ref.tier+' · '+quantity+' '+(unit==='bandeja'?'bandeja(s)':'unidade(s)')+' a '+money(cents)+' · total de referência dos produtos '+money(cents*quantity)+' · vigência desde '+ref.validFrom+(ref.validUntil?' até '+ref.validUntil:'')+'. Não é cotação aprovada para este cliente; preservar condições negociadas. Frete e demais condições não incluídos.';
+}
+/** Same candidate algorithm as the existing budget engine, with a reconciled physical cap. */
+export function describePresentationBudgetReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,budgetCents:number,capacity:number,componentProductIds:string[],today=directCommercialDate()):string{
+ const absent='Não foi possível reconciliar a tabela oficial com esta apresentação e orçamento; nenhuma alternativa calculada.';
+ const table=presentationPriceBasis(rows,product,selected,componentProductIds);
+ if(!table||!Number.isSafeInteger(budgetCents)||budgetCents<=0)return absent;
+ const candidates=boundedBudgetCandidates(table,budgetCents,capacity,today,qty=>resolveDirectPriceReference(rows,product.name,qty,today)?.unitPrice??null);
+ if(!candidates)return absent;
+ const money=(cents:number)=>'R$ '+(cents/100).toFixed(2).replace('.',',');
+ const caveat=' Subtotais de produtos; frete, desconto e demais condições não incluídos. Referência interna sem reserva ou cotação aprovada; preservar condições negociadas.';
+ if(!candidates.length)return 'Nenhuma apresentação completa cabe simultaneamente no orçamento de '+money(budgetCents)+' e na capacidade registrada de '+capacity+'.'+caveat;
+ const alternatives=candidates.slice(0,2).map(c=>c.qty+' apresentações completas a '+money(c.unitCents)+' · subtotal '+money(c.totalCents)+' · saldo do orçamento '+money(budgetCents-c.totalCents));
+ return 'Orçamento de produtos: '+money(budgetCents)+' · alternativas limitadas pelo estoque e pela tabela vigente, em ordem de maior quantidade: '+alternatives.join(' | ')+'.'+caveat;
 }
 export function parseRegisteredPresentationStockQuestion(question:string):PresentationStockRequest|null{
  const normalized=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
@@ -443,7 +471,12 @@ export async function prepareRegisteredPresentationAvailability(
   const capacity=Math.min(...limits);
   const quantity=request.quantity===null?'':' Solicitação: '+request.quantity+' apresentações; '+(capacity>=request.quantity?'saldo registrado comporta a quantidade informada.':'saldo registrado insuficiente; faltam '+(request.quantity-capacity)+' apresentações completas.');
   let priceEvidence='';
-  if(request.includePrice&&request.quantity!==null){
+  if(request.budgetCents!==undefined){
+   if(reader.priceRows){
+    try{priceEvidence=' '+describePresentationBudgetReference(await reader.priceRows(),product,selected,request.budgetCents,capacity,expanded.map(r=>r.product_id));}
+    catch{priceEvidence=' Fonte oficial de preço indisponível; nenhuma alternativa de orçamento calculada.';}
+   }else priceEvidence=' Fonte oficial de preço indisponível; nenhuma alternativa de orçamento calculada.';
+  }else if(request.includePrice&&request.quantity!==null){
    if(reader.priceRows){
     try{priceEvidence=' '+describePresentationPriceReference(await reader.priceRows(),product,selected,request.quantity,expanded.map(r=>r.product_id));}
     catch{priceEvidence=' Fonte oficial de preço indisponível; nenhum total calculado.';}
