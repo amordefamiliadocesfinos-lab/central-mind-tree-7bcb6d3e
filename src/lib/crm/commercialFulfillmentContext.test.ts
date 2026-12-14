@@ -1,4 +1,4 @@
-import { prepareExistingOrderFacts,lookupCommercialInstructions,specialConditionGuidance,type CommercialOrder,type OrderFactReader } from './commercialFulfillmentContext';
+import { prepareExistingOrderFacts,lookupCommercialInstructions,lookupStableCommercialPolicies,specialConditionGuidance,type CommercialOrder,type OrderFactReader } from './commercialFulfillmentContext';
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
@@ -90,6 +90,38 @@ async function run(){
  assert((await suggestCrmReplyFromContext({...mixedContext,messages:[...mixedContext.messages,msg('inbound','Qual o frete?')]},contextualOptions)).reply===null,'third unresolved dynamic need not omitted');
  assert((await suggestCrmReplyFromContext({...mixedContext,contact:{...mixedContext.contact,relationshipType:'fornecedor'}},contextualOptions)).reply===null,'supplier context not treated as sale');
  assert((await suggestCrmReplyFromContext(mixedContext,{...contextualOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null,'operator decision preserved');
+ // A06: stable policies are selected by exact official identity, not generic FAQ overlap.
+ const policies=[
+   {id:'min',category:'Comercial',question:'Tem pedido mínimo?',answer:'Não temos pedido mínimo.',keywords:[],platformId:null},
+   {id:'event',category:'Comercial',question:'Com quanto tempo de antecedência devo fazer o pedido para um evento?',answer:'Recomendamos 10 a 15 dias de antecedência.',keywords:[],platformId:null},
+   {id:'uber',category:'Entrega',question:'Posso mandar um Uber buscar meu pedido?',answer:'O cliente pode solicitar a retirada por aplicativo.',keywords:[],platformId:null},
+   {id:'delivery',category:'Entrega',question:'Quais são as formas de entrega?',answer:'Transportadora ou retirada.',keywords:[],platformId:null},
+   {id:'pickup',category:'Retirada',question:'Onde posso retirar meu pedido?',answer:'Retirada na fábrica.',keywords:[],platformId:null},
+   {id:'resale',category:'Revenda',question:'Por quanto posso revender os produtos?',answer:'Referência de acréscimo de 100%; valor final a definir pelo revendedor.',keywords:[],platformId:null},
+   ...faq,
+ ];
+ let policyReads=0;
+ const policyFetcher=async()=>{policyReads++;return policies;};
+ const local={...options,localOnly:true,knowledgeFetcher:policyFetcher};
+ const combinedPolicies=await suggestCrmReplyFromContext(ctx('Bom dia\nTem pedido mínimo?\nComo posso pagar?'),local);
+ assert(combinedPolicies.reply?.includes(policies[0].answer)&&combinedPolicies.reply.includes(faq[1].answer)&&combinedPolicies.reason.includes('Políticas gerais')&&policyReads===1,'complete recognized block recovers both approved policies without model');
+ for(const item of policies){
+   const policy=await lookupStableCommercialPolicies([item.question],null,policyFetcher);
+   assert(policy?.reply===item.answer,'exact official source: '+item.question);
+ }
+ const absent=await lookupStableCommercialPolicies(['Tem pedido mínimo?','Como posso pagar?'],null,async()=>[policies[0]]);
+ assert(absent?.reply===null&&absent.reason.includes('nenhuma resposta parcial'),'missing source blocks complete set');
+ assert((await lookupStableCommercialPolicies(['Tem pedido mínimo?'],null,async()=>[policies[0],{...policies[0],id:'dup'}]))?.reply===null,'duplicate source not silently selected');
+ assert((await lookupStableCommercialPolicies(['Tem pedido mínimo?'],null,async()=>[{...policies[0],platformId:'other'}]))?.reply===null,'other platform excluded');
+ assert((await lookupStableCommercialPolicies(['Tem pedido mínimo?'],null,async()=>{throw Error('offline')}))?.reply===null,'source failure no assumed policy');
+ for(const question of ['Tem pedido mínimo e desconto?','Posso parcelar em 3 vezes?','Quanto custa o frete?','O pagamento foi confirmado?','Tem pedido mínimo? Qual o preço das trufas?']){
+   assert(await lookupStableCommercialPolicies([question],null,policyFetcher)===null,'dynamic or unknown request not answered by static policy');
+ }
+ assert(await lookupStableCommercialPolicies(['Tem pedido mínimo?','Posso parcelar?'],null,policyFetcher)===null,'mixed live-data need excluded from new route');
+ const unsafePolicy=await suggestCrmReplyFromContext(ctx('Como posso pagar?'),{...local,knowledgeFetcher:async()=>[{...faq[1],answer:'Pix chave 12345678901'}]});
+ assert(unsafePolicy.reply===null,'credential guard preserved');
+ const noPolicy=await suggestCrmReplyFromContext(ctx('Tem pedido mínimo?'),{...local,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(noPolicy.reply===null,'operator decision remains sovereign');
  console.log('commercialFulfillmentContext.test: OK');
 }
 run();
