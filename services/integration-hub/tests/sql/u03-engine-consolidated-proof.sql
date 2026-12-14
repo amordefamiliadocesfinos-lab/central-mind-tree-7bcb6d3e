@@ -483,7 +483,7 @@ BEGIN
  (a,'F12NORMAL1','pending',base-interval '70 minutes'),
  (a,'F12SHIPPED','pending',base-interval '50 minutes'),
  (a,'F12TASKPDF','pending',base-interval '10 minutes'),
- (a,'F12UNSEEN1','pending',NULL),
+ (a,'F12UNSEEN1','pending',base-interval '140 minutes'),
  (a,'F12BLOCKED','blocked',base-interval '200 minutes'),
  (a,'F12FOREIGN','pending',base-interval '5 minutes'),
  (a,'F12DELETED','pending',base-interval '5 minutes'),
@@ -503,8 +503,8 @@ BEGIN
    CASE WHEN sn='F12UNCERTAIN' THEN 'transport_uncertain' ELSE 'api_success' END);
   END IF;
  END LOOP;
- -- First unseen work is never displaced. Afterwards a task wins over
- -- organized shipment and ordinary checked work.
+ -- Old ordinary work is never displaced beyond the finite age bonus.
+ -- Afterwards a task wins over organized shipment and ordinary checked work.
  FOREACH sn IN ARRAY ARRAY['F12UNSEEN1','F12TASKPDF','F12SHIPPED','F12NORMAL1'] LOOP
   SET LOCAL ROLE service_role;
   x:=public.acquire_shopee_engine_preflight(a);
