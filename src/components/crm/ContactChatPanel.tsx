@@ -10,7 +10,7 @@ import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
 import { normalizeCrmStage } from '@/lib/crm/model';
 import { completeCrmReactivationIfDue } from '@/lib/crm/reactivation';
-import { suggestCrmResultFromContext } from '@/lib/crm/aiResultSuggestion';
+import { suggestCrmResultFromContext, classifyCrmAnalysisFailure, type CrmAnalysisFailure } from '@/lib/crm/aiResultSuggestion';
 import { buildCrmAiContext, isCrmAiPerformanceLoggingEnabled, normalizeCrmAiMessageContent } from '@/lib/crm/aiContext';
 import { recommendCrmNextAction, type CrmNextActionRecommendation } from '@/lib/crm/aiNextActionRecommendation';
 import { suggestCrmReplyFromContext } from '@/lib/crm/aiReplySuggestion';
@@ -158,7 +158,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
   const [analyzing, setAnalyzing] = useState(false);
   // F4.5 — uma única análise por vez; invalidada sempre que o contexto muda.
   const [analysis, setAnalysis] = useState<CrmAssistantAnalysis | null>(null);
-  const [analysisError, setAnalysisError] = useState(false);
+  const [analysisError, setAnalysisError] = useState<false|CrmAnalysisFailure>(false);
   const [analyzedAt, setAnalyzedAt] = useState<CrmSuggestionEpoch|null>(null);
   const [review,setReview] = useState(emptyCrmSuggestionReview);
   const [analysisInvalidated,setAnalysisInvalidated] = useState(false);
@@ -656,7 +656,7 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
     } catch (error) {
       if (isCurrent()) {
         console.error('crm-ai-assistant:', error);
-        setAnalysisError(true);
+        setAnalysisError(classifyCrmAnalysisFailure(error));
       }
     } finally {
       if(analysisRunRef.current===run){analysisRunRef.current=null;if(mountedRef.current)setAnalyzing(false)}
@@ -846,7 +846,8 @@ export function ContactChatPanel({ contactId, contactName, contactHandle, contac
           audioReviewPriority={latestReviewableAudio?(audioEvidence?.messageId===latestReviewableAudio?'reviewed':'pending'):undefined}
           onPrepareReviewedReply={()=>{if(!reviewedGuidance.draft||loading||commercialOptOut||outboundBlocked||metaWindowClosed||!isCustomerReply||!prepareSuggestedDraft(reviewedGuidance.draft,contextEpoch))return;composerRef.current?.focus();toast.success('Rascunho local baseado na mídia — revise antes de enviar');}}
           analysis={analyzedAt===contextEpoch?analysis:null}
-          error={analysisError}
+          error={Boolean(analysisError)}
+          errorKind={analysisError||undefined}
           invalidated={analysisInvalidated}
           review={review}
           onRejectSuggestion={kind=>{if(reviewIsCurrent())setReview(v=>decideCrmSuggestion(v,kind,'rejected'))}}

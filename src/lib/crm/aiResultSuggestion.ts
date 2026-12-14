@@ -20,6 +20,15 @@ import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
  * `low_result_confidence`. Abaixo dele, a classificação continua visível como
  * hipótese, mas não pode dirigir Próxima Ação nem ser aplicada diretamente.
  */
+/** Keep provider status separate from commercial inference. Never display
+ * raw gateway payloads or assume that arbitrary text indicates a billing error. */
+export type CrmAnalysisFailure = 'credits_exhausted' | 'generic';
+export function classifyCrmAnalysisFailure(error:unknown):CrmAnalysisFailure{
+  if(!error||typeof error!=='object')return 'generic';
+  const candidate=error as {name?:unknown;context?:{status?:unknown}};
+  return candidate.name==='FunctionsHttpError'&&candidate.context?.status===402?'credits_exhausted':'generic';
+}
+
 export const CRM_RESULT_ACTIONABLE_CONFIDENCE = 0.55;
 const CRM_OPERATION_TIME_ZONE = 'America/Sao_Paulo';
 
