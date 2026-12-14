@@ -9,7 +9,8 @@ on:
       - 'docs/architecture/proposals/FIN_MC_E01_MANUAL_OBLIGATION_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E01_IMPORT_SCOPE_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E01_CONTEXT_FOUNDATION_NAO_APLICAR.sql'
-      - 'tests/fin-mc-e01-context.disposable.sql'
+      - 'tests/fin-mc-e01-*.sql'
+      - 'docs/architecture/proposals/FIN_MC_E01_IMPORT_NEW_FACTS_NAO_APLICAR.sql'
       - '.github/workflows/fin-mc-e01-candidate.yml'
 permissions:
   contents: read
