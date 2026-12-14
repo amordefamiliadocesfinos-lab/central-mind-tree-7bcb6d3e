@@ -1,5 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
-import { validateDirectPriceTable, resolveDirectPriceReference, matchesDirectCommercialUnit, directCommercialDate, type DirectPriceTier, type DirectPriceTable } from '@/lib/operations/commercialPricing';
+import { validateDirectPriceTable, resolveDirectPriceReference, matchesDirectCommercialUnit, directPricingMultiplier, directPresentationPriceCents, directCommercialDate, type DirectPriceTier, type DirectPriceTable } from '@/lib/operations/commercialPricing';
 
 import { currentCrmProposalDecision } from './recentCommercialReference';
 import { reusableQuoteQuantity } from './saleProductSearch';
@@ -139,8 +139,8 @@ export function describeRegisteredDirectPrice(
       return t.min_qty+(t.max_qty===null?'+':t.max_qty===t.min_qty?'':'–'+t.max_qty)+': '+currency(ref.unitPrice);
     });
     const unit=table.unit==='bandeja'?'bandeja':'unidade';
-    const compatible=presentations.some(p=>p.product_id===product.id&&p.is_active&&matchesDirectCommercialUnit({product_id:product.id,commercial_quantity:1,commercial_presentation:p},table.unit));
-    return 'Tabela WhatsApp direto vigente desde '+table.valid_from+(table.valid_until?' até '+table.valid_until:'')+' · preço por '+unit+' · faixas de quantidade: '+tiers.join(' | ')+'. '+(compatible?'Existe apresentação simples com unidade comercial compatível.':'Equivalência com a apresentação comercial solicitada precisa ser conferida.')+' Referência interna da tabela, não cotação, total, desconto ou condição negociada.';
+    const compatible=presentations.some(p=>p.product_id===product.id&&p.is_active&&directPricingMultiplier(product.name,p,table.unit)!==null);
+    return 'Tabela WhatsApp direto vigente desde '+table.valid_from+(table.valid_until?' até '+table.valid_until:'')+' · preço por '+unit+' · faixas de quantidade: '+tiers.join(' | ')+'. '+(compatible?'Existe apresentação cadastrada com unidade ou equivalência comercial compatível.':'Equivalência com a apresentação comercial solicitada precisa ser conferida.')+' Referência interna da tabela, não cotação, total, desconto ou condição negociada.';
   }catch{return 'Preço WhatsApp direto: tabela inválida ou não reconciliada; conferir.';}
 }
 
@@ -240,17 +240,26 @@ function priceBudgetLine(rows:CrmCommercialPriceRow[],product:ResolvedBudgetProd
 }
 
 /** Budget composition uses the existing canonical tier resolver for every candidate. */
-export function boundedBudgetCandidates(table:OfficialTable,budgetCents:number,maxQuantity:number,today:string,priceForQuantity:(quantity:number)=>number|null):BudgetCandidate[]|null{
-  if(!Number.isSafeInteger(budgetCents)||budgetCents<0||!Number.isSafeInteger(maxQuantity)||maxQuantity<0||!validateDirectPriceTable(table,1,today))return null;
+/** Optimize whole presentations, using equivalent base units for tier and
+ * budget. baseOffset covers the other line of the same product; returned
+ * totalCents includes that offset. Old single-unit callers default to 1/0.
+ */
+export function boundedBudgetCandidates(table:OfficialTable,budgetCents:number,maxQuantity:number,today:string,priceForQuantity:(baseQuantity:number)=>number|null,multiplier=1,baseOffset=0):BudgetCandidate[]|null{
+  if(!Number.isSafeInteger(budgetCents)||budgetCents<0||!Number.isSafeInteger(maxQuantity)||maxQuantity<0||!Number.isSafeInteger(multiplier)||multiplier<1||!Number.isSafeInteger(baseOffset)||baseOffset<0||!validateDirectPriceTable(table,1,today))return null;
   const candidates:BudgetCandidate[]=[];
   for(const tier of table.prices){
-    const unitCents=Math.round(tier.price_brl*100);
-    if(!Number.isSafeInteger(unitCents)||unitCents<=0||Math.abs(tier.price_brl*100-unitCents)>1e-7)return null;
-    const qty=Math.min(Math.floor(budgetCents/unitCents),tier.max_qty??Number.MAX_SAFE_INTEGER,maxQuantity);
-    if(qty<tier.min_qty)continue;
-    const price=priceForQuantity(qty);
-    const totalCents=qty*unitCents;
-    if(price===null||!Number.isFinite(price)||Math.abs(price*100-unitCents)>1e-7||!Number.isSafeInteger(totalCents)||totalCents>budgetCents)return null;
+    const baseCents=directPresentationPriceCents(tier.price_brl,1);
+    const unitCents=directPresentationPriceCents(tier.price_brl,multiplier);
+    if(baseCents===null||unitCents===null)return null;
+    const minQty=Math.max(1,Math.ceil((tier.min_qty-baseOffset)/multiplier));
+    const maxTier=tier.max_qty===null?Number.MAX_SAFE_INTEGER:Math.floor((tier.max_qty-baseOffset)/multiplier);
+    const qty=Math.min(Math.floor((Math.floor(budgetCents/baseCents)-baseOffset)/multiplier),maxTier,maxQuantity);
+    if(qty<minQty)continue;
+    const baseQuantity=qty*multiplier+baseOffset;
+    const totalCents=baseQuantity*baseCents;
+    if(!Number.isSafeInteger(baseQuantity)||!Number.isSafeInteger(totalCents)||totalCents>budgetCents)return null;
+    const price=priceForQuantity(baseQuantity);
+    if(price===null||directPresentationPriceCents(price,1)!==baseCents)return null;
     candidates.push({qty,unitCents,totalCents});
   }
   return candidates.sort((a,b)=>b.qty-a.qty);
