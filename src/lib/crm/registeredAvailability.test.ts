@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -116,6 +116,26 @@ async function run(){
  let genericReads=0;
  const generic=await suggestCrmReplyFromContext(context('Vocês vendem glucose?'),{...options,localOnly:true,knowledgeFetcher:async()=>[],commercialCatalogLookup:async q=>{genericReads++;return prepareRegisteredCommercialCatalog(q,catalogReader);}});
  assert(generic.reply===null&&generic.reason.includes('GLUCOSE DE MILHO')&&genericReads===1,'local fallback uses catalogue without external model');
+ // A04: canonical composition explanation, no quote or commercial writer.
+ const mix={...presentation,id:'mix',product_id:alfajor.id,variant_id:null,name:'Bandeja mista',commercial_unit_label:'bandeja',conversion_factor:18,composition_mode:'composite'};
+ const mixParts=[{id:'m1',presentation_id:mix.id,product_id:alfajor.id,variant_id:white.id,quantity:9},{id:'m2',presentation_id:mix.id,product_id:alfajor.id,variant_id:dark.id,quantity:9}];
+ const describe=(parts=mixParts,shape=mix,ps=[alfajor],vs=[white,dark])=>describeRegisteredComposite(alfajor,shape,parts,ps,vs);
+ const mixDescription=describe();
+ assert(mixDescription?.includes('9 un Chocolate Branco')&&mixDescription.includes('9 un Chocolate Meio Amargo'),'canonical mixed presentation composition');
+ assert(describe(mixParts,{...mix,conversion_factor:19})===null,'incorrect total rejected');
+ assert(describe([mixParts[0],{...mixParts[1],variant_id:white.id}])===null,'duplicate physical component rejected');
+ assert(describe(mixParts,mix,[alfajor],[white,{...dark,is_active:false}])===null,'inactive component rejected');
+ assert(describe(mixParts,mix,[{...alfajor,is_intermediate:true}])===null,'internal intermediate not offered');
+ assert(describe([{...mixParts[0],quantity:0},mixParts[1]])===null,'invalid component quantity rejected');
+ assert(describeRegisteredComposite(glucose,{...mix,product_id:glucose.id,conversion_factor:1},[{...mixParts[0],product_id:glucose.id,variant_id:productionOnly.id,quantity:1}],[glucose],[productionOnly])===null,'restricted production variant rejected');
+ let mixReads=0;
+ const mixedCatalog=await prepareRegisteredCommercialCatalog('alfajor',{
+   catalog:async()=>[alfajor],variants:async()=>[white,dark],presentations:async()=>[mix],
+   components:async ids=>{mixReads++;assert(ids.length===1&&ids[0]===mix.id,'component query bounded by presentation');return mixParts;}
+ });
+ assert(mixedCatalog?.reply===null&&mixedCatalog.reason.includes('Apresentações compostas reconciliadas (1)')&&mixedCatalog.reason.includes('9 un Chocolate Branco')&&mixedCatalog.reason.includes('confirme oferta')&&mixReads===1,'composition evidence for operator only');
+ const missingMix=await prepareRegisteredCommercialCatalog('alfajor',{catalog:async()=>[alfajor],variants:async()=>[white,dark],presentations:async()=>[mix],components:async()=>[]});
+ assert(missingMix?.reply===null&&missingMix.reason.includes('Apresentações compostas reconciliadas (0)')&&missingMix.reason.includes('não reconciliadas: 1'),'missing component evidence does not become a valid composition');
  console.log('registeredAvailability.test: OK');
 }
 run();
