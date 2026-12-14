@@ -465,7 +465,7 @@ SAVEPOINT f12_completion;
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
 DO $f12_completion$
 DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; b uuid:='f81cb160-badf-4382-863e-b8fd78bdfe7a';
- x jsonb; cfg jsonb; shop bigint; l uuid; sn text; oid uuid; base timestamptz:=clock_timestamp();
+ x jsonb; cfg jsonb; shop bigint; other_shop bigint; fixture_account uuid; l uuid; sn text; oid uuid; base timestamptz:=clock_timestamp();
 BEGIN
  cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',true,'label',true,'refresh',false),
  'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-120,
@@ -476,7 +476,8 @@ BEGIN
  RESET ROLE;
  IF x->>'status' IS DISTINCT FROM 'recorded' THEN RAISE EXCEPTION 'policy failed %',x; END IF;
  shop:=(public.admit_shopee_cycle_policy(a,'label')->>'shop_id')::bigint;
- IF shop IS NULL THEN RAISE EXCEPTION 'label capability missing'; END IF;
+ other_shop:=(public.read_shopee_engine_scope(b)->>'shop_id')::bigint;
+ IF shop IS NULL OR other_shop IS NULL THEN RAISE EXCEPTION 'fixture scope missing'; END IF;
  UPDATE public.shopee_cycle_orders SET state='complete' WHERE channel_account_id=a AND state='pending';
  UPDATE public.shopee_cycle_state SET d11_next_discovery=false WHERE channel_account_id=a;
  INSERT INTO public.shopee_cycle_orders(channel_account_id,order_sn,state,last_checked_at) VALUES
@@ -490,15 +491,16 @@ BEGIN
  (a,'F12UNCERTAIN','pending',base-interval '5 minutes');
  -- Disposable fixtures intentionally seed ledger evidence; no production writer.
  FOREACH sn IN ARRAY ARRAY['F12SHIPPED','F12TASKPDF','F12BLOCKED','F12FOREIGN','F12DELETED','F12UNCERTAIN'] LOOP
+  fixture_account:=CASE WHEN sn='F12FOREIGN' THEN b ELSE a END;
   INSERT INTO public.orders(channel_account_id,order_number,channel,sale_origin,status,operational_status,deleted_at)
-  VALUES(a,sn,'shopee','shopee_open_platform','pendente','todo',CASE WHEN sn='F12DELETED' THEN base ELSE NULL END)
+  VALUES(fixture_account,sn,'shopee','shopee_open_platform','pendente','todo',CASE WHEN sn='F12DELETED' THEN base ELSE NULL END)
   RETURNING id INTO oid;
   IF sn='F12SHIPPED' THEN
    INSERT INTO public.shopee_shipping_arrangement_attempts(channel_account_id,order_id,shop_id,order_sn,package_number,request_hash,state,resolved_at,outcome_source)
    VALUES(a,oid,shop,sn,'PKG1',repeat('a',64),'succeeded',base-interval '50 minutes','api_success');
   ELSE
    INSERT INTO public.shopee_shipping_document_attempts(channel_account_id,order_id,shop_id,order_sn,package_number,document_type,request_hash,state,resolved_at,outcome_source)
-   VALUES(a,oid,CASE WHEN sn='F12FOREIGN' THEN shop+1 ELSE shop END,sn,'PKG1','NORMAL_AIR_WAYBILL',repeat('b',64),
+   VALUES(fixture_account,oid,CASE WHEN sn='F12FOREIGN' THEN other_shop ELSE shop END,sn,'PKG1','NORMAL_AIR_WAYBILL',repeat('b',64),
    CASE WHEN sn='F12UNCERTAIN' THEN 'uncertain' ELSE 'succeeded' END,base-interval '10 minutes',
    CASE WHEN sn='F12UNCERTAIN' THEN 'transport_uncertain' ELSE 'api_success' END);
   END IF;
