@@ -63,6 +63,7 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     if(mix)return await prepareRegisteredPresentationMix(mix,reader);
     const explicitPresentation=parseRegisteredPresentationProductionQuestion(question)??parseRegisteredPresentationBudgetQuestion(question)??parseRegisteredPresentationPriceQuestion(question)??parseRegisteredPresentationStockQuestion(question);
     if(explicitPresentation)return await prepareRegisteredPresentationAvailability(explicitPresentation,reader);
+    if(/^producao programada\b/.test(normalizeSaleSearch(question))&&/\bapresentacao\b/.test(normalizeSaleSearch(question)))return reason('Informe a quantidade comercial inteira positiva e o nome exato da apresentação para consultar a programação. Nenhuma projeção presumida.');
     if(/^(?:estoque|disponibilidade)\b/.test(normalizeSaleSearch(question))&&/\bapresentacao\b/.test(normalizeSaleSearch(question)))return reason('Informe o nome exato da apresentação e, se houver, a quantidade comercial inteira positiva. Nenhuma conversão presumida.');
     const text=words(question);
     if(/\b(?:caixas?|kits?|bandejas?|pacotes?|displays?|sacos?|kg|quilos?|duzias?)\b/.test(text))return reason('A disponibilidade desta apresentação exige conferir a composição comercial oficial; nenhuma conversão presumida.');
