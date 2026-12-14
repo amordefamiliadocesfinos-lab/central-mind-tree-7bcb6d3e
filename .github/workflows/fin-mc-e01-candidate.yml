@@ -13,6 +13,7 @@ on:
       - 'docs/architecture/proposals/FIN_MC_E01_IMPORT_NEW_FACTS_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E01_RECONCILIATION_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E01_OAUTH_CHANNEL_NAO_APLICAR.sql'
+      - 'docs/architecture/proposals/FIN_MC_E01_TRANSITION_A_NAO_APLICAR.sql'
       - 'src/lib/mcp/tools/financial-context-*.ts'
       - 'src/lib/mcp/index.ts'
       - '.github/workflows/fin-mc-e01-candidate.yml'
@@ -40,6 +41,9 @@ jobs:
       - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d fin_mc_fixture -f tests/fin-mc-e01-context.disposable.sql
         env:
           PGPASSWORD: disposable
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d fin_mc_fixture -f tests/fin-mc-e01-transition-a.disposable.sql
+        env:
+          PGPASSWORD: disposable
   preview-build:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -55,5 +59,3 @@ jobs:
       - run: node --test tests/performance/deferred-routes.test.mjs
       - run: node --experimental-strip-types --test src/lib/financial/contextPosition.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts
       - run: npm run build
-        env:
-          VITE_FIN_MC_OAUTH_ENABLED: 'true'
