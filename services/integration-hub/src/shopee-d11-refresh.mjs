@@ -19,7 +19,7 @@ export function createD11Refresh({enabled=false,now=Date.now,getEnv=k=>process.e
   try{
    // Discovery scope is valid with or without a queued order.
    if(!within())return fail('d11_refresh_not_admitted');
-   const d=await adapters.readDiscoveryScope(scope);
+   const d=await adapters.readDiscoveryScope({...scope,remainingMs:deadline-now()});
    if(!within()||d?.status!=='discovery_scope'||d.channel_account_id!==accountId||d.lease_id!==leaseId
     ||d.revision!==revision||d.partner_id!==2047685||!Number.isSafeInteger(d.shop_id)||d.shop_id<1)
     return fail('d11_refresh_not_admitted');
@@ -36,14 +36,14 @@ export function createD11Refresh({enabled=false,now=Date.now,getEnv=k=>process.e
    if(getEnv('SHOPEE_D11_REFRESH_ENABLED')!=='true'||!(Date.parse(connection.payload?.refresh_token_expires_at)>now()))return fail('d11_refresh_not_admitted');
    const admitted=async()=>{
     if(!within())return false;
-    const s=await adapters.readRefreshScope(scope);
+    const s=await adapters.readRefreshScope({...scope,remainingMs:deadline-now()});
     return within()&&s?.status==='refresh_scope'&&s.accountId===accountId&&s.leaseId===leaseId&&s.revision===revision
      &&s.shopId===d.shop_id&&s.partnerId===2047685&&Date.parse(s.expiresAt)>now()+1000;
    };
    if(!await admitted())return fail('d11_refresh_not_admitted');
    if(universal){
     version=connection.payload?.last_refreshed_at??connection.payload?.last_authenticated_at;
-    pin=await u03.readScope(scope);
+    pin=await u03.readScope({...scope,remainingMs:deadline-now()});
     if(!within()||!pin||pin.shopId!==d.shop_id||!Number.isFinite(Date.parse(version)))return fail('d11_refresh_not_admitted');
    }
    const execute=makeRefresh({...refreshOptions,now,getEnv:k=>k==='SHOPEE_LIVE_CHANNEL_ACCOUNT_ID'?accountId:k==='SHOPEE_LIVE_PARTNER_ID'?'2047685':getEnv(k),

@@ -24,7 +24,7 @@ function fixture(intakeCommitEnabled=false){
  f.run=createD11RecurringPreflight({enabled:true,intakeCommitEnabled,now:()=>f.time,
   logDiagnostic:entry=>f.diagnostics.push(entry),
   adapters:{readScope:async()=>{f.calls.push('scope');return f.scope},
-   readIntake:async p=>{f.calls.push('classify');assert.equal(p.observationId,I);assert.equal(p.remainingMs,38000);
+   readIntake:async p=>{f.calls.push('classify');assert.equal(p.observationId,I);assert.equal(p.remainingMs,38000);if(f.lateClassify)f.time=N+43000;
     return {status:'intake_batch',canonical_state:f.canonicalState,channel_account_id:A,order_sn:S,observation_id:I,raw_id:R,batch:f.batch}},
    commitIntake:async(p,projection)=>{f.calls.push('commit');assert.equal(p.observationId,I);
     assert.equal(projection.channel_account_id,A);assert.equal(projection.order_number,S);
@@ -34,7 +34,7 @@ function fixture(intakeCommitEnabled=false){
     assert.equal(projection.channel_account_id,A);assert.equal(projection.order_number,S);
     assert.deepEqual(projection.items.map(i=>i.quantity),[3,3]);return f.proof},
    claimEffect:async()=>assert.fail('preflight cannot claim')},
-  observe:async p=>{f.calls.push('observe');assert.equal(p.deadline,N+48000);if(f.expire)f.time=N+48001;return f.observation}});
+  observe:async p=>{f.calls.push('observe');assert.equal(p.deadline,N+43000);if(f.expire)f.time=N+48001;return f.observation}});
  return f;
 }
 test('D11 preflight executes real mapping and projection in reconcile mode, not effects',async()=>{
@@ -110,4 +110,27 @@ test('R1.11 confirmed terminal closure stops before commercial pipeline',async()
   observe:async()=>({ok:true,code:'observation_terminal_closed',orderSn:S,shopId:123,observationId:I,rawId:R,ordersWritten:0,leaseReleased:true}),
   intakeFactory:()=>assert.fail('terminal must not project')});
  const r=await run(scope);assert.equal(r.code,'external_order_terminal');assert.equal(r.leaseReleased,true);assert.equal(r.effects,0);
+});
+
+test('preflight shares the immediate scope once and retains all three later Core checks',async()=>{
+ let reads=0;
+ const s={...fixture().scope,leaseStartedAt:iso(N-1000),historyCutoff:N/1000-3600};
+ const run=createD11RecurringPreflight({enabled:true,now:()=>N,
+  adapters:{readScope:async()=>{reads++;return s},
+   recordObservation:async()=>({status:'terminal_closed',observation_id:I,raw_id:R})},
+  observationOptions:{getEnv:()=> 'fixture',
+   readConnection:async()=>({ok:true,payload:{shop_id:123,partner_id:2047685,access_token_expires_at:iso(N+120000),access_token_ciphertext:'fixture'}}),
+   decryptToken:async()=> 'fixture',persistSnapshot:async()=>({ok:true}),
+   detailOrders:async()=>({response:{ok:true},payload:{request_id:'req_1',error:'',response:{order_list:[
+    {order_sn:S,create_time:N/1000-100,order_status:'CANCELLED'}]}}})}});
+ assert.equal((await run(scope)).code,'external_order_terminal');
+ assert.equal(reads,4);
+});
+
+test('SHO20 intake budget exhausted before dispatch is not an uncertain commercial write',async()=>{
+ const f=fixture(true);f.lateClassify=true;
+ const r=await f.run(scope);
+ assert.equal(r.ok,false);assert.equal(r.ordersWritten,0);assert.equal(r.effects,0);
+ assert.notEqual(r.reconciliationRequired,true);
+ assert.deepEqual(f.calls,['scope','observe','classify']);
 });

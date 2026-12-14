@@ -87,6 +87,7 @@ export function createGuardedShopeeShipOrder({
   resolve = resolveShopeeShippingArrangement,
   ship = shipOrderSimpleDropoff,
   fetchImpl = globalThis.fetch,
+  beforeTransport = null,
   // Structured, allowlisted Cloud Logging events; never output signed URLs or payloads.
   logDiagnostic = entry => console.log(JSON.stringify(entry)),
   // Trusted Adão scheduler caller only; legacy single-pilot route stays unchanged.
@@ -279,6 +280,7 @@ export function createGuardedShopeeShipOrder({
     const attemptId = reserved.payload.attempt_id;
     // After reservation, ANY transport ambiguity must keep the one-shot claim.
     let outcome = 'uncertain';
+    let evidence = 'before_transport';
     let phase = 'preparation';
     let externalHttpStatus = null;
     const diagnosticStart = now();
@@ -315,6 +317,7 @@ export function createGuardedShopeeShipOrder({
         fetchImpl: async (url, options) => {
           // Signing/preparation can cross the deadline after the earlier check.
           // Keep the originally approved expiry and check at the network boundary.
+          if (beforeTransport) await beforeTransport();
           const remainingAtTransport = windowExpiresAt - now();
           if (!Number.isFinite(remainingAtTransport) || remainingAtTransport <= 0) {
             throw new Error('window_expired_before_transport');
@@ -323,11 +326,12 @@ export function createGuardedShopeeShipOrder({
           if (parsed.origin !== API_BASE || parsed.pathname !== SHIPPING_PATH) {
             throw new Error('untrusted_shopee_transport');
           }
+          evidence = 'transport_unknown';
           phase = 'fetch_invoked';
           diagnostic(phase);
           const upstream = await fetchImpl(url, {
             ...options, redirect: 'error',
-            signal: AbortSignal.timeout(Math.max(1, Math.min(15000, Math.floor(remainingAtTransport)))),
+            signal: AbortSignal.timeout(Math.max(1, Math.min(automaticScope?.profileMode === 'd11' ? 5000 : 15000, Math.floor(remainingAtTransport)))),
           });
           externalHttpStatus = Number.isInteger(upstream?.status) ? upstream.status : null;
           phase = 'headers_received';
@@ -341,7 +345,12 @@ export function createGuardedShopeeShipOrder({
       phase = 'body_read';
       const assessment = inspectShipOrderAcknowledgement(response);
       diagnostic(phase, assessment.category, assessment.knownError);
-      if (assessment.acknowledged) outcome = 'succeeded';
+      if (assessment.acknowledged) {
+        outcome = 'succeeded';
+        evidence = 'acknowledged';
+      } else if (['http_rejected','shopee_error'].includes(assessment.category)) {
+        evidence = 'negative_response';
+      } else evidence = 'transport_unknown';
     } catch (error) {
       // Do not confuse a local exception with proof Shopee did or did not receive a POST.
       const category = phase === 'headers_received' ? 'response_read_exception'
@@ -354,11 +363,13 @@ export function createGuardedShopeeShipOrder({
     // blocks all future dispatches. Never report automatic success.
     let completion;
     try {
-      completion = await resolve({ attempt_id: attemptId, request_hash: requestHash, outcome });
+      completion = await resolve({ attempt_id: attemptId, request_hash: requestHash, outcome,
+        ...(automaticScope?.profileMode === 'd11' ? { evidence } : {}) });
     } catch { completion = null; }
     if (completion?.ok !== true
         || !['resolved', 'already_resolved'].includes(completion?.payload?.status)
         || completion?.payload?.state !== outcome) {
+      diagnostic('confirmation_missing', outcome === 'succeeded' ? 'acknowledged_unconfirmed' : 'uncertain_unconfirmed');
       return { ok: false, code: 'sent_but_core_confirmation_missing' };
     }
     return outcome === 'succeeded'

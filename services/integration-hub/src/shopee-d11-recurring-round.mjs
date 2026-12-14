@@ -7,7 +7,7 @@ import {createD11DiscoveryPage} from './shopee-d11-discovery-page.mjs';
 import {createD11ShipExecutor} from './shopee-d11-ship-executor.mjs';
 import {createD11LabelExecutor} from './shopee-d11-label-executor.mjs';
 import {createD11Refresh} from './shopee-d11-refresh.mjs';
-import {createD11MicrocycleDriver} from './shopee-d11-microcycles.mjs';
+import {createD11MicrocycleDriver,createD11SingleRoundObserver} from './shopee-d11-microcycles.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const id=v=>typeof v==='string'&&UUID.test(v);
 const SN=/^[A-Za-z0-9]{8,100}$/;
@@ -45,9 +45,9 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    try{logDiagnostic({event:'d11_effect_diagnostic',stage,code:typeof code==='string'&&/^[a-z][a-z0-9_]{0,99}$/.test(code)?code:'unconfirmed',
     effect,account_id:accountId,remaining_ms:Math.max(0,Math.floor(deadline-now()))});}catch{/* Logging is never an operational dependency. */}
   };
-  const finish=async(code,r)=>{
+  const finish=async(code,r,missing)=>{
    try{
-    const f=await adapters.finishPreflight(scope,code);
+    const f=await adapters.finishPreflight(scope,code,deadline-now(),missing);
     if(f?.status==='finished')return {...r,leaseReleased:true,queueOutcome:code==='d11_label_available'?'complete':code==='d11_effect_requires_review'?'blocked':'pending'};
    }catch{}
    return result(false,'d11_round_finish_unconfirmed',{ordersWritten:writes,effects,leaseReleased:false,reconciliationRequired:true,orderSn:scope.orderSn});
@@ -55,7 +55,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
   // OAuth rotation is a separate round under the same lease. Acknowledged
   // rotation is not an order/label effect; ambiguous rotation halts only this account.
   try{
-   const a=await refresh({...scope,deadline});
+   const a=await refresh({...scope,deadline:deadline-5000});
    if(a?.ok===true&&a.code==='d11_oauth_refreshed')
     return finish('d11_oauth_refreshed',result(true,a.code,{oauthRefreshed:true}));
    if(a?.code==='cycle_refresh_or_discovery_uncertain')
@@ -101,8 +101,10 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    // Choose by the Core's current receipt and capability, not caller order
    // status. At most one external effect per round, never ship then label
    // on the same observation.
-   const shipScope=await adapters.readEffectScope({...pin,effect:'ship',remainingMs:deadline-now()-5000});
-   const labelScope=within()&&!shipScope?await adapters.readEffectScope({...pin,effect:'label',remainingMs:deadline-now()-5000}):null;
+   // A hint may only suppress an incompatible lookup. The matching Core
+   // receipt, live preflight and claim are still independently required.
+   const shipScope=p.effectHint==='label'?null:await adapters.readEffectScope({...pin,effect:'ship',remainingMs:deadline-now()-5000});
+   const labelScope=within()&&p.effectHint!=='ship'&&!shipScope?await adapters.readEffectScope({...pin,effect:'label',remainingMs:deadline-now()-5000}):null;
    const effect=shipScope?.status==='effect_scope'&&shipScope.effect==='ship'?'ship':
     labelScope?.status==='effect_scope'&&labelScope.effect==='label'?'label':null;
    if(!within()||!effect){
@@ -137,13 +139,13 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    };
    const execute=(effect==='ship'?makeShip:makeLabel)({enabled,now,call,getEnv,adapters,reconcile});
    // Reserve Core final confirmation inside the existing round budget.
-   const effectDeadline=effect==='label'?deadline-5000:deadline;
+   const effectDeadline=deadline-5000;
    if(now()>=effectDeadline)return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
    const x=await execute({...scope,deadline:effectDeadline});
    diagnostic('executor',x?.code,effect);
    effects=x?.effects===0||x?.effects===1?x.effects:null;
    if(x?.reconciliationRequired===true||effects===null)
-    return finish('d11_effect_requires_review',result(false,'d11_round_effect_requires_review',{effects,reconciliationRequired:true}));
+    return finish('d11_effect_requires_review',result(false,'d11_round_effect_requires_review',{effects,reconciliationRequired:true}),x?.missing);
    if(effect==='label'&&x?.ok===true&&['label_attached','already_available'].includes(x.code)&&id(x.documentId))
     return finish('d11_label_available',result(true,x.code,{effects,documentId:x.documentId,orderSn:scope.orderSn}));
    return finish('d11_effect_pending',result(x?.ok===true||['document_task_created_check_later','document_processing'].includes(x?.code),
@@ -184,8 +186,10 @@ export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.
   }catch{return {...result(false,'d11_cycle_unconfirmed',{reconciliationRequired:true}),...(deadline===undefined?{}:{ordersWritten:null,effects:null})};}
  }
  const multiple=createD11MicrocycleDriver({roundOnce:once,now,stillEnabled:()=>admitted()&&getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')==='true'});
+ const observeSingle=createD11SingleRoundObserver({roundOnce:once,now});
  return async function cycle(){
-  if(!admitted()||getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')!=='true')return once();
+  if(!admitted())return once();
+  if(getEnv('SHOPEE_D11_MICROCYCLES_ENABLED')!=='true')return observeSingle();
   return multiple();
  };
 }

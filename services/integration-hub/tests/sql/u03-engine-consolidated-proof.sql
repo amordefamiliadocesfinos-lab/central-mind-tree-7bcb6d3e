@@ -638,6 +638,18 @@ END $f12_journey$;
 ROLLBACK TO SAVEPOINT f12_journey;
 \echo SHO_F12_CONTINUOUS_JOURNEY_PASS
 
+-- Dedicated savepoint, same U03 baseline. The financial migrations are unrelated.
+SAVEPOINT f12_recovery;
+\ir ../../../../drizzle/migrations/0061_sho_f12_r111_terminal_candidate.sql
+\ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql
+\ir ../../../../drizzle/migrations/0067_sho_f12_r1133_ship_observation_window.sql
+\ir ../../../../drizzle/migrations/0069_sho_f12_prioridade_conclusao_etiquetas.sql
+\ir ../../../../drizzle/migrations/0070_sho_f12_jornada_continua.sql
+\ir ../../../../drizzle/migrations/0072_sho_f12_recovery.sql
+\ir sho12-recovery.sql
+ROLLBACK TO SAVEPOINT f12_recovery;
+\echo SHO_F12_RECOVERY_78_PASS
+
 
 
 

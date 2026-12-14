@@ -9,7 +9,7 @@ function fixture(){
  page_size:5,work_budget_ms:48000,time_from:sec-600,time_to:sec-30,cursor:null,candidate_order_sn:null,lease_started_at:iso(N-10000),expires_at:iso(N+120000)},
  list:{request_id:'req_list',response:{order_list:[{order_sn:S}],more:false,next_cursor:null}},detail:{request_id:'req_detail',response:{order_list:[{order_sn:S,create_time:sec-120,order_status:'READY_TO_SHIP',recipient_address:{name:'private'}}]}}};
  f.run=createD11DiscoveryPage({enabled:true,now:()=>f.time,adapters:{readDiscoveryScope:async()=>f.scope,
- finishDiscovery:async(p,h,d)=>{f.calls.push('checkpoint');assert.deepEqual(p,args);assert.equal(h,f.listHash);assert.equal(d[S],f.detailHash);
+ finishDiscovery:async(p,h,d,remainingMs)=>{f.calls.push('checkpoint');f.checkpointRemainingMs=remainingMs;assert.deepEqual(p,args);assert.equal(h,f.listHash);assert.equal(d[S],f.detailHash);
  return f.unconfirmed?null:{status:'finished',listed:1,eligible:1}}},
  readerFactory:o=>async p=>{
  assert.equal(o.allowRefresh,false);assert.equal(o.expectedShopId,123);assert.equal(o.getEnv('SHOPEE_LIVE_CHANNEL_ACCOUNT_ID'),A);
@@ -18,7 +18,9 @@ function fixture(){
  if(!a.ok)return {ok:false};
  if(f.pause)f.scope={...f.scope,revision:2};
  if(f.late)f.time=N+48001;
+ if(f.reserveExhausted)f.time=N+43000;
  if(!f.skipDetail){const b=await o.persistOrderSnapshot({channel_account_id:A,external_entity_id:S,payload:f.detail,observed_at:iso(N)});if(!b.ok)return {ok:false};}
+ if(f.slowPage)f.time=N+42999;
  return {ok:true,shop_id:123,listed_count:1,detailed_count:1,more:false,next_cursor:null};
  },
  persistList:async r=>{f.calls.push('list');f.listHash=r.payload_hash;assert.equal(r.payload_hash,sha256Hex(JSON.stringify(r.payload)));return {ok:true}},
@@ -52,4 +54,15 @@ test('D11 discovery round shares acquisition and never releases again after chec
  return mode==='ok'?{ok:true,code:'d11_discovery_checkpointed',leaseReleased:true,ordersWritten:0,effects:0}:mode==='uncertain'?{ok:false,checkpointAttempted:true}:{ok:false,code:'d11_discovery_page_unconfirmed'};}});
  const r=await round({accountId:A});assert.equal(r.ok,mode==='ok');assert.deepEqual(calls,mode==='invalid'?['acquire','discover','release']:['acquire','discover']);
  }
+});
+
+test('SHO20 discovery reserves five seconds for the checkpoint or safe release',async()=>{
+ const a=fixture();a.reserveExhausted=true;
+ const refused=await a.run(args);
+ assert.equal(refused.ok,false);assert.notEqual(refused.checkpointAttempted,true);
+ assert.deepEqual(a.calls,['list']);
+ const b=fixture();b.slowPage=true;
+ const done=await b.run(args);
+ assert.equal(done.ok,true);assert.equal(b.checkpointRemainingMs,5001);
+ assert.deepEqual(b.calls,['list','detail','checkpoint']);
 });

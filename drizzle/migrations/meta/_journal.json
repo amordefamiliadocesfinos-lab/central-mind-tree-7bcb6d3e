@@ -505,6 +505,13 @@
       "when": 1797029241502,
       "tag": "0071_fin_bank_statement_distinct_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797029241503,
+      "tag": "0072_sho_f12_recovery",
+      "breakpoints": true
     }
   ]
 }

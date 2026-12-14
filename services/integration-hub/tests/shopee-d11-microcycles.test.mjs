@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createD11MicrocycleDriver} from '../src/shopee-d11-microcycles.mjs';
+import {createD11MicrocycleDriver,createD11SingleRoundObserver,assessD11Continuation} from '../src/shopee-d11-microcycles.mjs';
 const good=(code='d11_discovery_checkpointed',extra={})=>({ok:true,code,ordersWritten:0,effects:0,leaseReleased:true,...extra});
 function fixture(results,durations=[],enabled=()=>true){
  let t=100000,i=0;const calls=[];
@@ -44,4 +44,23 @@ test('no second account preserves previous completed result, no fabricated extra
 test('disablement between rounds stops admission, and counters never exceed two',async()=>{
  let checks=0;const f=fixture([good('d11_intake_written',{ordersWritten:1})],[],()=>++checks===1);
  assert.equal((await f.run()).ordersWritten,1);assert.equal(f.calls.length,1);
+});
+
+test('shadow uses one invocation and returns exact result even when second is admissible',async()=>{
+ let t=100000,calls=0;const logs=[],first=good('label_attached',{queueOutcome:'complete'});
+ const run=createD11SingleRoundObserver({now:()=>t,log:x=>logs.push(x),roundOnce:async()=>{calls++;t+=6720;return first;}});
+ assert.equal(await run(),first);assert.equal(calls,1);
+ assert.deepEqual(logs,[{event:'d11_microcycle_admission',mode:'shadow',rounds:1,elapsed_ms:6720,remaining_ms:41280,continuation:'eligible',orders_written:0,effects:0}]);
+});
+test('shadow differentiates time, refusal and ambiguity without promoting generic 409',()=>{
+ assert.equal(assessD11Continuation(good(),34999),'budget');
+ assert.equal(assessD11Continuation(good(),35000),'eligible');
+ assert.equal(assessD11Continuation(good('d11_round_reconciliation_refused',{ok:false}),41000),'result_not_admitted');
+ assert.equal(assessD11Continuation(good('label_attached',{leaseReleased:false}),41000),'unconfirmed');
+ assert.equal(assessD11Continuation(good('label_attached',{effects:null}),41000),'unconfirmed');
+ assert.equal(assessD11Continuation(good(),NaN),'budget');
+});
+test('shadow logging errors are isolated from original outcome',async()=>{
+ let calls=0;const first=good();const run=createD11SingleRoundObserver({now:()=>100,log:()=>{throw Error('log');},roundOnce:async()=>{calls++;return first;}});
+ assert.equal(await run(),first);assert.equal(calls,1);
 });

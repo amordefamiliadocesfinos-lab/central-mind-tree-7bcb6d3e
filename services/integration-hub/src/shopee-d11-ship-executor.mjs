@@ -21,9 +21,9 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
   if(enabled!==true||getEnv('SHOPEE_D11_SHIP_EXECUTOR_ENABLED')!=='true')return fail('d11_ship_disabled');
   if(!id(accountId)||(!universalAdmission(getEnv)&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_ship_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
-  let claimAttempted=false,attemptId=null,resolved=null;
+  let missing=null,claimAttempted=false,attemptId=null,resolved=null;
   try{
-   const base=await adapters.readScope(scope);
+   const base=await adapters.readScope({...scope,...(Number.isFinite(outerDeadline)?{remainingMs:outerDeadline-now()}:{})});
    if(base?.ok!==true||base.accountId!==accountId||base.leaseId!==leaseId||base.revision!==revision
     ||base.partnerId!==2047685||!Number.isSafeInteger(base.workBudgetMs)||base.workBudgetMs<1||base.workBudgetMs>48000)
     return fail('d11_ship_scope_refused');
@@ -36,15 +36,15 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
     ||proof.orderSn!==base.orderSn||!id(proof.orderId)||!id(proof.observationId)||proof.ordersWritten!==0
     ||proof.effects!==0||proof.effectAuthorized!==false)return fail('d11_ship_reconciliation_refused');
    const pin={...scope,observationId:proof.observationId,effect:'ship'};
-   const s=await adapters.readEffectScope(pin);
+   const s=await adapters.readEffectScope({...pin,remainingMs:deadline-now()});
    if(!within()||s?.status!=='effect_scope'||s.effect!=='ship'||s.accountId!==accountId||s.leaseId!==leaseId
     ||s.revision!==revision||s.observationId!==proof.observationId||s.shopId!==base.shopId||s.orderSn!==base.orderSn
     ||typeof s.packageNumber!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(s.packageNumber)
     ||typeof s.splitUp!=='boolean'||!['cpf_no_invoice_step','pj_shopee_issuer'].includes(s.fiscalMode)
-    ||Date.parse(s.expiresAt)<deadline||s.workBudgetMs!==base.workBudgetMs)return fail('d11_ship_scope_refused');
+    ||!Number.isFinite(Date.parse(s.expiresAt))||Date.parse(s.expiresAt)<deadline||s.workBudgetMs!==base.workBudgetMs)return fail('d11_ship_scope_refused');
    const same=async()=>{
     if(!within())return false;
-    const v=await adapters.readEffectScope(pin);
+    const v=await adapters.readEffectScope({...pin,remainingMs:deadline-now()});
     return within()&&v?.status==='effect_scope'&&['effect','accountId','leaseId','revision','observationId','shopId','orderSn','packageNumber','splitUp','fiscalMode','expiresAt','workBudgetMs'].every(k=>v[k]===s[k]);
    };
    const env=k=>({
@@ -69,31 +69,32 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
    const guard=makeGuard({...guardOptions,getEnv:env,now,readConnection:scopedRead,
     automaticScope:{profileMode:'d11',channelAccountId:accountId,shopId:s.shopId,orderSn:s.orderSn,
      packageNumber:s.packageNumber,splitUp:s.splitUp,fiscalMode:s.fiscalMode,deadline},
-    preflight:async()=>await same()?preflight():fail('d11_scope_changed'),
+    // No await between validated scope and preflight. Recheck before claim and POST.
+    preflight:()=>within()?preflight():fail('d11_scope_changed'),
     claim:async m=>{
      if(claimAttempted||m.channel_account_id!==accountId||m.shop_id!==s.shopId||m.order_sn!==s.orderSn
       ||m.package_number!==s.packageNumber||!await same())return {ok:false};
      claimAttempted=true;
-     const r=await adapters.claimEffect({...pin,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:m.request_hash});
+     const r=await adapters.claimEffect({...pin,remainingMs:deadline-now()-1500,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:m.request_hash});
      if(r?.status!=='claimed'||r.fresh!==true||!id(r.attempt_id))return {ok:false};
      attemptId=r.attempt_id;return {ok:true,payload:r};
     },
     resolve:async m=>{
      if(!attemptId||m.attempt_id!==attemptId||resolved!==null)return {ok:false};
-     const r=await adapters.resolveEffect({...pin,attemptId,requestHash:m.request_hash,outcome:m.outcome});
+     missing={attemptId,effect:'ship',evidence:m.evidence};
+     const r=await adapters.resolveEffect({...pin,remainingMs:deadline-now(),attemptId,requestHash:m.request_hash,outcome:m.outcome,evidence:m.evidence});
      if(!['resolved','already_resolved'].includes(r?.status)||r.state!==m.outcome)return {ok:false};
-     resolved=r.state;return {ok:true,payload:r};
+     missing=null;resolved=r.state;return {ok:true,payload:r};
     },
-    fetchImpl:async(url,opts)=>{
+    beforeTransport:async()=>{
      // A policy pause or changed receipt after reservation prevents transport.
      if(!attemptId||!await same())throw Error('d11_claim_scope_changed');
-     return boundedFetch(url,opts);
-    }});
+    },fetchImpl});
    const result=await guard();
    if(result?.ok===true&&resolved==='succeeded')return {ok:true,code:result.code,attemptId,ordersWritten:0,effects:1,physicalHandoffConfirmed:false};
-   return fail(result?.code??'d11_ship_unconfirmed',{attemptId,effects:attemptId?1:claimAttempted?null:0,
+   return fail(result?.code??'d11_ship_unconfirmed',{...(missing?{missing}:{}),attemptId,effects:attemptId?1:claimAttempted?null:0,
     reconciliationRequired:claimAttempted,ordersWritten:0});
-  }catch{return fail('d11_ship_unavailable',{attemptId,effects:attemptId?1:claimAttempted?null:0,
+  }catch{return fail('d11_ship_unavailable',{...(missing?{missing}:{}),attemptId,effects:attemptId?1:claimAttempted?null:0,
    reconciliationRequired:claimAttempted,ordersWritten:0});}
  };
 }
