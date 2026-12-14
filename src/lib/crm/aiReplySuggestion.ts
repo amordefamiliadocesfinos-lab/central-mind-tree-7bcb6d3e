@@ -22,7 +22,7 @@ import { describeCrmWaitingReferences } from './contextContinuity';
 import { currentCrmProposalRevision, currentCrmProposalDecision, describeCurrentCrmConditionEvidence, describeCurrentCrmFreightInputs } from './recentCommercialReference';
 import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 import { lookupOfficialWhatsappPriceQuote, requestedQuantity, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, lookupOfficialWhatsappBudgetAlternatives } from './commercialPriceContext';
-import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion } from './registeredAvailability';
+import { lookupRegisteredAvailability, lookupRegisteredCatalogOptions, lookupRegisteredBiscuitOptions, lookupRegisteredCommercialCatalog, parseCrmCatalogDiscovery, parseCrmCatalogPriceDiscovery, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion } from './registeredAvailability';
 import { lookupExistingOrderFacts, lookupCommercialInstructions, lookupStableCommercialPolicies, specialConditionGuidance } from './commercialFulfillmentContext';
 import { isFreightPreparationQuestion,isPaymentMethodsQuestion,requestedOrderFacts,isCrmPaymentTermsQuestion,isQuotedValueInstallmentQuestion,explicitInternalOrderReferences } from './commercialFulfillmentIntent';
 import { defaultCrmKnowledgeFetcher, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge, type CrmKnowledgeContext } from './knowledgeContext';
@@ -601,13 +601,13 @@ async function suggestCrmReplyCore(
       ?describeCurrentCrmFreightInputs(context.messages):null;
     return commercialResult({reply:null,reason:['Solicitação de biscoito para alfajor exige conferência das apresentações e condições próprias. Não utilizar preço, disponibilidade ou variantes do alfajor pronto.',freightEvidence].filter(Boolean).join(' ')});
   }
-  // B03: an explicitly named presentation and goods budget, not a guessed
+  // B03: explicitly named presentation(s) and goods budget, not a guessed
   // assortment. Keep the existing family-budget and proposal paths unchanged.
   if(options?.localOnly&&salesContext&&lastIsInbound&&!context.contact?.optOut
     &&lastMessage?.contentAvailability!=='audio_untranscribed'
     &&pendingCommercial.length===1&&canUsePendingFactualKnowledge(options,lastIsInbound)
     &&(!options.decision||(options.decision.decisionState==='action_required'&&options.decision.paymentState==='none'))
-    &&parseRegisteredPresentationBudgetQuestion(pendingCommercial[0])){
+    &&(parseRegisteredPresentationBudgetQuestion(pendingCommercial[0])||parseRegisteredPresentationMixQuestion(pendingCommercial[0]))){
     const prior=context.messages.slice(0,-1).some(m=>m.direction==='outbound'
       &&/(?:R\$\s*\d|\b(?:desconto|parcelamento|pre[cç]o negociado|valor combinado)\b)/i.test(m.content));
     if(prior)return commercialResult({reply:null,reason:'Existe referência comercial anterior nesta conversa. Confira as condições negociadas antes de recalcular o orçamento; nenhum valor substituído.'});
