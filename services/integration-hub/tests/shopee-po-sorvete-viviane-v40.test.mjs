@@ -45,7 +45,7 @@ test('V40 PS2: exact frozen 77 models, complete projection and canonical fingerp
   assert.equal(mappingPhysicalBlocker(sold,m,scope),null,model);
   const result=buildShopeeOrderProjectionPreview(payload,buildShopeeMappingPreview(payload,[m],{marketplaceAccount:'Viviane',requirePhysicalValidation:true})).orders[0];
   assert.equal(result.projectionStatus,'ready',model);
-  assert.deepEqual(result.candidate.items.map(c=>[c.variant_id,c.quantity]).sort(),m.components.map(c=>[c.variant_id,c.physical_multiplier*2]).sort(),model);
+  assert.deepEqual(result.candidate.items.map(c=>[c.variantId,c.quantity]).sort(),m.components.map(c=>[c.variant_id,c.physical_multiplier*2]).sort(),model);
  }
 });
 test('V40 PS2: reject foreign account, cross-item model, wrong split and quantity',()=>{
