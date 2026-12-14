@@ -10,7 +10,9 @@ const safeContinuation=new Set([
 ]);
 const count=v=>v===0||v===1?v:null;
 const sum=(a,b)=>a===null||b===null?null:a+b;
-const uncertain=r=>r?.reconciliationRequired===true||r?.leaseReleased===false;
+const noLease=new Set(['d11_no_admitted_account','d11_cycle_disabled','d11_competing_writer_enabled','d11_round_account_refused','d11_round_disabled','d11_round_budget_exhausted']);
+const uncertain=r=>r?.reconciliationRequired===true||r?.leaseReleased===false||
+ (r?.leaseReleased!==true&&!noLease.has(r?.code));
 const failure=()=>({ok:false,code:'d11_cycle_unconfirmed',ordersWritten:null,effects:null,
  reconciliationRequired:true,physicalHandoffConfirmed:false});
 export function createD11MicrocycleDriver({roundOnce,now=Date.now,stillEnabled=()=>true}={}){
@@ -24,6 +26,8 @@ export function createD11MicrocycleDriver({roundOnce,now=Date.now,stillEnabled=(
    let r;
    try{r=await roundOnce({deadline});}catch{r=failure();}
    if(!r||typeof r.code!=='string')r=failure();
+   if(uncertain(r))r={...r,ok:false,reconciliationRequired:true,
+    ordersWritten:r.leaseReleased===true?r.ordersWritten:null,effects:r.leaseReleased===true?r.effects:null};
    if(r.code==='d11_no_admitted_account'&&rounds>0)break;
    rounds++;
    if(!first)first=r;
