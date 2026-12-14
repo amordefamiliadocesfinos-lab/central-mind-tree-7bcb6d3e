@@ -3,7 +3,10 @@
 CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;
 CREATE SCHEMA auth; CREATE SCHEMA fin_e3_card_private; CREATE SCHEMA finance_agent_private; CREATE SCHEMA fin_settlement_private;
 CREATE SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions; CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA extensions;
-SET search_path=public,extensions,pg_catalog;
+SET search_path="$user",public,extensions;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $SELECT nullif(current_setting('fixture.uid',true),'')::uuid$;
+CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $SELECT coalesce(nullif(current_setting('fixture.jwt',true),''),'{}')::jsonb$;
+CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $SELECT auth.jwt()->>'role'$;
 CREATE TYPE "auth"."aal_level" AS ENUM ('aal1','aal2','aal3');
 CREATE TYPE "auth"."oauth_client_type" AS ENUM ('public','confidential');
 CREATE TYPE "auth"."oauth_registration_type" AS ENUM ('dynamic','manual');
