@@ -37,8 +37,8 @@ BEGIN
  END IF;
  IF NEW.value_historical_settlement IS DISTINCT FROM expected THEN RAISE EXCEPTION 'Use a regularização histórica oficial.'; END IF;
  IF expected>0 OR OLD.value_historical_settlement>0 OR source_locked THEN
-  IF ROW(NEW.value,NEW.value_paid,NEW.value_supplier_credit,NEW.type,NEW.lifecycle_status,NEW.account_id,NEW.contact_id,NEW.order_id,NEW.purchase_order_id,NEW.purchase_installment_number,NEW.due_date,NEW.payment_date,NEW.is_conciliated)
-     IS DISTINCT FROM ROW(OLD.value,OLD.value_paid,OLD.value_supplier_credit,OLD.type,OLD.lifecycle_status,OLD.account_id,OLD.contact_id,OLD.order_id,OLD.purchase_order_id,OLD.purchase_installment_number,OLD.due_date,OLD.payment_date,OLD.is_conciliated)
+  IF ROW(NEW.value,NEW.value_paid,NEW.value_supplier_credit,NEW.type,NEW.lifecycle_status,NEW.account_id,NEW.contact_id,NEW.order_id,NEW.purchase_order_id,NEW.external_freight_purchase_order_id,NEW.purchase_installment_number,NEW.due_date,NEW.payment_date,NEW.is_conciliated)
+     IS DISTINCT FROM ROW(OLD.value,OLD.value_paid,OLD.value_supplier_credit,OLD.type,OLD.lifecycle_status,OLD.account_id,OLD.contact_id,OLD.order_id,OLD.purchase_order_id,OLD.external_freight_purchase_order_id,OLD.purchase_installment_number,OLD.due_date,OLD.payment_date,OLD.is_conciliated)
      OR (source_locked AND NEW.category_id IS DISTINCT FROM OLD.category_id)
   THEN RAISE EXCEPTION 'Regularização histórica vinculada: reverta antes de alterar o fato financeiro.'; END IF;
  END IF;
