@@ -103,3 +103,75 @@ export function currentCrmProposalDecision(messages:readonly ProposalTurnMessage
     return {kind:'counteroffer',previous,requested};
   return null;
 }
+
+
+/** A06.2: internal evidence from the immediately preceding operator turn.
+ * Not approval, validity check, quote or financial fact. Never copy an
+ * arbitrary message or use a different conversation. */
+type ConditionMessage=ProposalTurnMessage&{sender?:string|null};
+type ConditionKind='current_discount'|'current_payment_terms'|'current_freight'|'current_delivery_eta';
+const conditionText=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
+const conditionRequests:Record<ConditionKind,RegExp>={
+ current_discount:/^(?:e )?(?:(?:voces? )?(?:mantem|pode manter|consegue manter) (?:o|esse|este) desconto|(?:o|esse|este) desconto (?:continua|ainda e valido|continua valido))\s*[?.!]*$/,
+ current_payment_terms:/^(?:e )?(?:(?:voces? )?(?:mantem|pode manter|consegue manter) (?:o|esse|este) parcelamento|(?:o|esse|este) parcelamento (?:continua|ainda e valido|continua valido))\s*[?.!]*$/,
+ current_freight:/^(?:e )?(?:(?:voces? )?(?:mantem|pode manter|consegue manter) (?:o|esse|este) frete|(?:o|esse|este) frete (?:continua|ainda e valido|continua valido|continua o mesmo))\s*[?.!]*$/,
+ current_delivery_eta:/^(?:e )?(?:(?:voces? )?(?:mantem|pode manter|consegue manter) (?:o|esse|este) prazo de entrega|(?:o|esse|este) prazo de entrega (?:continua|continua o mesmo|ainda e valido|continua valido))\s*[?.!]*$/,
+};
+const conditionLines:Record<ConditionKind,RegExp>={
+ current_discount:/^desconto\s*:\s*(?:r\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,8})(?:,\d{2})?|\d{1,2}(?:,\d{1,2})?\s*%)$/,
+ current_payment_terms:/^(?:parcelamento|pagamento)\s*:\s*[1-9]\d?\s*(?:x|vezes|parcelas)(?:\s+(?:sem|com) juros)?$/,
+ current_freight:/^frete\s*:\s*r\$\s*(?:\d{1,3}(?:\.\d{3})+|\d{1,8})(?:,\d{2})?$/,
+ current_delivery_eta:/^(?:prazo de entrega|previsao de entrega)\s*:\s*(?:[1-9]\d?\s*(?:dias?(?: uteis)?|horas?)|\d{1,2}\/\d{1,2}\/\d{4})$/,
+};
+export function describeCurrentCrmConditionEvidence(messages:readonly ConditionMessage[],kind:ConditionKind):string|null{
+ const last=messages.at(-1),previous=messages.at(-2);
+ if(!last||!previous||last.direction!=='inbound'||previous.direction!=='outbound'||previous.sender!=='agent'
+   ||last.contentAvailability==='audio_untranscribed'||previous.contentAvailability==='audio_untranscribed'
+   ||!conditionRequests[kind].test(conditionText(last.content)))return null;
+ const at=Date.parse(last.createdAt),prior=Date.parse(previous.createdAt);
+ if(!Number.isFinite(at)||!Number.isFinite(prior)||prior>at||at-prior>30*86400000)return null;
+ if(/\b(?:cancelad[oa]|desconsider[ae]|corrigindo|nao vale|nao mantemos|substituid[oa]|pedido confirmado|pagamento confirmado)\b/.test(conditionText(previous.content)))return null;
+ const candidates=previous.content.split(/\r?\n/).map(conditionText).filter(l=>conditionLines[kind].test(l));
+ if(candidates.length!==1)return null;
+ return 'Referência interna da mensagem anterior do operador ('+previous.createdAt.slice(0,10)+'): '+candidates[0]+'. Preserve para conferência desta negociação; não comprova vigência, aprovação ou compromisso atual.';
+}
+
+/** Recognize explicitly labeled preparation facts in the unanswered block
+ * of a simple freight question. No rate or reuse of older shipping details. */
+export function describeCurrentCrmFreightInputs(messages:readonly ConditionMessage[]):string|null{
+ const pending:ConditionMessage[]=[];
+ for(let i=messages.length-1;i>=0;i--){
+   const message=messages[i];
+   if(message.direction==='outbound')break;
+   if(message.direction!=='inbound'||message.contentAvailability==='audio_untranscribed')return null;
+   pending.unshift(message);
+ }
+ const lines=pending.flatMap(m=>m.content.split(/\r?\n/)).map(conditionText).filter(Boolean);
+ const greeting=/^(?:(?:oi|ola)[ ,]+)?(?:bom dia|boa tarde|boa noite)[!.]*$|^(?:oi|ola)[!.]*$/;
+ const request=/^(?:quanto (?:custa|fica|sai) o frete|qual (?:e )?o valor do frete|pode (?:calcular|cotar) o frete|qual (?:e )?o frete)\s*[?.!]*$/;
+ const fields:Record<string,string[]>={'produto':[],'quantidade':[],'apresentação':[],'CEP':[]};
+ let requests=0;
+ for(const line of lines){
+   if(greeting.test(line))continue;
+   if(request.test(line)){requests++;continue;}
+   const m=/^(produtos?|quantidades?|apresentacao|cep)(?:\s*[:=-]\s*|\s+)(.+)$/.exec(line);
+   if(!m)return null;
+   const key=m[1]==='cep'?'CEP':m[1]==='apresentacao'?'apresentação':m[1].startsWith('produto')?'produto':'quantidade';
+   const value=m[2].trim();
+   const valid=key==='CEP'?/^\d{5}-?\d{3}$/.test(value):key==='quantidade'?/^[1-9]\d{0,6}(?:[.,]\d{1,3})?(?:\s+(?:un|unidades?|kg|g|caixas?|pacotes?|bandejas?|kits?))?$/.test(value):/^[a-z0-9][a-z0-9 .-]{1,99}$/.test(value)&&!/\b(?:preco|desconto|pagamento|parcelamento|prazo|frete|confirmado|nao|ou|e)\b/.test(value);
+   if(!valid)return null;
+   fields[key].push(key==='CEP'?value.replace('-',''):value);
+ }
+ if(requests!==1||!Object.values(fields).some(v=>v.length))return null;
+ const supplied:string[]=[],missing:string[]=[],ambiguous:string[]=[];
+ for(const [key,values] of Object.entries(fields)){
+   const unique=new Set(values);
+   if(!unique.size)missing.push(key);
+   else if(unique.size===1)supplied.push(key);
+   else ambiguous.push(key);
+ }
+ return 'Preparação de frete · dados explicitamente informados no bloco atual: '+(supplied.join(', ')||'nenhum reconciliado')+'.'+
+   (missing.length?' Ainda não identificados nos campos explícitos: '+missing.join(', ')+'.':'')+
+   (ambiguous.length?' Informações divergentes: '+ambiguous.join(', ')+'; conferir com o cliente.':'')+
+   ' Consulte os dados já fornecidos antes de solicitar novamente; confirme identidade, quantidade, apresentação e destino na fonte logística oficial. Nenhuma cotação ou prazo foi calculado.';
+}
