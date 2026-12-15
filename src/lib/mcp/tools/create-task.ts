@@ -1,15 +1,8 @@
-import { createClient } from "@supabase/supabase-js";
-import { defineTool, type ToolContext } from "@lovable.dev/mcp-js";
+import { createMcpUserClient as sb } from "../supabaseUserClient";
+import { defineTool } from "@lovable.dev/mcp-js";
 import { z } from "zod";
 
 const ROOT_NODE = "d7c76db8-b7e0-4ce1-87ca-21275c346326";
-
-function sb(ctx: ToolContext) {
-  return createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!, {
-    global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-}
 
 export default defineTool({
   name: "create_task",
