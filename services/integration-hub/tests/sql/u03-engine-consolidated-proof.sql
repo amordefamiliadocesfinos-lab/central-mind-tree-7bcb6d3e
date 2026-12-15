@@ -659,6 +659,17 @@ SAVEPOINT f12_commercial;
 ROLLBACK TO SAVEPOINT f12_commercial;
 \echo SHO_F12_COMMERCIAL_PRIORITY_PASS
 
+SAVEPOINT f12_wait_fairness;
+\ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql
+\ir ../../../../drizzle/migrations/0070_sho_f12_jornada_continua.sql
+\ir ../../../../drizzle/migrations/0072_sho_f12_recovery.sql
+\ir ../../../../drizzle/migrations/0073_sho_f12_prioridade_comercial.sql
+\ir ../../../../drizzle/migrations/0075_sho_f12_espera_externa_justa.sql
+\ir sho12-external-wait-fairness.sql
+ROLLBACK TO SAVEPOINT f12_wait_fairness;
+\echo SHO_F12_EXTERNAL_WAIT_FAIRNESS_PASS
+
+
 
 
 
