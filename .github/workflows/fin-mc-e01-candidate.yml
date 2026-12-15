@@ -16,6 +16,8 @@ on:
       - 'scripts/fin-mc/**'
       - 'drizzle/migrations/0077_fin_mc_transition_b.sql'
       - 'drizzle/migrations/0079_fin_mc_personal_catalog.sql'
+      - 'drizzle/migrations/0082_fin_mc_family_consent.sql'
+      - 'docs/architecture/proposals/FIN_MC_E02_FAMILY_CONSENT_NAO_APLICAR.sql'
       - 'drizzle/migrations/meta/_journal.json'
       - 'docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql'
       - 'src/components/financial/StrategicPositionPanel.tsx'

@@ -575,6 +575,13 @@
       "when": 1797379200001,
       "tag": "0081_sho_f12_historical_terminal_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797379200002,
+      "tag": "0082_fin_mc_family_consent",
+      "breakpoints": true
     }
   ]
 }
