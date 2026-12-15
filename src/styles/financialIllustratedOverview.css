@@ -123,3 +123,32 @@
     border-radius: 16px;
   }
 }
+
+/* FIN-UX09: operacionalização da tela inicial, mantendo identidade FIN-UX05.3.
+ * Não afeta mobile; nenhuma cor ou componente base é redefinido.
+ */
+@media (min-width: 768px) {
+  .finux09-priority { padding: 16px 18px; }
+  .finux09-priority .finux05-card-heading { margin-bottom: 9px; }
+  .finux09-priority-cards { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:10px; }
+  .finux09-priority-cards > div { min-width:0; display:flex; align-items:center; gap:8px; padding:11px; border:1px solid #e1eaf6; border-radius:13px; background:#f8fbff; color:#45617e; font-size:12px; }
+  .finux09-priority-cards strong { margin-left:auto; font-size:20px; font-variant-numeric:tabular-nums; font-weight:760; color:#21334d; }
+  .finux09-priority-dot { display:block; flex:none; width:9px; height:9px; border-radius:50%; background:#7c9fd7; }
+  .finux09-priority-dot.overdue { background:#e86b67; }
+  .finux09-priority-dot.today { background:#edaf48; }
+  .finux09-priority-dot.next { background:#1b87dd; }
+  .finux09-entry-link { display:block; text-align:left; width:100%; padding:5px 6px; margin:-5px -6px; border-radius:8px; background:transparent; }
+  .finux09-entry-link:hover, .finux09-entry-link:focus-visible { background:#edf5ff; outline-offset:2px; }
+  .finux09-entry-link strong { display:block; font-size:12px; font-weight:650; overflow-wrap:anywhere; }
+  .finux09-entry-link small { display:block; margin-top:4px; color:#687a93; font-size:10px; }
+  .finux09-timeline { padding-top:5px; }
+  .finux09-manage-grid { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap:7px; }
+  .finux09-manage-grid button { height:auto; min-height:55px; white-space:normal; border:1px solid #dbe6f6; border-radius:12px; color:#174ea6; background:#f7fbff; padding:9px; font-size:11px; justify-content:flex-start; gap:8px; text-align:left; }
+  .finux09-manage-grid button:hover { background:#eaf3ff; }
+  .finux09-manage-grid button svg { width:17px; height:17px; flex:none; }
+  .finux09-charts summary { border-radius:10px; padding:2px 0; }
+  .finux09-charts summary:hover { color:#0e5cbf; }
+}
+@media (min-width: 768px) and (max-width: 980px) {
+  .finux09-priority-cards { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
