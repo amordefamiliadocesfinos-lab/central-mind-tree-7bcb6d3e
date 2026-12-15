@@ -373,23 +373,6 @@ BEGIN
  IF public.read_shopee_cycle_observation(a,l,2,'label') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'intake') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'ship') IS NULL
  THEN RAISE EXCEPTION 'fresh observation unavailable'; END IF;
  RESET ROLE;
- SET LOCAL ROLE service_role;
- x:=public.r01_inspection_candidate(a,l,2);
- IF x IS NULL OR x->'observation' IS DISTINCT FROM public.read_shopee_cycle_observation(a,l,2,'intake')
- OR x->'policy' IS DISTINCT FROM public.read_shopee_cycle_policy(a)
- OR x->'candidate'->>'order_sn' IS DISTINCT FROM sn
- OR public.r01_inspection_candidate(a,gen_random_uuid(),2) IS NOT NULL
- OR public.r01_inspection_candidate(a,l,1) IS NOT NULL
- OR public.r01_inspection_candidate(gen_random_uuid(),l,2) IS NOT NULL
- THEN RAISE EXCEPTION 'R01 candidate parity or identity failed'; END IF;
- RESET ROLE;
- IF has_function_privilege('anon','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
- OR has_function_privilege('authenticated','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
- OR NOT has_function_privilege('service_role','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
- THEN RAISE EXCEPTION 'R01 ACL failed'; END IF;
- UPDATE public.shopee_cycle_orders SET state='blocked' WHERE channel_account_id=a AND order_sn=sn;
- IF public.r01_inspection_candidate(a,l,2) IS NOT NULL THEN RAISE EXCEPTION 'R01 blocked candidate admitted'; END IF;
- UPDATE public.shopee_cycle_orders SET state='pending' WHERE channel_account_id=a AND order_sn=sn;
  UPDATE public.shopee_cycle_observations SET response_received_at=clock_timestamp()-interval '35 seconds' WHERE id=obs;
  SET LOCAL ROLE service_role;
  IF public.read_shopee_cycle_observation(a,l,2,'label')->>'observation_id' IS DISTINCT FROM obs::text
@@ -476,6 +459,23 @@ BEGIN
  IF public.read_shopee_cycle_observation(a,l,2,'label') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'intake') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'ship') IS NULL
  THEN RAISE EXCEPTION 'fresh observation unavailable'; END IF;
  RESET ROLE;
+ SET LOCAL ROLE service_role;
+ x:=public.r01_inspection_candidate(a,l,2);
+ IF x IS NULL OR x->'observation' IS DISTINCT FROM public.read_shopee_cycle_observation(a,l,2,'intake')
+ OR x->'policy' IS DISTINCT FROM public.read_shopee_cycle_policy(a)
+ OR x->'candidate'->>'order_sn' IS DISTINCT FROM sn
+ OR public.r01_inspection_candidate(a,gen_random_uuid(),2) IS NOT NULL
+ OR public.r01_inspection_candidate(a,l,1) IS NOT NULL
+ OR public.r01_inspection_candidate(gen_random_uuid(),l,2) IS NOT NULL
+ THEN RAISE EXCEPTION 'R01 candidate parity or identity failed'; END IF;
+ RESET ROLE;
+ IF has_function_privilege('anon','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
+ OR has_function_privilege('authenticated','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
+ THEN RAISE EXCEPTION 'R01 ACL failed'; END IF;
+ UPDATE public.shopee_cycle_orders SET state='blocked' WHERE channel_account_id=a AND order_sn=sn;
+ IF public.r01_inspection_candidate(a,l,2) IS NOT NULL THEN RAISE EXCEPTION 'R01 blocked candidate admitted'; END IF;
+ UPDATE public.shopee_cycle_orders SET state='pending' WHERE channel_account_id=a AND order_sn=sn;
  UPDATE public.shopee_cycle_observations SET response_received_at=clock_timestamp()-interval '35 seconds' WHERE id=obs;
  SET LOCAL ROLE service_role;
  IF public.read_shopee_cycle_observation(a,l,2,'label')->>'observation_id' IS DISTINCT FROM obs::text
