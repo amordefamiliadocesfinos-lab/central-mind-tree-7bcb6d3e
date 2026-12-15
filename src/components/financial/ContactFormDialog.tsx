@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
-import { Calendar } from '@/components/ui/calendar';
+import { FinancialDateCalendar } from './FinancialDateCalendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Select,
@@ -962,7 +962,7 @@ export function ContactFormDialog({
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent className="w-auto p-0">
-                        <Calendar mode="single" selected={form.customer_since ? parseISO(form.customer_since) : undefined} onSelect={(date) => updateField('customer_since', date?.toISOString().split('T')[0])} locale={ptBR} className="pointer-events-auto" />
+                        <FinancialDateCalendar mode="single" selected={form.customer_since ? parseISO(form.customer_since) : undefined} onSelect={(date) => updateField('customer_since', date?.toISOString().split('T')[0])} locale={ptBR} className="pointer-events-auto" />
                       </PopoverContent>
                     </Popover>
                   </div>
@@ -1037,7 +1037,7 @@ export function ContactFormDialog({
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent className="w-auto p-0">
-                        <Calendar mode="single" selected={form.next_visit ? parseISO(form.next_visit) : undefined} onSelect={(date) => updateField('next_visit', date?.toISOString().split('T')[0])} locale={ptBR} className="pointer-events-auto" />
+                        <FinancialDateCalendar mode="single" selected={form.next_visit ? parseISO(form.next_visit) : undefined} onSelect={(date) => updateField('next_visit', date?.toISOString().split('T')[0])} locale={ptBR} className="pointer-events-auto" />
                       </PopoverContent>
                     </Popover>
                   </div>
@@ -1167,7 +1167,7 @@ export function ContactFormDialog({
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent className="w-auto p-0">
-                        <Calendar mode="single" selected={form.birth_date ? parseISO(form.birth_date) : undefined} onSelect={(date) => updateField('birth_date', date?.toISOString().split('T')[0])} locale={ptBR} className="pointer-events-auto" />
+                        <FinancialDateCalendar mode="single" selected={form.birth_date ? parseISO(form.birth_date) : undefined} onSelect={(date) => updateField('birth_date', date?.toISOString().split('T')[0])} locale={ptBR} className="pointer-events-auto" />
                       </PopoverContent>
                     </Popover>
                   </div>
