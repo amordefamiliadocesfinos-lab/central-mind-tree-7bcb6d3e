@@ -1,3 +1,4 @@
+import '@/styles/financialNucleoDesktop.css';
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
@@ -121,23 +122,23 @@ function BusinessFinanceiro() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="financeiro-nucleo min-h-screen bg-[#f6f9ff] text-[#202124]">
       <MobileHeader title="Financeiro" showBack />
 
-      <div className="container mx-auto p-4 space-y-4">
-        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 md:p-4" aria-label="Início do Financeiro">
+      <main className="financeiro-nucleo-main mx-auto max-w-[1580px] space-y-4 px-4 py-5">
+        <header className="financeiro-nucleo-hero flex flex-wrap items-center justify-between gap-4 rounded-[24px] border border-[#e1e6ee] bg-white p-5 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]" aria-label="Início do Financeiro">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold">Financeiro — visão executiva</h1>
+            <div className="flex items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e8f0fe] text-[#1a73e8]"><Wallet className="h-5 w-5" /></span><div><h1 className="text-2xl font-semibold tracking-tight text-[#202124]">Financeiro</h1><p className="text-xs font-medium text-[#174ea6]">Visão executiva · Painel Central</p></div></div>
             <p className="text-sm text-muted-foreground">Operações, compromissos e análise financeira com fontes distintas.</p>
             <p className="mt-1 text-xs font-medium text-muted-foreground">Financeiro empresarial atual · outros contextos ainda não habilitados</p>
           </div>
-          <Button variant="outline" className="min-h-11" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
+          <Button variant="outline" className="min-h-11 rounded-full border-[#d5dce7] bg-[#e8f0fe] px-5 text-[#174ea6] hover:bg-[#d2e3fc]" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
         </header>
         {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={() => {fetchEntries();fetchAccounts();}}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
 
         {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
-        <section aria-label="Operações rápidas" className="space-y-2">
+        <section aria-label="Operações rápidas" className="financeiro-nucleo-panel space-y-3">
           <h2 className="text-sm font-semibold">Operações do dia a dia</h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('receber')}><TrendingUp className="h-5 w-5 text-emerald-600" /> Receber · nova conta</Button>
@@ -156,7 +157,7 @@ function BusinessFinanceiro() {
           </details>
         </section>
         {/* Filtro temporal sempre visível; filtros operacionais avançados sob demanda. */}
-        <section aria-label="Período e filtros financeiros" className="space-y-2">
+        <section aria-label="Período e filtros financeiros" className="financeiro-nucleo-filter-panel space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">Período</span>
           <Popover>
@@ -237,21 +238,21 @@ function BusinessFinanceiro() {
         <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => {fetchEntries();fetchAccounts();}} onOpenAccounts={()=>{setSettlementOpen(false);setActiveTab('contas');}} onInspectReceipt={initial=>{setReceiptInitial(initial);setSettlementOpen(false);setReceiptAssistOpen(true);}} />
 
         {readError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{readError} <Button variant="outline" size="sm" onClick={()=>fetchEntries()}>Consultar novamente</Button></div>}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
-          <nav aria-label="Navegar no Financeiro por finalidade" className="rounded-xl border bg-card p-3 space-y-2">
-            <h2 className="text-sm font-semibold">O que você precisa fazer?</h2>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <Button type="button" variant={activeTab === "dashboard" ? "default" : "outline"} aria-pressed={activeTab === "dashboard"} onClick={() => setActiveTab("dashboard")} className="min-h-11 justify-start gap-2"><LayoutDashboard className="h-4 w-4"/> Visão geral</Button>
-              <Button type="button" variant={activeTab === "receber" ? "default" : "outline"} aria-pressed={activeTab === "receber"} onClick={() => setActiveTab("receber")} className="min-h-11 justify-start gap-2"><TrendingUp className="h-4 w-4"/> Lançamentos a receber</Button>
-              <Button type="button" variant={activeTab === "pagar" ? "default" : "outline"} aria-pressed={activeTab === "pagar"} onClick={() => setActiveTab("pagar")} className="min-h-11 justify-start gap-2"><TrendingDown className="h-4 w-4"/> Lançamentos a pagar</Button>
-              <Button type="button" variant={activeTab === "contas" ? "default" : "outline"} aria-pressed={activeTab === "contas"} onClick={() => setActiveTab("contas")} className="min-h-11 justify-start gap-2"><Wallet className="h-4 w-4"/> Caixas e bancos</Button>
-              <Button type="button" variant="outline" onClick={() => setImporterOpen(true)} className="min-h-11 justify-start gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
-              <Button type="button" variant="outline" onClick={() => setIntegrityOpen(true)} className="min-h-11 justify-start gap-2"><FileText className="h-4 w-4"/> Conferir integridade e integrações</Button>
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="financeiro-nucleo-tabs space-y-3">
+          <nav aria-label="Navegar no Financeiro por finalidade" className="financeiro-nucleo-nav rounded-[22px] border border-[#e1e6ee] bg-white p-4 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.22)] space-y-3">
+            <h2 className="text-sm font-semibold text-[#202124]">Áreas do Financeiro</h2>
+            <div className="financeiro-nucleo-nav-grid grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <Button type="button" variant={activeTab === "dashboard" ? "default" : "outline"} aria-pressed={activeTab === "dashboard"} onClick={() => setActiveTab("dashboard")} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><LayoutDashboard className="h-4 w-4"/> Visão geral</Button>
+              <Button type="button" variant={activeTab === "receber" ? "default" : "outline"} aria-pressed={activeTab === "receber"} onClick={() => setActiveTab("receber")} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><TrendingUp className="h-4 w-4"/> Lançamentos a receber</Button>
+              <Button type="button" variant={activeTab === "pagar" ? "default" : "outline"} aria-pressed={activeTab === "pagar"} onClick={() => setActiveTab("pagar")} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><TrendingDown className="h-4 w-4"/> Lançamentos a pagar</Button>
+              <Button type="button" variant={activeTab === "contas" ? "default" : "outline"} aria-pressed={activeTab === "contas"} onClick={() => setActiveTab("contas")} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><Wallet className="h-4 w-4"/> Caixas e bancos</Button>
+              <Button type="button" variant="outline" onClick={() => setImporterOpen(true)} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
+              <Button type="button" variant="outline" onClick={() => setIntegrityOpen(true)} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><FileText className="h-4 w-4"/> Conferir integridade e integrações</Button>
             </div>
             <p className="text-xs text-muted-foreground">Cartões de crédito e contas bancárias: acessos frequentes acima. Importação e conferência mantêm suas validações existentes.</p>
           </nav>
-          <details className="rounded-lg border bg-card">
-            <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Todas as áreas: notas fiscais, cadastros, valores e Motor Shopee</summary>
+          <details className="financeiro-nucleo-all-areas rounded-2xl border border-[#e1e6ee] bg-white">
+            <summary className="cursor-pointer p-3 text-sm font-medium text-[#174ea6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8]">Todas as áreas: notas fiscais, cadastros, valores e Motor Shopee</summary>
           <div className="border-t p-2">
           <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
             <TabsTrigger value="dashboard" className="gap-2">
@@ -400,6 +401,6 @@ function BusinessFinanceiro() {
           </TabsContent>
         </Tabs>
       </div>
-    </div>
+    </main>
   );
 }
