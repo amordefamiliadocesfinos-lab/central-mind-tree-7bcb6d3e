@@ -32,21 +32,21 @@ BEGIN
  IF (public.fin_mc_family_cash_position_v1(family)->>'registered_cash')::numeric<>220.70 THEN RAISE EXCEPTION 'share revocation failed'; END IF;
 END $$;
 -- Revoke membership and ensure a subsequent invitation cannot restore old sharing.
-DO $ BEGIN
+DO $$ BEGIN
  PERFORM public.fin_mc_family_share_cash_v1('10000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000003',true);
-END $;
+END $$;
 SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
-DO $ BEGIN
+DO $$ BEGIN
  PERFORM public.fin_mc_family_remove_v1('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001');
  IF (public.fin_mc_family_cash_position_v1('10000000-0000-4000-8000-000000000002')->>'registered_cash')::numeric<>220.70 THEN RAISE EXCEPTION 'removed member cash still visible'; END IF;
  PERFORM public.fin_mc_family_invite_v1('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001');
  PERFORM public.fin_mc_family_remove_v1('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000001');
-END $;
+END $$;
 SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000001',true);
-DO $ BEGIN
+DO $$ BEGIN
  BEGIN PERFORM public.fin_mc_family_accept_v1('10000000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'cancelled invite accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM public.fin_mc_family_cash_position_v1('10000000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'removed member still authorized'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-END $;
+END $$;
 SELECT set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN
  BEGIN PERFORM public.fin_mc_family_cash_position_v1('10000000-0000-4000-8000-000000000002'); RAISE EXCEPTION 'OAuth access accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
