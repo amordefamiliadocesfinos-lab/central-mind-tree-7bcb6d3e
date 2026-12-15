@@ -230,8 +230,23 @@ export default function Financeiro() {
         <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => {fetchEntries();fetchAccounts();}} onOpenAccounts={()=>{setSettlementOpen(false);setActiveTab('contas');}} onInspectReceipt={initial=>{setReceiptInitial(initial);setSettlementOpen(false);setReceiptAssistOpen(true);}} />
 
         {readError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{readError} <Button variant="outline" size="sm" onClick={()=>fetchEntries()}>Consultar novamente</Button></div>}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-          <TabsList className={cn("grid w-full", isMobile ? "grid-cols-3" : "grid-cols-9")}>
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
+          <nav aria-label="Navegar no Financeiro por finalidade" className="rounded-xl border bg-card p-3 space-y-2">
+            <h2 className="text-sm font-semibold">O que você precisa fazer?</h2>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <Button type="button" variant={activeTab === "dashboard" ? "default" : "outline"} aria-pressed={activeTab === "dashboard"} onClick={() => setActiveTab("dashboard")} className="min-h-11 justify-start gap-2"><LayoutDashboard className="h-4 w-4"/> Visão geral</Button>
+              <Button type="button" variant={activeTab === "receber" ? "default" : "outline"} aria-pressed={activeTab === "receber"} onClick={() => setActiveTab("receber")} className="min-h-11 justify-start gap-2"><TrendingUp className="h-4 w-4"/> Lançamentos a receber</Button>
+              <Button type="button" variant={activeTab === "pagar" ? "default" : "outline"} aria-pressed={activeTab === "pagar"} onClick={() => setActiveTab("pagar")} className="min-h-11 justify-start gap-2"><TrendingDown className="h-4 w-4"/> Lançamentos a pagar</Button>
+              <Button type="button" variant={activeTab === "contas" ? "default" : "outline"} aria-pressed={activeTab === "contas"} onClick={() => setActiveTab("contas")} className="min-h-11 justify-start gap-2"><Wallet className="h-4 w-4"/> Caixas e bancos</Button>
+              <Button type="button" variant="outline" onClick={() => setImporterOpen(true)} className="min-h-11 justify-start gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
+              <Button type="button" variant="outline" onClick={() => setIntegrityOpen(true)} className="min-h-11 justify-start gap-2"><FileText className="h-4 w-4"/> Conferir integridade e integrações</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Cartões de crédito e contas bancárias: acessos frequentes acima. Importação e conferência mantêm suas validações existentes.</p>
+          </nav>
+          <details className="rounded-lg border bg-card">
+            <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Todas as áreas: notas fiscais, cadastros, valores e Motor Shopee</summary>
+          <div className="border-t p-2">
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
             <TabsTrigger value="dashboard" className="gap-2">
               <LayoutDashboard className="h-4 w-4" />
               {!isMobile && "Dashboard"}
@@ -273,6 +288,8 @@ export default function Financeiro() {
               </>
             )}
           </TabsList>
+          </div>
+          </details>
 
           {isMobile && (
             <TabsList className="grid w-full grid-cols-4">

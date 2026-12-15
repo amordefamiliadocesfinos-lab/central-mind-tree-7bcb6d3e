@@ -379,13 +379,19 @@ export function MobileFinancialView({
       )}
 
       {section === 'mais' && (
-        <><MaisView onOpen={setSubSection} />
-          <section aria-label="Conferência financeira" className="px-3 space-y-2">
-            <h3 className="text-sm font-semibold">Importação e conferência</h3>
+        <div className="space-y-4 pb-3">
+          <section aria-label="Contas, cartões e cadastros" className="space-y-2">
+            <h2 className="px-3 pt-3 text-sm font-semibold">Contas, cartões e cadastros</h2>
+            <div className="px-3 grid grid-cols-1 gap-2"><CreditCardsManagement/><BankAccountsManagement/></div>
+            <MaisView onOpen={setSubSection} />
+          </section>
+          <section aria-label="Importações e conferência financeira" className="px-3 space-y-2">
+            <h3 className="text-sm font-semibold">Importar e conferir</h3>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setImporterOpen(true)}>Importar extrato / fatura</Button>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setCategoryReviewOpen(true)}>Revisar lançamentos sem categoria</Button>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setIntegrityOpen(true)}>Revisar integridade e integrações</Button>
-          </section></>
+          </section>
+        </div>
       )}
 
       {!loading&&!readError&&(section === 'receber' || section === 'pagar' || section === 'resumo') && (
@@ -740,7 +746,8 @@ function MaisView({ onOpen }: { onOpen: (s: SubSection) => void }) {
     { id: 'categorias', icon: <Tag className="h-5 w-5" />, label: 'Categorias', hint: 'Plano de contas' },
   ];
   return (
-    <div className="p-3 space-y-2">
+    <div className="px-3 space-y-2">
+      <p className="text-xs text-muted-foreground">Selecione um cadastro ou consulta.</p>
       {items.map(i => (
         <button
           key={i.id}
