@@ -99,7 +99,7 @@ export function FinancialPeriodPicker({ startDate, endDate, onChange, className 
               toYear={today.getFullYear()+5}
               locale={ptBR}
               className="pointer-events-auto"
-              classNames={{ months: 'flex flex-col sm:flex-row justify-center gap-3 space-y-0', month: 'space-y-3' }}
+              classNames={{ months: 'flex flex-col sm:flex-row justify-center gap-3 space-y-0', month: 'space-y-3', caption: 'flex justify-center pt-1 relative items-center', caption_label: 'sr-only', caption_dropdowns: 'flex items-center justify-center gap-2', dropdown: 'rounded-md border border-[#d5e2f4] bg-white px-2 py-1 text-xs text-[#174ea6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8]', vhidden: 'sr-only' }}
             />
           </div>
           <div className="flex items-center justify-between gap-2 border-t border-[#e5edf8] pt-3">
