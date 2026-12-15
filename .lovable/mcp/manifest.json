@@ -244,9 +244,10 @@
           "openWorldHint": false
         },
         "inputSchema": {
-          "$schema": "http://json-schema.org/draft-07/schema#",
           "type": "object",
-          "properties": {}
+          "properties": {},
+          "additionalProperties": false,
+          "$schema": "http://json-schema.org/draft-07/schema#"
         },
         "outputSchema": null
       },
@@ -267,7 +268,8 @@
               "format": "uuid"
             },
             "account_id": {
-              "$ref": "#/properties/context_id"
+              "type": "string",
+              "format": "uuid"
             },
             "kind": {
               "type": "string",
@@ -281,7 +283,8 @@
               "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
             },
             "to_date": {
-              "$ref": "#/properties/from_date"
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
             },
             "limit": {
               "type": "integer",
@@ -324,7 +327,8 @@
               "format": "uuid"
             },
             "account_id": {
-              "$ref": "#/properties/context_id"
+              "type": "string",
+              "format": "uuid"
             },
             "kind": {
               "type": "string",
@@ -352,6 +356,8 @@
             },
             "rows": {
               "type": "array",
+              "minItems": 1,
+              "maxItems": 300,
               "items": {
                 "type": "object",
                 "properties": {
@@ -381,10 +387,12 @@
                     "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                   },
                   "due_date": {
-                    "$ref": "#/properties/rows/items/properties/movement_date"
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
                   },
                   "category_id": {
-                    "$ref": "#/properties/context_id"
+                    "type": "string",
+                    "format": "uuid"
                   }
                 },
                 "required": [
@@ -396,9 +404,7 @@
                   "due_date"
                 ],
                 "additionalProperties": false
-              },
-              "minItems": 1,
-              "maxItems": 300
+              }
             }
           },
           "required": [
@@ -433,7 +439,8 @@
               "format": "uuid"
             },
             "account_id": {
-              "$ref": "#/properties/context_id"
+              "type": "string",
+              "format": "uuid"
             },
             "file_name": {
               "type": "string",
@@ -460,7 +467,8 @@
               ]
             },
             "target_id": {
-              "$ref": "#/properties/context_id"
+              "type": "string",
+              "format": "uuid"
             },
             "external_id": {
               "type": "string",
