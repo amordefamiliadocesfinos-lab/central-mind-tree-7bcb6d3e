@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { createMcpUserClient, McpConfigError } from "../supabaseUserClient";
 import { defineTool, type ToolContext } from "@lovable.dev/mcp-js";
 import { z } from "zod";
 
@@ -51,14 +51,8 @@ type Rpc =
 async function invoke(ctx: ToolContext, name: Rpc, args: Record<string, unknown> = {}) {
   if (!ctx.isAuthenticated()) return fail("Acesso financeiro não autenticado.");
   try {
-    const url = process.env.SUPABASE_URL,
-      key = process.env.SUPABASE_PUBLISHABLE_KEY;
-    if (!url || !key) return fail("Canal financeiro indisponível.");
     const token = ctx.getToken();
-    const client = createClient(url, key, {
-      global: { headers: { Authorization: "Bearer " + token } },
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
+    const client = createMcpUserClient(ctx);
     const { data: identity, error: authError } = await client.auth.getUser(token);
     if (authError || !identity.user || identity.user.is_anonymous) return fail("Identidade financeira não autorizada.");
     const { data, error } = await client.rpc(name, args);
@@ -72,7 +66,8 @@ async function invoke(ctx: ToolContext, name: Rpc, args: Record<string, unknown>
     }
     if (!data || typeof data !== "object" || Array.isArray(data)) return fail("Resposta financeira não confirmada.");
     return { content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data };
-  } catch {
+  } catch (error) {
+    if (error instanceof McpConfigError) return fail("Canal financeiro indisponível.");
     return fail("Canal financeiro indisponível. Nenhuma conclusão de registro pode ser assumida.");
   }
 }
