@@ -66,6 +66,7 @@ BEGIN
    'order_sn',sn,'create_time',cut+1,'order_status',CASE i WHEN 3 THEN 'READY_TO_SHIP' WHEN 5 THEN 'SHIPPED' ELSE 'PROCESSED' END,'split_up',false,
    'package_list',jsonb_build_array(jsonb_build_object('package_number',CASE i WHEN 2 THEN 'PKG2' ELSE 'PKG1' END,
    'logistics_status',CASE i WHEN 3 THEN 'LOGISTICS_READY' WHEN 5 THEN 'LOGISTICS_PICKUP_DONE' ELSE 'LOGISTICS_REQUEST_CREATED' END))))));
+  payload:=payload||jsonb_build_object('request_id','ip78_discovery_'||sn);
   ph:=encode(sha256(convert_to(payload::text,'UTF8')),'hex');
   INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
    VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,clock_timestamp(),payload) RETURNING id INTO raw;
