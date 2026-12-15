@@ -27,6 +27,7 @@ import { useUndoRedoContext } from "@/contexts/UndoRedoContext";
 import { useNotifications } from "@/hooks/useNotifications";
 import { cn } from "@/lib/utils";
 import { CRM_GLOBAL_ENTRY_PATH, isGlobalNavigationItemActive } from "@/lib/crm/crmGlobalNavigation";
+import { financialGlobalDestination, isFinancialCentral } from "@/lib/financial/financialNavigation";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useLinesMode } from "@/contexts/LinesModeContext";
 import { CollaboratorsPanel } from "./CollaboratorsPanel";
@@ -611,7 +612,7 @@ export function GlobalFooterBar() {
 
   // FIN-UX03: a barra financeira mobile ocupa o rodapé. Oferecer acesso
   // explícito à navegação global, sem interceptar os controles locais.
-  const financeMobileRoute = isMobile && location.pathname === "/financeiro";
+  const financeMobileRoute = isMobile && location.pathname === "/financeiro" && !isFinancialCentral(location.search);
   if (financeMobileRoute && !financeGlobalOpen) {
     return (
       <Button
@@ -841,7 +842,7 @@ export function GlobalFooterBar() {
                       active && "bg-secondary"
                     )}
                   >
-                    <Link to={item.path} aria-label={item.label}>
+                    <Link to={financialGlobalDestination(item.path)} aria-label={item.label}>
                       <Icon className="h-4 w-4 shrink-0" />
                       <span className={cn(FOOTER_NAV_LABEL_CLASS, FOOTER_MOBILE_LABEL_CLASS)}>{item.shortLabel}</span>
                     </Link>
@@ -872,7 +873,7 @@ export function GlobalFooterBar() {
                     const Icon = item.icon;
                     return (
                       <DropdownMenuItem key={item.path} asChild>
-                        <Link to={item.path} className="flex items-center gap-2 w-full">
+                        <Link to={financialGlobalDestination(item.path)} className="flex items-center gap-2 w-full">
                           <Icon className="h-4 w-4" />
                           <span>{item.label}</span>
                         </Link>
@@ -911,7 +912,7 @@ export function GlobalFooterBar() {
                           active && "bg-secondary"
                         )}
                       >
-                        <Link to={item.path}>
+                        <Link to={financialGlobalDestination(item.path)}>
                           <Icon className="h-4 w-4" />
                           <span className={cn(FOOTER_NAV_LABEL_CLASS, "ml-1.5")}>{item.shortLabel}</span>
                         </Link>
@@ -944,7 +945,7 @@ export function GlobalFooterBar() {
                     const Icon = item.icon;
                     return (
                       <DropdownMenuItem key={item.path} asChild>
-                        <Link to={item.path} className="flex items-center gap-2 w-full">
+                        <Link to={financialGlobalDestination(item.path)} className="flex items-center gap-2 w-full">
                           <Icon className="h-4 w-4" />
                           <span>{item.label}</span>
                         </Link>

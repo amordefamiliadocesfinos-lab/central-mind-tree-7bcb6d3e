@@ -4,7 +4,8 @@ import { FinancialIllustratedOverview } from '@/components/financial/FinancialIl
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { FINANCE_CENTRAL_PATH, isFinancialCentral } from '@/lib/financial/financialNavigation';
 import FinancialContextCentral from './FinancialContextCentral';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -40,7 +41,7 @@ import { MarketplaceSettlementDialog } from '@/components/financial/MarketplaceS
 import { useIsMobile } from '@/hooks/use-mobile';
 export default function Financeiro() {
   const [params] = useSearchParams();
-  return params.get('central') === '1' ? <FinancialContextCentral /> : <BusinessFinanceiro />;
+  return isFinancialCentral(params.toString()) ? <FinancialContextCentral /> : <BusinessFinanceiro />;
 }
 
 function BusinessFinanceiro() {
@@ -125,14 +126,15 @@ function BusinessFinanceiro() {
 
   return (
     <div className="financeiro-nucleo min-h-screen bg-[#f6f9ff] text-[#202124]">
-      <MobileHeader title="Financeiro" showBack />
+      <MobileHeader title="Financeiro" showBack backTo={FINANCE_CENTRAL_PATH} />
 
       <main className="financeiro-nucleo-main mx-auto max-w-[1580px] space-y-4 px-4 py-5">
         <header className="financeiro-nucleo-hero finux05-hero flex flex-wrap items-center justify-between gap-4 rounded-[24px] border border-[#e1e6ee] bg-white p-5 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]" aria-label="Início do Financeiro">
           <div className="min-w-0">
             <div className="flex items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e8f0fe] text-[#1a73e8]"><Wallet className="h-5 w-5" /></span><div><h1 className="text-2xl font-semibold tracking-tight text-[#202124]">Financeiro</h1><p className="text-xs font-medium text-[#174ea6]">Visão executiva · Painel Central</p></div></div>
             <p className="text-sm text-muted-foreground">Recebimentos, pagamentos e compromissos em uma visão clara, ilustrativa e operacional.</p>
-            <p className="mt-1 text-xs font-medium text-muted-foreground">Financeiro empresarial atual · outros contextos ainda não habilitados</p>
+            <p className="mt-1 text-xs font-medium text-muted-foreground">Amor de Família · Financeiro empresarial</p>
+            <Link to={FINANCE_CENTRAL_PATH} className="mt-2 inline-flex text-sm font-medium text-[#174ea6] underline underline-offset-4">Trocar operação · Central Financeira</Link>
           </div>
           <div className="finux05-hero-right"><div className="finux05-hero-art" aria-hidden="true"><span className="finux05-hero-bubble one"><Coins size={27}/></span><span className="finux05-hero-bubble two"><BarChart3 size={47}/></span><span className="finux05-hero-bubble three"><BadgeCheck size={28}/></span><span className="finux05-hero-spark"><Sparkles size={22}/></span></div><Button variant="outline" className="min-h-11 rounded-full border-[#d5dce7] bg-white px-5 text-[#174ea6] hover:bg-[#e8f0fe]" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button></div>
         </header>
