@@ -355,7 +355,10 @@ var financialContextReferences = defineTool7({
   name: "financial_context_references",
   title: "Contas autorizadas do Financeiro Multicontexto",
   description: "Consulta somente contextos, contas e categorias delegados ao conector OAuth. N\xE3o inclui a opera\xE7\xE3o empresarial G3.",
-  inputSchema: {},
+  // SDK 0.20.0 converts a truly empty raw shape via its open-object fallback.
+  // An optional never field has no valid JSON value: with additionalProperties
+  // false, the only accepted JSON object is still {}. Native CI proves parity.
+  inputSchema: { __no_arguments: z7.never().optional() },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async (_input, ctx) => invoke(ctx, "fin_mc_oauth_references_v1")
 });
