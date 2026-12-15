@@ -13,6 +13,18 @@ function renderMessage(message: Record<string, any>) {
     const value = message.interactive ?? {};
     return { type, content: String(value.button_reply?.title ?? value.list_reply?.title ?? 'Resposta interativa') };
   }
+  if (type === 'system') {
+    const body = typeof message.system?.body === 'string' ? message.system.body.trim() : '';
+    return { type, content: body || 'Mensagem não suportada' };
+  }
+  if (type === 'order') {
+    const order = message.order ?? {};
+    const body = typeof order.text === 'string' ? order.text.trim() : '';
+    const items = Array.isArray(order.product_items) ? order.product_items.filter((item: any) =>
+      typeof item?.product_retailer_id === 'string' && ['number', 'string'].includes(typeof item.quantity))
+      .map((item: any) => 'Item ' + item.product_retailer_id + ' · quantidade: ' + item.quantity) : [];
+    return { type, content: [body, ...items].filter(Boolean).join('\n') || 'Mensagem não suportada' };
+  }
   const labels: Record<string, string> = {
     audio: 'Áudio recebido', image: 'Imagem recebida', video: 'Vídeo recebido', document: 'Documento recebido',
     sticker: 'Figurinha recebida', location: 'Localização recebida', contacts: 'Contato recebido', reaction: 'Reação recebida',

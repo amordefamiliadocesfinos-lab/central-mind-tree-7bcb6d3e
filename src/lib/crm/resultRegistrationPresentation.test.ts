@@ -1,4 +1,4 @@
-import { formatCrmResultNextActionDate, getCrmResultScheduledFor } from './resultRegistrationPresentation';
+import { formatCrmResultNextActionDate, getCrmResultScheduledFor, filterCrmResultsKeepingSelection, isCanonicalCrmResultCode, resolveCrmAttendanceOpenRequest } from './resultRegistrationPresentation';
 import { formatCrmSaleFeedback } from './saleFeedback';
 import { filterCrmResults } from './resultSearch';
 import { CRM_CANONICAL_RESULTS } from './canonical/results';
@@ -41,3 +41,18 @@ const c1Paid = formatCrmSaleFeedback({ paymentStatus: 'pago', documentsTotal: 0,
 assert(c1Paid.includes('marcado como pago') && !c1Paid.includes('documentos'),
   'C1: status pago vem do formulário, sem comprovação de liquidação.');
 console.log('resultRegistrationPresentation.test: OK');
+
+const selected032 = 'CRM-RES-032';
+assert(filterCrmResultsKeepingSelection(CRM_CANONICAL_RESULTS, '032', selected032).some(r => r.code === selected032), 'RR04: busca por código mantém seleção 032');
+assert(filterCrmResultsKeepingSelection(CRM_CANONICAL_RESULTS, 'zzzzzz', selected032).map(r => r.code).join() === selected032, 'RR04: filtro sem correspondência mantém opção selecionada');
+assert(filterCrmResultsKeepingSelection(CRM_CANONICAL_RESULTS, '022', selected032).some(r => r.code === 'CRM-RES-022') && filterCrmResultsKeepingSelection(CRM_CANONICAL_RESULTS, '022', selected032).some(r => r.code === selected032), 'RR04: pesquisar outro resultado sem apagar seleção');
+assert(filterCrmResultsKeepingSelection(CRM_CANONICAL_RESULTS, '', selected032).length === 33, 'RR04: catálogo completo permanece');
+assert(!isCanonicalCrmResultCode('') && !isCanonicalCrmResultCode('CRM-RES-034') && isCanonicalCrmResultCode(selected032), 'RR04: só código canônico aceito');
+const request = { mode:'outcome' as const, id:1, contextKey:'a|c', presetResultCode:selected032 };
+const idle = { request, contextKey:'a|c', activeMode:null, blocked:false };
+assert(resolveCrmAttendanceOpenRequest(idle)?.resultCode === selected032 && resolveCrmAttendanceOpenRequest(idle)?.selectionOrigin === 'assistant_prefill_confirmed', 'RR04: sugestão explícita e escopada apenas preenche');
+assert(resolveCrmAttendanceOpenRequest({...idle,activeMode:'outcome'}) === null && resolveCrmAttendanceOpenRequest({...idle,activeMode:'snooze'}) === null, 'RR04: atalho concorrente não sobrescreve formulário ativo');
+assert(resolveCrmAttendanceOpenRequest({...idle,contextKey:'b|d'}) === null, 'RR04: outra conversa não recebe sugestão antiga');
+assert(resolveCrmAttendanceOpenRequest({...idle,blocked:true}) === null, 'RR04: operação bloqueada não abre formulário novo');
+assert(resolveCrmAttendanceOpenRequest({...idle,request:{...request,presetResultCode:'invalid'}}) === null, 'RR04: código inválido não abre formulário');
+assert(resolveCrmAttendanceOpenRequest({...idle,request:{id:2,mode:'snooze',contextKey:'a|c'}})?.mode === 'snooze', 'RR04: preservar adiamento sem seleção automática');

@@ -1,3 +1,4 @@
+import { scopeBusinessQuery, businessFinancialRow } from '@/lib/financial/businessContext';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -15,9 +16,13 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { Calendar as CalendarComponent } from '@/components/ui/calendar';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
-import {balanceAdjustment,requirePositiveMoney} from '@/lib/financial/manualMoney';
+import {balanceAdjustment,requirePositiveMoney,moneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {postDirectCash} from '@/lib/financial/directCashPosting';
 import {MovementReviewDialog} from './MovementReviewDialog';
+import {TransferReviewDialog} from './TransferReviewDialog';
+import {requestProtectedOperation} from './ProtectedOperationConnection';
+import {ProtectedOperationRecovery,protectedReferencePresent} from './ProtectedOperationRecovery';
+import {readGr01CutMode,type Gr01CutMode} from '@/lib/financial/protectedOperationView';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency, cn } from '@/lib/utils';
@@ -68,6 +73,8 @@ interface MovementWithDetails {
   account?: { id: string; name: string; type: string } | null;
 }
 
+// Normalize only insignificant decimal scale, never round historical amounts.
+const invoiceDecimal=(v:unknown)=>String(v).replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
 const accountTypeIcons: Record<string, React.ReactNode> = {
   caixa: <Wallet className="h-4 w-4" />,
   banco: <Building2 className="h-4 w-4" />,
@@ -87,7 +94,20 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const invoiceBusy=useRef(false);
   const [transferSubmitting,setTransferSubmitting]=useState(false);
   const [transferReview,setTransferReview]=useState(false);
+  const [transferReference,setTransferReference]=useState('');
+  const [transferAuditOpen,setTransferAuditOpen]=useState(false);
+  const [transferAuditFilter,setTransferAuditFilter]=useState('');
   const [invoiceReview,setInvoiceReview]=useState(false);
+  const [protectedRevision,setProtectedRevision]=useState(0);
+  const [cutMode,setCutMode]=useState<Gr01CutMode>('unknown');
+  const protectedCut=cutMode==='active';
+  const cutBlocked=cutMode==='paused'||cutMode==='unknown';
+  const consultCut=async()=>{
+    try{const {data,error}=await (supabase.rpc as any)('fin_gr01_cut_status_v1');
+      const mode=readGr01CutMode(data,error,import.meta.env.VITE_FIN_PROTECTED_OPERATIONS==='true');setCutMode(mode);return mode;
+    }catch{setCutMode('unknown');return 'unknown' as const;}
+  };
+  const refreshProtected=()=>{setProtectedRevision(n=>n+1);refreshAfterChange();};
   useEffect(() => {
     if (quickTransfer) {
       setTransferDialogOpen(true);
@@ -95,12 +115,21 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     }
   }, [quickTransfer]);
   const [payInvoiceDialogOpen, setPayInvoiceDialogOpen] = useState(false);
+  useEffect(()=>{if(transferDialogOpen||payInvoiceDialogOpen)void consultCut();},[transferDialogOpen,payInvoiceDialogOpen,protectedRevision]);
   const [payInvoiceCardId, setPayInvoiceCardId] = useState<string>('');
   const [payInvoiceBankId, setPayInvoiceBankId] = useState<string>('');
   const [payInvoiceDate, setPayInvoiceDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [payInvoiceStart, setPayInvoiceStart] = useState<string>(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [payInvoiceEnd, setPayInvoiceEnd] = useState<string>(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
-  const [payInvoiceEntries, setPayInvoiceEntries] = useState<Array<{ id: string; description: string; due_date: string; value: number; value_paid: number; selected: boolean }>>([]);
+  const [payInvoiceEntries, setPayInvoiceEntries] = useState<Array<{ id: string; description: string; due_date: string; value: string; value_paid: string; remaining: number|null; selected: boolean }>>([]);
+  const invoiceLoad=useRef<AbortController|null>(null);
+  const [invoiceLoaded,setInvoiceLoaded]=useState<{card:string;start:string;end:string}|null>(null);
+  const [invoiceLoadError,setInvoiceLoadError]=useState('');
+  const invoiceCurrent=invoiceLoaded?.card===payInvoiceCardId&&invoiceLoaded?.start===payInvoiceStart&&invoiceLoaded?.end===payInvoiceEnd;
+  const invoiceSelected=payInvoiceEntries.filter(x=>x.selected);
+  const invoiceTotal=invoiceSelected.reduce((n,x)=>n+(x.remaining??0),0);
+  const invoiceSelectionValid=invoiceSelected.length>0&&invoiceSelected.every(x=>x.remaining!==null&&x.remaining>0)&&Number.isSafeInteger(invoiceTotal);
+  useEffect(()=>()=>invoiceLoad.current?.abort(),[]);
   const [payInvoiceLoading, setPayInvoiceLoading] = useState(false);
   const [payInvoiceSubmitting, setPayInvoiceSubmitting] = useState(false);
   const [adjustDialogOpen, setAdjustDialogOpen] = useState(false);
@@ -229,17 +258,17 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     try{
     const rows=await readFinancialPages<MovementWithDetails>(async(from,to)=>{
     
-    let query = supabase
+    let query = scopeBusinessQuery(supabase
       .from('financial_movements')
       .select(`
         *,
-        entry:financial_entries(
+        entry:financial_entries!financial_movements_entry_id_fkey(
           id, type, description, category_id, contact_id, is_conciliated, sales_channel, marketplace_account,
-          category:financial_categories(id, name, color),
+          category:financial_categories!financial_entries_category_id_fkey(id, name, color),
           contact:contacts(id, name)
         ),
-        account:financial_accounts(id, name, type)
-      `,{count:'exact'})
+        account:financial_accounts!financial_movements_account_id_fkey(id, name, type)
+      `,{count:'exact'}))
       .order('movement_date', { ascending: false })
       .order('created_at', { ascending: false }).order('id');
     
@@ -263,9 +292,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   // Fetch categories for filter
   const fetchCategories = async () => {
-    const { data } = await supabase
+    const { data } = await scopeBusinessQuery(supabase
       .from('financial_categories')
-      .select('id, name, type')
+      .select('id, name, type'))
       .eq('is_active', true);
     if (data) setCategories(data);
   };
@@ -416,22 +445,32 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(transferBusy.current||transferReview)return;
-    const value=Number(transferForm.value);
+    if(transferBusy.current||transferReview||protectedReferencePresent('transfer'))return;
+    let value:number;
+    try{value=requirePositiveMoney(transferForm.value)/100;}catch(e){toast({variant:'destructive',title:e instanceof Error?e.message:'Valor inválido.'});return;}
     const from=accounts.find(a=>a.id===transferForm.from_account&&a.is_active&&a.type!=='cartao');
     const to=accounts.find(a=>a.id===transferForm.to_account&&a.is_active&&a.type!=='cartao');
     if(!from||!to||from.id===to.id||!Number.isFinite(value)||value<=0||Math.abs(value*100-Math.round(value*100))>0.000001){
       toast({variant:'destructive',title:'Selecione contas distintas e ativas e um valor positivo em centavos. Para cartões, utilize o pagamento de fatura.'});return;
     }
     transferBusy.current=true;setTransferSubmitting(true);
+    let useProtected=false;
     try {
+      const mode=await consultCut();
+      if(mode==='paused'||mode==='unknown'){toast({variant:'destructive',title:'Operação indisponível',description:'Corte pausado ou não confirmado. Nenhuma gravação realizada.'});return;}
+      useProtected=mode==='active';
       const date=format(new Date(),'yyyy-MM-dd');
       const token=crypto.randomUUID();
+      if(useProtected){
+        await requestProtectedOperation(token,{kind:'transfer',payload:{source_id:from.id,target_id:to.id,value:value.toFixed(2),movement_date:date,note:transferForm.notes}});
+        toast({title:'Solicitação registrada',description:'Aguarde autorização específica e confira a situação. Nenhum lançamento foi confirmado.'});return;
+      }
+      setTransferReference(token);
       const notes='FIN-E3:transfer:'+token+' · '+transferForm.notes;
       const {data,error}=await supabase.from('financial_entries').insert([
         {type:'pagar',description:'Transferência para '+to.name,value,due_date:date,account_id:from.id,notes},
         {type:'receber',description:'Transferência de '+from.name,value,due_date:date,account_id:to.id,notes},
-      ]).select('id,type,account_id');
+      ].map(businessFinancialRow)).select('id,type,account_id');
       if(error)throw error;
       const debit=data?.find(x=>x.type==='pagar'&&x.account_id===from.id);
       const credit=data?.find(x=>x.type==='receber'&&x.account_id===to.id);
@@ -439,18 +478,20 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       const {error:movementError}=await supabase.from('financial_movements').insert([
         {entry_id:debit.id,account_id:from.id,value,movement_date:date,notes},
         {entry_id:credit.id,account_id:to.id,value,movement_date:date,notes},
-      ]);
+      ].map(businessFinancialRow));
       if(movementError)throw movementError;
       toast({title:'Transferência realizada!'});
       setTransferDialogOpen(false);
       setTransferForm({from_account:'',to_account:'',value:'',notes:''});
     }catch(err){
+      if(useProtected){toast({variant:'destructive',title:'Solicitação não confirmada',description:'Consulte a referência preservada. Não envie outra.'});return;}
       setTransferReview(true);
       toast({variant:'destructive',title:'Transferência não confirmada',description:'Confira as duas contas e os lançamentos antes de repetir. Parte da operação pode ter sido gravada.'});
-    }finally{transferBusy.current=false;setTransferSubmitting(false);refreshAfterChange();}
+    }finally{transferBusy.current=false;setTransferSubmitting(false);refreshProtected();}
   };
 
   const openPayInvoiceDialog = () => {
+    invoiceLoad.current?.abort();setInvoiceLoaded(null);setInvoiceLoadError('');setPayInvoiceLoading(false);
     setInvoiceReview(false);
     setPayInvoiceCardId('');
     setPayInvoiceBankId('');
@@ -462,87 +503,116 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   };
 
   const loadInvoiceEntries = async (cardId: string) => {
-    setPayInvoiceCardId(cardId);
-    setPayInvoiceEntries([]);
-    if (!cardId) return;
+    if(invoiceBusy.current)return;
+    invoiceLoad.current?.abort();
+    const controller=new AbortController();invoiceLoad.current=controller;
+    const start=payInvoiceStart,end=payInvoiceEnd;
+    setPayInvoiceCardId(cardId);setPayInvoiceEntries([]);setInvoiceLoaded(null);setInvoiceLoadError('');
+    if(!cardId||!start||!end||start>end){setPayInvoiceLoading(false);setInvoiceLoadError('Selecione um cartão e um período válido.');return;}
     setPayInvoiceLoading(true);
-    const { data, error } = await supabase
-      .from('financial_entries')
-      .select('id, description, due_date, value, value_paid')
-      .eq('account_id', cardId)
-      .eq('type', 'pagar').eq('lifecycle_status','active').eq('is_conciliated',false)
-      .gte('due_date', payInvoiceStart)
-      .lte('due_date', payInvoiceEnd)
-      .order('due_date', { ascending: true });
-    setPayInvoiceLoading(false);
-    if (error) {
-      toast({ variant: 'destructive', title: 'Erro ao carregar compras do cartão' });
-      return;
-    }
-    const open = (data || [])
-      .filter((e: any) => Number(e.value_paid || 0) < Number(e.value || 0))
-      .map((e: any) => ({
-        id: e.id,
-        description: e.description,
-        due_date: e.due_date,
-        value: Number(e.value || 0),
-        value_paid: Number(e.value_paid || 0),
-        selected: true,
-      }));
-    setPayInvoiceEntries(open);
+    try{
+      type Row={id:string;description:string;due_date:string;value:string;value_paid:string};
+      const data=await readFinancialPages<Row>(async(from,to)=>{
+        const q=await scopeBusinessQuery(supabase.from('financial_entries')
+          .select('id,description,due_date,value:value::text,value_paid:value_paid::text',{count:'exact'}))
+          .eq('account_id',cardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).eq('value_supplier_credit',0)
+          .gte('due_date',start).lte('due_date',end).order('due_date').order('id').range(from,to).abortSignal(controller.signal);
+        return {...q,data:q.data as unknown as Row[]|null};
+      },controller.signal);
+      if(controller.signal.aborted)return;
+      const rows=data.map(e=>{
+        const remaining=remainingCents(invoiceDecimal(e.value),invoiceDecimal(e.value_paid));
+        return {...e,remaining,selected:remaining!==null&&remaining>0};
+      }).filter(e=>e.remaining!==0);
+      setPayInvoiceEntries(rows);setInvoiceLoaded({card:cardId,start,end});
+    }catch(err){if(!controller.signal.aborted)setInvoiceLoadError('Não foi possível conferir integralmente as compras. Atualize o período.');}
+    finally{if(!controller.signal.aborted)setPayInvoiceLoading(false);}
   };
 
   const handlePayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(invoiceBusy.current||invoiceReview||payInvoiceLoading)return;
-    if (!payInvoiceDate || !accounts.some(a=>a.id===payInvoiceCardId&&a.is_active&&a.type==='cartao') || !accounts.some(a=>a.id===payInvoiceBankId&&a.is_active&&a.type!=='cartao')) {
-      toast({ variant: 'destructive', title: 'Selecione o cartão e a conta bancária' });
-      return;
+    if(invoiceBusy.current||invoiceReview||payInvoiceLoading||!invoiceCurrent||invoiceLoadError||!invoiceSelectionValid||protectedReferencePresent('invoice'))return;
+    if (!payInvoiceDate || !accounts.some(a=>a.id===payInvoiceCardId&&a.is_active&&a.type==='cartao') || !accounts.some(a=>a.id===payInvoiceBankId&&a.is_active&&['caixa','banco'].includes(a.type))) {
+      toast({variant:'destructive',title:'Selecione o cartão e a conta de pagamento'});return;
     }
-    const selected = payInvoiceEntries.filter(x => x.selected && x.value - x.value_paid > 0);
-    if (!selected.length) {
-      toast({ variant: 'destructive', title: 'Selecione ao menos uma compra' });
-      return;
-    }
+    const selected=invoiceSelected;
+    if(selected.length>500){toast({variant:'destructive',title:'Selecione até 500 compras por pagamento.'});return;}
     invoiceBusy.current=true;setPayInvoiceSubmitting(true);
+    let submitted=false;let useProtected=false;
     try {
-      const {data:current,error:readError}=await supabase.from('financial_entries').select('id,value,value_paid,due_date').in('id',selected.map(s=>s.id)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).gte('due_date',payInvoiceStart).lte('due_date',payInvoiceEnd);
-      if(readError||current?.length!==selected.length||selected.some(s=>{const row=current?.find(r=>r.id===s.id);return !row||Number(row.value)!==s.value||Number(row.value_paid)!==s.value_paid||row.due_date!==s.due_date||Math.abs((s.value-s.value_paid)*100-Math.round((s.value-s.value_paid)*100))>0.000001;}))throw new Error('A fatura mudou ou contém saldo fracionário. Confira as compras antes de pagar.');
-      const cardName = accounts.find(a => a.id === payInvoiceCardId)?.name || 'cartão';
-      const movements = selected.map(s => ({
-        entry_id: s.id,
-        account_id: payInvoiceBankId,
-        value: Math.round((s.value - s.value_paid)*100)/100,
-        movement_date: payInvoiceDate,
-        notes: `Pagamento fatura ${cardName} · compras ${payInvoiceStart} a ${payInvoiceEnd}`,
-      }));
-      const { data: createdMovements, error: movErr } = await supabase.from('financial_movements').insert(movements).select('id');
-      if (movErr) throw movErr;
-
-      // Marca payment_date nas entradas quitadas (o trigger atualiza value_paid)
-      const { error: entryUpdateError } = await supabase
-        .from('financial_entries')
-        .update({ payment_date: payInvoiceDate })
-        .in('id', selected.map(s => s.id));
-      if (entryUpdateError) {
-        // Do not erase recorded cash movements as compensation for a metadata failure.
-        throw entryUpdateError;
+      const mode=await consultCut();
+      if(mode==='paused'||mode==='unknown'){toast({variant:'destructive',title:'Operação indisponível',description:'Corte pausado ou não confirmado. Nenhuma gravação realizada.'});return;}
+      useProtected=mode==='active';
+      const ids=selected.map(s=>s.id);
+      type InvoiceFact={id:string;value:string;value_paid:string;due_date:string;payment_date?:string|null};
+      type InvoiceMovement={id:string;entry_id:string;account_id:string|null;value:string;movement_date:string;notes:string|null};
+      const facts=async()=>{
+        const data:InvoiceFact[]=[];
+        for(let i=0;i<ids.length;i+=50){
+          data.push(...await readFinancialPages<InvoiceFact>(async(from,to)=>{
+            const q=await scopeBusinessQuery(supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,due_date,payment_date',{count:'exact'})).in('id',ids.slice(i,i+50)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).eq('value_supplier_credit',0).order('id').range(from,to);
+            return {...q,data:q.data as unknown as InvoiceFact[]|null};
+          }));
+        }
+        return data;
+      };
+      const movementsFor=async()=>{
+        const data:InvoiceMovement[]=[];
+        for(let i=0;i<ids.length;i+=50){
+          data.push(...await readFinancialPages<InvoiceMovement>(async(from,to)=>{
+            const q=await scopeBusinessQuery(supabase.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes',{count:'exact'})).in('entry_id',ids.slice(i,i+50)).order('id').range(from,to);
+            return {...q,data:q.data as unknown as InvoiceMovement[]|null};
+          }));
+        }
+        return data;
+      };
+      const sums=(rows:InvoiceMovement[],id:string)=>{
+        let total=0;
+        for(const row of rows.filter(m=>m.entry_id===id)){
+          const v=moneyCents(invoiceDecimal(row.value));if(v===null||v===0||!Number.isSafeInteger(total+v))return null;total+=v;
+        }
+        return total;
+      };
+      const [current,before]=await Promise.all([facts(),movementsFor()]);
+      if(current.length!==selected.length||selected.some(s=>{
+        const row=current.find(r=>r.id===s.id);
+        return !row||invoiceDecimal(row.value)!==invoiceDecimal(s.value)||invoiceDecimal(row.value_paid)!==invoiceDecimal(s.value_paid)||row.due_date!==s.due_date||sums(before,s.id)!==moneyCents(invoiceDecimal(s.value_paid));
+      }))throw Error('A fatura mudou ou há divergência entre baixas e movimentos. Confira antes de pagar.');
+      // Reuse the existing writer, preserving a traceable reference and exact cents.
+      // This is still a two-call legacy path, not the atomic replacement.
+      const cardName=accounts.find(a=>a.id===payInvoiceCardId)?.name||'cartão';
+      const token=crypto.randomUUID();
+      if(useProtected){
+        await requestProtectedOperation(token,{kind:'invoice',payload:{card_id:payInvoiceCardId,source_id:payInvoiceBankId,movement_date:payInvoiceDate,period_start:payInvoiceStart,period_end:payInvoiceEnd,items:selected.map(s=>({id:s.id,value:invoiceDecimal(s.value),paid:invoiceDecimal(s.value_paid),due_date:s.due_date}))}});
+        toast({title:'Solicitação registrada',description:'Aguarde autorização específica. Nenhum pagamento foi confirmado.'});return;
       }
-
-      toast({ title: `Fatura paga: ${selected.length} compra(s) quitada(s)` });
+      const marker='FIN-E3:invoice-review:'+token+' · Pagamento fatura '+cardName+' · vencimentos '+payInvoiceStart+' a '+payInvoiceEnd;
+      const movements=selected.map(s=>({entry_id:s.id,account_id:payInvoiceBankId,value:s.remaining!/100,movement_date:payInvoiceDate,notes:marker}));
+      submitted=true;
+      const {data:created,error:movErr}=await supabase.from('financial_movements').insert(movements.map(businessFinancialRow)).select('id,entry_id');
+      if(movErr||!created||created.length!==selected.length||new Set(created.map(m=>m.id)).size!==selected.length||selected.some(s=>created.filter(m=>m.entry_id===s.id).length!==1))throw Error('Movimentos do pagamento não confirmados.');
+      const [paid,after]=await Promise.all([facts(),movementsFor()]);
+      if(paid.length!==selected.length||after.length!==before.length+selected.length||selected.some(s=>{
+        const row=paid.find(r=>r.id===s.id),principal=moneyCents(invoiceDecimal(s.value));
+        const added=after.filter(m=>m.entry_id===s.id&&m.notes===marker);
+        return !row||principal===null||invoiceDecimal(row.value)!==invoiceDecimal(s.value)||moneyCents(invoiceDecimal(row.value_paid))!==principal||sums(after,s.id)!==principal||added.length!==1||added[0].account_id!==payInvoiceBankId||added[0].movement_date!==payInvoiceDate||moneyCents(invoiceDecimal(added[0].value))!==s.remaining||!created.some(m=>m.id===added[0].id&&m.entry_id===s.id);
+      }))throw Error('Baixa integral ou movimento correspondente não confirmado.');
+      for(let i=0;i<ids.length;i+=50){
+        const batch=ids.slice(i,i+50);
+        const {data,error}=await scopeBusinessQuery(supabase.from('financial_entries').update({payment_date:payInvoiceDate})).in('id',batch).eq('account_id',payInvoiceCardId).eq('lifecycle_status','active').select('id,payment_date');
+        if(error||data?.length!==batch.length||data.some(row=>row.payment_date!==payInvoiceDate||!batch.includes(row.id)))throw Error('Data de pagamento não confirmada.');
+      }
+      toast({title:'Fatura paga: '+selected.length+' compra(s) quitada(s)'});
       setPayInvoiceDialogOpen(false);
-      refreshAfterChange();
-    } catch (err: any) {
-      console.error(err);
-      setInvoiceReview(true);refreshAfterChange();
-      toast({ variant: 'destructive', title: 'Pagamento da fatura não confirmado', description: (err?.message || String(err))+' Confira os movimentos antes de repetir.' });
-    } finally {
-      invoiceBusy.current=false;setPayInvoiceSubmitting(false);
-    }
+    }catch(err:any){
+      if(useProtected){toast({variant:'destructive',title:'Solicitação não confirmada',description:'Confira a referência preservada e os dados da fatura. Não envie outra.'});return;}
+      setInvoiceReview(true);
+      toast({variant:'destructive',title:submitted?'Pagamento da fatura não confirmado':'Pagamento bloqueado',description:(err?.message||String(err))+' Confira os movimentos antes de repetir.'});
+    }finally{invoiceBusy.current=false;setPayInvoiceSubmitting(false);refreshProtected();}
   };
 
   const readCashAccount=async(id:string)=>{
-    const {data,error}=await supabase.from('financial_accounts').select('id,name,type,is_active,current_balance').eq('id',id).maybeSingle();
+    const {data,error}=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type,is_active,current_balance')).eq('id',id).maybeSingle();
     if(error||!data||!data.is_active||!['caixa','banco'].includes(data.type))throw Error('Selecione uma conta ativa de caixa ou banco.');
     return data;
   };
@@ -651,9 +721,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     if (!accountToDelete) return;
 
     // Check if account has movements
-    const { data: accountMovements } = await supabase
+    const { data: accountMovements } = await scopeBusinessQuery(supabase
       .from('financial_movements')
-      .select('id')
+      .select('id'))
       .eq('account_id', accountToDelete.id)
       .limit(1);
 
@@ -668,9 +738,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       return;
     }
 
-    const { error } = await supabase
+    const { error } = await scopeBusinessQuery(supabase
       .from('financial_accounts')
-      .delete()
+      .delete())
       .eq('id', accountToDelete.id);
 
     if (error) {
@@ -686,6 +756,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter('');setTransferAuditOpen(true);}}>Conferir transferências</Button>{transferReference&&<Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir última transferência</Button>}</div>
+      {transferAuditOpen&&<TransferReviewDialog initialReference={transferAuditFilter} onClose={()=>setTransferAuditOpen(false)}/>}
       {movementError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{movementError} <Button variant="outline" size="sm" onClick={fetchMovements}>Consultar novamente</Button></div>}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1355,21 +1427,24 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <CreditCard className="h-5 w-5" /> Pagar Fatura de Cartão
             </DialogTitle>
             <DialogDescription>
-              Registra uma transferência da conta bancária para o cartão, quitando as compras pendentes selecionadas. As despesas continuam nas datas originais das compras — nenhuma nova despesa é criada.
+              Registra o pagamento das compras selecionadas pela conta de caixa ou banco. Selecione pelo vencimento das obrigações da fatura. O pagamento não altera a data de origem nem cria nova despesa.
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handlePayInvoice} className="space-y-4">
+            {(protectedCut||protectedReferencePresent('invoice'))&&<ProtectedOperationRecovery kind="invoice" revision={protectedRevision} onChanged={refreshProtected} allowExecution={protectedCut}/>}
+            {cutBlocked&&<p role="status" className="text-xs text-muted-foreground">{cutMode==='paused'?'Corte pausado; consulte referências anteriores.':'Consultando modo de operação. Nenhuma gravação enquanto indisponível.'} <Button type="button" variant="outline" size="sm" onClick={()=>void consultCut()}>Consultar modo</Button></p>}
+            {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
             {invoiceReview&&<p role="alert" className="text-sm text-destructive">Confira os movimentos e reabra a fatura antes de repetir.</p>}
             <div className="grid grid-cols-2 gap-4 rounded-lg border p-3">
-              <div className="space-y-2"><Label>Compras de</Label><Input type="date" value={payInvoiceStart} onChange={event => setPayInvoiceStart(event.target.value)} /></div>
-              <div className="space-y-2"><Label>Compras até</Label><Input type="date" value={payInvoiceEnd} onChange={event => setPayInvoiceEnd(event.target.value)} /></div>
-              <Button type="button" variant="outline" className="col-span-2" disabled={!payInvoiceCardId} onClick={() => loadInvoiceEntries(payInvoiceCardId)}>Atualizar período da fatura</Button>
+              <div className="space-y-2"><Label>Vencimentos de</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceStart} onChange={event => {setPayInvoiceStart(event.target.value);setInvoiceLoaded(null);}} /></div>
+              <div className="space-y-2"><Label>Vencimentos até</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceEnd} onChange={event => {setPayInvoiceEnd(event.target.value);setInvoiceLoaded(null);}} /></div>
+              <Button type="button" variant="outline" className="col-span-2" disabled={!payInvoiceCardId||payInvoiceSubmitting||payInvoiceLoading} onClick={() => loadInvoiceEntries(payInvoiceCardId)}>Atualizar período da fatura</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Cartão de crédito *</Label>
-                <Select value={payInvoiceCardId} onValueChange={loadInvoiceEntries}>
+                <Select value={payInvoiceCardId} disabled={payInvoiceSubmitting} onValueChange={loadInvoiceEntries}>
                   <SelectTrigger><SelectValue placeholder="Selecionar cartão" /></SelectTrigger>
                   <SelectContent>
                     {accounts.filter(a => a.is_active && a.type === 'cartao').map(a => (
@@ -1379,8 +1454,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Conta bancária de origem *</Label>
-                <Select value={payInvoiceBankId} onValueChange={setPayInvoiceBankId}>
+                <Label>Conta de pagamento (Caixa/Banco) *</Label>
+                <Select value={payInvoiceBankId} disabled={payInvoiceSubmitting} onValueChange={setPayInvoiceBankId}>
                   <SelectTrigger><SelectValue placeholder="Selecionar conta" /></SelectTrigger>
                   <SelectContent>
                     {accounts.filter(a => a.is_active && a.type !== 'cartao').map(a => (
@@ -1393,26 +1468,29 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
             <div className="space-y-2">
               <Label>Data do pagamento *</Label>
-              <Input type="date" value={payInvoiceDate} onChange={(e) => setPayInvoiceDate(e.target.value)} required />
+              <Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceDate} onChange={(e) => setPayInvoiceDate(e.target.value)} required />
             </div>
 
             <div className="space-y-2">
               <Label>Compras pendentes {payInvoiceLoading && '(carregando...)'}</Label>
-              {payInvoiceCardId && !payInvoiceLoading && payInvoiceEntries.length === 0 && (
+              {invoiceLoadError&&<p role="alert" className="text-sm text-destructive">{invoiceLoadError}</p>}
+              {payInvoiceCardId&&!payInvoiceLoading&&!invoiceCurrent&&!invoiceLoadError&&<p role="status" className="text-sm text-muted-foreground">Atualize o período para conferir as compras antes de pagar.</p>}
+              {invoiceCurrent&&!payInvoiceLoading&&payInvoiceEntries.length===0&&(
                 <p className="text-sm text-muted-foreground">Nenhuma compra pendente neste cartão.</p>
               )}
-              {payInvoiceEntries.length > 0 && (
+              {invoiceCurrent&&payInvoiceEntries.length > 0 && (
                 <div className="border rounded-md max-h-[300px] overflow-y-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
                         <TableHead className="w-10">
                           <Checkbox
-                            checked={payInvoiceEntries.every(x => x.selected)}
-                            onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(x => ({ ...x, selected: !!v })))}
+                            disabled={payInvoiceSubmitting||!payInvoiceEntries.some(x=>x.remaining!==null&&x.remaining>0)}
+                            checked={payInvoiceEntries.some(x=>x.remaining!==null&&x.remaining>0)&&payInvoiceEntries.filter(x=>x.remaining!==null&&x.remaining>0).every(x=>x.selected)}
+                            onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(x => ({ ...x, selected: v===true&&x.remaining!==null&&x.remaining>0 })))}
                           />
                         </TableHead>
-                        <TableHead>Data</TableHead>
+                        <TableHead>Vencimento</TableHead>
                         <TableHead>Descrição</TableHead>
                         <TableHead className="text-right">A pagar</TableHead>
                       </TableRow>
@@ -1422,22 +1500,23 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                         <TableRow key={x.id}>
                           <TableCell>
                             <Checkbox
+                              disabled={payInvoiceSubmitting||x.remaining===null||x.remaining<=0}
                               checked={x.selected}
-                              onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(p => p.id === x.id ? { ...p, selected: !!v } : p))}
+                              onCheckedChange={(v) => setPayInvoiceEntries(prev => prev.map(p => p.id === x.id ? { ...p, selected: v===true&&p.remaining!==null&&p.remaining>0 } : p))}
                             />
                           </TableCell>
                           <TableCell>{format(parseISO(x.due_date), 'dd/MM/yyyy')}</TableCell>
                           <TableCell className="truncate max-w-[280px]" title={x.description}>{x.description}</TableCell>
-                          <TableCell className="text-right font-medium">{formatCurrency(x.value - x.value_paid)}</TableCell>
+                          <TableCell className="text-right font-medium">{x.remaining===null?'Revisar integridade':formatCurrency(x.remaining/100)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
                 </div>
               )}
-              {payInvoiceEntries.some(x => x.selected) && (
+              {invoiceCurrent&&invoiceSelected.length>0&&(
                 <p className="text-sm text-right">
-                  Total selecionado: <b>{formatCurrency(payInvoiceEntries.filter(x => x.selected).reduce((s, x) => s + (x.value - x.value_paid), 0))}</b>
+                  Total selecionado: <b>{invoiceSelectionValid?formatCurrency(invoiceTotal/100):'Não confirmado'}</b>
                 </p>
               )}
             </div>
@@ -1446,8 +1525,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <Button type="button" variant="outline" disabled={payInvoiceSubmitting} onClick={() => setPayInvoiceDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={payInvoiceSubmitting || invoiceReview || payInvoiceLoading || !payInvoiceEntries.some(x => x.selected)}>
-                {payInvoiceSubmitting ? 'Processando...' : 'Pagar Fatura'}
+              <Button type="submit" disabled={cutBlocked||payInvoiceSubmitting||invoiceReview||payInvoiceLoading||!invoiceCurrent||!!invoiceLoadError||!invoiceSelectionValid||protectedReferencePresent('invoice')}>
+                {payInvoiceSubmitting ? 'Processando...' : protectedCut?'Solicitar pagamento':'Pagar Fatura'}
               </Button>
             </div>
           </form>
@@ -1462,7 +1541,10 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
           </DialogHeader>
 
           <form onSubmit={handleTransfer} className="space-y-4">
-            {transferReview&&<p role="alert" className="text-sm text-destructive">Confira a operação nas contas antes de reabrir o Financeiro. Não repita sem conferir.</p>}
+            {(protectedCut||protectedReferencePresent('transfer'))&&<ProtectedOperationRecovery kind="transfer" revision={protectedRevision} onChanged={refreshProtected} allowExecution={protectedCut}/>}
+            {cutBlocked&&<p role="status" className="text-xs text-muted-foreground">{cutMode==='paused'?'Corte pausado; consulte referências anteriores.':'Consultando modo de operação. Nenhuma gravação enquanto indisponível.'} <Button type="button" variant="outline" size="sm" onClick={()=>void consultCut()}>Consultar modo</Button></p>}
+            {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
+            {transferReview&&<div role="alert" className="text-sm text-destructive space-y-2"><p>Confira a operação nas contas antes de reabrir o Financeiro. Não repita sem conferir.</p>{transferReference&&<p className="break-all">Referência: {transferReference}</p>}<Button type="button" variant="outline" onClick={()=>{setTransferDialogOpen(false);setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir registros da operação</Button></div>}
             <div className="space-y-2">
               <Label>Conta de origem *</Label>
               <Select 
@@ -1473,7 +1555,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                   <SelectValue placeholder="Selecionar conta" />
                 </SelectTrigger>
                 <SelectContent>
-                  {accounts.map((acc) => (
+                  {accounts.filter(a=>a.is_active&&a.type!=='cartao'&&a.id!==transferForm.to_account).map((acc) => (
                     <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
                   ))}
                 </SelectContent>
@@ -1490,7 +1572,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                   <SelectValue placeholder="Selecionar conta" />
                 </SelectTrigger>
                 <SelectContent>
-                  {accounts.filter(a => a.id !== transferForm.from_account).map((acc) => (
+                  {accounts.filter(a => a.is_active&&a.type!=='cartao'&&a.id !== transferForm.from_account).map((acc) => (
                     <SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>
                   ))}
                 </SelectContent>
@@ -1523,7 +1605,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               <Button type="button" variant="outline" disabled={transferSubmitting} onClick={() => setTransferDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={transferSubmitting||transferReview}>{transferSubmitting?"Processando...":"Transferir"}</Button>
+              <Button type="submit" disabled={cutBlocked||transferSubmitting||transferReview||protectedReferencePresent('transfer')}>{transferSubmitting?"Processando...":protectedCut?'Solicitar transferência':'Transferir'}</Button>
             </div>
           </form>
         </DialogContent>

@@ -1,3 +1,4 @@
+import {settledPrincipal} from '@/lib/financial/supplierCredit';
 import { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -19,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import {EntryTemplatePicker} from './EntryTemplatePicker';
-import {validateEntryFields,financialOperationError} from '@/lib/financial/formValidation';
+import {validateEntryFields,financialOperationError,canEditPurchaseDueDate} from '@/lib/financial/formValidation';
 
 interface FinancialEntryFormProps {
   open: boolean;
@@ -52,6 +53,7 @@ export function FinancialEntryForm({
   onSave,
 }: FinancialEntryFormProps) {
   const purchaseProtected = Boolean(entry?.purchase_order_id);
+  const dueDateEditable = canEditPurchaseDueDate(entry);
   const [loading, setLoading] = useState(false);
   const submitting=useRef(false);
   const [formError,setFormError]=useState('');
@@ -82,8 +84,8 @@ export function FinancialEntryForm({
         description: entry.description,
         value: entry.value.toString(),
         due_date: entry.due_date,
-        issue_date: (entry as any).issue_date || format(new Date(), 'yyyy-MM-dd'),
-        competence_date: (entry as any).competence_date || format(new Date(), 'yyyy-MM-dd'),
+        issue_date: entry.issue_date ?? '',
+        competence_date: entry.competence_date ?? '',
         category_id: entry.category_id || '',
         account_id: entry.account_id || '',
         document_number: entry.document_number || '',
@@ -198,7 +200,7 @@ export function FinancialEntryForm({
         </DialogHeader>
 
         <form onSubmit={(e) => handleSubmit(e, false)} className="space-y-4">
-          {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: valor e vencimento são protegidos. Para corrigir a compra, use a regularização em Compras quando permitida. Se já houve pagamento, não altere a obrigação para ajustar o movimento; confira o comprovante e solicite a retificação financeira.</p>}
+          {purchaseProtected && <p role="note" className="rounded-md border p-3 text-sm text-muted-foreground">Compra vinculada: o valor e o vínculo da compra são protegidos. O administrador pode corrigir o vencimento de parcela em aberto, sem baixa ou conciliação. A data anterior será registrada no histórico.</p>}
           {formError&&<p role="alert" className="rounded border border-destructive p-2 text-sm text-destructive">{formError}</p>}
           {!entry&&!needsReview&&<EntryTemplatePicker entries={templateEntries} categories={categories} type={type} onApply={t=>setForm(f=>({...f,description:t.description,category_id:t.category_id}))}/>}
           {/* Main fields */}
@@ -297,7 +299,7 @@ export function FinancialEntryForm({
                       "w-full justify-start text-left font-normal",
                       !form.due_date && "text-muted-foreground"
                     )}
-                    disabled={purchaseProtected}
+                    disabled={!dueDateEditable}
                   >
                     <CalendarIcon className="mr-2 h-4 w-4" />
                     {form.due_date ? format(parseISO(form.due_date), "dd/MM/yyyy", { locale: ptBR }) : "Selecionar"}
@@ -307,7 +309,7 @@ export function FinancialEntryForm({
                   <Calendar
                     mode="single"
                     selected={form.due_date ? parseISO(form.due_date) : undefined}
-                    onSelect={(date) => { if (!purchaseProtected) setForm({ ...form, due_date: date ? format(date, 'yyyy-MM-dd') : '' }); }}
+                    onSelect={(date) => { if (dueDateEditable) setForm({ ...form, due_date: date ? format(date, 'yyyy-MM-dd') : '' }); }}
                     locale={ptBR}
                     className="pointer-events-auto"
                   />
@@ -580,7 +582,7 @@ export function FinancialEntryForm({
               type="button" 
               variant="secondary"
               onClick={(e) => handleSubmit(e as any, true)}
-              disabled={loading || needsReview || Boolean(entry && Number(entry.value_paid) >= Number(entry.value))}
+              disabled={loading || needsReview || Boolean(entry && settledPrincipal(entry) >= Number(entry.value))}
             >
               Salvar e dar baixa
             </Button>

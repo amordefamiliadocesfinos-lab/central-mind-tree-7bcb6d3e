@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { MobileHeader } from '@/components/ui/mobile-header';
@@ -88,7 +89,7 @@ export default function Metas() {
     ] = await Promise.all([
       supabase.from('orders').select('total_value').gte('order_date', monthStart).lte('order_date', monthEnd).is('deleted_at', null),
       supabase.from('contacts').select('id').gte('created_at', monthStart).lte('created_at', monthEnd),
-      supabase.from('financial_entries').select('value, type').eq('type', 'receber').gte('created_at', monthStart).lte('created_at', monthEnd),
+      scopeBusinessQuery(supabase.from('financial_entries').select('value, type')).eq('type', 'receber').gte('created_at', monthStart).lte('created_at', monthEnd),
       supabase.from('orders').select('id').eq('status', 'producao').is('deleted_at', null),
     ]);
 

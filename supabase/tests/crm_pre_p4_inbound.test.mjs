@@ -199,7 +199,12 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal((await activate(operator,{sender_id:'5511999990001'})).status,404);
  assert.equal((await activate(operator,{contact_id:other})).status,404);
  const manage=(u,action='contact_access_status',extra={})=>privateReviewCandidate(new Request('http://127.0.0.1/review',{method:'POST',headers:{authorization:'Bearer '+u.token},body:JSON.stringify({action,contact_id:newContact,conversation_id:newConv,...extra})}),{...conf,serverCandidate:true,operationalInstance:instance2},op);
+ // An active administrator may inspect own status, even without a document grant.
+ const outsiderStatus=await manage(outsider);assert.equal(outsiderStatus.status,200);assert.equal((await outsiderStatus.json()).access,'none');
+ sql("UPDATE public.app_users SET role='PRODUÇÃO' WHERE auth_user_id="+q(outsider.id));
  assert.equal((await manage(outsider)).status,404);
+ assert.equal((await activate(outsider)).status,404);
+ sql("UPDATE public.app_users SET role='Administrador' WHERE auth_user_id="+q(outsider.id));
  assert.equal((await manage(operator,'contact_access_status',{contact_id:other})).status,404);
  const beforeAccess=await manage(operator);assert.equal(beforeAccess.status,200);
  const proposed=await beforeAccess.json();assert.equal(proposed.access,'none');assert.equal(proposed.binding,'not_linked');assert.equal(proposed.suggested_sender,newSender);
@@ -213,7 +218,12 @@ if(process.env.CRM_PRE_P4_OFFICIAL_WIRING_LAB_ONLY==='YES'){
  assert.equal(sql("SELECT max(valid_until)=(SELECT min(valid_until) FROM crm_private_documents.access_grants WHERE contact_id="+q(contact)+" AND auth_user_id="+q(operator.id)+") FROM crm_private_documents.access_grants WHERE contact_id="+q(newContact)),'t');
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.operational_approvals WHERE contact_id="+q(newContact)+" AND actor="+q(operator.id)),'1');
  assert.equal((await manage(operator,'revoke_contact_access',{confirmed:false})).status,404);
+ // Self-revocation by another administrator cannot revoke the actual operator.
+ const otherRev=await manage(outsider,'revoke_contact_access',{confirmed:true});assert.equal(otherRev.status,200);assert.equal((await otherRev.json()).access,'none');
+ assert.equal((await (await manage(operator)).json()).access,'active');
+ sql("UPDATE public.app_users SET role='PRODUÇÃO' WHERE auth_user_id="+q(outsider.id));
  assert.equal((await manage(outsider,'revoke_contact_access',{confirmed:true})).status,404);
+ sql("UPDATE public.app_users SET role='Administrador' WHERE auth_user_id="+q(outsider.id));
  const rev=await manage(operator,'revoke_contact_access',{confirmed:true});assert.equal(rev.status,200);const revoked=await rev.json();assert.equal(revoked.access,'revoked');assert.equal(revoked.binding,'protected');assert.equal(revoked.can_revoke,false);
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.access_grants WHERE contact_id="+q(newContact)+" AND revoked_at IS NOT NULL"),'2');
  assert.equal(sql("SELECT count(*) FROM crm_private_documents.provider_contact_authority WHERE contact_id="+q(newContact)+" AND revoked_at IS NULL"),'1');

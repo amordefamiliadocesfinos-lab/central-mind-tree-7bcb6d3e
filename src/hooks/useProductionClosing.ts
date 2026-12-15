@@ -7,6 +7,8 @@ export interface ProductionClosingFinancialEntry {
   closing_id: string;
   employee_name: string;
   financial_entry_id: string;
+  salary_attribution_kind?: 'balance'|'cash'|'card'|null;
+  salary_attributed_value?: number|null;
   financial_entry?: {
     id: string;
     description: string;
@@ -37,6 +39,8 @@ export interface ProductionClosing {
   status: string;
   total_value: number;
   notes: string | null;
+  salary_only?: boolean;
+  salary_complemented?: boolean;
   created_at: string;
   closed_at: string | null;
   items?: ProductionClosingItem[];
@@ -68,7 +72,7 @@ export function useProductionClosing() {
           process:processes(id, name)
         ),
         financial_links:production_closing_financial_entries(
-          id,closing_id,employee_name,financial_entry_id,
+          id,closing_id,employee_name,financial_entry_id,salary_attribution_kind,salary_attributed_value,
           financial_entry:financial_entries(
             id,description,value,value_paid,due_date,payment_date,lifecycle_status
           )
@@ -94,15 +98,18 @@ export function useProductionClosing() {
       return null;
     }
 
-    const result = data as { success?: boolean; reason?: string; closing_id?: string; source_count?: number; total_value?: number } | null;
+    const result = data as { success?: boolean; reason?: string; closing_id?: string; source_count?: number; total_value?: number; salary_only?: boolean; already_exists?: boolean } | null;
     if (!result?.success) {
       if (result?.reason === 'no_unclosed_entries') toast.error('Nenhum apontamento ainda não fechado foi encontrado nesse período.');
+      else if (result?.reason === 'salary_only_fixed_terms_required') toast.error('Sem produção e sem salário fixo vigente. Confira a vigência em Financeiro > Contatos > Remuneração.');
+      else if (result?.reason === 'salary_only_overlap') toast.error('Já existe fechamento ou produção para este período. Confira a origem antes de criar outro.');
+      else if (result?.reason === 'salary_only_late_production') toast.error('Surgiram apontamentos. Exclua o fechamento salarial em preparação e gere novamente.');
       else if (result?.reason === 'invalid_period') toast.error('Período inválido.');
       else toast.error('Não foi possível gerar o fechamento.');
       return null;
     }
 
-    toast.success(`Fechamento criado com ${result.source_count || 0} apontamento(s).`);
+    toast.success(result.salary_only ? (result.already_exists?'Fechamento salarial em preparação recuperado.':'Fechamento exclusivamente salarial criado em preparação.') : `Fechamento criado com ${result.source_count || 0} apontamento(s).`);
     await fetchClosings();
     return result;
   }, [fetchClosings]);

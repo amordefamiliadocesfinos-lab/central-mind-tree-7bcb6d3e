@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { crmContactReadBatches, crmConversationSearchLabel } from '@/lib/crm/inboxConversationSearch';
+import { createInboxReadQueue } from '@/lib/crm/inboxReadQueue';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
 import { Input } from '@/components/ui/input';
@@ -36,23 +38,25 @@ import { useActiveUser } from '@/hooks/useActiveUser';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { MetaWindowBadge } from '@/components/crm/MetaWindowBadge';
 import { AttendanceActionBar } from '@/components/crm/AttendanceActionBar';
-import { createAttendanceWriteGate, isConfirmedAttendanceMutation } from '@/lib/crm/attendanceCommandSafety';
+import { createAttendanceWriteGate, isConfirmedAttendanceMutation, isConfirmedAttendanceConclusion, finalizeCrmWriteReceipt, listCrmSessionReceipts, type CrmWriteReceipt } from '@/lib/crm/attendanceCommandSafety';
 import { getConcludeAttendanceWarning, getArchiveAttendanceWarning } from '@/lib/crm/attendanceCommandPresentation';
-import { getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason } from '@/lib/crm/crmGlobalNavigation';
+import { getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason, getCrmPendingActionRecovery } from '@/lib/crm/crmGlobalNavigation';
 import { registerCrmRouteGuard } from '@/lib/crm/crmRouteNavigationGuards';
 import { isExplicitCrmAttendanceLink } from '@/lib/crm/crmContactNavigation';
 import { applyAttendanceOutcome, applyCanonicalAttendanceResult, snoozeAttendance, ATTENDANCE_STATE_LABELS } from '@/lib/crm/attendance';
 import { formatCrmResultNextActionDate, type CrmResultSelectionOrigin } from '@/lib/crm/resultRegistrationPresentation';
 import type { CrmResultCode } from '@/lib/crm/canonical/types';
-import { compareCrmPriority, getCrmPriority, isWaitingCustomerState, type CrmPriorityInput } from '@/lib/crm/priority';
+import { compareCrmPriority, getCrmPriority, getCrmOutOfQueueReview, isWaitingCustomerState, type CrmPriorityInput } from '@/lib/crm/priority';
 import { getCrmInboxAttendanceTone, getCrmInboxBadgeToneClass, getCrmInboxPriorityRailClass, getCrmInboxPriorityTone, getCrmInboxStageTone } from '@/lib/crm/inboxVisualHierarchy';
 import { getCrmInboxFilterClass } from '@/lib/crm/inboxFilterVisualHierarchy';
 import { readCrmInboxFilterSession, writeCrmInboxFilterSession } from '@/lib/crm/inboxFilterSession';
 import { indexCrmOperationalTasks, projectCrmOperationalState, toCrmOperationalPriorityInput, type CrmOperationalSource } from '@/lib/crm/operationalProjection';
 import { getCrmInboxOrientation, getCrmOrientationShortcut, prepareCrmSupervisedAction } from '@/lib/crm/inboxOrientation';
 import { getCrmPostResultGuidance, type CrmPostResultGuidance } from '@/lib/crm/postResultGuidance';
-import { getCrmSocialContextReviewHint } from '@/lib/crm/socialEventReview';
+import { classifyCrmConfirmationContext, classifyCrmQueueConfirmation, executeCrmContextualConfirmation, CRM_PERSISTENT_CONFIRMATION_ENABLED } from '@/lib/crm/consultativeTriage';
+import { getCrmSelectedContextReviewHint, shouldReadCrmContextReview, getCrmQueuePreviewReviewHint, isCrmIrrelevantAfterExclusion } from '@/lib/crm/socialEventReview';
 import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
+import { crmUniqueOfficialTask, type CrmContinuityTask } from '@/lib/crm/continuityReview';
 import { evaluateCrmHandoffEvidence, type CrmOrderLookup, type CrmReferencedOrder } from '@/lib/crm/handoffEvidence';
 import { evaluateCrmOperationalActionEvidence, type CrmOrderSeparationEvidenceRow, type CrmSeparationLookup } from '@/lib/crm/handoffOperationalAction';
 import { evaluateCrmHandoffQueueEvidence } from '@/lib/crm/handoffQueueEvidence';
@@ -76,6 +80,8 @@ interface InboxItem {
   needs_reply: boolean;
   attendance_state: string | null;
   assigned_to: string | null;
+  continuityTask?: CrmContinuityTask | null;
+  post_exclusion_irrelevant?: boolean;
   status: string;
   channel: string | null;
   platform_name: string | null;
@@ -166,6 +172,9 @@ export default function ContatosInbox() {
   // Proteção B-03: impedir troca de contato com uma seção cadastral em edição.
   const editingProfileRef = useRef(false);
   const chatDraftRef = useRef(false);
+  const [chatSending,setChatSending]=useState(false);
+  const chatSendingRef=useRef(false);
+  const onChatSendingStateChange=useCallback((sending:boolean)=>{chatSendingRef.current=sending;setChatSending(sending)},[]);
   const onChatDraftStateChange = useCallback((hasDraft: boolean) => {
     chatDraftRef.current = hasDraft;
   }, []);
@@ -196,6 +205,7 @@ export default function ContatosInbox() {
     setItems(current => current.map(item => item.id === updated.id ? {
       ...item,
       name: updated.name,
+      type: updated.type || null,
       whatsapp: updated.whatsapp || null,
       phone: updated.phone || null,
       commercial_opt_out: Boolean(updated.commercial_opt_out),
@@ -209,9 +219,38 @@ export default function ContatosInbox() {
   const [summary, setSummary] = useState('');
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [attendanceBusy, setAttendanceBusy] = useState(false);
+  // R06: receipts are scoped to the contact/conversation, not to the active tab.
+  const [writeReceipts, setWriteReceipts] = useState<Record<string, CrmWriteReceipt>>({});
+  const writeReceiptsRef = useRef<Record<string, CrmWriteReceipt>>({});
+  // RR05: in-memory only, same authenticated/operator scope as the Inbox.
+  const receiptScope = documentSession?.user.id ? `${documentSession.user.id}|${activeUserId ?? ''}` : null;
+  // S4 preview: opt-in and bounded claims live only in the current Inbox session.
+  const [automaticPreparationScope,setAutomaticPreparationScope]=useState<string|null>(null);
+  const automaticPreparationClaims=useRef(new Set<string>());
+  const automaticPreparationEnabled=Boolean(receiptScope && automaticPreparationScope===receiptScope);
+  useLayoutEffect(()=>{setAutomaticPreparationScope(null);automaticPreparationClaims.current.clear()},[receiptScope]);
+  const claimAutomaticPreparation=useCallback((conversationId:string,inboundId:string)=>{
+    const key=JSON.stringify([receiptScope,conversationId,inboundId]);
+    if(!automaticPreparationEnabled||!receiptScope||automaticPreparationClaims.current.has(key)||automaticPreparationClaims.current.size>=5)return false;
+    automaticPreparationClaims.current.add(key);
+    return true;
+  },[receiptScope,automaticPreparationEnabled]);
+  const receiptScopeRef = useRef(receiptScope);
+  receiptScopeRef.current = receiptScope;
+  useLayoutEffect(() => {
+    writeReceiptsRef.current = {};
+    setWriteReceipts({});
+  }, [receiptScope]);
+  const putWriteReceipt = (key: string, receipt: CrmWriteReceipt) => {
+    if (!receiptScopeRef.current || receipt.sessionScope !== receiptScopeRef.current) return;
+    writeReceiptsRef.current = { ...writeReceiptsRef.current, [key]: receipt };
+    setWriteReceipts(writeReceiptsRef.current);
+  };
+  const sessionReceipts = listCrmSessionReceipts(writeReceipts, receiptScope);
   const [sendConfirmation, setSendConfirmation] = useState(false);
-  const [suggestedResultCode, setSuggestedResultCode] = useState<string | null>(null);
-  const [attendanceActionRequest, setAttendanceActionRequest] = useState<{ mode: 'outcome' | 'snooze'; id: number; contextKey?: string } | null>(null);
+  const [,setAssistantReviewEpoch]=useState<import('@/lib/crm/suggestionReview').CrmSuggestionEpoch|null>(null);
+  const [attendanceActionRequest, setAttendanceActionRequest] = useState<import('@/lib/crm/resultRegistrationPresentation').CrmAttendanceOpenRequest | null>(null);
+  const onAttendanceRequestHandled = useCallback((id: number) => setAttendanceActionRequest(current => current?.id === id ? null : current), []);
   const [detailTab, setDetailTab] = useState<'conversa' | 'historico'>('conversa');
   const [replyFocusRequest, setReplyFocusRequest] = useState<{ id: number; contactId: string; conversationId: string | null; prepareAssistant: boolean } | null>(null);
   const actionRequestSequenceRef = useRef(0);
@@ -219,11 +258,43 @@ export default function ContatosInbox() {
   const [leadPanelOpen, setLeadPanelOpen] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [contextTab, setContextTab] = useState<'assistant' | 'lead' | 'action'>('lead');
+  const [continuityReviewRequest,setContinuityReviewRequest]=useState(0);
   const [documentEvidence, setDocumentEvidence] = useState<CrmDocumentAssistantEvidence | null>(null);
+  useLayoutEffect(() => { setDocumentEvidence(null); }, [receiptScope]);
   const [assistantPortalTarget, setAssistantPortalTarget] = useState<HTMLDivElement | null>(null);
   const [actionPortalTarget, setActionPortalTarget] = useState<HTMLDivElement | null>(null);
   const [activeActionMode, setActiveActionMode] = useState<'outcome' | 'snooze' | null>(null);
   const [orientationExpanded, setOrientationExpanded] = useState(false);
+  const [actionReviewRequest, setActionReviewRequest] = useState(0);
+  const activeActionScopeRef = useRef({ selectedId, mode: activeActionMode });
+  activeActionScopeRef.current = { selectedId, mode: activeActionMode };
+  const revealPendingAction = useCallback(() => {
+    if (!activeActionScopeRef.current.mode || !activeActionScopeRef.current.selectedId) return;
+    if (editingProfileRef.current) {
+      toast.warning('Finalize ou cancele a edição da ficha antes de revisar a ação.');
+      return;
+    }
+    setDetailTab('conversa');
+    setMobileProfileOpen(false);
+    if (!isMobile) {
+      setLeadPanelOpen(true);
+      setContextTab('action');
+    }
+    setActionReviewRequest(value => value + 1);
+  }, [isMobile]);
+  const warnNavigationBlocked = useCallback((reason: string) => {
+    const scope = activeActionScopeRef.current;
+    const recovery = getCrmPendingActionRecovery(reason, scope.mode);
+    toast.warning(reason, recovery ? {
+      action: {
+        label: recovery.label,
+        onClick: () => {
+          const current = activeActionScopeRef.current;
+          if (current.selectedId === scope.selectedId && current.mode === scope.mode) revealPendingAction();
+        },
+      },
+    } : undefined);
+  }, [revealPendingAction]);
   const handleAttendanceModeChange = useCallback((mode: 'outcome' | 'snooze' | null) => {
     setActiveActionMode(mode);
     if (mode && !isMobile) {
@@ -244,7 +315,6 @@ export default function ContatosInbox() {
   // CRM-COR-01/02: ao trocar de atendimento, todo estado temporário do contato
   // anterior é descartado (Resultado sugerido, confirmação de envio).
   useEffect(() => {
-    setSuggestedResultCode(null);
     setSendConfirmation(false);
     setAttendanceActionRequest(null);
     setReplyFocusRequest(null);
@@ -261,15 +331,15 @@ export default function ContatosInbox() {
   const guardContactSwitch = useCallback((targetId: string | null, fromActiveOperation = false): boolean => {
     const reason = getCrmInboxContactSwitchBlockReason({
       editingProfile: editingProfileRef.current,
-      pendingChatDraftOrSend: chatDraftRef.current,
+      pendingChatDraftOrSend: chatDraftRef.current || chatSendingRef.current,
       attendanceWriting: attendanceWriteGateRef.current.locked() || attendanceBusy || saleDecisionBusy,
       actionFormOpen: activeActionMode !== null,
       saleFlowOpen: saleOpen || saleDecisionOpen || concludeIntent !== null,
     }, selectedId, targetId, fromActiveOperation);
     if (!reason) return true;
-    toast.warning(reason);
+    warnNavigationBlocked(reason);
     return false;
-  }, [selectedId, attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent]);
+  }, [selectedId, attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent, warnNavigationBlocked]);
 
   const guardedSelectContact = useCallback((id: string | null, fromActiveOperation = false) => {
     if (!guardContactSwitch(id, fromActiveOperation)) return false;
@@ -284,7 +354,7 @@ export default function ContatosInbox() {
   useEffect(() => {
     const blockReason = () => getCrmInboxNavigationBlockReason({
       editingProfile: editingProfileRef.current,
-      pendingChatDraftOrSend: chatDraftRef.current,
+      pendingChatDraftOrSend: chatDraftRef.current || chatSendingRef.current,
       attendanceWriting: attendanceWriteGateRef.current.locked() || attendanceBusy || saleDecisionBusy,
       actionFormOpen: activeActionMode !== null,
       saleFlowOpen: saleOpen || saleDecisionOpen || concludeIntent !== null,
@@ -305,7 +375,7 @@ export default function ContatosInbox() {
       if (!reason) return;
       event.preventDefault();
       event.stopPropagation();
-      toast.warning(reason);
+      warnNavigationBlocked(reason);
     };
     // Disponibiliza o mesmo contrato E-01 a navegações fora da árvore da Inbox.
     const unregisterRouteGuard = registerCrmRouteGuard(blockReason);
@@ -316,7 +386,7 @@ export default function ContatosInbox() {
       window.removeEventListener('beforeunload', beforeUnload);
       document.removeEventListener('click', protectLinkChange, true);
     };
-  }, [attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent]);
+  }, [attendanceBusy, saleDecisionBusy, activeActionMode, saleOpen, saleDecisionOpen, concludeIntent, warnNavigationBlocked]);
   // D-01: uma única trava síncrona para comandos que gravam estado operacional.
   // Os controles visuais usam attendanceBusy, mas o ref previne duplo clique no mesmo frame.
   const beginAttendanceOperation = (fromResultOrSnooze = false): boolean => {
@@ -348,6 +418,19 @@ export default function ContatosInbox() {
     () => new Set(assignments.filter((assignment) => assignment.tag_id === outOfQueueTag?.id).map((assignment) => assignment.contact_id)),
     [assignments, outOfQueueTag?.id],
   );
+  const exclusionDates = useMemo(() => {
+    const dates = new Map<string, string>();
+    for (const assignment of assignments) {
+      if (assignment.tag_id !== outOfQueueTag?.id || !Number.isFinite(Date.parse(assignment.created_at))) continue;
+      const previous = dates.get(assignment.contact_id);
+      if (!previous || Date.parse(assignment.created_at) > Date.parse(previous)) dates.set(assignment.contact_id, assignment.created_at);
+    }
+    return dates;
+  }, [assignments, outOfQueueTag?.id]);
+  const reviewExcluded = (item: InboxItem, now = new Date()) => getCrmOutOfQueueReview({
+    ...toCrmPriorityInput(item), official_task_present: item.official_task_present,
+    commercial_opt_out: item.commercial_opt_out, post_exclusion_irrelevant: item.post_exclusion_irrelevant,
+  }, exclusionDates.get(item.id), now);
   const showingOutOfQueue = Boolean(outOfQueueTag && tagFilter === outOfQueueTag.id);
 
   // Carrega a ficha do lead para a barra lateral (somente quando visível).
@@ -373,7 +456,8 @@ export default function ContatosInbox() {
 
 
 
-  const load = useCallback(async (): Promise<InboxItem[] | null> => {
+  const readInbox = useCallback(async (signal: AbortSignal): Promise<InboxItem[] | null> => {
+    if (signal.aborted) return null;
     if (!hasLoadedInboxRef.current) setLoading(true);
     const CONVERSATION_FIELDS = 'id,contact_id,contact_name,contact_handle,contact_avatar_url,last_message_preview,last_message_at,last_inbound_at,last_outbound_at,return_at,unread_count,needs_reply,attendance_state,assigned_to,funnel_stage,status,channel,platform_id,updated_at,platform:digital_platforms(name,icon)';
     const term = deferredSearch.trim();
@@ -397,7 +481,9 @@ export default function ContatosInbox() {
           const like = `%${term}%`;
           contactQuery = contactQuery.or(`name.ilike.${like},fantasy_name.ilike.${like},phone.ilike.${like},whatsapp.ilike.${like},email.ilike.${like},document.ilike.${like}`);
         }
-        const { data: matches } = await contactQuery;
+        const { data: matches,error: contactReadError } = await contactQuery.abortSignal(signal);
+        if (signal.aborted) return null;
+        if(contactReadError)throw contactReadError;
         scopedContacts = matches || [];
         scopedContactIds = scopedContacts.map((m) => m.id as string);
       }
@@ -409,13 +495,13 @@ export default function ContatosInbox() {
         .from('service_conversations')
         .select(CONVERSATION_FIELDS)
         .not('contact_id', 'is', null)
-        .order('last_message_at', { ascending: false });
+        .order('last_message_at', { ascending: false, nullsFirst:false });
       // "Fora da fila" é uma lista deliberada e precisa localizar também
       // conversas antigas; neste escopo pequeno o filtro direto por contato é seguro.
       if (showingOutOfQueue && scopedContactIds?.length) {
         query = query.in('contact_id', scopedContactIds);
       }
-      return query.limit(limit);
+      return query.limit(limit).abortSignal(signal);
     };
 
     if (scopedContactIds?.length === 0) {
@@ -425,12 +511,26 @@ export default function ContatosInbox() {
       return [];
     }
 
-    // O filtro pode conter centenas de contatos. Em vez de enviar todos os
-    // UUIDs em um único `in` (que excede o limite da URL), filtramos localmente
-    // as conversas recém-carregadas e preservamos os contatos sem conversa.
-    const { data: conversations, error } = await conversationQuery(scopedContactIds ? Math.max(loadLimit, 1000) : loadLimit);
+    // Busca por identidade: consultar todas as conversas dos contatos encontrados,
+    // não uma janela global de mensagens recentes. Paginação por lote evita URL longa.
+    const readScopedConversations=async(ids:string[])=>{
+      const rows:NonNullable<Awaited<ReturnType<typeof conversationQuery>>['data']>=[];
+      for(const batch of crmContactReadBatches(ids)){
+        for(let offset=0;;offset+=500){
+          const result=await supabase.from('service_conversations').select(CONVERSATION_FIELDS).in('contact_id',batch)
+            .order('last_message_at',{ascending:false,nullsFirst:false}).order('id',{ascending:true}).range(offset,offset+499).abortSignal(signal);
+          if(signal.aborted)return {data:rows,error:null};
+          if(result.error)return {data:null,error:result.error};
+          rows.push(...(result.data??[]));if((result.data??[]).length<500)break;
+        }
+      }
+      rows.sort((a,b)=>(b.last_message_at??'').localeCompare(a.last_message_at??'')||a.id.localeCompare(b.id));
+      return {data:rows,error:null};
+    };
+    const { data: conversations, error } = scopedContactIds ? await readScopedConversations(scopedContactIds) : await conversationQuery();
 
 
+    if (signal.aborted) return null;
     if (error) {
       console.error('Erro ao carregar caixa de entrada:', error);
       toast.error('Não foi possível carregar as conversas.');
@@ -446,16 +546,22 @@ export default function ContatosInbox() {
     // Tarefas oficiais são a mesma obrigação exibida no contato e em Tarefas
     // CRM. Carregá-las aqui também cobre conversas resolvidas ou antigas que
     // ficaram fora da página recente da Inbox.
-    const { data: scheduledCrmTasks } = await supabase
+    const { data: scheduledCrmTasks, error: continuityReadError } = await supabase
       .from('tasks')
-      .select('contact_id, source, title, scheduled_date, scheduled_time, due_date')
+      .select('id, contact_id, source, status, title, scheduled_date, scheduled_time, due_date, assigned_to')
       .in('source', ['crm_next_action', 'crm_reactivation'])
       .is('deleted_at', null)
       .neq('status', 'concluído')
-      .not('contact_id', 'is', null);
+      .not('contact_id', 'is', null).abortSignal(signal);
+    if (signal.aborted) return null;
     // A existência da tarefa oficial independe do vencimento. Isso mantém
     // a obrigação na Inbox quando a IA já a reconhece sem data.
     const officialTasks = indexCrmOperationalTasks(scheduledCrmTasks || []);
+    const continuityRows=new Map<string,CrmContinuityTask[]>();
+    if(!continuityReadError)for(const task of scheduledCrmTasks??[]){
+      if(!task.contact_id||task.source!=='crm_next_action'||!['pendente','andamento'].includes(task.status))continue;
+      const rows=continuityRows.get(task.contact_id)??[];rows.push(task);continuityRows.set(task.contact_id,rows);
+    }
     const officialTaskContactIds = new Set<string>();
     const reactivationByContact = new Map<string, string>();
     const nextActionByContact = new Map<string, string>();
@@ -474,12 +580,14 @@ export default function ContatosInbox() {
       ...officialTaskContactIds,
       ...reactivationByContact.keys(),
     ]));
-    const { data: contacts } = ids.length
-      ? await supabase
-          .from('contacts')
-          .select(CONTACT_FIELDS)
-          .in('id', ids)
-      : { data: [] as any[] };
+    const contacts: any[]=[];
+    for(const batch of crmContactReadBatches(ids)){
+      const result=await supabase.from('contacts').select(CONTACT_FIELDS).in('id',batch).abortSignal(signal);
+      if(signal.aborted)return null;
+      if(result.error)throw result.error;
+      contacts.push(...(result.data??[]));
+    }
+    if (signal.aborted) return null;
     const contactsById = new Map((contacts || []).map((contact) => [contact.id, contact]));
     const officialNextActionByContact = new Map<string, string>();
     for (const [contactId, taskDueAt] of nextActionByContact) {
@@ -494,23 +602,32 @@ export default function ContatosInbox() {
     const lastHandoffByContact = new Map<string, boolean | null>();
     const lastResultOrderIdByContact = new Map<string, string>();
     const lastReviewedByContact = new Map<string, string>();
+    const confirmationReviewedByConversation = new Map<string, string>();
     if (ids.length) {
       const { data: resultHistory } = await supabase
         .from('contact_history')
-        .select('contact_id,interaction_date,event_code,event_metadata')
+        .select<string, { contact_id: string | null; interaction_date: string | null; event_code: string | null; result_code: unknown; handoff_required: unknown; order_id: unknown }>('contact_id,interaction_date,event_code,result_code:event_metadata->result_code,handoff_required:event_metadata->handoff_required,order_id:event_metadata->order_id')
         .in('contact_id', ids)
         .not('event_metadata->>result_code', 'is', null)
         .order('interaction_date', { ascending: false })
-        .limit(2000);
+        .limit(2000).abortSignal(signal);
+      if (signal.aborted) return null;
       const { data: reviewedHistory } = await supabase
         .from('contact_history')
-        .select('contact_id,interaction_date')
+        .select('contact_id,interaction_date,event_code,event_metadata')
         .in('contact_id', ids)
-        .eq('event_code', 'crm_attendance_no_new_fact')
+        .in('event_code', ['crm_attendance_no_new_fact','crm_simple_confirmation_triage'])
         .order('interaction_date', { ascending: false })
-        .limit(2000);
+        .limit(2000).abortSignal(signal);
+      if (signal.aborted) return null;
       for (const row of reviewedHistory || []) {
         const contactId = row.contact_id as string;
+        if(row.event_code==='crm_simple_confirmation_triage'){
+          const metadata=row.event_metadata as {conversation_id?:string;inbound_at?:string;message_id?:string}|null;
+          const conversation=convList.find(c=>c.id===metadata?.conversation_id && c.contact_id===contactId);
+          if(conversation && metadata?.message_id && metadata.inbound_at && Date.parse(metadata.inbound_at)===Date.parse(conversation.last_inbound_at??'') && !confirmationReviewedByConversation.has(conversation.id))confirmationReviewedByConversation.set(conversation.id,metadata.inbound_at);
+          continue;
+        }
         if (contactId && !lastReviewedByContact.has(contactId) && row.interaction_date) {
           lastReviewedByContact.set(contactId, row.interaction_date as string);
         }
@@ -519,7 +636,7 @@ export default function ContatosInbox() {
         const contactId = row.contact_id as string;
         if (!contactId || lastResultByContact.has(contactId) || row.event_code === 'stage_changed') continue;
         if (row.interaction_date) lastResultByContact.set(contactId, row.interaction_date as string);
-        const metadata = row.event_metadata as { result_code?: string; handoff_required?: boolean; order_id?: string } | null;
+        const metadata = row as { result_code?: string; handoff_required?: boolean; order_id?: string };
         if (metadata?.result_code) lastResultCodeByContact.set(contactId, metadata.result_code);
         lastHandoffByContact.set(contactId, typeof metadata?.handoff_required === 'boolean' ? metadata.handoff_required : null);
         if (typeof metadata?.order_id === 'string' && metadata.order_id.trim()) {
@@ -579,7 +696,7 @@ export default function ContatosInbox() {
         commercial_opt_out: Boolean(contact?.commercial_opt_out),
         reactivation_at: reactivationByContact.get(conversation.contact_id) || null,
         last_result_at: lastResultByContact.get(conversation.contact_id) || null,
-        last_no_new_fact_at: lastReviewedByContact.get(conversation.contact_id) || null,
+        last_no_new_fact_at: confirmationReviewedByConversation.get(conversation.id) || lastReviewedByContact.get(conversation.contact_id) || null,
       });
     }
 
@@ -686,12 +803,54 @@ export default function ContatosInbox() {
       });
     }
 
+    for(const item of merged)item.continuityTask=continuityReadError?null:crmUniqueOfficialTask(item.id,continuityRows.get(item.id)??[]);
+    // CLEAN-01: a failed or incomplete read never hides a new demand.
+    const excludedCandidates = merged.filter(item => item.conversation_id && exclusionDates.has(item.id)
+      && (!item.last_outbound_at || Date.parse(item.last_outbound_at) <= Date.parse(exclusionDates.get(item.id)!))
+      && getCrmOutOfQueueReview({...toCrmPriorityInput(item), official_task_present: item.official_task_present,
+        commercial_opt_out: item.commercial_opt_out}, exclusionDates.get(item.id)) === 'new_inbound');
+    for (let offset = 0; offset < excludedCandidates.length && !signal.aborted; offset += 8) {
+      await Promise.all(excludedCandidates.slice(offset, offset + 8).map(async item => {
+        const boundary = exclusionDates.get(item.id)!;
+        try {
+          const { data, error } = await supabase.from('service_messages')
+            .select('direction,message_type,content,created_at,provider_timestamp')
+            .eq('conversation_id', item.conversation_id).eq('direction', 'inbound')
+            .or(`provider_timestamp.gt.${boundary},and(provider_timestamp.is.null,created_at.gt.${boundary})`)
+            .limit(51).abortSignal(signal);
+          if (!error && data && !signal.aborted) item.post_exclusion_irrelevant =
+            isCrmIrrelevantAfterExclusion(data, item.last_inbound_at, boundary);
+        } catch { /* preserve review */ }
+      }));
+    }
+    if (signal.aborted) return null;
     setItems(merged);
     hasLoadedInboxRef.current = true;
     setLoading(false);
     return merged;
 
-  }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id]);
+  }, [loadLimit, deferredSearch, stageFilter, showingOutOfQueue, assignments, outOfQueueTag?.id, exclusionDates, activeUserId, isLinked]);
+
+  const inboxQueueRef = useRef<{ read: typeof readInbox; queue: ReturnType<typeof createInboxReadQueue<InboxItem[]>> } | null>(null);
+
+  // Stop the old read scope at commit, before a new filter/identity can publish.
+  useLayoutEffect(() => {
+    const queue = createInboxReadQueue(readInbox, () => {
+      setLoading(false);
+      toast.error('Não foi possível atualizar a caixa de entrada. Tente novamente.');
+    });
+    inboxQueueRef.current = { read: readInbox, queue };
+    return () => {
+      queue.stop();
+      inboxQueueRef.current = null;
+    };
+  }, [readInbox]);
+
+  const load = useCallback((): Promise<InboxItem[] | null> => {
+    const session = inboxQueueRef.current;
+    // A continuation from an obsolete filter/identity must not use the new scope.
+    return session?.read === readInbox ? session.queue.request() : Promise.resolve(null);
+  }, [readInbox]);
 
   useEffect(() => {
     load();
@@ -818,7 +977,11 @@ export default function ContatosInbox() {
         if (assignmentFilter === 'assigned' && !i.assigned_to) return false;
         return true;
       }
-      if (isOutOfQueue) return false;
+      // R03: a etiqueta continua excluindo da sessão de atendimento. A lista
+      // permite busca explícita e sinaliza fato posterior para decisão humana.
+      const excludedReview = isOutOfQueue ? reviewExcluded(i, now) : null;
+      if (isOutOfQueue && q && !matchesSearch) return false;
+      if (isOutOfQueue && !(q && matchesSearch) && !excludedReview) return false;
       if (taggedContactIds && !taggedContactIds.has(i.id)) return false;
       if (stageFilter !== 'all' && i.funnel_status !== stageFilter) return false;
       if (assignmentFilter === 'unassigned' && i.assigned_to) return false;
@@ -847,14 +1010,14 @@ export default function ContatosInbox() {
       // Buscando por nome/estágio, o lead sempre aparece: os chips de
       // prioridade organizam a fila, mas não podem esconder um lead existente.
       if (searching) return true;
-      if (inboxFilter === 'priority') return priority.operational;
+      if (inboxFilter === 'priority') return priority.operational || Boolean(excludedReview);
       if (inboxFilter === 'needs_reply') return priority.reason === 'needs_reply';
       if (inboxFilter === 'today') return ['return_today', 'next_action_today', 'reactivation_today'].includes(priority.reason);
       if (inboxFilter === 'overdue') return ['return_overdue', 'next_action_overdue', 'reactivation_overdue'].includes(priority.reason);
       return priority.reason === 'cooling';
 
     });
-  }, [items, search, inboxFilter, taggedContactIds, stageFilter, assignmentFilter, waitingCustomerOnly, conversationScope, outOfQueueContactIds, showingOutOfQueue]);
+  }, [items, search, inboxFilter, taggedContactIds, stageFilter, assignmentFilter, waitingCustomerOnly, conversationScope, outOfQueueContactIds, showingOutOfQueue, exclusionDates]);
 
   // A prioridade é somente uma camada de apresentação: os filtros continuam
   // definindo quem entra na fila e a regra pura explica a ordem resultante.
@@ -862,37 +1025,63 @@ export default function ContatosInbox() {
     const now = new Date();
     return [...filtered]
       .map((item) => ({ item, priority: projectCrmOperationalState(toCrmOperationalSource(item), now).priority }))
-      .sort((a, b) => compareCrmPriority(toCrmPriorityInput(a.item), toCrmPriorityInput(b.item), now));
-  }, [filtered]);
+      .sort((a, b) => (search.trim()?Number(Boolean(b.item.conversation_id))-Number(Boolean(a.item.conversation_id)):0)||compareCrmPriority(toCrmPriorityInput(a.item), toCrmPriorityInput(b.item), now));
+  }, [filtered,search]);
 
 
   const selected = items.find((i) => i.id === selectedId) || null;
+  const selectedReceiptKey = selected ? `${selected.id}|${selected.conversation_id ?? ''}` : '';
+  const selectedReceipt = sessionReceipts.find(([key]) => key === selectedReceiptKey)?.[1];
+  const writeBlocked = Boolean(selectedReceipt && selectedReceipt.status !== 'confirmed');
   const scopedDocumentEvidence = documentEvidence?.contactId===selected?.id && documentEvidence?.conversationId===selected?.conversation_id ? documentEvidence : null;
   useEffect(() => { setDocumentEvidence(current => current && current.contactId===selected?.id && current.conversationId===selected?.conversation_id ? current : null); }, [selected?.id, selected?.conversation_id]);
   const selectedIsOutOfQueue = Boolean(selected && outOfQueueContactIds.has(selected.id));
-  // F2-A: a mesma projeção F1-A da fila, sem writer, ação ou nova prioridade.
-  const selectedOrientation = selected
-    ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)))
-    : null;
-  const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
-  const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null } | null>(null);
+  const selectedExcludedReview = selectedIsOutOfQueue && selected ? reviewExcluded(selected) : null;
+  const continuityEvidence=selected?{conversationId:selected.conversation_id||null,lastMessageAt:selected.last_message_at,resultCode:selected.last_result_code,resultAt:selected.last_result_at,lastInboundAt:selected.last_inbound_at,stage:selected.funnel_status,status:selected.status,needsReply:selected.needs_reply,returnAt:selected.return_at,blocked:selectedIsOutOfQueue||selected.commercial_opt_out||Boolean(selected.handoff_required)||writeBlocked||conversationScope!=='commercial'}:null;
+  const [lastSocialReview, setLastSocialReview] = useState<{ key: string; hint: string | null; unavailable?: boolean } | null>(null);
   const socialReviewKey = selected?.conversation_id ?? null;
+  const socialReviewEligible = Boolean(selected && shouldReadCrmContextReview({ needsReply: selected.needs_reply, lastInboundAt: selected.last_inbound_at, lastOutboundAt: selected.last_outbound_at, lastMessageAt: selected.last_message_at }));
+  const socialReviewStamp = JSON.stringify([selected?.id, socialReviewKey, selected?.needs_reply, selected?.last_inbound_at, selected?.last_outbound_at, selected?.last_message_at]);
   useEffect(() => {
     setLastSocialReview(null);
-    if (!socialReviewKey || !selected?.needs_reply) return;
+    if (!socialReviewKey || !socialReviewEligible) return;
     let current = true;
     void supabase.from('service_messages')
-      .select('direction,message_type,created_at')
+      .select('direction,message_type,created_at,content')
       .eq('conversation_id', socialReviewKey)
       .order('created_at', { ascending: false })
       .limit(20)
       .then(({ data, error }) => {
         if (!current) return;
-        const hint = error ? null : getCrmSocialContextReviewHint(data ?? []);
-        setLastSocialReview({ key: socialReviewKey, hint });
+        const hint = error ? null : getCrmSelectedContextReviewHint(data ?? [], Boolean(selected?.needs_reply));
+        setLastSocialReview({ key: socialReviewStamp, hint, unavailable: Boolean(error) });
       });
     return () => { current = false; };
-  }, [socialReviewKey, selected?.needs_reply, selected?.last_inbound_at]);
+  }, [socialReviewKey, socialReviewStamp, socialReviewEligible, selected?.needs_reply]);
+  // R02: sinais do contexto atual orientam a leitura, sem mudar P0–P4.
+  const currentSocialReview = socialReviewEligible && lastSocialReview?.key === socialReviewStamp ? lastSocialReview : null;
+  const selectedPreviewReview = selected ? getCrmQueuePreviewReviewHint({
+    preview: selected.last_summary, needsReply: selected.needs_reply,
+    lastInboundAt: selected.last_inbound_at, lastOutboundAt: selected.last_outbound_at,
+    lastMessageAt: selected.last_message_at,
+  }) : null;
+  // A leitura integral atual prevalece sobre uma prévia truncada.
+  const contextualHint = currentSocialReview
+    ? currentSocialReview.hint ?? (currentSocialReview.unavailable ? 'Leitura contextual indisponível. Confira o histórico; a prioridade e as obrigações permanecem.' : null)
+    : selectedPreviewReview;
+  const canReviewNoNewFact = Boolean(selected
+    && getCrmPriority(toCrmPriorityInput(selected)).reason === 'pending_result'
+    && selected.last_result_at && isWaitingCustomerState(selected.attendance_state)
+    && !selected.needs_reply && selected.last_inbound_at && selected.last_outbound_at
+    && Date.parse(selected.last_outbound_at) >= Date.parse(selected.last_inbound_at)
+    && (!selected.next_action_date || Date.parse(selected.next_action_date) > Date.now()));
+  const selectedOrientation = selected
+    ? getCrmInboxOrientation(projectCrmOperationalState(toCrmOperationalSource(selected)), {
+      reviewRequired: Boolean(contextualHint),
+      canReviewNoNewFact,
+    })
+    : null;
+  const orientationShortcut = selectedOrientation ? getCrmOrientationShortcut(selectedOrientation) : null;
   // F4-A: consulta pontual pelo ID EXPLÍCITO do último Resultado. Não se
   // procura Pedido por nome, por data ou por simples histórico do contato.
   const [handoffLookup, setHandoffLookup] = useState<{
@@ -998,6 +1187,7 @@ export default function ContatosInbox() {
 
   const prepareOrientationShortcut = () => {
     if (!selected || !selectedOrientation) return;
+    if (activeActionMode) { revealPendingAction(); return; }
     const key = `${selected.id}|${selected.conversation_id ?? ''}`;
     if (selectedContextRef.current !== key) return;
     const preparation = prepareCrmSupervisedAction(selectedOrientation, orientationShortcut, {
@@ -1050,6 +1240,9 @@ export default function ContatosInbox() {
     // Contato sem conversa: cria o atendimento na hora para não existir cadastro
     // "invisível" na caixa de entrada.
     if (!item.conversation_id) {
+      const {data:existing,error:lookupError}=await supabase.from('service_conversations').select('id,channel,last_message_at,last_message_preview,last_inbound_at,last_outbound_at').eq('contact_id',item.id).order('last_message_at',{ascending:false,nullsFirst:false}).limit(1).maybeSingle();
+      if(lookupError){toast.error('Não foi possível conferir o histórico. Tente novamente.');return;}
+      if(existing){if(!guardedSelectContact(item.id,fromActiveOperation))return;setItems(current=>current.map(row=>row.id===item.id?{...row,conversation_id:existing.id,channel:existing.channel,last_date:existing.last_message_at,last_message_at:existing.last_message_at,last_summary:existing.last_message_preview,last_inbound_at:existing.last_inbound_at,last_outbound_at:existing.last_outbound_at}:row));return;}
       const { data: created, error } = await supabase
         .from('service_conversations')
         .insert({
@@ -1073,7 +1266,7 @@ export default function ContatosInbox() {
       guardedSelectContact(item.id, fromActiveOperation);
       return;
     }
-    guardedSelectContact(item.id, fromActiveOperation);
+    if (!guardedSelectContact(item.id, fromActiveOperation)) return;
     const priority = getCrmPriority(toCrmPriorityInput(item), new Date());
     if (item.status === 'resolved' && [
       'reactivation_overdue',
@@ -1168,14 +1361,45 @@ export default function ContatosInbox() {
     }
     if (!beginAttendanceOperation()) return;
     try {
+      const fields = 'id,contact_id,status,attendance_state,needs_reply,unread_count,assigned_to,resolved_at,updated_at';
       const { data, error } = await supabase.from('service_conversations')
-        .update(patch).eq('id', conversationId).eq('contact_id', contactId).select('id').maybeSingle();
+        .update(patch).eq('id', conversationId).eq('contact_id', contactId).select(fields).maybeSingle();
       if (error) throw error;
-      if (!isConfirmedAttendanceMutation(data, conversationId)) {
-        toast.error('Nenhuma conversa foi atualizada. Reabra o atendimento antes de tentar novamente.');
+      if (!isConfirmedAttendanceMutation(data, conversationId) || data?.contact_id !== contactId) {
+        toast.error('Nenhuma conversa foi confirmada. Confira o atendimento antes de tentar novamente.');
         return;
       }
-      toast.success(successMessage);
+      const applyConfirmed = (row: typeof data) => {
+        if (!row) return;
+        setItems(current => current.map(item => item.id === contactId && item.conversation_id === conversationId ? {
+          ...item, status: row.status || 'open', attendance_state: row.attendance_state,
+          needs_reply: Boolean(row.needs_reply), unread_count: row.unread_count ?? 0,
+          assigned_to: row.assigned_to, conversation_updated_at: row.updated_at,
+        } : item));
+      };
+      applyConfirmed(data);
+      if (patch.status === 'resolved') {
+        const matchesConclusion = (row: typeof data) =>
+          isConfirmedAttendanceConclusion(row, contactId, conversationId, String(patch.resolved_at));
+        if (!matchesConclusion(data)) {
+          toast.warning('A gravação retornou um estado diferente da conclusão solicitada. Confira a conversa.');
+          await load();
+          return;
+        }
+        const { data: readback, error: readbackError } = await supabase.from('service_conversations')
+          .select(fields).eq('id', conversationId).eq('contact_id', contactId).maybeSingle();
+        if (readbackError || !readback) {
+          toast.warning('Conclusão gravada, mas a releitura não foi possível. Atualize a Inbox antes de repetir.');
+        } else if (!matchesConclusion(readback)) {
+          applyConfirmed(readback);
+          toast.warning('Conclusão gravada, mas o estado da conversa mudou depois. Confira o atendimento atual.');
+        } else {
+          applyConfirmed(readback);
+          toast.success(successMessage);
+        }
+      } else {
+        toast.success(successMessage);
+      }
       await load();
     } catch (error) {
       console.error('CRM D-01: updateAttendance', error);
@@ -1344,21 +1568,62 @@ export default function ContatosInbox() {
     await openConversation(next, fromActiveOperation);
   };
 
-  const registerOutcome = async (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin): Promise<boolean> => {
+  const checkWriteReceipt = (key: string, receipt: CrmWriteReceipt, rows: InboxItem[] | null) => {
+    if (writeReceiptsRef.current[key] !== receipt || receipt.sessionScope !== receiptScopeRef.current) return false;
+    const row = rows?.find(item => item.id === receipt.contactId && item.conversation_id === receipt.conversationId);
+    const confirmed = finalizeCrmWriteReceipt(receipt, row, performance.now(), new Date().toISOString());
+    if (!confirmed) return false;
+    putWriteReceipt(key, confirmed);
+    return true;
+  };
+  const refreshWriteReceipt = async (key = selectedReceiptKey) => {
+    const receipt = writeReceiptsRef.current[key];
+    if (!receipt || receipt.sessionScope !== receiptScopeRef.current || receipt.status === 'writing' || receipt.status === 'confirmed') return;
+    const refreshed = await load();
+    if (writeReceiptsRef.current[key] !== receipt || receipt.sessionScope !== receiptScopeRef.current) return;
+    if (receipt.status === 'reading' && checkWriteReceipt(key, receipt, refreshed)) {
+      toast.success('Registro conferido pela leitura da Inbox.');
+    } else {
+      toast.message('A leitura atual não comprova toda a gravação. Confira a conversa e a obrigação oficial sem repetir.');
+    }
+    // Uncertain writer remains uncertain even if a matching projection exists.
+  };
+
+  const renderReceipt = (receipt: CrmWriteReceipt, key: string, showContact = false) => (
+    <div className="rounded-md border p-2 text-xs space-y-1 whitespace-normal">
+      {showContact && <p className="font-semibold break-words">{receipt.contactLabel || 'Contato do registro'}</p>}
+      <p className="font-medium">{receipt.status === 'writing' ? 'Gravando…' : receipt.status === 'reading' ? 'Gravação retornada · leitura pendente' : receipt.status === 'confirmed' ? 'Registro conferido' : 'Efeito incerto · não repetir'}</p>
+      <p>{receipt.resultCode ? receipt.resultCode.replace('CRM-RES-', '') + ' · ' : ''}{receipt.label}</p>
+      {(receipt.status === 'reading' || receipt.status === 'confirmed') && <p>Próxima Ação no registro: {receipt.actionTitle || (receipt.kind === 'snooze' ? 'título a conferir' : 'sem ação registrada')}{receipt.dueAt ? ' · ' + new Date(receipt.dueAt).toLocaleString('pt-BR') : ' · sem prazo registrado'}</p>}
+      {receipt.recordedAt && <p>Horário do Resultado: {new Date(receipt.recordedAt).toLocaleString('pt-BR')}</p>}
+      {receipt.status === 'confirmed' && <p className="text-muted-foreground">Leitura confirmada{receipt.confirmedAt ? ' às ' + new Date(receipt.confirmedAt).toLocaleString('pt-BR') : ''}{receipt.elapsedMs !== undefined ? ' · ' + receipt.elapsedMs + ' ms desde início da operação' : ' · latência não aferida'}. Retrato da conferência, não da situação comercial atual.</p>}
+      {receipt.status === 'uncertain' && <p>Confira histórico e obrigação antes de reconciliar. Não é confirmação de falha nem de sucesso.</p>}
+      {(receipt.status === 'reading' || receipt.status === 'uncertain') && <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={() => void refreshWriteReceipt(key)}>Atualizar leitura (sem gravar)</Button>}
+    </div>
+  );
+
+  const registerOutcome = async (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin, onPersisted?: () => void): Promise<boolean> => {
     if (!selected) return false;
     // CRM-COR-04: trava de integridade — o formulário precisa pertencer ao atendimento atual.
     const currentContextKey = `${selected.id}|${selected.conversation_id ?? ''}`;
     if (contextKey && contextKey !== currentContextKey) {
-      setSuggestedResultCode(null);
       toast.error('Contato alterado durante o registro. Selecione o resultado novamente.');
       return false;
     }
     const operationContextKey = currentContextKey;
+    const previous = writeReceiptsRef.current[operationContextKey];
+    if (previous && previous.status !== 'confirmed') { toast.warning('Confira a gravação anterior antes de repetir.'); return false; }
     if (!beginAttendanceOperation(true)) return false;
+    const startedAt = performance.now();
+    const pending: CrmWriteReceipt = { contactId: selected.id, conversationId: selected.conversation_id, contactLabel: selected.name, sessionScope: receiptScope ?? undefined, startedAtMs: startedAt, startedAt: new Date().toISOString(), kind: 'result', label: resultCode, dueAt: scheduledFor ?? null, actionTitle: null, status: 'writing' };
+    putWriteReceipt(operationContextKey, pending);
     let persisted = false;
     try {
       const result = await applyCanonicalAttendanceResult({ contactId: selected.id, conversationId: selected.conversation_id, resultCode, scheduledFor, selectionOrigin });
       persisted = true;
+      if (selectedContextRef.current === operationContextKey && pending.sessionScope === receiptScopeRef.current) onPersisted?.();
+      const receipt: CrmWriteReceipt = { ...pending, label: result.label, dueAt: result.nextActionDate, actionTitle: result.nextActionLabel, resultCode, recordedAt: result.recordedAt, status: 'reading' };
+      putWriteReceipt(operationContextKey, receipt);
       // A gravação pertence ao contato capturado acima. Depois dela, só efeitos
       // visuais pertencentes ao mesmo contexto podem tocar a Inbox atual.
       if (selectedContextRef.current !== operationContextKey) return true;
@@ -1369,11 +1634,16 @@ export default function ContatosInbox() {
         ? `Próxima ação: ${result.nextActionLabel}${formatCrmResultNextActionDate(result.nextActionDate, scheduledFor)}`
         : 'Próxima ação: nenhuma ação comercial';
       const conversationSummary = result.conversationResolved ? 'Conversa encerrada' : 'Conversa mantida aberta';
-      toast.success('Resultado registrado', { description: `${result.label} · ${stageSummary} · ${nextActionSummary} · ${conversationSummary}` });
+      toast.message('Escritor de Resultado respondeu · conferindo leitura', { description: `${result.label} · ${stageSummary} · ${nextActionSummary} · ${conversationSummary}` });
       setSendConfirmation(false);
       setOperationalHandoff(result.handoffPending ? { resultCode, label: result.label } : null);
       const refreshedItems = await load();
-      if (refreshedItems === null) return true;
+      if (!checkWriteReceipt(operationContextKey, receipt, refreshedItems)) {
+        toast.warning('Registro retornado pelo escritor; confirmação da fila pendente. Atualize a leitura sem repetir a gravação.');
+        return true;
+      }
+      toast.success('Resultado e estado da Próxima Ação conferidos.');
+      if (refreshedItems === null || selectedContextRef.current !== operationContextKey) return true;
       // Um Resultado classifica o fato comercial, mas não substitui resposta
       // pendente do cliente. Em sessão de fila, não avançar até que o envio
       // seja efetivamente registrado (ou a obrigação seja resolvida).
@@ -1409,7 +1679,8 @@ export default function ContatosInbox() {
       if (persisted) {
         toast.warning('Resultado registrado, mas a atualização da fila não foi concluída. Atualize a Inbox.');
       } else {
-        toast.error('Não foi possível registrar o resultado do atendimento. A escolha foi preservada para tentar novamente.');
+        putWriteReceipt(operationContextKey, { ...pending, status: 'uncertain' });
+        toast.error('Não foi possível confirmar todo o Resultado. Pode haver efeito parcial. Confira histórico e obrigação; não repita a gravação.');
       }
       return persisted;
     } finally {
@@ -1474,16 +1745,37 @@ export default function ContatosInbox() {
     }
   };
 
-  const snoozeSelected = async (when: number | string) => {
-    if (!selected || !beginAttendanceOperation(true)) return;
+  const snoozeSelected = async (when: number | string, onPersisted?: () => void): Promise<boolean> => {
+    if (!selected) return false;
+    const key = `${selected.id}|${selected.conversation_id ?? ''}`;
+    const previous = writeReceiptsRef.current[key];
+    if (previous && previous.status !== 'confirmed') { toast.warning('Confira a gravação anterior antes de repetir.'); return false; }
+    if (!beginAttendanceOperation(true)) return false;
+    const startedAt = performance.now();
+    const pending: CrmWriteReceipt = { contactId: selected.id, conversationId: selected.conversation_id, contactLabel: selected.name, sessionScope: receiptScope ?? undefined, startedAtMs: startedAt, startedAt: new Date().toISOString(), kind: 'snooze', label: 'Adiamento', dueAt: null, actionTitle: null, status: 'writing' };
+    putWriteReceipt(key, pending);
+    let persisted = false;
     try {
-      await snoozeAttendance({ contactId: selected.id, conversationId: selected.conversation_id, when });
-      toast.success('Atendimento adiado e próxima ação atualizada.');
+      const dueAt = await snoozeAttendance({ contactId: selected.id, conversationId: selected.conversation_id, when });
+      persisted = true;
+      if (selectedContextRef.current === key && pending.sessionScope === receiptScopeRef.current) onPersisted?.();
+      const receipt: CrmWriteReceipt = { ...pending, dueAt, status: 'reading' };
+      putWriteReceipt(key, receipt);
+      if (selectedContextRef.current !== key) return true;
       setSendConfirmation(false);
-      await nextAttendance(undefined, true);
+      const refreshed = await load();
+      if (!checkWriteReceipt(key, receipt, refreshed)) {
+        toast.warning('Adiamento retornado pelo escritor; confira a leitura da obrigação sem repetir.');
+        return true;
+      }
+      toast.success('Adiamento e Próxima Ação conferidos.');
+      if (refreshed && selectedContextRef.current === key) await nextAttendance(refreshed, true);
+      return true;
     } catch (error) {
       console.error(error);
-      toast.error('Não foi possível adiar o atendimento.');
+      if (!persisted) putWriteReceipt(key, { ...pending, status: 'uncertain' });
+      toast.warning(persisted ? 'Adiamento registrado; atualização visual pendente.' : 'Efeito do adiamento incerto. Confira a obrigação e o histórico antes de qualquer nova gravação.');
+      return persisted;
     } finally { finishAttendanceOperation(); }
   };
 
@@ -1546,6 +1838,113 @@ export default function ContatosInbox() {
 
   // A3.1-A02: estado puramente visual; não altera o predicado da fila.
   const isConsultingAllContacts = Boolean(search.trim()) || stageFilter !== 'all';
+  const visibleSupplierCount = prioritized.filter(({ item }) => isPureSupplier(item)).length;
+  // S4.2 — classify only the current authorized projection, before opening a conversation.
+  // No extra reads, AI requests, reordering, filtering or persistent changes.
+  const queueConfirmationClass = new Map(prioritized.map(({item})=>[item.id,classifyCrmQueueConfirmation({
+    preview:item.last_summary,needsReply:item.needs_reply,lastInboundAt:item.last_inbound_at,
+    lastOutboundAt:item.last_outbound_at,lastMessageAt:item.last_message_at,
+    commercialEligible:conversationScope==='commercial' && !showingOutOfQueue && !isConsultingAllContacts && Boolean(item.conversation_id) && item.status!=='resolved' && !isPureSupplier(item) && !item.commercial_opt_out && !outOfQueueContactIds.has(item.id),
+    hasVisibleCommitment:Boolean(item.official_task_present || item.continuityTask || item.next_action_title || item.next_action_text || item.next_action_date || item.return_at || item.reactivation_at || item.handoff_required),
+  })] as const));
+  // S4.3 — bounded, explicitly enabled contextual read of visible candidates.
+  // Results belong to the exact projection and authenticated session. Persistence requires session opt-in.
+  const [contextTriageScope,setContextTriageScope]=useState<string|null>(null);
+  const contextTriageEnabled=Boolean(receiptScope && contextTriageScope===receiptScope);
+  const [contextTriageResults,setContextTriageResults]=useState<Record<string,'confirmation_review'|'keep_attention'|'unavailable'>>({});
+  const contextTriageAttempts=useRef(new Set<string>());
+  const [persistentTriageScope,setPersistentTriageScope]=useState<string|null>(null);
+  const persistentTriageEnabled=Boolean(CRM_PERSISTENT_CONFIRMATION_ENABLED && canActivateDocuments && receiptScope && persistentTriageScope===receiptScope);
+  const persistentTriageRef=useRef(false);
+  persistentTriageRef.current=persistentTriageEnabled;
+  const contextTriageCurrentRef=useRef('');
+  const contextTriageWriteRef=useRef(false);
+  const persistentTriageClaims=useRef(new Set<string>());
+  const [persistentTriageCounts,setPersistentTriageCounts]=useState({attempts:0,recorded:0,alreadyRecorded:0,skipped:0,uncertain:0});
+  const contextTriageKey=(item:InboxItem)=>JSON.stringify([receiptScope,item.id,item.conversation_id,item.last_inbound_at,item.last_outbound_at,item.last_message_at,item.conversation_updated_at,item.last_result_at,item.last_summary]);
+  useLayoutEffect(()=>{
+    setContextTriageScope(null);setPersistentTriageScope(null);setContextTriageResults({});contextTriageAttempts.current.clear();persistentTriageClaims.current.clear();setPersistentTriageCounts({attempts:0,recorded:0,alreadyRecorded:0,skipped:0,uncertain:0});
+  },[receiptScope]);
+  const contextTriageBatch=JSON.stringify(contextTriageEnabled && isLinked && !loading && !attendanceBusy && !chatSending
+    ? prioritized.filter(({item})=>queueConfirmationClass.get(item.id)==='review_candidate')
+      .map(({item})=>({key:contextTriageKey(item),conversationId:item.conversation_id,lastInboundAt:item.last_inbound_at,lastOutboundAt:item.last_outbound_at}))
+    : []);
+  contextTriageCurrentRef.current=contextTriageBatch;
+  useEffect(()=>{
+    const candidates: {key:string;conversationId:string;lastInboundAt:string|null;lastOutboundAt:string|null}[]=JSON.parse(contextTriageBatch);
+    let active=true;
+    const abort=new AbortController();
+    void (async()=>{
+      for(const candidate of candidates){
+        if(!active || contextTriageAttempts.current.size>=5) break;
+        if(contextTriageAttempts.current.has(candidate.key)) continue;
+        contextTriageAttempts.current.add(candidate.key);
+        try {
+          const {data,error}=await supabase.from('service_messages')
+            .select('id,direction,message_type,created_at,content')
+            .eq('conversation_id',candidate.conversationId)
+            .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(3).abortSignal(abort.signal);
+          if(!active) return;
+          const result=error?'unavailable':classifyCrmConfirmationContext({
+            latestFirst:data??[],lastInboundAt:candidate.lastInboundAt,lastOutboundAt:candidate.lastOutboundAt,hasVisibleCommitment:false,
+          });
+          setContextTriageResults(previous=>({...previous,[candidate.key]:result}));
+          // Reuse the existing sequential candidate loop and the shared write gate.
+          // Never write against the open/selected conversation or an obsolete scope.
+          const execution=await executeCrmContextualConfirmation({
+            enabled:persistentTriageEnabled,admin:canActivateDocuments,
+            current:()=>active && persistentTriageRef.current && contextTriageCurrentRef.current===contextTriageBatch
+              && receiptScopeRef.current===receiptScope && !chatSendingRef.current && !chatDraftRef.current && !editingProfileRef.current
+              && !contextTriageWriteRef.current && !selectedId,
+            classification:result,conversationId:candidate.conversationId,messageId:data?.[0]?.id??null,
+            write:async(conversationId,messageId)=>{
+              const claim=JSON.stringify([conversationId,messageId]);
+              if(persistentTriageClaims.current.size>=5||persistentTriageClaims.current.has(claim))return 'not_eligible';
+              if(!attendanceWriteGateRef.current.acquire())return 'not_eligible';
+              persistentTriageClaims.current.add(claim);
+              setPersistentTriageCounts(previous=>({...previous,attempts:previous.attempts+1}));
+              contextTriageWriteRef.current=true;
+              try{
+                const {data:outcome,error:writeError}=await supabase.rpc('crm_acknowledge_simple_confirmation',{p_conversation:conversationId,p_message:messageId});
+                if(writeError)throw writeError;
+                return outcome;
+              }finally{
+                contextTriageWriteRef.current=false;
+                attendanceWriteGateRef.current.release();
+              }
+            },
+          });
+          if(receiptScopeRef.current===receiptScope && execution!=='disabled'){
+            setPersistentTriageCounts(previous=>({...previous,
+              recorded:previous.recorded+Number(execution==='recorded'),
+              alreadyRecorded:previous.alreadyRecorded+Number(execution==='already_recorded'),
+              skipped:previous.skipped+Number(execution==='not_eligible'),
+              uncertain:previous.uncertain+Number(execution==='unavailable'),
+            }));
+          }
+          if(!active)return;
+          if(execution==='recorded'||execution==='already_recorded'){
+            await load();
+            if(active)toast.success('Confirmação simples tratada; fila atualizada.');
+            return;
+          }
+          if(execution==='unavailable'){
+            setPersistentTriageScope(null);
+            toast.warning('Triagem persistente interrompida. Confira a fila antes de reativar.');
+            return;
+          }
+        }catch{
+          if(active)setContextTriageResults(previous=>({...previous,[candidate.key]:'unavailable'}));
+        }
+      }
+    })();
+    return()=>{active=false;abort.abort()};
+  },[contextTriageBatch,persistentTriageEnabled,canActivateDocuments,selectedId,load]);
+  const contextualConfirmationClass=(item:InboxItem)=>contextTriageEnabled && queueConfirmationClass.get(item.id)==='review_candidate'
+    ? contextTriageResults[contextTriageKey(item)] : undefined;
+  const queueConfirmationCandidates=Array.from(queueConfirmationClass.values()).filter(value=>value==='review_candidate').length;
+  const queueConfirmationCommitments=Array.from(queueConfirmationClass.values()).filter(value=>value==='keep_commitment').length;
+  const queueScopeLabel = showingOutOfQueue ? 'Fora da fila' : isConsultingAllContacts ? 'Consulta geral' : conversationScope === 'commercial' ? 'Comercial' : 'Fornecedores / outras';
   const activeDetailedFilters = Number(stageFilter !== 'all')
     + Number(assignmentFilter !== 'all') + Number(waitingCustomerOnly)
     + Number(tagFilter !== 'all') + Number(inboxFilter === 'cooling');
@@ -1561,6 +1960,35 @@ export default function ContatosInbox() {
             </Button>
           </Link>
           <h1 className="shrink-0 text-sm font-bold text-slate-900 dark:text-slate-100">Inbox</h1>
+          {receiptScope && isLinked && <Button type="button" size="sm" variant={automaticPreparationEnabled?'secondary':'outline'} aria-pressed={automaticPreparationEnabled} className="h-8 shrink-0 text-xs" title="Até cinco preparações de conversas elegíveis nesta sessão; não envia nem registra ações" onClick={()=>{
+            if(automaticPreparationEnabled){setAutomaticPreparationScope(null);return;}
+            automaticPreparationClaims.current.clear();setAutomaticPreparationScope(receiptScope);
+          }}>{automaticPreparationEnabled?'Preparação automática: ligada':'Preparação automática: desligada'}</Button>}
+
+          {receiptScope && isLinked && <Button type="button" size="sm" variant={contextTriageEnabled?'secondary':'outline'} aria-pressed={contextTriageEnabled} className="h-8 shrink-0 text-xs" title="Lê até cinco contextos elegíveis por sessão; não grava nem altera a fila" onClick={()=>{
+            setContextTriageScope(contextTriageEnabled?null:receiptScope);
+          }}>{contextTriageEnabled?'Triagem contextual: ligada':'Triagem contextual: desligada'}</Button>}
+          {CRM_PERSISTENT_CONFIRMATION_ENABLED && canActivateDocuments && receiptScope && isLinked && <Button type="button" size="sm" variant="outline" aria-pressed={persistentTriageEnabled} className="h-8 shrink-0 text-xs" onClick={()=>{
+            if(persistentTriageEnabled){persistentTriageRef.current=false;setPersistentTriageScope(null);return;}
+            if(persistentTriageClaims.current.size>=5){toast.warning('Limite de cinco tentativas persistentes nesta sessão atingido.');return;}
+            if(selectedId||chatSendingRef.current||chatDraftRef.current||editingProfileRef.current){toast.warning('Encerre o atendimento aberto antes de ativar a triagem.');return;}
+            contextTriageAttempts.current.clear();setContextTriageScope(receiptScope);setPersistentTriageScope(receiptScope);
+          }}>{persistentTriageEnabled?'Triagem efetiva: ligada':'Triagem efetiva: desligada'}</Button>}
+          {CRM_PERSISTENT_CONFIRMATION_ENABLED && canActivateDocuments && persistentTriageCounts.attempts>0 && <span className="shrink-0 text-xs text-muted-foreground" title="Contadores locais da sessão; histórico oficial registra somente execução confirmada">Triagem: {persistentTriageCounts.recorded} tratadas · {persistentTriageCounts.attempts}/5 tentativas · {persistentTriageCounts.uncertain} incertas</span>}
+          {sessionReceipts.length > 0 && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 gap-1 text-xs" aria-label="Comprovantes de gravação desta sessão">
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Comprovantes ({sessionReceipts.length})
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-[min(360px,calc(100vw-1rem))] max-h-[min(65vh,480px)] overflow-y-auto whitespace-normal space-y-2">
+                <h2 className="text-sm font-semibold">Comprovantes da Inbox nesta sessão</h2>
+                <p className="text-xs text-muted-foreground">Último registro por atendimento. Disponível mesmo ao avançar a fila. Não é histórico permanente; recarregar ou sair da Inbox encerra esta memória local.</p>
+                {sessionReceipts.map(([key, receipt]) => <div key={key}>{renderReceipt(receipt, key, true)}</div>)}
+              </PopoverContent>
+            </Popover>
+          )}
           {!selected && (
             <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 text-xs md:hidden"
               onClick={() => setMobileStartVisible(value => !value)}>
@@ -1701,24 +2129,46 @@ export default function ContatosInbox() {
             : 'md:grid-cols-[minmax(240px,26%)_minmax(0,1fr)]')}>
         {/* Lista */}
         <div className={cn('min-h-0 overflow-y-auto md:border md:rounded-l-lg md:bg-card', (selected || mobileStartVisible) && 'hidden md:block')}>
+          {chatSending && <p role="status" className="sticky top-0 z-10 border-b bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-200">Confirmando envio e atualizando atendimento. A conversa atual permanece ativa até concluir.</p>}
+          {!loading && <div className="border-b px-3 py-2 text-xs space-y-1" aria-label="Contexto da lista de atendimentos">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-semibold">{queueScopeLabel} · {prioritized.length} {prioritized.length === 1 ? 'contato exibido' : 'contatos exibidos'}</span>
+              {!showingOutOfQueue && !isConsultingAllContacts && <button type="button" className="underline text-muted-foreground" onClick={() => setConversationScope(conversationScope === 'commercial' ? 'suppliers' : 'commercial')}>{conversationScope === 'commercial' ? 'Ver fornecedores' : 'Ver comercial'}</button>}
+            </div>
+            {!showingOutOfQueue && !isConsultingAllContacts && conversationScope === 'commercial' && <p className="text-muted-foreground">Fornecedores prioritários também aparecem aqui para preservar obrigações.{visibleSupplierCount > 0 ? ' Nesta lista: ' + visibleSupplierCount + ' fornecedor(es).' : ''}</p>}
+            {!showingOutOfQueue && !isConsultingAllContacts && conversationScope === 'suppliers' && <p className="text-muted-foreground">Contatos cadastrados como fornecedores. A natureza do atendimento depende do assunto atual.</p>}
+            {!showingOutOfQueue && !isConsultingAllContacts && conversationScope==='commercial' && (queueConfirmationCandidates>0 || queueConfirmationCommitments>0) && <p className="text-muted-foreground" aria-label="Triagem preliminar da lista">Triagem preliminar: {queueConfirmationCandidates} possível(is) confirmação(ões) para conferir · {queueConfirmationCommitments} com compromisso visível. Prioridades preservadas.</p>}
+            {isConsultingAllContacts && !showingOutOfQueue && <p className="text-muted-foreground">A consulta pode incluir contatos fora do escopo operacional selecionado.</p>}
+          </div>}
           {loading ? (
             <div className="p-6 text-center text-sm text-muted-foreground">Carregando...</div>
           ) : prioritized.length === 0 ? (
             <div className="p-6 text-center text-sm text-muted-foreground">
-              {search ? 'Nenhum resultado' : 'Nenhuma conversa registrada ainda.'}
+              {search ? 'Nenhum resultado para a consulta.' : 'Nenhum atendimento exibido com os filtros atuais.'}
             </div>
           ) : (
             <div className="divide-y">
               {prioritized.map(({ item, priority }) => {
                 const priorityTone = getCrmInboxPriorityTone(priority);
+                const previewReview = getCrmQueuePreviewReviewHint({
+                  preview: item.last_summary,
+                  needsReply: item.needs_reply,
+                  lastInboundAt: item.last_inbound_at,
+                  lastOutboundAt: item.last_outbound_at,
+                  lastMessageAt: item.last_message_at,
+                });
+                const confirmationClass=queueConfirmationClass.get(item.id);
+                const contextualClass=contextualConfirmationClass(item);
+                const excludedReview = outOfQueueContactIds.has(item.id) ? reviewExcluded(item) : null;
                 const isSelected = selectedId === item.id;
                 return (
                 <button
                   key={item.id}
                   onClick={() => void openConversation(item)}
+                  disabled={chatSending && !isSelected}
                   aria-current={isSelected ? 'true' : undefined}
                   className={cn(
-                    'flex w-full items-start gap-2.5 border-l-[3px] px-2.5 py-2.5 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 dark:hover:bg-slate-800/60',
+                    'disabled:cursor-wait disabled:opacity-70 flex w-full items-start gap-2.5 border-l-[3px] px-2.5 py-2.5 text-left transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 dark:hover:bg-slate-800/60',
                     getCrmInboxPriorityRailClass(priorityTone),
                     isSelected && 'bg-sky-50 ring-1 ring-inset ring-sky-300 dark:bg-sky-950/40 dark:ring-sky-700',
                   )}
@@ -1734,6 +2184,18 @@ export default function ContatosInbox() {
                     <p className="mt-0.5 line-clamp-1 text-[11px] leading-4 text-slate-600 dark:text-slate-300" title={item.last_summary || 'Sem interações'}>
                       {item.last_summary || 'Sem interações'}
                     </p>
+                    {search.trim()&&<p className="mt-1 text-[11px] font-medium text-muted-foreground">{crmConversationSearchLabel(item)}</p>}
+                    {confirmationClass && <p className="mt-0.5 text-[10px] leading-4 font-medium text-muted-foreground" title="Triagem pela prévia e obrigações visíveis; não substitui análise contextual.">
+                      {confirmationClass==='keep_commitment'?'Confirmação aparente · manter compromisso':contextualClass==='confirmation_review'?'Contexto compatível com confirmação simples · revisão humana':contextualClass==='keep_attention'?'Contexto exige atenção · preservar atendimento':contextualClass==='unavailable'?'Leitura contextual indisponível · conferir manualmente':'Possível confirmação simples · conferir contexto'}
+                    </p>}
+                    {previewReview && !confirmationClass && (
+                      <p className="mt-0.5 text-[10px] leading-4 font-medium text-amber-800 dark:text-amber-300" title="Sinal baseado apenas na prévia. A prioridade e as obrigações continuam inalteradas.">
+                        {previewReview}
+                      </p>
+                    )}
+                    {excludedReview && <p className="mt-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                      {excludedReview === 'new_inbound' ? 'Nova mensagem após retirada da fila' : 'Compromisso atingiu o prazo após retirada da fila'} · conferir
+                    </p>}
                     {/* Primeiro: identidade comercial/canal; depois: demanda operacional e janela Meta. */}
                     <div className="mt-1.5 flex flex-wrap items-center gap-1">
                       <Badge variant="outline" className={cn('h-5 px-1.5 text-[10px] font-semibold', getCrmInboxBadgeToneClass(getCrmInboxStageTone(item.funnel_status)))}>
@@ -1831,6 +2293,9 @@ export default function ContatosInbox() {
                 </div>
 
                 <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <Badge variant="outline" className="h-5 px-1.5 text-[10px]" title="Classificação do cadastro; não determina o assunto atual">
+                    Cadastro: {selected.type === 'fornecedor' ? 'Fornecedor' : selected.type === 'cliente' ? 'Cliente' : selected.type === 'ambos' ? 'Ambos' : 'Natureza não identificada'}
+                  </Badge>
                   <span className="text-[11px] text-muted-foreground">
                     {selected.status === 'resolved' ? 'Atendimento resolvido' : selected.assigned_to ? 'Responsável atribuído' : 'Sem responsável'}
                   </span>
@@ -1861,6 +2326,9 @@ export default function ContatosInbox() {
                   )}
                 </div>
 
+                {selectedExcludedReview && <p role="status" className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                  {selectedExcludedReview === 'new_inbound' ? 'Nova mensagem após retirada da fila.' : 'Compromisso atingiu o prazo após retirada da fila.'} A etiqueta foi preservada. Confira a necessidade e use Voltar para fila se for o caso.
+                </p>}
                 <div className="mt-1.5 flex min-w-0 flex-col gap-1.5 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-2 lg:gap-y-1.5">
                   <div className="grid min-w-0 grid-cols-2 gap-1 sm:flex sm:flex-wrap sm:items-center" role="group" aria-label="Comandos essenciais do atendimento">
                     {selected.status === 'resolved' ? (
@@ -1990,11 +2458,10 @@ export default function ContatosInbox() {
                       <span className="font-semibold">Próximo passo: </span>{selectedOrientation.explanation}
                     </p>
                   )}
-                  {selectedOrientation.priorityReason === 'needs_reply'
-                    && lastSocialReview?.key === selected.conversation_id && lastSocialReview.hint && (
+                  {contextualHint && (
                     <div className="mt-1 flex flex-wrap items-center gap-2 rounded border border-amber-300/60 px-2 py-1 text-[11px]">
-                      <span className="flex-1 text-foreground/80">{lastSocialReview.hint}</span>
-                      <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => setDetailTab('historico')}>
+                      <span className="flex-1 text-foreground/80">{contextualHint}</span>
+                      <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={() => { if (activeActionMode) { revealPendingAction(); return; } setDetailTab('historico'); }}>
                         Conferir histórico
                       </Button>
                     </div>
@@ -2076,8 +2543,23 @@ export default function ContatosInbox() {
                 </div>
               )}
 
+              {selectedReceipt && (
+                <div role="status" className="mx-2 my-1">{renderReceipt(selectedReceipt, selectedReceiptKey)}</div>
+              )}
+              {activeActionMode && (
+                <div role="status" className="mx-2 my-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                  <span><strong>{activeActionMode === 'outcome' ? 'Registro de Resultado pendente' : 'Adiamento pendente'}.</strong> Conclua ou cancele no formulário existente.</span>
+                  <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={revealPendingAction}>
+                    {activeActionMode === 'outcome' ? 'Revisar Resultado' : 'Revisar adiamento'}
+                  </Button>
+                </div>
+              )}
               {/* Conversa (padrão) + Histórico */}
               <Tabs value={detailTab} onValueChange={value => {
+                if (value === 'historico' && activeActionMode) {
+                  revealPendingAction();
+                  return;
+                }
                 setDetailTab(value as "conversa" | "historico");
                 if (value === 'historico') setReplyFocusRequest(null);
               }} className="flex min-h-0 flex-1 flex-col" key={selected.id}>
@@ -2099,10 +2581,18 @@ export default function ContatosInbox() {
                     contactAvatar={selected.photo_url}
                     funnelStage={selected.funnel_status}
                     knownConversationId={selected.conversation_id || null}
+                    knownLastInboundAt={selected.last_inbound_at}
+                    onWindowRefreshRequested={() => load().then(() => undefined)}
                     knownCommercialOptOut={selected.commercial_opt_out}
+                    automaticPreparationReason={!automaticPreparationEnabled?'Desligada nesta sessão.':!isLinked?'Canal não vinculado.':!selected.needs_reply?'Conversa sem demanda de resposta registrada.':selected.status==='resolved'||selectedIsOutOfQueue?'Conversa resolvida ou fora da fila.':writeBlocked||activeActionMode||attendanceBusy||saleDecisionBusy||saleOpen||saleDecisionOpen||chatSending?'Operação em andamento ou acesso restrito.':conversationScope!=='commercial'||detailTab!=='conversa'||isPureSupplier(selected)?'Fora do recorte comercial elegível.':'Preparação habilitada para este atendimento.'}
+                    claimAutomaticPreparation={automaticPreparationEnabled && isLinked && Boolean(selected.needs_reply) && selected.status!=='resolved' && !selectedIsOutOfQueue && !writeBlocked && !activeActionMode && !attendanceBusy && !saleDecisionBusy && !saleOpen && !saleDecisionOpen && !chatSending && conversationScope==='commercial' && detailTab==='conversa' && !isPureSupplier(selected) ? claimAutomaticPreparation : undefined}
+
+                    suggestionProjectionStamp={JSON.stringify([receiptScope,selected.id,selected.conversation_id,selected.last_message_at,selected.last_inbound_at,selected.last_outbound_at,selected.last_result_code,selected.last_result_at,selected.next_action_title,selected.next_action_date,selected.next_action_text,selected.official_task_present,selected.needs_reply,selected.assigned_to,selected.continuityTask,selected.commercial_opt_out])}
+                    onSuggestionEpochChanged={setAssistantReviewEpoch}
                     heightClassName="min-h-0 flex-1"
                     assistantPortalTarget={!isMobile && leadPanelOpen ? assistantPortalTarget : null}
                     documentEvidence={scopedDocumentEvidence}
+                    documentContactType={selected.type}
                     onDocumentEvidenceChange={onDocumentEvidenceChange}
                     onDismissDocumentEvidence={() => setDocumentEvidence(null)}
                     onAssistantRequested={() => { setLeadPanelOpen(true); setContextTab('assistant'); }}
@@ -2111,9 +2601,21 @@ export default function ContatosInbox() {
                     onMessageSent={() => setSendConfirmation(true)}
                     onOutboundConfirmed={() => load().then(() => undefined)}
                     onDraftStateChange={onChatDraftStateChange}
-                    onUseSuggestedResult={setSuggestedResultCode}
-                    onScheduleManualFollowUp={() => setAttendanceActionRequest({ mode: 'snooze', id: Date.now() })}
-                    onRegisterManualResult={() => setAttendanceActionRequest({ mode: 'outcome', id: Date.now() })}
+                    onSendingStateChange={onChatSendingStateChange}
+                    onUseSuggestedResult={(code,review) => {
+                      if(!review.isCurrent())return;
+                      if (activeActionMode) { revealPendingAction(); return; }
+                      if(attendanceBusy||writeBlocked||attendanceActionRequest){toast.warning('Confira a ação pendente.');return;}
+                      setAttendanceActionRequest({ mode: 'outcome', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}`, presetResultCode: code, suggestionReview:review });
+                    }}
+                    onScheduleManualFollowUp={() => {
+                      if (activeActionMode) { revealPendingAction(); return; }
+                      setAttendanceActionRequest({ mode: 'snooze', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
+                    }}
+                    onRegisterManualResult={() => {
+                      if (activeActionMode) { revealPendingAction(); return; }
+                      setAttendanceActionRequest({ mode: 'outcome', id: ++actionRequestSequenceRef.current, contextKey: `${selected.id}|${selected.conversation_id ?? ''}` });
+                    }}
                   />
                   {sendConfirmation && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
@@ -2174,20 +2676,14 @@ export default function ContatosInbox() {
                         </div>
                       </div>
                     )}
-                    {getCrmPriority(toCrmPriorityInput(selected)).reason === 'pending_result'
-                      && Boolean(selected.last_result_at)
-                      && isWaitingCustomerState(selected.attendance_state)
-                      && !selected.needs_reply
-                      && Boolean(selected.last_inbound_at && selected.last_outbound_at
-                        && Date.parse(selected.last_outbound_at) >= Date.parse(selected.last_inbound_at))
-                      && (!selected.next_action_date || Date.parse(selected.next_action_date) > Date.now()) && (
+                    {canReviewNoNewFact && (
                         <Button variant="outline" size="sm" className="h-7 text-xs self-start"
                           disabled={attendanceBusy} onClick={() => void acknowledgeNoNewFact()}
                           title="O operador confirma que respondeu à mensagem e não houve fato comercial novo. Não registra Resultado.">
                           Sem fato novo — retirar da prioridade
                         </Button>
                       )}
-                    <AttendanceActionBar busy={attendanceBusy} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} presetResultCode={suggestedResultCode} openModeRequest={attendanceActionRequest} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} />
+                    <AttendanceActionBar key={`${selected.id}|${selected.conversation_id ?? ''}`} busy={attendanceBusy} writeBlocked={writeBlocked} contextKey={`${selected.id}|${selected.conversation_id ?? ''}`} onOutcome={registerOutcome} onSnooze={snoozeSelected} openModeRequest={attendanceActionRequest} onOpenModeRequestHandled={onAttendanceRequestHandled} taskContextTitle={selectedOrientation?.obligation?.title ?? selected.next_action_title ?? null} formPortalTarget={!isMobile && leadPanelOpen ? actionPortalTarget : null} onModeChange={handleAttendanceModeChange} reviewRequest={actionReviewRequest} />
                     {attendanceQueue.length > 0 && (
                       <div className="flex items-center justify-between rounded-md border px-2 py-1.5 text-[11px]">
                         <span>Fila Hoje · {Math.max(1, attendanceQueue.findIndex(q => q.id === selected.id) + 1)} de {attendanceQueue.length}</span>
@@ -2225,9 +2721,20 @@ export default function ContatosInbox() {
               <div ref={setActionPortalTarget} className={cn('space-y-2 p-3', contextTab !== 'action' && 'hidden')} role="region" aria-label="Ação de atendimento" />
               <div ref={setAssistantPortalTarget} className={cn('space-y-2 p-3', contextTab !== 'assistant' && 'hidden')} role="region" aria-label="Assistente CRM">
                 <p className="text-xs text-muted-foreground">As sugestões aparecem aqui ao solicitar uma análise da conversa.</p>
+                {selectedOrientation?.obligation&&<section aria-label="Continuidade registrada" className="rounded-md border bg-background p-2 text-xs space-y-1">
+                  <p className="font-semibold">Continuidade comercial · contexto registrado</p>
+                  <p>{selectedOrientation.obligation.title||'Título a conferir'}</p>
+                  {selected.continuityTask?<><p>Prazo da tarefa: {selected.continuityTask.scheduled_date||'sem data'}{selected.continuityTask.scheduled_time?' · '+selected.continuityTask.scheduled_time.slice(0,5):' · horário não definido'}</p><p>Responsável da tarefa: {selected.continuityTask.assigned_to?'Atribuído — conferir na ficha':'Não atribuído'}</p></>:<p>{selectedOrientation.obligation.source==='contact'?'Intenção registrada no contato; confira na ficha se há fundamento para programar uma retomada.':'Obrigação única não conferida nesta leitura; não presumir prazo ou responsável.'}</p>}
+                  <p>Responsável do atendimento: {selected.assigned_to?'Atribuído':'Não atribuído'} · distinto da tarefa.</p>
+                  <p className="text-muted-foreground">Contexto existente, não nova sugestão nem confirmação de execução.</p>
+                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={()=>{if(!guardProfileExit())return;setContinuityReviewRequest(v=>v+1);setContextTab('lead')}}>Conferir continuidade na ficha</Button>
+                </section>}
               </div>
               <div className={cn('space-y-3 p-3', contextTab !== 'lead' && 'hidden')} role="region" aria-label="Ficha do contato">
-                <ContactProfileOverview contact={leadContact} conversationId={selected.conversation_id} onSaved={onProfileSaved} onEditingChange={onProfileEditingChange} onPhotoChange={updateSelectedPhoto} onDocumentEvidenceChange={onDocumentEvidenceChange} />
+                <ContactProfileOverview contact={leadContact} conversationId={selected.conversation_id} onSaved={onProfileSaved} onEditingChange={onProfileEditingChange} onPhotoChange={updateSelectedPhoto} onDocumentEvidenceChange={onDocumentEvidenceChange}
+                  continuityReviewRequest={continuityReviewRequest} continuityEvidence={continuityEvidence} onContinuitySaved={()=>{void load()}}
+                  continuityKey={JSON.stringify([selected.id, selected.conversation_id, selected.last_result_at, selected.last_result_code, selected.official_task_present, selected.next_action_title, selected.next_action_text, selected.next_action_date, selected.return_at, selected.assigned_to, selected.continuityTask, selected.last_message_at, selected.last_inbound_at, selected.last_outbound_at, selected.commercial_opt_out])}
+                  currentAction={selectedOrientation?.obligation ? { contactId: selected.id, ...selectedOrientation.obligation } : null} />
                 <InboxNoteBlock contactId={selected.id} conversationId={selected.conversation_id} onSaved={load} onRegisterSale={() => setSaleOpen(true)} />
 
               </div>
@@ -2246,6 +2753,7 @@ export default function ContatosInbox() {
           conversationId={selected.conversation_id ?? null}
           contactName={selected.name}
           contactHandle={selected.whatsapp || selected.phone}
+          documentEvidence={receiptScope ? scopedDocumentEvidence : null}
           onCreated={load}
           onSaleCreated={() => {
             setOperationalHandoff(null);

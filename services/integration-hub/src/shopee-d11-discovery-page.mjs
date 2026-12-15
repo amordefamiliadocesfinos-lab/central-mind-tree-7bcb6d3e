@@ -21,7 +21,7 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!cap(revision,2147483647))return fail('d11_discovery_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
   try{
-   const s=await adapters.readDiscoveryScope(scope);
+   const s=await adapters.readDiscoveryScope(Number.isFinite(outerDeadline)?{...scope,remainingMs:outerDeadline-now()}:scope);
    const valid=v=>v?.status==='discovery_scope'&&v.channel_account_id===accountId&&v.lease_id===leaseId&&v.revision===revision
     &&v.partner_id===2047685&&cap(v.shop_id,Number.MAX_SAFE_INTEGER)&&cap(v.history_cutoff,Math.floor(now()/1000))
     &&cap(v.page_size,5)&&cap(v.work_budget_ms,48000)&&cap(v.time_from,Math.floor(now()/1000))
@@ -30,13 +30,16 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
     &&Number.isFinite(Date.parse(v.lease_started_at))&&Date.parse(v.lease_started_at)<=now()&&Date.parse(v.expires_at)>now();
    if(!valid(s))return fail('d11_discovery_scope_refused');
    const deadline=Math.min(outerDeadline,started+s.work_budget_ms,Date.parse(s.expires_at)-1000);
-   const within=()=>now()>=started&&now()<deadline;
+   // All reads/raw persistence end before the final checkpoint allowance.
+   // If the page cannot finish, the caller still has time to release safely.
+   const workDeadline=deadline-5000;
+   const within=()=>now()>=started&&now()<workDeadline;
    const same=async()=>{
     if(!within())return false;
-    const v=await adapters.readDiscoveryScope(scope);
+    const v=await adapters.readDiscoveryScope({...scope,remainingMs:workDeadline-now()});
     return within()&&valid(v)&&['shop_id','history_cutoff','page_size','work_budget_ms','time_from','time_to','cursor','lease_started_at','expires_at','candidate_order_sn'].every(k=>v[k]===s[k]);
    };
-   const timeout=()=>Math.max(1,Math.min(5000,deadline-now()));
+   const timeout=()=>Math.max(1,Math.min(5000,workDeadline-now()));
    const windowId='update_time:'+s.time_from+'-'+s.time_to+':cursor:'+(s.cursor??'root');
    let listHash=null,listed=null,more=null,next=null;
    const details=Object.create(null);
@@ -88,7 +91,9 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
      ||!await same())return fail('d11_discovery_page_unconfirmed');
    // The SQL derives eligibility and cursor from the persisted page, not caller selection.
    try{
-    const done=await adapters.finishDiscovery(scope,listHash,details);
+    const remainingMs=deadline-now();
+    if(!Number.isFinite(remainingMs)||remainingMs<1)return fail('d11_discovery_budget_exhausted');
+    const done=await adapters.finishDiscovery(scope,listHash,details,remainingMs);
     if(done?.status!=='finished'||done.listed!==listed.length||!Number.isSafeInteger(done.eligible)||done.eligible<0||done.eligible>done.listed)
       return {...fail('d11_discovery_checkpoint_unconfirmed'),checkpointAttempted:true};
     return {ok:true,code:'d11_discovery_checkpointed',listed:done.listed,eligible:done.eligible,leaseReleased:true,ordersWritten:0,effects:0};

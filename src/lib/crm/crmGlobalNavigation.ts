@@ -44,3 +44,14 @@ export function getCrmInboxContactSwitchBlockReason(
   if (currentContactId === targetContactId || fromConfirmedOperation) return null;
   return getCrmInboxNavigationBlockReason(state);
 }
+
+/** R05 — only recover the exact active form, never create a new draft. */
+export function getCrmPendingActionRecovery(
+  reason: string | null,
+  mode: 'outcome' | 'snooze' | null,
+): { label: string; title: string } | null {
+  if (!mode || reason !== 'Conclua ou cancele Registrar Resultado/Adiar antes de mudar de página.') return null;
+  return mode === 'outcome'
+    ? { label: 'Revisar Resultado', title: 'Registro de Resultado pendente' }
+    : { label: 'Revisar adiamento', title: 'Adiamento pendente' };
+}

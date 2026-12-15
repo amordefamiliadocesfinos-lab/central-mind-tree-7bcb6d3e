@@ -1,3 +1,5 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
+import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -28,9 +30,13 @@ import { duplicateCommercialSaleLine, selectCommercialSaleLineVariant } from '@/
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealedP100';
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
+import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
-import { OFFICIAL_WHATSAPP_PRODUCT_NAMES, type CrmCommercialPriceRow } from '@/lib/crm/commercialPriceContext';
-import { resolveDirectSalePriceAdvice } from '@/lib/operations/commercialPricing';
+import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
+import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
+import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
+import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
+import { resolveDirectSalePriceAdvice, directCommercialDate } from '@/lib/operations/commercialPricing';
 
 interface SaleItem {
   product_id: string;
@@ -51,6 +57,7 @@ interface InboxSaleDialogProps {
   contactHandle?: string | null;
   onCreated?: () => void;
   onSaleCreated?: () => void;
+  documentEvidence?: CrmDocumentAssistantEvidence | null;
 }
 
 const CHANNELS: Array<[string, string]> = [
@@ -61,8 +68,9 @@ const CHANNELS: Array<[string, string]> = [
   ['social', 'Redes Sociais'],
 ];
 
-export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId, contactName, contactHandle, onCreated, onSaleCreated }: InboxSaleDialogProps) {
-  const { products } = useProductsList();
+export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId, contactName, contactHandle, onCreated, onSaleCreated, documentEvidence }: InboxSaleDialogProps) {
+  const documentReference = open ? getCrmSaleDocumentReference(documentEvidence, contactId, conversationId) : null;
+  const { products, loading:productsLoading } = useProductsList();
   const commercialPresentations = useCommercialPresentations();
   const inventory = useAppStore((state) => state.inventory);
   useInventorySync();
@@ -87,7 +95,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const [negotiatedTotal, setNegotiatedTotal] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [marketplaceAccount, setMarketplaceAccount] = useState('');
-  const [accounts, setAccounts] = useState<Array<{ id: string; name: string }>>([]);
+  const [accounts, setAccounts] = useState<CommercialAccount[]>([]);
   const [variants, setVariants] = useState<Array<{ id: string; product_id: string; variant_name: string; sku: string; price_override: number | null; unit: string | null }>>([]);
   const [glucodrySealedSacks, setGlucodrySealedSacks] = useState<number | null>(null);
   const [chocolateSealedSacks, setChocolateSealedSacks] = useState<Record<string,number> | null>(null);
@@ -105,17 +113,94 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const saveInFlightRef = useRef(false);
   const saleRequestKeyRef = useRef<string | null>(null);
 
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && matchesSaleProduct(product,variants,productSearch)),[products,variants,productSearch,onlyFinishedProducts]);
+  const [quoteSelection,setQuoteSelection]=useState<{messageId:string;line:number}|null>(null);
+  const selectedQuoteRow=documentReference?.messageId===quoteSelection?.messageId?documentReference?.quoteRows.find(row=>row.line===quoteSelection?.line):undefined;
+  useEffect(()=>{setQuoteSelection(null)},[contactId,conversationId,open,documentReference?.messageId]);
+  const searchQuoteLine = (row: {description:string;line:number}) => {if(!documentReference)return;setQuoteSelection({messageId:documentReference.messageId,line:row.line});setProposalSelection(null);setProductSearch(row.description);setOnlyFinishedProducts(false);searchInputRef.current?.focus();};
+  // Reference loaded on demand, bound to this open dialog and conversation.
+  const proposalScope=JSON.stringify([open,contactId,conversationId]);
+  const proposalScopeRef=useRef(proposalScope);
+  proposalScopeRef.current=proposalScope;
+  const proposalReadRef=useRef(0);
+  const [proposalReading,setProposalReading]=useState(false);
+  const [proposalRead,setProposalRead]=useState<{scope:string;reference:AcceptedCrmProposalReference|null}|null>(null);
+  const [proposalSelection,setProposalSelection]=useState<number|null>(null);
+  const [proposalUsed,setProposalUsed]=useState<number[]>([]);
+  const proposalUsedRef=useRef<{scope:string;proposalId:string;lines:number[]}|null>(null);
+  useEffect(()=>{proposalReadRef.current++;proposalUsedRef.current=null;setProposalRead(null);setProposalReading(false);setProposalSelection(null);setProposalUsed([])},[proposalScope]);
+  const proposalReference=proposalRead?.scope===proposalScope?proposalRead.reference:null;
+  const selectedProposalLine=proposalSelection!==null&&!proposalUsed.includes(proposalSelection)?proposalReference?.lines[proposalSelection]:undefined;
+  const readAcceptedProposal=async()=>{
+    if(!open||!conversationId||proposalReading)return;
+    const sequence=++proposalReadRef.current;
+    const scope=proposalScope;
+    setProposalReading(true);setProposalRead(null);setProposalSelection(null);
+    try{
+      const {data,error}=await supabase.from('service_messages')
+        .select('id,conversation_id,direction,sender,message_type,delivery_status,source,content,created_at')
+        .eq('conversation_id',conversationId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(2);
+      if(sequence!==proposalReadRef.current||scope!==proposalScopeRef.current)return;
+      if(error)throw error;
+      const reference=getAcceptedCrmProposalReference([...(data??[])].reverse(),conversationId);
+      setProposalRead({scope,reference});
+      const used=proposalUsedRef.current;
+      setProposalUsed(used&&reference&&used.scope===scope&&used.proposalId===reference.proposalId?used.lines:[]);
+    }catch{
+      if(sequence===proposalReadRef.current&&scope===proposalScopeRef.current)toast.error('Não foi possível consultar a proposta nesta conversa.');
+    }finally{
+      if(sequence===proposalReadRef.current&&scope===proposalScopeRef.current)setProposalReading(false);
+    }
+  };
+  const preparedProposalItems=proposalReference&&channel==='whatsapp'&&!items.length
+    ?prepareAcceptedProposalItems(proposalReference,products,variants):null;
+  const proposalDraftItems=items.length?items:preparedProposalItems??[];
+  const integratedProposal=proposalReference&&channel==='whatsapp'
+    ?buildAcceptedProposalDraftPatch(proposalReference,proposalDraftItems,products,variants,{discount,shipping,paymentMethod,paymentStatus}):null;
+  const proposalReview=proposalReference&&channel==='whatsapp'
+    ?reviewAcceptedProposalDraft(proposalReference,items,products,variants,{discount,shipping,paymentMethod,paymentStatus}):null;
+  const applyIntegratedProposal=()=>{
+    if(!proposalReference||!integratedProposal?.ok||saving||proposalReading)return;
+    setItems(integratedProposal.items);
+    if(integratedProposal.discount!==undefined)setDiscount(integratedProposal.discount);
+    if(integratedProposal.shipping!==undefined)setShipping(integratedProposal.shipping);
+    if(integratedProposal.paymentMethod!==undefined)setPaymentMethod(integratedProposal.paymentMethod);
+    if(integratedProposal.negotiatedTotal!==undefined)setNegotiatedTotal(integratedProposal.negotiatedTotal);
+    const used=proposalReference.lines.map((_,i)=>i);
+    proposalUsedRef.current={scope:proposalScope,proposalId:proposalReference.proposalId,lines:used};
+    setProposalUsed(used);setProposalSelection(null);setQuoteSelection(null);
+    toast.success('Proposta aproveitada no formulário. Confira o total, a disponibilidade e o pagamento antes de registrar.');
+  };
+  const prepareIntegratedProposal=()=>{
+    if(!preparedProposalItems?.length||items.length||saving||proposalReading)return;
+    setItems(preparedProposalItems);setProposalSelection(null);setQuoteSelection(null);
+    toast.info('Itens preparados. Complete as variantes e apresentações indicadas e aplique a proposta.');
+  };
+  const proposalPatchFor=(item:SaleItem)=>{
+    if(!selectedProposalLine||channel!=='whatsapp')return null;
+    const product=products.find(p=>p.id===item.product_id);
+    const variant=variants.find(v=>v.id===item.variant_id&&v.product_id===item.product_id);
+    return acceptedProposalSalePatch(selectedProposalLine,product,variant,item);
+  };
+  const searchProposalLine=(index:number)=>{
+    if(!proposalReference?.lines[index]||proposalUsed.includes(index))return;
+    setQuoteSelection(null);setProposalSelection(index);setProductSearch(proposalReference.lines[index].productName);setOnlyFinishedProducts(false);searchInputRef.current?.focus();
+  };
+  const approximateMatches=useMemo(()=>productSearch.trim()&&searchMatches.length===0?approximateSaleCandidates(products.filter(p=>!onlyFinishedProducts||p.category==='Doces'),variants,productSearch):[],[products,variants,productSearch,onlyFinishedProducts,searchMatches]);
+  const quoteQuantityFor=(item:SaleItem)=>{
+    if(!selectedQuoteRow||!item.product_id)return null;
+    const product=products.find(p=>p.id===item.product_id);
+    const variant=variants.find(v=>v.id===item.variant_id&&v.product_id===item.product_id);
+    if(!product||(product.variation_mode==='variacoes_fisicas'&&!variant))return null;
+    return reusableQuoteQuantity(selectedQuoteRow,variant?.unit||product.unit,item.commercial_presentation);
+  };
   const visibleProducts = useMemo(() => {
-    const term = productSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    return products.filter(product => {
-      const searchable = (product.name + ' ' + (product.sku ?? '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-      const isSelected = items.some(item => item.product_id === product.id);
-      return (isSelected || !onlyFinishedProducts || product.category === 'Doces') && (!term || searchable.includes(term) || isSelected);
-    });
-  }, [products, productSearch, onlyFinishedProducts, items]);
+    return products.filter(product => searchMatches.some(match=>match.id===product.id)||items.some(item=>item.product_id===product.id));
+  },[products,searchMatches,items]);
   const subtotal = useMemo(() => items.reduce((acc, item) => acc + getOrderItemLineTotal(item), 0), [items]);
   const total = Math.max(0, subtotal - discount + shipping);
-  const getOfficialPriceAdvice = (item: SaleItem): { amount: number; totalQuantity: number; unitLabel: string } | null => {
+  const getOfficialPriceAdvice = (item: SaleItem, rows=officialPriceRows, today=directCommercialDate()): { amount: number; totalQuantity: number; unitLabel: string; presentationLabel: string; equivalentUnits: number; basePrice: number } | null => {
     if (channel !== 'whatsapp' || !item.product_id) return null;
     const product = products.find(candidate => candidate.id === item.product_id);
     if (!product) return null;
@@ -123,19 +208,34 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
     if ((product.variation_mode === 'variacoes_fisicas' && !item.variant_id
       && item.commercial_presentation?.composition_mode !== 'composite')
       || !Number.isFinite(item.commercial_quantity) || item.commercial_quantity <= 0) return null;
+    // Do not price a composite whose registered physical components do not
+    // reconcile with the master and factor. Never infer a cross-family pack.
+    const validLine=(line:SaleItem)=>{
+      const selected=line.commercial_presentation;
+      if(!selected)return true;
+      if(selected.product_id!==line.product_id||!selected.is_active)return false;
+      if((selected.composition_mode??'single')==='single')return selected.variant_id===line.variant_id;
+      if(selected.composition_mode!=='composite'||line.variant_id!==null&&line.variant_id!==undefined&&line.variant_id!=='')return false;
+      const parts=selected.components??[];
+      return parts.length>0&&parts.every(c=>c.product_id===line.product_id&&Number.isSafeInteger(Number(c.quantity))&&Number(c.quantity)>0)&&parts.reduce((n,c)=>n+Number(c.quantity),0)===Number(selected.conversion_factor);
+    };
+    if(!validLine(item)||items.some(line=>line.product_id===item.product_id&&!validLine(line)))return null;
     const quote = resolveDirectSalePriceAdvice(
-      officialPriceRows, product, item, items,
+      rows, product, item, items, today,
     );
     return quote ? {
-      amount: quote.unitPrice,
+      amount: quote.presentationUnitPrice,
       totalQuantity: quote.quantity,
       unitLabel: quote.unit === 'bandeja' ? 'bandeja' : 'unidade',
+      presentationLabel: item.commercial_presentation?.commercial_unit_label ?? 'unidade',
+      equivalentUnits: quote.equivalentUnitsPerPresentation,
+      basePrice: quote.unitPrice,
     } : null;
   };
 
   useEffect(() => {
     if (!open) return;
-    supabase.from('financial_accounts').select('id,name').eq('is_active', true).order('name')
+    scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active', true).order('name')
       .then(({ data }) => setAccounts(data || []));
     (supabase as any).from('product_variants').select('id,product_id,variant_name,sku,price_override,unit').eq('is_active', true).order('variant_name')
       .then(({ data }: any) => setVariants((data || []).filter((variant: { product_id: string; id: string }) =>
@@ -167,11 +267,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
       .then(({ data, error }: any) => setMaltoSealedSacks(error ? null :
         (data ?? []).reduce((sum: number, row: { sacks: number })=>sum+Number(row.sacks),0)));
     // Consulta de leitura da tabela aprovada. Não reescreve preços ou pedidos.
-    void supabase.from('products')
-      .select('name,is_active,deleted_at,attributes')
-      .in('name', OFFICIAL_WHATSAPP_PRODUCT_NAMES)
-      .eq('is_active', true).is('deleted_at', null)
-      .then(({ data, error }) => setOfficialPriceRows(error ? [] : (data ?? []) as unknown as CrmCommercialPriceRow[]));
+    setOfficialPriceRows([]);
+    void readOfficialWhatsappPriceRows().then(setOfficialPriceRows,()=>setOfficialPriceRows([]));
     saleRequestKeyRef.current = crypto.randomUUID();
   }, [open]);
 
@@ -187,20 +284,73 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   // Somente altera valores na tela após um clique explícito. Fonte de preço: Operações.
   // A referência de cada linha considera o mix inteiro antes da aplicação em lote.
-  const applyOfficialPricesToAll = () => {
-    if (channel !== 'whatsapp') return;
-    let changed = 0;
-    const nextItems = items.map(item => {
-      const advice = getOfficialPriceAdvice(item);
-      if (!advice || !Number.isFinite(advice.amount) || advice.amount <= 0
-        || Math.abs(Number(item.unit_price) - advice.amount) <= 0.005) return item;
-      changed++;
-      return { ...item, unit_price: advice.amount, _unit_price_text: undefined };
-    });
-    if (!changed) return toast.info('Nenhuma linha elegível com diferença de preço oficial.');
-    setItems(nextItems);
-    toast.success(`Tabela oficial aplicada em ${changed} item(ns). Confira o total negociado.`);
+  const [checkingOfficialPrices,setCheckingOfficialPrices]=useState(false);
+  const officialPriceCheckRef=useRef(false);
+  const priceDraftRef=useRef({open,channel,items,contactId,conversationId});
+  priceDraftRef.current={open,channel,items,contactId,conversationId};
+  // Refresh before an explicit application. If the displayed reference changed,
+  // show the new reference instead of silently applying a different amount.
+  const applyOfficialPrices=async(index?:number)=>{
+    if(channel!=='whatsapp'||officialPriceCheckRef.current)return;
+    officialPriceCheckRef.current=true;setCheckingOfficialPrices(true);
+    const draft=priceDraftRef.current;
+    const today=directCommercialDate();
+    const target=(i:number)=>index===undefined||index===i;
+    try{
+      const rows=await readOfficialWhatsappPriceRows();
+      const presentationIds=[...new Set(draft.items.flatMap(item=>item.commercial_presentation?.id?[item.commercial_presentation.id]:[]))];
+      if(presentationIds.length){
+        const {data,error}=await (supabase as any).from('commercial_presentations')
+          .select('id,product_id,variant_id,is_active,commercial_unit_label,conversion_factor,composition_mode')
+          .in('id',presentationIds);
+        if(error||!Array.isArray(data))throw Error('apresentações indisponíveis');
+        const mismatch=draft.items.some(item=>{
+          const selected=item.commercial_presentation;
+          if(!selected)return false;
+          const live=data.find((p:any)=>p.id===selected.id);
+          return !live||!live.is_active||live.product_id!==item.product_id||live.variant_id!==selected.variant_id||
+            live.commercial_unit_label!==selected.commercial_unit_label||
+            Number(live.conversion_factor)!==Number(selected.conversion_factor)||live.composition_mode!==selected.composition_mode;
+        });
+        if(mismatch){toast.info('A apresentação cadastrada mudou. Selecione a apresentação atual antes de aplicar preços.');return;}
+        const compositeIds=[...new Set(draft.items.flatMap(item=>item.commercial_presentation?.composition_mode==='composite'&&item.commercial_presentation.id?[item.commercial_presentation.id]:[]))];
+        if(compositeIds.length){
+          const {data:components,error:componentError}=await (supabase as any).from('commercial_presentation_components')
+            .select('presentation_id,product_id,variant_id,quantity').in('presentation_id',compositeIds);
+          if(componentError||!Array.isArray(components))throw Error('componentes indisponíveis');
+          const key=(parts:Array<{product_id:string;variant_id:string|null;quantity:number}>)=>parts.map(c=>JSON.stringify([c.product_id,c.variant_id,Number(c.quantity)])).sort().join('|');
+          if(draft.items.some(item=>{
+            const p=item.commercial_presentation;
+            return p?.composition_mode==='composite'&&key(p.components??[])!==key(components.filter((c:any)=>c.presentation_id===p.id));
+          })){toast.info('A composição cadastrada mudou. Selecione a apresentação atual antes de aplicar preços.');return;}
+        }
+      }
+      const current=priceDraftRef.current;
+      if(!current.open||current.items!==draft.items||current.channel!==draft.channel||
+        current.contactId!==draft.contactId||current.conversationId!==draft.conversationId)return;
+      setOfficialPriceRows(rows);
+      const before=items.map((item,i)=>target(i)?getOfficialPriceAdvice(item,officialPriceRows,today):null);
+      const after=items.map((item,i)=>target(i)?getOfficialPriceAdvice(item,rows,directCommercialDate()):null);
+      if(JSON.stringify(before)!==JSON.stringify(after)){
+        toast.info('A referência oficial mudou. Confira os novos valores antes de aplicar.');
+        return;
+      }
+      let changed=0;
+      const next=items.map((item,i)=>{
+        const advice=after[i];
+        if(!advice||!Number.isFinite(advice.amount)||advice.amount<=0||Math.abs(Number(item.unit_price)-advice.amount)<=0.005)return item;
+        changed++;return {...item,unit_price:advice.amount,_unit_price_text:undefined};
+      });
+      if(!changed){toast.info('Nenhuma linha elegível com diferença de preço oficial.');return;}
+      setItems(previous=>previous===draft.items?next:previous);
+      toast.success('Tabela oficial aplicada em '+changed+' item(ns). Confira o total negociado.');
+    }catch{
+      if(priceDraftRef.current.open&&priceDraftRef.current.contactId===draft.contactId&&priceDraftRef.current.conversationId===draft.conversationId){
+        setOfficialPriceRows([]);toast.error('Não foi possível atualizar a tabela oficial. Valores negociados preservados.');
+      }
+    }finally{officialPriceCheckRef.current=false;setCheckingOfficialPrices(false);}
   };
+  const applyOfficialPricesToAll=()=>void applyOfficialPrices();
 
   const updateItem = (index: number, patch: Partial<SaleItem>) => {
     setItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
@@ -270,9 +420,9 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
     if (missingVariant?.product) return toast.error(`Selecione a variante física de ${missingVariant.product.name}.`);
     const pricedItems = validItems.map((item) => ({ item, price: parseBrazilianCurrencyInput(item._unit_price_text ?? String(item.unit_price ?? '')) }));
     if (pricedItems.some(({ price }) => !price)) return toast.error('Informe um valor unitário válido para cada item.');
-    if (paymentStatus === 'pago' && !accountId) return toast.error('Selecione a conta que recebeu o pagamento.');
+    if (paymentStatus === 'pago' && !commercialCashAccounts(accounts).some(a => a.id === accountId)) return toast.error('Selecione a conta que recebeu o pagamento.');
     if (registerLogisticsCost && logisticsCost <= 0) return toast.error('Informe o custo real do frete.');
-    if (registerLogisticsCost && logisticsCostStatus === 'pago' && !logisticsCostAccountId) {
+    if (registerLogisticsCost && logisticsCostStatus === 'pago' && !commercialCashAccounts(accounts).some(a => a.id === logisticsCostAccountId)) {
       return toast.error('Selecione a conta que pagou o frete.');
     }
     saveInFlightRef.current = true;
@@ -284,7 +434,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
         channel, order_type: orderType, delivery_date: dueDate || null,
         financial_due_date: financialDueDate, notes: notes || null,
         discount_amount: discount, shipping_amount: shipping, payment_status: paymentStatus,
-        payment_method: paymentMethod || null, financial_account_id: accountId || null,
+        payment_method: paymentMethod || null, financial_account_id: paymentStatus === 'pago' ? accountId : null,
         payment_date: paymentStatus === 'pago' ? paymentDate : null,
         marketplace_account: marketplaceAccount || null,
         operational_destination: operationalDestination,
@@ -297,7 +447,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
         const variant = item.variant_id ? variants.find(candidate => candidate.id === item.variant_id) : null;
         if (!product) throw new Error('Produto não encontrado.');
         return expandCommercialOrderItem(product, variant, item.commercial_quantity || 0, price!.number, item.commercial_presentation, undefined, { products, variants });
-      }));
+      }),conversationId);
       setSavePhase('extras');
       // F5-C: aproveita o ato REAL de registrar Venda na Inbox.
       // A consulta valida envio + resposta na mesma conversa + Pedido real.
@@ -378,6 +528,59 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-6">
         <div className="space-y-5 pb-4">
+          {conversationId&&<section className="space-y-2 rounded-xl border p-3 text-xs" aria-label="Proposta aceita na conversa">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Aproveitar proposta aceita</h3>
+              <Button type="button" size="sm" variant="outline" disabled={proposalReading||saving} onClick={()=>void readAcceptedProposal()}>{proposalReading?'Consultando…':'Consultar proposta na conversa'}</Button>
+            </div>
+            <p className="text-muted-foreground">Use os valores negociados nas linhas correspondentes, após conferir o produto, a variante e a apresentação. Não registra a venda nem confirma pagamento.</p>
+            {proposalRead?.scope===proposalScope&&!proposalReference&&<p>Não foi identificada proposta imediatamente anterior com aceite explícito e envio verificável.</p>}
+            {proposalReference&&<>
+              <details className="rounded border p-2"><summary className="cursor-pointer font-medium">Conferir proposta e aceite originais</summary><p className="whitespace-pre-wrap break-words">{proposalReference.original}</p><p className="mt-1 font-medium">Cliente: {proposalReference.accepted}</p></details>
+              {!!proposalReference.lines.length&&channel==='whatsapp'&&<div className="space-y-2 rounded-md border p-2">
+                <p className="font-medium">Aproveitamento integrado da proposta</p>
+                <p>Aplica quantidades, preços e condições expressas aos itens correspondentes. Valores já preenchidos nesses campos serão substituídos; condições não informadas e situação do pagamento serão preservadas.</p>
+                {integratedProposal?.ok?<><p>Subtotal: {formatCurrency(integratedProposal.subtotalCents/100)} · Total previsto no formulário: {formatCurrency(integratedProposal.totalCents/100)}</p><Button type="button" size="sm" variant="default" disabled={saving||proposalReading} onClick={applyIntegratedProposal}>Aplicar proposta ao formulário</Button></>:<>
+                  {integratedProposal?.ok===false&&<p className="text-muted-foreground">{integratedProposal.reason}</p>}
+                  {preparedProposalItems?.length&&!items.length&&<Button type="button" size="sm" variant="outline" disabled={saving||proposalReading} onClick={prepareIntegratedProposal}>Preparar itens da proposta</Button>}
+                </>}
+                <p className="text-muted-foreground">Não registra venda, não confirma recebimento e não altera conta bancária ou custo logístico.</p>
+              </div>}
+              {proposalReference.terms&&<div className="space-y-1 rounded border p-2">
+                <p className="font-medium">Condições expressas na proposta — confira antes de preencher</p>
+                <p>{proposalReference.terms.productsOnly?'Total dos produtos':'Total informado'}: {formatCurrency(proposalReference.terms.totalCents/100)}</p>
+                {proposalReference.terms.shippingCents!==undefined&&<p>Frete cobrado informado: {formatCurrency(proposalReference.terms.shippingCents/100)}</p>}
+                {proposalReference.terms.discountCents!==undefined&&<p>Desconto informado: {formatCurrency(proposalReference.terms.discountCents/100)}</p>}
+                {proposalReference.terms.paymentMethod&&<p>Forma indicada: {proposalReference.terms.paymentMethod}. Não comprova recebimento.</p>}
+                <p className="text-muted-foreground">Condições disponíveis para aproveitamento integrado após conferência; o registro e a situação do pagamento continuam sob decisão do operador.</p>
+              </div>}
+              {!proposalReference.lines.length?<p>O texto não contém linhas inequívocas de produto, quantidade, valor unitário e total. Confira a referência e preencha manualmente.</p>:proposalReference.lines.map((line,index)=><div key={index} className="flex flex-wrap items-center gap-2 border-t pt-2">
+                <span className="flex-1">{line.label}{line.variantLabel?' · sabor '+line.variantLabel:''} · {line.quantity} {line.unit==='bandeja'?'bandeja(s)':'un.'} × {formatCurrency(line.unitCents/100)}</span>
+                <Button type="button" variant="outline" size="sm" disabled={proposalUsed.includes(index)} onClick={()=>searchProposalLine(index)}>{proposalUsed.includes(index)?'Reaproveitada':'Buscar produto'}</Button>
+              </div>)}
+            </>}
+          </section>}
+          {documentReference && (
+            <details className="rounded-xl border bg-muted/20 p-3 text-xs" open>
+              <summary className="cursor-pointer font-semibold">{documentReference.operatorPurpose??documentReference.kind} conferido nesta conversa · referência para a venda</summary>
+              <p className="mt-2 text-muted-foreground">Somente leitura da sessão. Confira no documento original; não preenche itens, preços, pagamento ou estoque automaticamente.{documentReference.partial ? ' Leitura parcial.' : ''}{documentReference.origin === 'historical_reference' ? ' Referência histórica; autenticidade não verificada.' : ''}</p>
+              {documentReference.operatorPurpose && <p>Finalidade indicada pelo operador: {documentReference.operatorPurpose}. Tipo automático: {documentReference.kind}.</p>}
+              {documentReference.quoteRows.length>0 && <section aria-label="Lista OCR para cotação" className="mt-2 space-y-1"><p className="font-medium">{documentReference.quoteRows.length} linhas reconhecidas para cotação</p><p>Confira o original. Nenhuma correspondência com o catálogo ou preço foi inferida.</p>{documentReference.quoteRows.map(row=><div key={row.line} className="flex flex-wrap items-center gap-2 border-t py-1"><p className="flex-1 break-words">{row.description} · {row.unit} · {row.quantity} · pág. {row.page}, linha {row.line} (OCR)</p><Button type="button" size="sm" variant="outline" onClick={()=>searchQuoteLine(row)}>Buscar no catálogo</Button></div>)}</section>}
+              {documentReference.referenceOnly && !documentReference.quoteRows.length && <p className="mt-2 font-medium">Texto reconhecido sem campos estruturados. Consulte o original ou analise novamente abaixo, sem sair da venda.</p>}
+              {conversationId && <CrmPrivateDocumentPilot key={documentReference.messageId} contactId={contactId} conversationId={conversationId} messageId={documentReference.messageId} entryPoint="conversation" historical={documentReference.origin==='historical_reference'} />}
+              {documentReference.items.length > 0 && <div className="mt-2 space-y-1">
+                <p className="font-medium">Itens identificados no PDF</p>
+                {documentReference.items.map((item,index)=><p key={index} className="break-words">{item.product} · {item.quantity} {item.unit ?? '(unidade não indicada)'} · valor unitário declarado {item.unitPrice} · página {item.page}, linha {item.row}</p>)}
+              </div>}
+              {documentReference.sections.map(section=><div key={section.id} className="mt-2 space-y-1">
+                <p className="font-medium">{section.title}{section.id==='unlinked' ? ' — sem associação entre campos' : ''}</p>
+                {section.fields.map(field=><div key={field.label}>
+                  {field.distinctLiteralValues && <p className="text-amber-700 dark:text-amber-300">Valores distintos: confira o original.</p>}
+                  {field.occurrences.map((value,index)=><p key={index} className="break-words">{field.label}: {value.value} · pág. {value.page}, linha {value.line} ({value.source==='ocr'?'OCR':'PDF'})</p>)}
+                </div>)}
+              </div>)}
+            </details>
+          )}
           <section className="space-y-3 rounded-xl border bg-muted/20 p-3 sm:p-4">
           <h3 className="text-sm font-semibold">Contexto da venda</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -408,7 +611,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             <h3 className="text-sm font-semibold">Itens</h3>
             <div className="flex flex-wrap gap-2">
               {channel === 'whatsapp' && items.length > 0 && (
-                <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={applyOfficialPricesToAll}
+                <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={applyOfficialPricesToAll} disabled={checkingOfficialPrices}
                   title="Substitui os valores negociados das linhas elegíveis pela tabela oficial de Operações">
                   Aplicar tabela aos itens
                 </Button>
@@ -419,12 +622,15 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Input aria-label="Buscar produto para venda" className="h-8 min-w-[180px] flex-1 text-xs" placeholder="Buscar produto ou SKU..." value={productSearch} onChange={e => setProductSearch(e.target.value)} />
+            <Input ref={searchInputRef} aria-label="Buscar produto para venda" className="h-8 min-w-[180px] flex-1 text-xs" placeholder="Buscar produto, variante ou SKU..." value={productSearch} onChange={e => setProductSearch(e.target.value)} />
             <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
               <input type="checkbox" checked={onlyFinishedProducts} onChange={e => setOnlyFinishedProducts(e.target.checked)} />
               Somente doces
             </label>
           </div>
+          {productSearch.trim() && <div role="status" className="text-xs space-y-1">{productsLoading?'Consultando produtos…':`${searchMatches.length} produto(s) encontrado(s) no filtro atual.`}{!productsLoading&&searchMatches.length===0&&<p>Sem correspondência nesta busca. Edite os termos ou confira o filtro; não significa ausência definitiva no catálogo.</p>}{searchMatches.slice(0,8).map(p=><p key={p.id}>{p.name} · {p.sku} · {p.unit}</p>)}</div>}
+          {selectedQuoteRow&&<div className="rounded border p-2 text-xs"><p>Solicitado: {selectedQuoteRow.description} · {selectedQuoteRow.quantity} {selectedQuoteRow.unit}</p><Button type="button" variant="ghost" size="sm" onClick={()=>setQuoteSelection(null)}>Limpar referência de quantidade</Button></div>}
+          {approximateMatches.length>0&&<div className="space-y-1 text-xs"><p>Possíveis correspondências — confira o original, não são equivalências confirmadas.</p>{approximateMatches.map(({product:p})=><div key={p.id} className="flex flex-wrap items-center gap-2"><span>{p.name} · {p.sku} · {p.unit}</span><Button type="button" size="sm" variant="outline" onClick={()=>setProductSearch(p.sku||p.name)}>Consultar candidato</Button></div>)}</div>}
           <div className="space-y-1">
             <Label className="text-[11px] text-muted-foreground">Total negociado</Label>
             <Input type="number" min="0" step="0.01" className="h-9" value={negotiatedTotal} placeholder="Opcional — calcula o desconto" onChange={e => {
@@ -481,6 +687,12 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                   type="number" inputMode="decimal" className="h-8 text-xs" value={item.commercial_quantity}
                   onChange={(e) => updateItem(index, { commercial_quantity: Number(e.target.value) })}
                 />
+                {selectedProposalLine&&item.product_id&&<div className="text-xs space-y-1">{proposalPatchFor(item)?<Button type="button" variant="outline" size="sm" disabled={saving} onClick={()=>{
+                  const patch=proposalPatchFor(item);
+                  if(!patch||proposalSelection===null)return;
+                  updateItem(index,patch);const used=[...proposalUsed,proposalSelection];proposalUsedRef.current={scope:proposalScope,proposalId:proposalReference!.proposalId,lines:used};setProposalUsed(used);setProposalSelection(null);
+                }}>Usar {selectedProposalLine.quantity} · {formatCurrency(selectedProposalLine.unitCents/100)} negociado</Button>:<p>Selecione o produto, a variante e a unidade comercial correspondentes à proposta.</p>}</div>}
+                {selectedQuoteRow&&item.product_id&&<div className="text-xs">{quoteQuantityFor(item)!==null?<Button type="button" size="sm" variant="outline" onClick={()=>{const q=quoteQuantityFor(item);if(q!==null){updateItem(index,{commercial_quantity:q,quantity:q});setQuoteSelection(null);}}}>Usar {selectedQuoteRow.quantity} {selectedQuoteRow.unit} nesta linha</Button>:<p>Confira variante e unidade comercial; quantidade da lista não reaproveitável diretamente.</p>}</div>}
                 <CurrencyInput
                   className="h-8 w-full min-w-0 text-right text-xs tabular-nums"
                   aria-label="Valor unitário"
@@ -510,11 +722,11 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                 ) : <p className="text-[11px] text-muted-foreground">Estoque: {formatStockBalance(item)} · quantidade física: {(item.commercial_quantity || 0) * (item.commercial_presentation?.conversion_factor ?? 1)} {isAmendoimAM3(item.commercial_presentation?.id) ? 'saco' : getPhysicalIdentityUnit(products.find(product => product.id === item.product_id), item.variant_id ? variants.find(variant => variant.id === item.variant_id) : null)}</p>}
                 {getOfficialPriceAdvice(item) && (
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="text-muted-foreground">Tabela WhatsApp: {formatCurrency(getOfficialPriceAdvice(item)!.amount)} por {getOfficialPriceAdvice(item)!.unitLabel} · {getOfficialPriceAdvice(item)!.totalQuantity} {getOfficialPriceAdvice(item)!.unitLabel === 'bandeja' ? 'bandejas' : 'unidades'} desta família</span>
+                    <span className="text-muted-foreground">Tabela WhatsApp: {formatCurrency(getOfficialPriceAdvice(item)!.amount)} por {getOfficialPriceAdvice(item)!.presentationLabel} · {getOfficialPriceAdvice(item)!.equivalentUnits > 1 && <>{formatCurrency(getOfficialPriceAdvice(item)!.basePrice)} por {getOfficialPriceAdvice(item)!.unitLabel} de referência · </>}{getOfficialPriceAdvice(item)!.totalQuantity} {getOfficialPriceAdvice(item)!.unitLabel === 'bandeja' ? 'bandejas' : 'unidades'} desta família</span>
                     {Math.abs(Number(item.unit_price) - getOfficialPriceAdvice(item)!.amount) > 0.005 && (
                       <>
                         <span className="font-medium text-amber-700 dark:text-amber-300">Preço diferente da tabela: confirme condição negociada.</span>
-                        <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => updateItem(index, { unit_price: getOfficialPriceAdvice(item)!.amount, _unit_price_text: undefined })}>
+                        <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={checkingOfficialPrices} onClick={() => void applyOfficialPrices(index)}>
                           Aplicar preço oficial
                         </Button>
                       </>
@@ -551,7 +763,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </div>
           </div>
 
-          {shipping > 0 && <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+          {<div className="space-y-3 rounded-lg border bg-muted/20 p-3">
             <label className="flex items-center gap-2 text-sm font-medium">
               <input
                 type="checkbox"
@@ -559,7 +771,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                 onChange={(e) => {
                   const checked = e.target.checked;
                   setRegisterLogisticsCost(checked);
-                  if (checked && logisticsCost <= 0) setLogisticsCost(shipping);
+                  // O custo efetivo é informado explicitamente; não assumir a cotação cobrada.
                 }}
               />
               Registrar custo do frete no Financeiro
@@ -568,6 +780,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
               O frete cobrado já compõe o valor a receber. Aqui registre apenas o custo real pago pela empresa.
             </p>
             {registerLogisticsCost && <>
+              <FreightMarginSummary charged={shipping} cost={logisticsCost > 0 ? logisticsCost : null} />
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-[11px] text-muted-foreground">Custo real do frete</Label>
@@ -583,10 +796,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
               </div>
               <div className="grid grid-cols-2 gap-3">
                 {logisticsCostStatus === 'pago' && <div className="space-y-1">
-                  <Label className="text-[11px] text-muted-foreground">Conta que pagou</Label>
+                  <Label className="text-[11px] text-muted-foreground">Conta bancária ou caixa que pagou</Label>
                   <Select value={logisticsCostAccountId} onValueChange={setLogisticsCostAccountId}>
                     <SelectTrigger className="h-9"><SelectValue placeholder="Selecione" /></SelectTrigger>
-                    <SelectContent>{accounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}</SelectContent>
+                    <SelectContent>{commercialCashAccounts(accounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}</SelectContent>
                   </Select>
                 </div>}
                 <div className="space-y-1">
@@ -626,10 +839,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           </div>
 
           {paymentStatus === 'pago' && <div className="space-y-1">
-            <Label className="text-[11px] text-muted-foreground">Conta que recebeu</Label>
+            <Label className="text-[11px] text-muted-foreground">Conta bancária ou caixa que recebeu</Label>
             <Select value={accountId} onValueChange={setAccountId}>
               <SelectTrigger className="h-9"><SelectValue placeholder="Selecione a conta" /></SelectTrigger>
-              <SelectContent>{accounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}</SelectContent>
+              <SelectContent>{commercialCashAccounts(accounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}</SelectContent>
             </Select>
           </div>}
 
@@ -643,6 +856,19 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           <PendingOrderDocumentsFields value={pendingDocuments} onChange={setPendingDocuments} />
           </section>
 
+          {proposalReview&&<section className="space-y-2 rounded-xl border p-3 sm:p-4" aria-label="Conferência da proposta aceita">
+            <h3 className="text-sm font-semibold">Conferência da proposta aceita</h3>
+            <p className="text-xs text-muted-foreground">Comparação com os campos atuais do formulário. Não altera valores, não confirma pagamento e não impede ajustes comerciais legítimos.</p>
+            <p className="text-xs font-medium" aria-live="polite">{proposalReview.differences?proposalReview.differences+' diferença(s) para conferir.':'Nenhuma diferença nos campos comparáveis.'} {proposalReview.unverified>0?proposalReview.unverified+' campo(s) sem confirmação ou referência comparável.':''}</p>
+            <div className="space-y-1 text-xs">
+              {proposalReview.rows.map((row,i)=><div key={i} className="grid grid-cols-1 gap-1 border-t py-2 sm:grid-cols-3 sm:gap-2">
+                <span className="font-medium break-words">{row.label}</span>
+                <span className="break-words"><span className="text-muted-foreground">Proposta: </span>{row.expected}</span>
+                <span className="break-words"><span className="text-muted-foreground">Venda: </span>{row.actual} <span className={row.status==='difference'?'font-medium text-amber-700 dark:text-amber-300':row.status==='match'?'text-emerald-700 dark:text-emerald-300':'text-muted-foreground'}>· {row.status==='difference'?'Diferença':row.status==='match'?'Igual':'A conferir'}</span></span>
+              </div>)}
+            </div>
+            <p className="text-xs text-muted-foreground">A situação financeira, a disponibilidade e a logística continuam sujeitas à conferência existente.</p>
+          </section>}
           <div className="flex items-center justify-between rounded-md border bg-muted/30 px-3 py-2 text-sm">
             <span>Subtotal {formatCurrency(subtotal)} · desconto {formatCurrency(discount)} · frete {formatCurrency(shipping)}</span>
             <strong>{formatCurrency(total)}</strong>

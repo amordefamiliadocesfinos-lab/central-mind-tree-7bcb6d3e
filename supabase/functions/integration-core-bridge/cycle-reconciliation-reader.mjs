@@ -14,7 +14,7 @@ export function createProtectedReconciliationReader(core,{
  readAccount=canonicalShopeeChannelAccount,readMappings=readShopeeScopedMappingCatalog,
  attachPhysical=attachMappingPhysicalCatalog,verifyOrder=verifyCycleExistingOrder
 }={}){
- return async function prepare({accountId,leaseId,revision,expectedObservationId=null}={}){
+ return async function prepare({accountId,leaseId,revision,expectedObservationId=null,verificationOnly=false}={}){
   if(!UUID.test(accountId??'')||!UUID.test(leaseId??'')||!Number.isSafeInteger(revision)||revision<1||(universalAdmission!==true&&legacy.has(accountId))||(expectedObservationId!==null&&!UUID.test(expectedObservationId)))
     return denied('reconcile_scope_invalid');
   const scope={accountId,leaseId,revision,action:'intake'};
@@ -73,18 +73,24 @@ export function createProtectedReconciliationReader(core,{
   try{
    initial=await inspect();
    if(!initial.ok)return initial;
-   const account=await readAccount(core,accountId);
-   if(account?.unavailable||account?.account?.id!==accountId||!account.account.name)
-    return denied('reconcile_account_unavailable');
-   const catalog=await readMappings(core,accountId,account.account.name);
-   if(catalog?.error||!Array.isArray(catalog?.mappings))return denied('reconcile_mapping_unavailable');
-   const physical=await attachPhysical(core,catalog.mappings);
-   if(physical?.error||!Array.isArray(physical?.mappings))return denied('reconcile_mapping_unavailable');
+   // The verify action consumes the trusted Hub projection, not a second
+   // mapping batch. Keep all live receipt, candidate and lease checks; avoid
+   // fetching an unused catalog in this independent request.
+   let account,physical,snapshot;
+   if(!verificationOnly){
+    account=await readAccount(core,accountId);
+    if(account?.unavailable||account?.account?.id!==accountId||!account.account.name)
+     return denied('reconcile_account_unavailable');
+    const catalog=await readMappings(core,accountId,account.account.name);
+    if(catalog?.error||!Array.isArray(catalog?.mappings))return denied('reconcile_mapping_unavailable');
+    physical=await attachPhysical(core,catalog.mappings);
+    if(physical?.error||!Array.isArray(physical?.mappings))return denied('reconcile_mapping_unavailable');
+    snapshot=sanitizeIntakeSnapshot(initial.row);
+   }
    if(!unchanged(await inspect()))return denied('reconcile_scope_changed');
-   const snapshot=sanitizeIntakeSnapshot(initial.row);
    return {ok:true,code:'reconcile_reader_prepared',orderSn:initial.orderSn,observationId:initial.observationId,rawId:initial.rawId,shopId:initial.shop,
     readExistingBatch:async request=>{
-     if(attempted||request?.channel_account_id!==accountId||request?.order_sn!==initial.orderSn||request?.limit!==1)
+     if(verificationOnly||attempted||request?.channel_account_id!==accountId||request?.order_sn!==initial.orderSn||request?.limit!==1)
       return denied('reconcile_scope_invalid');
      attempted=true;
      try{
@@ -95,7 +101,7 @@ export function createProtectedReconciliationReader(core,{
      }catch{return denied('reconcile_read_unavailable');}
     },
     verifyCanonicalOrder:async request=>{
-     if(!served||consumed||request?.channel_account_id!==accountId||request?.order_number!==initial.orderSn)
+     if((!served&&!verificationOnly)||consumed||request?.channel_account_id!==accountId||request?.order_number!==initial.orderSn)
       return denied('reconcile_scope_invalid');
      consumed=true;
      try{

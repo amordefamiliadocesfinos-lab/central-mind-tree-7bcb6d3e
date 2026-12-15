@@ -1,0 +1,46 @@
+import { observeProductionPlan,sumProgrammedProduction,type ProductionPlanSnapshot,type ProductionPlanningOrder } from '@/lib/operations/programmedProduction';
+import { prepareRegisteredAvailability,type AvailabilityReader } from './registeredAvailability';
+import type { AvailabilityProduct,AvailabilityVariant,AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
+import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
+import { isDynamicCrmKnowledgeQuestion } from './knowledgeContext';
+import { suggestCrmReplyFromContext } from './aiReplySuggestion';
+import type { CrmAiContext } from './aiContext';
+function assert(x:unknown,m:string):asserts x{if(!x)throw Error('CRM production planning: '+m)}
+const today='2026-12-11';
+const product:AvailabilityProduct={id:'p',name:'TRUFA ARTESANAL 30G',sku:'TRF-ART-030-M',unit:'un',variation_mode:'variacoes_fisicas',is_active:true,deleted_at:null,category:'Doces',is_manufactured:true,is_intermediate:false};
+const variant:AvailabilityVariant={id:'v',product_id:'p',variant_name:'Brigadeiro',sku:'BRG',unit:'un',is_active:true};
+const stock:AvailabilitySnapshot={balances:[{id:'i',product_id:'p',variant_id:'v',quantity:60,updated_at:null}],demand:[{id:'d',product_id:'p',variant_id:'v',quantity:20,order:{status:'pendente',operational_status:'todo',deleted_at:null}}],incidents:[],readAt:'2026-12-11T12:00:00Z'};
+const op:ProductionPlanningOrder={id:'op',product_id:'other',variant_id:null,target_quantity:5,status:'producao',physical_flow_mode:'production_facts',scheduled_date:'2099-01-01',items:[{product_id:'other',variant_id:null,planned_quantity:5},{product_id:'p',variant_id:'v',planned_quantity:80},{product_id:'p',variant_id:'v',planned_quantity:30}],facts:[{product_id:'p',variant_id:'v',quantity:30,status:'confirmed'},{product_id:'p',variant_id:'v',quantity:10,status:'reversed'}]};
+let snapshot:ProductionPlanSnapshot={orders:[op],componentCount:3,readAt:'2026-12-11T12:01:00Z'};
+const reader:AvailabilityReader={catalog:async()=>[product],variants:async()=>[variant],snapshot:async()=>stock,production:async()=>snapshot};
+const question='Conseguem produzir 100 trufas artesanais 30g de Brigadeiro?';
+const context=(text:string)=>({generatedAt:'2026-12-11T12:00:00Z',contact:{id:'c',name:'Synthetic',relationshipType:'cliente',optOut:false},conversation:{id:'conv',state:'em_atendimento',status:'open',needsReply:true,platformId:null},messages:[{direction:'inbound',sender:'customer',content:text,createdAt:'2026-12-11T12:00:00Z'}],history:[],lastResult:null,lastResultAt:null,nextAction:null,tasks:[],purchases:{paidOrdersCount:0,lifetimeValue:null,lastOrders:[]},tags:[],campaign:null,catalogs:{results:[],nextActions:[]},limits:{messages:15,historyEvents:8,tasks:3,orders:3}} as unknown as CrmAiContext);
+async function run(){
+ assert(sumProgrammedProduction([op])['p:v']===80,'same identity aggregated before confirmed facts, no double subtraction');
+ let observed=observeProductionPlan('p','v',snapshot,today);
+ assert(observed.kind==='observed'&&observed.programmed===80&&observed.scheduled===80,'secondary item and only confirmed facts');
+ const split=observeProductionPlan('p','v',{...snapshot,orders:[{...op,scheduled_date:'2026-12-10'},{...op,id:'op2',scheduled_date:null},{...op,id:'op3',status:'concluido'}]},today);
+ assert(split.kind==='observed'&&split.overdue===80&&split.undated===80&&split.scheduled===0,'overdue and undated separate; closed excluded');
+ assert(observeProductionPlan('p','v',{...snapshot,orders:[{...op,physical_flow_mode:'legacy_completion'}]},today).kind==='unknown','legacy not assumed future output');
+ assert(observeProductionPlan('p','v',{...snapshot,orders:[{...op,items:[{product_id:'p',variant_id:'v',planned_quantity:null}]}]},today).kind==='unknown','invalid quantity is unknown');
+ assert(route(question)?.kind==='current_production'&&isDynamicCrmKnowledgeQuestion(question),'production asks use live guard');
+ assert(route('Tem 100 trufas 30g para amanhã?')?.kind==='current_production','future demand not present stock');
+ assert(route('Tem 100 trufas 30g para dia 15?')?.kind==='current_production','explicit day not present stock');
+ assert(route('Qual o prazo de entrega?')?.kind==='current_delivery_eta','logistics unchanged');
+ const options={availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,reader),knowledgeFetcher:async()=>{throw Error('no FAQ')},invoke:async()=>{throw Error('no model')}};
+ let result=await suggestCrmReplyFromContext(context(question),options);
+ assert(result.reply?.includes('Há produção programada')&&result.reply.includes('não confirma atendimento na data desejada')&&result.reason.includes('saldo projetado após demanda 120')&&result.reason.includes('saldo físico registrado 60'),'planning separated from stock and demand');
+ snapshot={...snapshot,orders:[]};
+ result=await suggestCrmReplyFromContext(context(question),options);
+ assert(result.reply?.includes('capacidade de produção')&&result.reason.includes('saldo restante das OPs 0')&&result.reason.includes('Capacidade produtiva não calculada'),'no OP not inability to produce');
+ snapshot={...snapshot,orders:[{...op,scheduled_date:'2000-01-01'}]};
+ result=await suggestCrmReplyFromContext(context(question),options);
+ assert(result.reply?.includes('capacidade de produção')&&!result.reply.includes('Há produção programada'),'overdue alone cannot support reply');
+ const failed=await prepareRegisteredAvailability(question,{...reader,production:async()=>{throw Error('read error')}});
+ assert(failed?.reason.includes('Não foi possível consultar a programação')&&failed.reply?.includes('confirmar'),'failed read not zero');
+ assert((await suggestCrmReplyFromContext(context(question+' Qual o preço?'),options)).reply===null,'mixed price not swallowed');
+ assert((await suggestCrmReplyFromContext(context(question+' Qual o frete?'),options)).reply===null,'freight precedence');
+ assert((await suggestCrmReplyFromContext(context(question),{...options,decision:{shouldReply:false,reason:'Sem resposta'} as any})).reply===null,'operator decision preserved');
+ console.log('productionPlanningContext.test: OK');
+}
+run();

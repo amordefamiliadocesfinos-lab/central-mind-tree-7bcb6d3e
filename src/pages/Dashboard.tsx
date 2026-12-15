@@ -1,3 +1,5 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
+import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -257,11 +259,11 @@ export default function Dashboard() {
       // Variations scheduled
       supabase.from('digital_variations').select('id, status, scheduled_date'),
       // Financial entries
-      supabase.from('financial_entries').select('id, type, value, value_paid, due_date, payment_date').gte('due_date', OPERATIONAL_START_DATE),
+      scopeBusinessQuery(supabase.from('financial_entries').select('id, type, value, value_paid, value_supplier_credit, value_historical_settlement, due_date, payment_date')).gte('due_date', OPERATIONAL_START_DATE),
       // Receita realizada no mês: somente movimentações financeiras efetivamente recebidas.
-      supabase.from('financial_movements').select('value, financial_entries!inner(type)').eq('financial_entries.type', 'receber').gte('movement_date', monthStart).lte('movement_date', monthEnd),
+      scopeBusinessQuery(supabase.from('financial_movements').select('value, financial_entries!financial_movements_entry_id_fkey!inner(type)')).eq('financial_entries.type', 'receber').gte('movement_date', monthStart).lte('movement_date', monthEnd),
       // Accounts
-      supabase.from('financial_accounts').select('id, current_balance').eq('is_active', true),
+      scopeBusinessQuery(supabase.from('financial_accounts').select('id, current_balance')).eq('is_active', true),
       // Reuse the Inbox priority rule instead of creating a Dashboard-specific CRM score.
       supabase.from('service_conversations').select('contact_id, status, needs_reply, return_at, last_inbound_at, last_message_at, attendance_state').not('contact_id', 'is', null),
     ]);
@@ -306,22 +308,22 @@ export default function Dashboard() {
     const variationsPublished = variations.filter(v => v.status === 'publicado').length;
 
     // Financial
-    const isOpen = (e: any) => !e.payment_date && (e.value - (e.value_paid || 0)) > 0.009;
+    const isOpen = (e: any) => !e.payment_date && remainingPrincipal(e) > 0.009;
     const receberEntries = entries.filter(e => e.type === 'receber');
     const pagarEntries = entries.filter(e => e.type === 'pagar');
     
     const receberAberto = receberEntries
       .filter(isOpen)
-      .reduce((sum, e) => sum + (e.value - (e.value_paid || 0)), 0);
+      .reduce((sum, e) => sum + remainingPrincipal(e), 0);
     const receberAtrasado = receberEntries
       .filter(e => isOpen(e) && e.due_date < today)
-      .reduce((sum, e) => sum + (e.value - (e.value_paid || 0)), 0);
+      .reduce((sum, e) => sum + remainingPrincipal(e), 0);
     const pagarAberto = pagarEntries
       .filter(isOpen)
-      .reduce((sum, e) => sum + (e.value - (e.value_paid || 0)), 0);
+      .reduce((sum, e) => sum + remainingPrincipal(e), 0);
     const pagarAtrasado = pagarEntries
       .filter(e => isOpen(e) && e.due_date < today)
-      .reduce((sum, e) => sum + (e.value - (e.value_paid || 0)), 0);
+      .reduce((sum, e) => sum + remainingPrincipal(e), 0);
     const financialOverdueCount = entries.filter(e => isOpen(e) && e.due_date < today).length;
 
     const saldoContas = accounts.reduce((sum, a) => sum + (a.current_balance || 0), 0);

@@ -1,3 +1,4 @@
+import {settledPrincipal,remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useState, useMemo, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -71,7 +72,7 @@ export function AdvancedPaymentDialog({
       penalty: '',
       fee: '',
       marketplaceFee: '',
-      principal: isPartial ? '' : String((remainingCents(entry.value,entry.value_paid)??0)/100),
+      principal: isPartial ? '' : String((remainingCents(entry.value,settledPrincipal(entry))??0)/100),
     }))
   );
 
@@ -79,7 +80,7 @@ export function AdvancedPaymentDialog({
     const entry=entries.find(e=>e.id===data.id);
     try{
       if(!entry)throw Error('Obrigação indisponível.');
-      const remaining=remainingCents(entry.value,entry.value_paid);
+      const remaining=remainingCents(entry.value,settledPrincipal(entry));
       if(remaining===null)throw Error('Saldo legado fracionado ou inconsistente. Confira a integridade financeira.');
       const parts=[data.principal,data.interest,data.penalty,data.discount,data.fee,data.marketplaceFee].map(v=>moneyCents(v||'0'));
       if(parts.some(v=>v===null))throw Error('Informe valores não negativos em centavos exatos.');
@@ -112,7 +113,7 @@ export function AdvancedPaymentDialog({
         const preview=previews.find(p=>p.id===data.id)?.result;
         if(!item)throw Error('Obrigação indisponível.');
         if(!preview)continue;
-        validateManualPayment(Number(preview.cash)/100,item.value,item.value_paid);
+        validateManualPayment(Number(preview.cash)/100,item.value,settledPrincipal(item));
         if(!accounts.some(a=>a.id===(useGroupedPosting?globalAccountId:data.accountId)&&a.is_active))throw new Error('Selecione contas financeiras ativas para todas as baixas.');
       }
     }catch(e){setError(e instanceof Error?e.message:'Dados inválidos.');return;}
@@ -146,7 +147,7 @@ export function AdvancedPaymentDialog({
   if (!entry) return null;
 
   const isReceivable = entry.type === 'receber';
-  const remaining = entry.value - entry.value_paid;
+  const remaining = remainingPrincipal(entry);
 
   return (
     <Dialog open={open} onOpenChange={next=>{if(!busy.current)onOpenChange(next);}}>
@@ -270,7 +271,7 @@ export function AdvancedPaymentDialog({
                 const data = entriesData.find(d => d.id === entry.id);
                 if (!data) return null;
                 
-                const entryRemaining = remainingCents(entry.value,entry.value_paid);
+                const entryRemaining = remainingCents(entry.value,settledPrincipal(entry));
                 const preview=previews.find(p=>p.id===entry.id);
                 
                 return (

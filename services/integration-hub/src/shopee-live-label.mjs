@@ -95,15 +95,19 @@ export function createShopeeLabelSynchronizer({
   readTracking = getTrackingNumber,
   createDocument = createShippingDocument,
   prepareMissingDocument = false,
+  recoverUnconfirmedPrepare = false,
+  onStage = () => {},
   uploadFetch = globalThis.fetch, fetchImpl = globalThis.fetch,
 } = {}) {
   return async function syncReadyShopeeLabel() {
+    onStage('configuration');
     const orderSn = requiredEnv(getEnv, 'SHOPEE_LIVE_LABEL_ORDER_SN');
     const channelAccountId = requiredEnv(getEnv, 'SHOPEE_LIVE_CHANNEL_ACCOUNT_ID');
     const partnerId = validPositiveInteger(requiredEnv(getEnv, 'SHOPEE_LIVE_PARTNER_ID'));
     const partnerKey = requiredEnv(getEnv, 'SHOPEE_LIVE_PARTNER_KEY');
     const encryptionKey = requiredEnv(getEnv, 'SHOPEE_LIVE_TOKEN_ENCRYPTION_KEY');
     if (!/^[A-Za-z0-9]{8,100}$/.test(orderSn)) return { ok: false, code: 'invalid_order_identity' };
+    onStage('oauth_read');
     const connection = await readConnection({ channel_account_id: channelAccountId });
     if (!connection?.ok) return { ok: false, code: 'oauth_connection_unavailable' };
     const oauth = connection.payload ?? {};
@@ -115,9 +119,11 @@ export function createShopeeLabelSynchronizer({
     if (!Number.isFinite(expiresAt) || expiresAt <= now() + 60_000) {
       return { ok: false, code: 'access_token_expired_read_only' };
     }
+    onStage('oauth_decrypt');
     const accessToken = await decryptToken(oauth.access_token_ciphertext, encryptionKey);
     const shared = { fetchImpl, apiBaseUrl: API_BASE_URL, partnerId, partnerKey, accessToken, shopId };
 
+    onStage('order_detail');
     const detail = await readOrderDetail({
       ...shared, orderDetailPath: ORDER_DETAIL_PATH, orderSnList: [orderSn],
       responseOptionalFields: ['package_list', 'shipping_carrier', 'invoice_data'],
@@ -133,6 +139,7 @@ export function createShopeeLabelSynchronizer({
     const fixedPackage = getEnv('SHOPEE_LIVE_LABEL_PACKAGE_NUMBER');
     if (fixedPackage != null && packageNumber !== fixedPackage) return { ok: false, code: 'label_package_identity_mismatch' };
 
+    onStage('document_parameter');
     const parameters = await readParameter({
       ...shared, shippingDocumentParameterPath: PARAMETER_PATH,
       orderList: singleDocumentOrder(orderSn, packageNumber),
@@ -149,6 +156,7 @@ export function createShopeeLabelSynchronizer({
       return { ok: false, code: 'pdf_document_type_unavailable' };
     }
 
+    onStage('document_status');
     const task = await readDocumentResult({
       ...shared, shippingDocumentResultPath: RESULT_PATH,
       orderSn, packageNumber, shippingDocumentType: PDF_TYPE,
@@ -158,6 +166,7 @@ export function createShopeeLabelSynchronizer({
       // Only the explicitly selected Adão pilot can reach this write path.
       // A durable Core claim precedes exactly one upstream document task.
       if (!packageNumber) return { ok: false, code: 'document_package_required' };
+      onStage('tracking');
       const tracking = await readTracking({
         ...shared, getTrackingNumberPath: TRACKING_PATH, orderSn, packageNumber,
       });
@@ -180,6 +189,7 @@ export function createShopeeLabelSynchronizer({
         channelAccountId, shopId, orderSn, packageNumber,
         documentType: PDF_TYPE, trackingNumber,
       });
+      onStage('document_claim');
       const claim = await callCore({
         action: 'shopee.shipping_document.claim',
         data: { ...metadata, request_hash: requestHash },
@@ -192,6 +202,7 @@ export function createShopeeLabelSynchronizer({
       }
       let created;
       try {
+        onStage('document_create');
         created = await createDocument({
           ...shared, orderSn, packageNumber, trackingNumber,
           shippingDocumentType: PDF_TYPE,
@@ -207,6 +218,7 @@ export function createShopeeLabelSynchronizer({
           || creationResults[0].package_number === packageNumber)
         && !creationResults[0]?.fail_error;
       // No retry on uncertain responses. The ledger prevents duplicate creates.
+      onStage('document_resolve');
       const resolved = await callCore({
         action: 'shopee.shipping_document.resolve',
         data: {
@@ -250,10 +262,12 @@ export function createShopeeLabelSynchronizer({
         : status === 'FAILED' ? 'document_failed' : 'document_not_ready' };
     }
 
+    onStage('pdf_download');
     const response = await downloadDocument({
       ...shared, downloadShippingDocumentPath: DOWNLOAD_PATH,
       orderSn, packageNumber, shippingDocumentType: PDF_TYPE,
     });
+    onStage('pdf_read');
     const pdf = await boundedPdf(response.response);
     if (!pdf) return { ok: false, code: 'document_pdf_invalid_or_unavailable' };
     const metadata = {
@@ -264,12 +278,43 @@ export function createShopeeLabelSynchronizer({
       sha256: createHash('sha256').update(pdf).digest('hex'),
       file_size: pdf.length,
     };
+    onStage('storage_prepare');
     const stage = await callCore({ action: 'shopee.shipping_label.prepare', data: metadata });
     if (!stage?.ok || stage.payload?.status !== 'ok') {
+      // Storage can refuse a new signed upload URL for an existing immutable
+      // object. Reuse the existing commit: Core checks exact path, PDF bytes,
+      // size and SHA-256 before attaching. Never overwrite or create again.
+      if (recoverUnconfirmedPrepare && stage?.status === 503) {
+        onStage('storage_commit');
+        const recovered = await callCore({ action: 'shopee.shipping_label.commit', data: metadata });
+        if (recovered?.ok && recovered.payload?.status === 'ok') {
+          return {
+            ok: true, code: recovered.payload.already_exists ? 'already_available' : 'label_attached',
+            document_id: recovered.payload.document_id,
+            document_type: 'shipping_label', mime_type: 'application/pdf',
+          };
+        }
+        return { ok: false, code: 'core_label_prepare_recovery_failed' };
+      }
       return { ok: false, code: 'core_label_prepare_failed' };
     }
     if (stage.payload.already_exists === true) {
       return { ok: true, code: 'already_available', document_id: stage.payload.document_id };
+    }
+
+    if (stage.payload.stored_object === true) {
+      if (!/^[0-9a-f]{64}$/.test(stage.payload.sha256)
+          || !Number.isSafeInteger(stage.payload.file_size)
+          || stage.payload.file_size < 16 || stage.payload.file_size > MAX_DOCUMENT_BYTES) {
+        return { ok: false, code: 'core_label_stored_fingerprint_invalid' };
+      }
+      metadata.sha256 = stage.payload.sha256;
+      metadata.file_size = stage.payload.file_size;
+      onStage('storage_commit');
+      const committed = await callCore({ action: 'shopee.shipping_label.commit', data: metadata });
+      if (!committed?.ok || committed.payload?.status !== 'ok') return { ok: false, code: 'core_label_commit_failed' };
+      return { ok: true, code: committed.payload.already_exists ? 'already_available' : 'label_attached',
+        document_id: committed.payload.document_id, document_type: 'shipping_label', mime_type: 'application/pdf' };
     }
 
     // A URL assinada nunca aparece em logs, resposta pública ou documento.
@@ -280,6 +325,7 @@ export function createShopeeLabelSynchronizer({
         || !uploadUrl.pathname.startsWith('/storage/v1/object/upload/sign/shopee-labels/')) {
       return { ok: false, code: 'upload_url_untrusted' };
     }
+    onStage('storage_upload');
     const uploaded = await uploadFetch(uploadUrl, {
       method: 'PUT',
       headers: { 'content-type': 'application/pdf' },
@@ -290,6 +336,7 @@ export function createShopeeLabelSynchronizer({
     // A prior attempt may have uploaded the immutable object before metadata failed.
     // Never overwrite it: Core must re-read and verify identity, size and SHA-256
     // before recovering the attachment, even when Storage rejected this upload.
+    onStage('storage_commit');
     const committed = await callCore({ action: 'shopee.shipping_label.commit', data: metadata });
     if (!committed?.ok || committed.payload?.status !== 'ok') {
       return { ok: false, code: uploaded.ok ? 'core_label_commit_failed' : 'private_storage_upload_failed' };

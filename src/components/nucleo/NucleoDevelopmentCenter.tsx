@@ -648,7 +648,7 @@ export default function NucleoDevelopmentCenter({managerMode=false}:{managerMode
   return (
     <>
     {managerMode&&(snapshotUser.current===session?.user?.id&&!!session?.user?.id
-      ? <NucleoManagerView items={items} lastReadAt={lastReadAt} onRefresh={()=>void refresh()}/>
+      ? <NucleoManagerView uid={session.user.id} items={items} lastReadAt={lastReadAt} onRefresh={()=>void refresh()}/>
       : <Card className="p-4 space-y-2"><p>Consulta atual não confirmada. Atualize para conferir os trabalhos.</p><Button type="button" variant="outline" onClick={()=>void refresh()}>Atualizar consulta</Button></Card>)}
     <div hidden={managerMode} aria-hidden={managerMode} className={managerMode?"hidden":"space-y-4"} aria-label="Central Visual de Desenvolvimento">
       <div className="flex flex-wrap items-center gap-3 justify-between">

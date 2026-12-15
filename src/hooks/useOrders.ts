@@ -1,3 +1,4 @@
+import { scopeBusinessQuery, businessFinancialRow } from '@/lib/financial/businessContext';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { resolveStockLocation } from '@/lib/inventoryOps';
@@ -384,9 +385,9 @@ export function useOrders() {
 
     // Ensure financial entry exists for this order (safety check)
     if (currentOrder && (currentOrder.total_value || 0) > 0) {
-      const { data: existingEntry, error: existingEntryError } = await supabase
+      const { data: existingEntry, error: existingEntryError } = await scopeBusinessQuery(supabase
         .from('financial_entries')
-        .select('id, value, value_paid')
+        .select('id, value, value_paid'))
         .eq('order_id', orderId)
         .eq('type', 'receber')
         .maybeSingle();
@@ -396,7 +397,7 @@ export function useOrders() {
         // Create entry if it doesn't exist (e.g., legacy orders)
         const {error: createFinancialError} = await supabase
           .from('financial_entries')
-          .insert({
+          .insert(businessFinancialRow({
             type: 'receber',
             description: `Pedido ${currentOrder.order_number || orderId.slice(0, 8)} - ${currentOrder.customer_name || 'Cliente'}`,
             value: currentOrder.total_value || 0,
@@ -404,7 +405,7 @@ export function useOrders() {
             order_id: orderId,
             contact_id: currentOrder.contact_id || null,
             notes: `Gerado automaticamente do pedido`,
-          });
+          }));
         if(createFinancialError){toast.error('Status alterado, mas recebível não confirmado. Confira no Financeiro.');await fetchOrders();return;}
       }
 
@@ -526,9 +527,9 @@ export function useOrders() {
     }
 
     // Sync financial entry when order value or details change
-    const { data: existingFinEntry, error: existingFinError } = await supabase
+    const { data: existingFinEntry, error: existingFinError } = await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .select('id, value, value_paid, lifecycle_status, is_conciliated')
+      .select('id, value, value_paid, lifecycle_status, is_conciliated'))
       .eq('order_id', orderId)
       .eq('type', 'receber')
       .maybeSingle();
@@ -537,14 +538,14 @@ export function useOrders() {
     if (existingFinEntry && total !== undefined) {
       // Only update if the entry hasn't been fully paid yet
       if (existingFinEntry.lifecycle_status === 'active' && !existingFinEntry.is_conciliated && Number(existingFinEntry.value_paid) === 0) {
-        const {error: syncError} = await supabase
+        const {error: syncError} = await scopeBusinessQuery(supabase
           .from('financial_entries')
           .update({
             description: `Pedido ${updates.order_number || currentOrder?.order_number || orderId.slice(0, 8)} - ${updates.customer_name || currentOrder?.customer_name || 'Cliente'}`,
             value: total,
             due_date: updates.due_date || currentOrder?.due_date || new Date().toISOString().split('T')[0],
             updated_at: new Date().toISOString(),
-          })
+          }))
           .eq('id', existingFinEntry.id).eq('value_paid',0).eq('lifecycle_status','active').eq('is_conciliated',false).select('id').single();
         if(syncError){toast.error('Pedido salvo, mas recebível não atualizado. Confira no Financeiro.');fetchOrders();return;}
       } else if(Number(existingFinEntry.value)!==total){
@@ -590,22 +591,22 @@ export function useOrders() {
     }
 
     // Remove cobrança gerada automaticamente se ainda não houve recebimento
-    const { data: entry } = await supabase
+    const { data: entry } = await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .select('id, value_paid')
+      .select('id, value_paid'))
       .eq('order_id', orderId)
       .eq('type','receber')
       .maybeSingle();
 
     if (entry && (entry.value_paid || 0) === 0) {
-      await supabase.from('financial_entries').delete().eq('id', entry.id);
+      await scopeBusinessQuery(supabase.from('financial_entries').delete()).eq('id', entry.id);
     }
 
     // FIN-F17: remove somente a obrigação logística ainda não paga.
     // Custo de frete já pago é fato financeiro real e deve permanecer no histórico.
-    const { data: logisticsEntries } = await supabase
+    const { data: logisticsEntries } = await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .select('id,value_paid')
+      .select('id,value_paid'))
       .eq('order_id', orderId)
       .eq('type', 'pagar')
       .ilike('notes', '%FIN-F17:order-logistics%');
@@ -614,7 +615,7 @@ export function useOrders() {
       .filter(item => Number(item.value_paid || 0) === 0)
       .map(item => item.id);
     if (unpaidLogisticsIds.length) {
-      await supabase.from('financial_entries').delete().in('id', unpaidLogisticsIds);
+      await scopeBusinessQuery(supabase.from('financial_entries').delete()).in('id', unpaidLogisticsIds);
     }
 
     toast.success('Pedido excluído!');

@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
 import {useState,useRef,useEffect} from 'react';
@@ -33,8 +34,8 @@ export function GlobalFinancialSearchDialog({open,onOpenChange}:{open:boolean;on
    let expected:number|null=null;
    // Explicit search only. No dashboard filters, no write, no privileged client.
    for(let offset=0;;offset+=size){
-    const {data,error,count}=await supabase.from('financial_entries')
-     .select('id,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id),type,description,value,value_paid,due_date,document_number,marketplace_account,contact:contacts!financial_entries_contact_id_fkey(name),order:orders!financial_entries_order_id_fkey(order_number,customer_name),purchase:purchase_orders!financial_entries_purchase_order_id_fkey(internal_purchase_number,supplier:contacts!purchase_orders_supplier_contact_id_fkey(name))',{count:'exact'})
+    const {data,error,count}=await scopeBusinessQuery(supabase.from('financial_entries')
+     .select('id,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id),type,description,value,value_paid,due_date,document_number,marketplace_account,contact:contacts!financial_entries_contact_id_fkey(name),order:orders!financial_entries_order_id_fkey(order_number,customer_name),purchase:purchase_orders!financial_entries_purchase_order_id_fkey(internal_purchase_number,supplier:contacts!purchase_orders_supplier_contact_id_fkey(name))',{count:'exact'}))
      .eq('lifecycle_status','active').order('id').range(offset,offset+size-1).abortSignal(controller.signal);
     if(controller.signal.aborted)return;
     if(error||!data||count===null)throw new Error('Não foi possível consultar todos os lançamentos.');

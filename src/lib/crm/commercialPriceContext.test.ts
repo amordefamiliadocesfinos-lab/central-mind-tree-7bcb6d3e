@@ -1,4 +1,4 @@
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappTierPrice, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { describeRegisteredDirectPrice, getOfficialWhatsappPriceQuote, getOfficialWhatsappTierPrice, type CrmCommercialPriceRow } from './commercialPriceContext';
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error('Tabela WhatsApp CRM: ' + message);
@@ -30,6 +30,22 @@ const rows: CrmCommercialPriceRow[] = products.map(([name, unit, prices]) => ({
 
 function run() {
   const today = '2026-11-04';
+  // A05: approved tables discovered by product identity, not family aliases.
+  const genericProduct={id:'new-product',name:'PRODUTO NOVO'};
+  const source={...rows[0],...genericProduct};
+  const unitPresentation={product_id:genericProduct.id,is_active:true,commercial_unit_label:'un',conversion_factor:1};
+  const reference=describeRegisteredDirectPrice([source],genericProduct,[unitPresentation],today);
+  assert(reference.includes('1–20: R$ 1,40')&&reference.includes('21–200: R$ 1,30')&&reference.includes('2001+: R$ 1,10')&&reference.includes('Referência interna')&&reference.includes('unidade comercial compatível'),'generic canonical table tiers, no quantity inferred');
+  assert(!describeRegisteredDirectPrice([source],genericProduct,[],'2026-11-03').includes('R$'),'future table not quoted');
+  const expired={...source,attributes:{crm_direct_whatsapp_price_table:{...source.attributes!.crm_direct_whatsapp_price_table!,valid_until:'2026-11-05'}}};
+  assert(!describeRegisteredDirectPrice([expired],genericProduct,[],'2026-11-06').includes('R$'),'expired table not quoted');
+  assert(!describeRegisteredDirectPrice([source,source],genericProduct,[],today).includes('R$'),'duplicate source blocked');
+  assert(!describeRegisteredDirectPrice([{...source,id:'other'}],genericProduct,[],today).includes('R$'),'different product identity blocked');
+  assert(describeRegisteredDirectPrice([{...source,attributes:null}],genericProduct,[],today).includes('sem tabela específica'),'no default price substituted');
+  const bandejaSource={...rows[3],...genericProduct};
+  assert(describeRegisteredDirectPrice([bandejaSource],genericProduct,[{...unitPresentation,commercial_unit_label:'caixa',conversion_factor:18}],today).includes('precisa ser conferida'),'same factor is not equivalent commercial unit');
+  assert(describeRegisteredDirectPrice([bandejaSource],genericProduct,[{...unitPresentation,commercial_unit_label:'bandeja',conversion_factor:18}],today).includes('unidade comercial compatível'),'canonical bandeja equivalence');
+
   assert(getOfficialWhatsappPriceQuote(rows, 'Qual o valor das trufas e sabores?', today)?.includes('30g: R$ 1,40'), 'Eduarda deve receber varejo 30g');
   assert(getOfficialWhatsappPriceQuote(rows, 'Qual o valor das trufas e sabores?', today)?.includes('40g: R$ 1,60'), 'Eduarda deve receber varejo 40g');
   assert(getOfficialWhatsappPriceQuote(rows, 'Quero 60 trufas', today)?.includes('30g: R$ 1,30'), '60 unidades deve corresponder ao Atacado 1');
@@ -48,6 +64,26 @@ function run() {
   assert(getOfficialWhatsappTierPrice(rows, 'TRUFA ARTESANAL 30G', 0, today) === null, 'quantidade inválida não permite cotação');
   assert(getOfficialWhatsappTierPrice(rows, 'TRUFA ARTESANAL 30G', 20.5, today) === null, 'quantidade fracionária não permite cotação');
   assert(getOfficialWhatsappTierPrice([], 'TRUFA ARTESANAL 30G', 30, today) === null, 'sem fonte não há preço');
+  assert(getOfficialWhatsappPriceQuote(rows,'Valor de 36 unidades de alfajor',today)?.includes('R$ 35,00 por bandeja'),'não tratar unidades como bandejas');
+  const wholesale=getOfficialWhatsappPriceQuote(rows,'Tabela para revenda de Chocoim e alfajor',today);
+  assert(wholesale?.includes('21–200: R$ 1,30') && wholesale.includes('2–10: R$ 32,00') && wholesale.includes('não mínimo obrigatório'),'faixas de revenda sem inventar mínimo');
+  assert(getOfficialWhatsappPriceQuote(rows,'60 trufas 40 g e alfajor',today)?.includes('Trufa 40g: R$ 1,60'),'não aplicar mesma quantidade a famílias diferentes');
+  assert(getOfficialWhatsappPriceQuote(rows,'Quanto custa a trufa Doce Essência 30g?',today)===null,'não cotar artesanal no lugar de Doce Essência');
+  const exact40=getOfficialWhatsappPriceQuote(rows,'Quanto fica 100 trufas artesanais de 40 g?',today);
+  assert(exact40?.includes('Trufa 40g: R$ 1,50')&&!exact40.includes('Trufa 30g'),'peso e linha explícitos');
+  assert(getOfficialWhatsappPriceQuote(rows,'Quanto custa trufa 50g?',today)===null,'peso sem fonte não vira outro produto');
+  const decimal=getOfficialWhatsappPriceQuote(rows,'Quanto fica 1,5 trufas 30g?',today);
+  assert(decimal?.includes('varejo (')&&decimal.includes('Valores de referência')&&!decimal.includes('5 unidades ·'),'decimal não vira quantidade inteira por sufixo');
+  const changed=structuredClone(rows);
+  changed[0].attributes!.crm_direct_whatsapp_price_table!.prices[1].price_brl=1.75;
+  assert(getOfficialWhatsappPriceQuote(changed,'Quanto fica 100 trufas 30g?',today)?.includes('R$ 1,75'),'mudança da tabela altera cotação sem alterar código');
+  const withIds=rows.map((r,i)=>({...r,id:'p'+i}));
+  const incompatible=getOfficialWhatsappPriceQuote(withIds,'Quanto custa 26 bandejas de alfajor?',today,[]);
+  assert(incompatible?.includes('R$ 35,00 por bandeja')&&incompatible.includes('equivalência')&&!incompatible.includes('26 bandejas ·'),'sem apresentação ativa, só referência');
+  const compatible=getOfficialWhatsappPriceQuote(withIds,'Quanto custa 26 bandejas de alfajor?',today,[{product_id:'p3',is_active:true,commercial_unit_label:'bandeja',conversion_factor:18}]);
+  assert(compatible?.includes('R$ 30,00 por bandeja'),'equivalência aprovada lida do cadastro');
+  const caseirinho=getOfficialWhatsappPriceQuote(withIds,'Quanto custa 26 bandejas de Caseirinho?',today,[{product_id:'p4',is_active:true,commercial_unit_label:'caixa',conversion_factor:30}]);
+  assert(caseirinho?.includes('equivalência')&&!caseirinho.includes('26 bandejas ·'),'caixa não equivale a bandeja');
   const wrong = structuredClone(rows);
   wrong[0].attributes!.crm_direct_whatsapp_price_table!.prices[1].min_qty = 23;
   assert(getOfficialWhatsappPriceQuote(wrong, 'Qual o preço da trufa 30g?', today) === null, 'faixas com lacunas bloqueadas');

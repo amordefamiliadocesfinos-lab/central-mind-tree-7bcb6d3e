@@ -11,12 +11,24 @@ import { buildCrmAiContext, buildCrmAiRequestContext, isCrmAiPerformanceLoggingE
 import { getCanonicalResult } from './canonical/results';
 import { getCrmAiEscalationReasons } from './aiModelRouting';
 import { isCrmPixKeyRequest } from './aiReplySuggestion';
+import { deriveCrmCommercialDirection, canUseCrmSalesContext } from './commercialDirection';
+import { currentCrmProposalDecision } from './recentCommercialReference';
+import { recognizeLinkedPostSaleFeedback } from './postSaleApproach';
 
 /**
  * Limiar operacional já usado pela decisão de comunicação para marcar
  * `low_result_confidence`. Abaixo dele, a classificação continua visível como
  * hipótese, mas não pode dirigir Próxima Ação nem ser aplicada diretamente.
  */
+/** Keep provider status separate from commercial inference. Never display
+ * raw gateway payloads or assume that arbitrary text indicates a billing error. */
+export type CrmAnalysisFailure = 'credits_exhausted' | 'generic';
+export function classifyCrmAnalysisFailure(error:unknown):CrmAnalysisFailure{
+  if(!error||typeof error!=='object')return 'generic';
+  const candidate=error as {name?:unknown;context?:{status?:unknown}};
+  return candidate.name==='FunctionsHttpError'&&candidate.context?.status===402?'credits_exhausted':'generic';
+}
+
 export const CRM_RESULT_ACTIONABLE_CONFIDENCE = 0.55;
 const CRM_OPERATION_TIME_ZONE = 'America/Sao_Paulo';
 
@@ -249,11 +261,38 @@ export function normalizeSuggestionResponse(raw: any): CrmResultSuggestion {
   };
 }
 
+/** The existing Result catalog expresses a decision, not the execution of a sale. */
+export function suggestExplicitCrmProposalResult(context:CrmAiContext):CrmResultSuggestion|null{
+  if(!context.conversation?.id||!context.contact||context.contact.optOut||!canUseCrmSalesContext(context))return null;
+  const decision=currentCrmProposalDecision(context.messages);
+  if(!decision)return null;
+  // Keep a current occurrence/payment verification on its existing path.
+  if(['CRM-RES-019','CRM-RES-020','CRM-RES-021','CRM-RES-024','CRM-RES-028','CRM-RES-033'].includes(context.lastResult?.code??''))return null;
+  const code=decision.kind==='accepted'?'CRM-RES-007':decision.kind==='reviewing'?'CRM-RES-008':decision.kind==='deferred'?'CRM-RES-013':'CRM-RES-009';
+  const canonical=getCanonicalResult(code);
+  if(!canonical)return null;
+  const reason=decision.kind==='accepted'
+    ? 'O cliente aceitou explicitamente a proposta imediatamente anterior. Isso não comprova pedido registrado nem pagamento. Confira a composição, disponibilidade, total e condições antes de usar Registrar venda.'
+    : decision.kind==='counteroffer'
+      ? 'O cliente apresentou uma condição alternativa para a proposta anterior. Preserve a proposta e confira a viabilidade da alteração; não conceder desconto automaticamente.'
+      : decision.kind==='reviewing'
+        ? 'O cliente informou que está analisando a proposta; não há aceite nem retorno combinado.'
+        : 'O cliente adiou a decisão; não há novo aceite nem data de retorno combinada.';
+  return {code:canonical.code,label:canonical.label,confidence:0.9,reason,evidenceQuotes:[decision.requested.slice(0,180),decision.previous.slice(0,180)]};
+}
+
 /** Sugere o Resultado a partir de um contexto já montado (reuso na F4.3). */
 export async function suggestCrmResultFromContext(
   context: CrmAiContext,
   invokeFn?: (context: CrmAiContext) => Promise<any>,
 ): Promise<CrmResultSuggestion> {
+  const feedback=recognizeLinkedPostSaleFeedback(context);
+  if(feedback){
+    const canonical=getCanonicalResult(feedback.code);
+    if(canonical)return {code:canonical.code,label:canonical.label,confidence:0.9,reason:feedback.reason,evidenceQuotes:[feedback.evidence]};
+  }
+  const explicitProposal=suggestExplicitCrmProposalResult(context);
+  if(explicitProposal)return explicitProposal;
   const invoke = invokeFn ?? (async (ctx: CrmAiContext) => {
     const startedAt = performance.now();
     const requestContext = buildCrmAiRequestContext(ctx, 'result');
@@ -275,7 +314,14 @@ export async function suggestCrmResultFromContext(
   const raw = await invoke(context);
   if (raw?.error) throw new Error(String(raw.error));
   const normalized = normalizeSuggestionTemporalReason(normalizeSuggestionResponse(raw), context);
-  return guardCrmResultFactualCoherence(guardShortConfirmationStrongResult(normalized, context), context);
+  const guarded = guardCrmResultFactualCoherence(guardShortConfirmationStrongResult(normalized, context), context);
+  // Não transformar confirmação de aquisição em handoff de venda.
+  if (guarded.code === 'CRM-RES-021' && !canUseCrmSalesContext(context)) {
+    return toCrmResultHypothesis(guarded, deriveCrmCommercialDirection(context) === 'purchase'
+      ? 'A confirmação se refere à aquisição junto ao fornecedor, não a um pedido de venda. Preserve a informação para continuidade de Compras.'
+      : 'A direção comercial não sustenta confirmação de pedido de venda. Confira a finalidade antes de encaminhar.');
+  }
+  return guarded;
 }
 
 export async function suggestCrmResult(

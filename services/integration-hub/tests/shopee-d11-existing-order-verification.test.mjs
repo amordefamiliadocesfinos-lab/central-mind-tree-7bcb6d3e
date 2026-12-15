@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyCycleExistingOrder} from '../../../supabase/functions/integration-core-bridge/cycle.mjs';
+import {verifyCycleExistingOrder,verifyCycleOrder} from '../../../supabase/functions/integration-core-bridge/cycle.mjs';
 
 const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', I='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const SN='SYNTHETIC001';
@@ -16,7 +16,7 @@ function fixture({rows=[order],current=order,lines=items,error=null}={}){
    assert.ok(['orders','order_items'].includes(table));
    const q={select(fields){calls.push(['select',fields]);return q},
      eq(k,v){calls.push(['eq',k,v]);return q},
-     limit(n){assert.equal(n,2);return Promise.resolve({data:rows,error})},
+     limit(n){assert.equal(n,2);return Promise.resolve({data:rows.map(row=>({...row,order_items:lines})),error})},
      maybeSingle(){return Promise.resolve({data:current,error})},
      then(resolve){return Promise.resolve({data:lines,error}).then(resolve)}};
    return q;
@@ -25,7 +25,7 @@ function fixture({rows=[order],current=order,lines=items,error=null}={}){
 test('D11 verifies an existing open canonical order and exact physical composition and value by reads only',async()=>{
  const core=fixture();
  assert.deepEqual(await verifyCycleExistingOrder(core,payload),{ok:true,status:'verified_existing',channel_account_id:A,order_number:SN,order_id:I});
- assert.deepEqual(core.calls.filter(c=>c[0]==='from').map(c=>c[1]),['orders','orders','order_items']);
+ assert.deepEqual(core.calls.filter(c=>c[0]==='from').map(c=>c[1]),['orders']);
 });
 test('D11 refuses missing, duplicate, tombstoned, closed or mismatched canonical orders before composition',async()=>{
  for(const rows of [[],[order,{...order,deleted_at:'2026-11-27'}],
@@ -41,5 +41,6 @@ test('D11 refuses composition drift, changed price, changed variant or read erro
    assert.equal((await verifyCycleExistingOrder(fixture({lines}),payload)).ok,false);
  }
  assert.equal((await verifyCycleExistingOrder(fixture({error:'unavailable'}),payload)).ok,false);
- assert.equal((await verifyCycleExistingOrder(fixture({current:{...order,deleted_at:'2026-11-27'}}),payload)).ok,false);
+ assert.equal(await verifyCycleOrder(fixture({current:{...order,deleted_at:'2026-11-27'}}),I,payload),false);
+ assert.equal((await verifyCycleExistingOrder(fixture({rows:[{...order,deleted_at:'2026-11-27'}]}),payload)).ok,false);
 });

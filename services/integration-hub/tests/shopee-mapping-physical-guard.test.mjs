@@ -75,3 +75,16 @@ test('catalog read errors or truncation stop the batch instead of treating it as
     assert.equal((await attachMappingPhysicalCatalog(fakeCore(patch), [mapping])).error, 'intake_physical_catalog_unavailable');
   }
 });
+
+test('R1.10.9 exact GR model mass takes precedence over ranged listing without guessing mass', () => {
+  const weighed = { ...item, itemName: 'Chocolate Cobertura Diehl Branco ou Meio Amargo | 400 g a 2 kg', modelName: '400 GR,COBERTURA MEIO AMARGO' };
+  const physical = { ...component, physical_multiplier: 400, physical_identity: {active:true,unit:'g',presentation_factors:[400,1000,1]} };
+  for (const modelName of ['400 GR,COBERTURA MEIO AMARGO','400 gr','400Gr','400 g']) {
+    assert.equal(mappingPhysicalBlocker({...weighed,modelName},physical),null);
+  }
+  assert.equal(mappingPhysicalBlocker(weighed,{...physical,physical_multiplier:1000}), 'physical_multiplier_mismatch');
+  assert.equal(mappingPhysicalBlocker(weighed,{...physical,physical_identity:{...physical.physical_identity,presentation_factors:[1000]}}), 'physical_presentation_unverified');
+  for (const modelName of ['400 a 800 GR','400 GR / 800 GR','2x400 GR','kit 2 pacotes 400 GR','400 GRAM','400 GRX']) {
+    assert.equal(mappingPhysicalBlocker({...weighed,modelName},physical),'sold_mass_unverified',modelName);
+  }
+});

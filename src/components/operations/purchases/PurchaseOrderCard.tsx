@@ -97,6 +97,8 @@ export function PurchaseOrderCard({ order, busy, onConfirmOrder, onRegisterBilli
   const confirmedReceipts = (order.receipts ?? []).filter(receipt => receipt.status === 'confirmed');
   const hasPhysicalReceipt = confirmedReceipts.length > 0;
   const canEdit = order.status === 'rascunho';
+  const externalFreights = order.external_freights ?? [];
+  const externalFreightTotal = externalFreights.reduce((total, freight) => total + Number(freight.value), 0);
 
   return (
     <Card className={`overflow-hidden rounded-xl border-2 border-slate-300 border-l-[7px] bg-white shadow-md dark:border-slate-700 dark:bg-slate-950 ${STATUS_STRIPE[order.status]}`}>
@@ -135,6 +137,21 @@ export function PurchaseOrderCard({ order, busy, onConfirmOrder, onRegisterBilli
         </div>
 
         {order.notes && <p className="text-sm text-muted-foreground">Observação: {order.notes}</p>}
+
+        {order.external_freight_read_failed ? (
+          <p className="text-xs text-muted-foreground">Consulta de frete externo indisponível; custo total não confirmado.</p>
+        ) : externalFreights.length > 0 && (
+          <div className="space-y-2 rounded-md border p-3 text-sm">
+            <p className="font-semibold">Frete contratado separadamente</p>
+            {externalFreights.map(freight => (
+              <div key={freight.id} className="flex flex-wrap justify-between gap-2">
+                <span>{freight.description}</span><span>{formatCurrency(Number(freight.value))}</span>
+              </div>
+            ))}
+            <p className="text-xs text-muted-foreground">Obrigações independentes; não integram as parcelas do fornecedor.</p>
+            <p className="font-semibold">Custo total da aquisição: {formatCurrency(getPurchaseCommercialTotal(order) + externalFreightTotal)}</p>
+          </div>
+        )}
 
         {confirmedReceipts.length > 0 && (
           <div className="space-y-2 rounded-md border-2 border-green-300 bg-green-50 p-3 dark:border-green-800 dark:bg-green-950">

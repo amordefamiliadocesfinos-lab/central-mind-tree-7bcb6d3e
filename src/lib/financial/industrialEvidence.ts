@@ -1,10 +1,12 @@
 export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;order:{status:string;billing_status:string;billed_at:string|null}|null};
 export function acquisitionReference(rows:Acquisition[],component:string,variant:string|null,unit:string,cutoff:string){
- const eligible=rows.filter(r=>r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&r.order.billed_at<=cutoff&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
- eligible.sort((a,b)=>b.order!.billed_at!.localeCompare(a.order!.billed_at!));
+ const at=Date.parse(cutoff);
+ if(!Number.isFinite(at))return null;
+ const eligible=rows.filter(r=>r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Number.isFinite(Date.parse(r.order.billed_at))&&Date.parse(r.order.billed_at)<=at&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
+ eligible.sort((a,b)=>Date.parse(b.order!.billed_at!)-Date.parse(a.order!.billed_at!)||a.id.localeCompare(b.id));
  if(!eligible.length)return null;
  const first=eligible[0];const cost=Number(first.unit_price)/Number(first.conversion_factor);
- if(eligible.some(r=>r.order!.billed_at===first.order!.billed_at&&Number(r.unit_price)/Number(r.conversion_factor)!==cost))return null;
+ if(eligible.some(r=>Date.parse(r.order!.billed_at!)===Date.parse(first.order!.billed_at!)&&Number(r.unit_price)/Number(r.conversion_factor)!==cost))return null;
  return {cost,sourceId:first.id};
 }
 export function productionEvidence(fact:{quantity:number;status:string},consumptions:{id:string;quantity_consumed:number;quantity_applied:number|null;adjustment_status:string}[],processes:{id:string;total_value:number}[]){
@@ -33,9 +35,11 @@ export function stockCostEvidence(stock:StockEvidenceRow[],purchases:Acquisition
   const active=Boolean(identityValid&&row.product?.is_active&&!row.product.deleted_at&&(!row.variant_id||row.variant?.is_active));
   const acquisition=identityValid&&unit?acquisitionReference(normalized,row.product_id,row.variant_id,unit,new Date(at).toISOString()):null;
   const production=identityValid?eligibleFacts.filter(f=>f.product_id===row.product_id&&f.variant_id===row.variant_id):[];
-  return {...row,unit,identityValid,active,acquisition,productionCount:production.length};
+  const coverage=!identityValid||!active||!unit?'identity_review':acquisition&&production.length?'both':acquisition?'purchase':production.length?'production':'missing';
+  return {...row,unit,identityValid,active,acquisition,productionCount:production.length,coverage};
  }).filter(row=>Number(row.quantity)>0);
- return {rows,positive:rows.length,withAcquisition:rows.filter(r=>r.acquisition!==null).length,withProduction:rows.filter(r=>r.productionCount>0).length,withoutReference:rows.filter(r=>!r.acquisition&&!r.productionCount).length,identityOrInactive:rows.filter(r=>!r.identityValid||!r.active).length,negative:stock.filter(r=>Number(r.quantity)<0).length};
+ const coverageCounts=(['identity_review','both','purchase','production','missing'] as const).map(key=>({key,count:rows.filter(r=>r.coverage===key).length}));
+ return {rows,coverageCounts,positive:rows.length,withAcquisition:rows.filter(r=>r.acquisition!==null).length,withProduction:rows.filter(r=>r.productionCount>0).length,withoutReference:rows.filter(r=>!r.acquisition&&!r.productionCount).length,identityOrInactive:rows.filter(r=>!r.identityValid||!r.active).length,negative:stock.filter(r=>Number(r.quantity)<0).length};
 }
 
 export type ConsumptionCostLine={id:string;component_id:string;variant_id:string|null;quantity_consumed:number|string;quantity_applied:number|string|null;adjustment_status:string;unit_snapshot:string|null;component:{name:string;category:string|null;is_manufactured:boolean;is_intermediate:boolean}|null;variant:{product_id:string;variant_name:string}|null};
@@ -63,4 +67,31 @@ export function consumptionCostEvidence(fact:{quantity:number|string;status:stri
   return {lines:group.length,covered:known.length,referenceAmount:known.length&&Number.isFinite(sum)?sum:null};
  };
  return {lines,material:summarize('material'),packaging:summarize('packaging'),pending:lines.filter(l=>!l.validApplied).length,unvalued:lines.filter(l=>l.estimate===null).length};
+}
+
+/** Group open cost evidence gaps by exact component/variant/unit/reason.
+ * Counts only; incompatible physical units and different production lots are never summed. */
+export function industrialCostGaps(facts:{id:string;costs:ReturnType<typeof consumptionCostEvidence>}[]){
+ if(facts.some(f=>!f.id)||new Set(facts.map(f=>f.id)).size!==facts.length)throw Error('Fato duplicado ou inválido.');
+ const groups=new Map<string,{key:string;componentId:string;variantId:string|null;name:string;variantName:string|null;unit:string|null;reason:string;lines:number;factIds:Set<string>}>();
+ for(const f of facts)for(const c of f.costs?.lines??[]){
+  if(c.estimate!==null)continue;
+  const reason=c.reason??'purchase_reference_missing';
+  const key=JSON.stringify([c.component_id,c.variant_id,c.unit_snapshot,reason]);
+  const g=groups.get(key)??{key,componentId:c.component_id,variantId:c.variant_id,name:c.component?.name??'Componente não identificado',variantName:c.variant?.variant_name??null,unit:c.unit_snapshot,reason,lines:0,factIds:new Set<string>()};
+  g.lines++;g.factIds.add(f.id);groups.set(key,g);
+ }
+ return [...groups.values()].map(g=>({...g,factIds:[...g.factIds].sort(),factCount:g.factIds.size})).sort((a,b)=>b.lines-a.lines||a.key.localeCompare(b.key));
+}
+
+/** Prior production is only a source candidate: current catalog unit is not a
+ * historical unit snapshot, and matching a fact never proves lot consumption. */
+export type IntermediateFactSource=ProductionReference & {product:{unit:string|null}|null;variant:{product_id:string;unit:string|null}|null};
+export function intermediateProductionCandidates(fact:IntermediateFactSource,line:ConsumptionCostLine,facts:IntermediateFactSource[]){
+ const cutoff=Date.parse(fact.occurred_at);
+ if(!Number.isFinite(cutoff)||fact.status!=='confirmed'||!line.component||(!line.component.is_manufactured&&!line.component.is_intermediate)||!line.unit_snapshot||(line.variant_id&&line.variant?.product_id!==line.component_id))return {state:'identity_review' as const,ids:[] as string[]};
+ const matching=facts.filter(f=>f.id!==fact.id&&f.status==='confirmed'&&Number.isFinite(Number(f.quantity))&&Number(f.quantity)>0&&f.product_id===line.component_id&&f.variant_id===line.variant_id&&Number.isFinite(Date.parse(f.occurred_at))&&Date.parse(f.occurred_at)<cutoff);
+ const compatible=matching.filter(f=>f.product&&(f.variant_id?f.variant?.product_id===f.product_id&&f.variant.unit===line.unit_snapshot:f.product.unit===line.unit_snapshot));
+ if(new Set(matching.map(f=>f.id)).size!==matching.length)throw Error('Fato de produção duplicado.');
+ return {state:compatible.length?'prior_candidate' as const:matching.length?'unit_review' as const:'no_prior_fact' as const,ids:compatible.map(f=>f.id).sort()};
 }

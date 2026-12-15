@@ -1,5 +1,8 @@
-import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
+import { executeCrmContextualConfirmation, CRM_PERSISTENT_CONFIRMATION_ENABLED, classifyCrmConfirmationContext, classifyCrmQueueConfirmation, isCrmSimpleConfirmationCandidate } from './consultativeTriage';
+import { buildCrmAiContext, buildCrmAiRequestContext, deriveLastCanonicalResult, resolveCrmLinkedOrderReference, isClosedCrmTaskStatus, isSemanticallyRelevantCrmAiMessage, normalizeCrmAiMessageContent, CRM_AI_CONTEXT_LIMITS, CRM_AI_LIVE_MEMORY_LIMITS, type CrmAiContextSources } from './aiContext';
 import type { CrmContactLiveContext } from './liveContext';
+import { summarizeCrmAssistantReply } from './assistantReplyProvenance';
+import { isVerifiedCrmContinuityConversation, selectCrmContinuityMessages, describeCrmWaitingReferences } from './contextContinuity';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.1 — contexto de IA do CRM: ${message}`);
@@ -18,7 +21,7 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
     loadMessages: async () => [{ content: 'oi', sender: 'contact', direction: 'inbound', created_at: '2026-08-30T10:00:00.000Z' }],
     loadHistory: async () => [{ event_type: 'contact', event_code: 'CRM-EVT', description: 'Resultado: Pagamento informado', interaction_date: '2026-08-30T10:05:00.000Z', event_metadata: { result_code: 'CRM-RES-019', next_action_code: 'CRM-PA-013' } }],
     loadTasks: async () => [{ id: 't1', title: 'Conferir pagamento', due_date: '2026-09-01T12:00:00.000Z', source: 'crm_next_action', status: 'pendente' }],
-    loadOrders: async () => [{ id: 'o1', order_number: '100', status: 'concluido', payment_status: 'pago', total_value: 150, order_date: '2026-08-01' }],
+    loadOrders: async () => [{ id: 'o1', order_number: '100', status: 'concluido', payment_status: 'pago', total_value: 150, order_date: '2026-08-01', operational_status: 'preparing', delivery_date: '2026-12-07', logistics_mode: null }],
     loadTags: async () => [{ tag: { name: 'VIP' } }],
     loadCampaign: async () => null,
     ...overrides,
@@ -26,6 +29,54 @@ function sources(overrides: Partial<CrmAiContextSources> = {}): CrmAiContextSour
 }
 
 async function run() {
+  let writes=0;
+  const executionInput={enabled:true,admin:true,current:()=>true,classification:'confirmation_review' as const,conversationId:'conversation',messageId:'message',write:async(c:string,m:string)=>{assert(c==='conversation'&&m==='message','S4.3 RPC exact identity');writes++;return 'recorded'}};
+  assert(CRM_PERSISTENT_CONFIRMATION_ENABLED,'S4.3 activation candidate exposes session opt-in');
+  assert(await executeCrmContextualConfirmation({...executionInput,enabled:false})==='disabled','S4.3 disabled');
+  assert(await executeCrmContextualConfirmation({...executionInput,admin:false})==='disabled','S4.3 operator restriction');
+  assert(await executeCrmContextualConfirmation({...executionInput,current:()=>false})==='not_eligible','S4.3 stale scope');
+  assert(await executeCrmContextualConfirmation({...executionInput,classification:'keep_attention'})==='not_eligible','S4.3 preserve attention');
+  assert(await executeCrmContextualConfirmation({...executionInput,messageId:null})==='not_eligible','S4.3 no message identity');
+  assert(writes===0,'S4.3 no writes on exclusion');
+  assert(await executeCrmContextualConfirmation(executionInput)==='recorded','S4.3 delegates eligible context');
+  assert(Number(writes)===1,'S4.3 exactly one invocation');
+  assert(await executeCrmContextualConfirmation({...executionInput,write:async()=>{throw Error('transport')}})==='unavailable','S4.3 transport uncertainty');
+  assert(await executeCrmContextualConfirmation({...executionInput,write:async()=>null})==='unavailable','S4.3 unexpected response');
+  assert(await executeCrmContextualConfirmation({...executionInput,write:async()=>'already_recorded'})==='already_recorded','S4.3 idempotent response');
+
+  const inboundAt='2026-12-02T19:00:00Z', outboundAt='2026-12-02T18:00:00Z';
+  const last={direction:'inbound',message_type:'text',content:'👍',created_at:inboundAt};
+  const prior={direction:'outbound',message_type:'text',content:'Obrigado, até logo!',created_at:outboundAt};
+  const contextInput={latestFirst:[last,prior],lastInboundAt:inboundAt,lastOutboundAt:outboundAt,hasVisibleCommitment:false};
+  assert(classifyCrmConfirmationContext(contextInput)==='confirmation_review','S4.3 despedida literal após leitura contextual');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last,{...prior,content:'Obrigado, vou enviar o pedido amanhã'}]})==='keep_attention','S4.3 compromisso no texto');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last,{...prior,content:'Obrigado?'}]})==='keep_attention','S4.3 pergunta anterior');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last,{...last,content:'Quero comprar'},prior]})==='keep_attention','S4.3 outra inbound pendente');
+  assert(classifyCrmConfirmationContext({...contextInput,hasVisibleCommitment:true})==='keep_attention','S4.3 obrigação visível');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[last]})==='keep_attention','S4.3 contexto incompleto');
+  assert(classifyCrmConfirmationContext({...contextInput,lastInboundAt:'2026-12-02T20:00:00Z'})==='keep_attention','S4.3 projeção desatualizada');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[{...last,message_type:'reaction'},prior]})==='keep_attention','S4.3 reação não interpretada como texto');
+  assert(classifyCrmConfirmationContext({...contextInput,latestFirst:[{...last,content:'👍 quero comprar'},prior]})==='keep_attention','S4.3 texto comercial não é confirmação');
+
+  const queuePreview={preview:'👍',needsReply:true,lastInboundAt:'2026-12-02T19:00:00Z',lastOutboundAt:'2026-12-02T18:00:00Z',lastMessageAt:'2026-12-02T19:00:00Z',commercialEligible:true,hasVisibleCommitment:false};
+  assert(classifyCrmQueueConfirmation(queuePreview)==='review_candidate','S4.2 pré-classificação antes de abrir atendimento');
+  assert(classifyCrmQueueConfirmation({...queuePreview,hasVisibleCommitment:true})==='keep_commitment','S4.2 obrigação permanece explícita');
+  assert(classifyCrmQueueConfirmation({...queuePreview,commercialEligible:false})===null,'S4.2 fora do escopo comercial');
+  assert(classifyCrmQueueConfirmation({...queuePreview,needsReply:false})===null,'S4.2 não cria demanda');
+  assert(classifyCrmQueueConfirmation({...queuePreview,lastOutboundAt:queuePreview.lastInboundAt})===null,'S4.2 empate temporal não confirma direção');
+  assert(classifyCrmQueueConfirmation({...queuePreview,lastOutboundAt:null})===null,'S4.2 sem mensagem anterior não presume confirmação');
+  assert(classifyCrmQueueConfirmation({...queuePreview,lastMessageAt:null})===null,'S4.2 prévia sem timestamp verificável');
+  assert(classifyCrmQueueConfirmation({...queuePreview,preview:'👍 quero comprar'})===null,'S4.2 texto comercial não é confirmação isolada');
+
+  const confirmation={inbound:'👍',previousOutbound:'Obrigado, combinado!',noReplySuggested:true,hasOpenCommitment:false,hasNewResult:false};
+  assert(isCrmSimpleConfirmationCandidate(confirmation),'S4.1 confirmação simples consultiva');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,previousOutbound:'Combinado, vou enviar amanhã'}),'S4.1 compromisso não é encerramento');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,previousOutbound:'Combinado?'}),'S4.1 pergunta exige revisão');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,hasOpenCommitment:true}),'S4.1 preserva obrigações');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,hasNewResult:true}),'S4.1 preserva novo Resultado');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,noReplySuggested:false}),'S4.1 não substitui decisão de resposta');
+  assert(!isCrmSimpleConfirmationCandidate({...confirmation,inbound:'👍 quanto custa?'}),'S4.1 mensagem mista não é confirmação simples');
+
   // A. contato com conversa e histórico completo
   const full = await buildCrmAiContext('c1', 'conv1', sources());
   assert(full.contact.name === 'Amor' && full.conversation?.id === 'conv1', 'contato e conversa devem ser incluídos.');
@@ -33,7 +84,71 @@ async function run() {
   assert(full.nextAction?.code === 'CRM-PA-013' && full.nextAction.dueAt === '2026-09-01T12:00:00.000Z', 'Próxima Ação oficial deve vir da fonte canônica com prazo da tarefa oficial.');
   assert(full.catalogs.results.length === 33 && full.catalogs.nextActions.length === 19, 'catálogos canônicos devem ser serializados sem duplicação.');
   assert(full.tags.join() === 'VIP', 'tags devem ser incluídas.');
+  for(const mode of ['result','next_action','reply'] as const){
+    const order=buildCrmAiRequestContext(full,mode).purchases.lastOrders[0];
+    assert(order.operationalStatus==='preparing' && order.paymentStatus==='pago' && order.deliveryDate==='2026-12-07' && order.logisticsMode===null,'L02: fatos operacionais separados e disponíveis sem inferir entrega');
+  }
 
+  // L01.1: classificação oficial viaja nos três modos sem inferir intenção.
+  const supplier = await buildCrmAiContext('c1', 'conv1', sources({
+    loadContact: async () => ({ ...baseContact, type: 'fornecedor', contact_type: null }),
+    loadTags: async () => [{ tag: { name: 'Fornecedor' } }],
+  }));
+  for (const mode of ['result', 'next_action', 'reply'] as const) {
+    const compiled = buildCrmAiRequestContext(supplier, mode);
+    assert(compiled.contact.relationshipType === 'fornecedor' && compiled.contact.contactType === null, 'L01.1: natureza oficial em todos os modos');
+    assert(compiled.tags.includes('Fornecedor'), 'L01.1: etiqueta permanece disponível');
+  }
+  assert(full.contact.relationshipType === null, 'L01.1: cadastro sem tipo não vira cliente por inferência');
+  const reseller = await buildCrmAiContext('c1', 'conv1', sources({loadContact: async () => ({ ...baseContact, type: 'cliente', contact_type: 'revendedor' })}));
+  assert(buildCrmAiRequestContext(reseller, 'reply').contact.contactType === 'revendedor', 'L01.1: subtipo oficial preservado');
+
+  // L01.2: continuidade separada e identidade confirmada, inclusive legado sem plataforma.
+  const active = {id:'v1',contact_id:'c1',channel:'whatsapp',platform_id:'p1',contact_handle:'47 99999-1234'};
+  const legacy = {...active,id:'v2',platform_id:null,contact_handle:'47999991234'};
+  assert(isVerifiedCrmContinuityConversation(active,legacy),'mesmo cadastro/canal/telefone no legado');
+  assert(!isVerifiedCrmContinuityConversation(active,{...legacy,contact_id:'c2'}),'contato distinto excluído');
+  assert(!isVerifiedCrmContinuityConversation(active,{...legacy,platform_id:'p2'}),'plataforma distinta excluída');
+  assert(!isVerifiedCrmContinuityConversation(active,{...legacy,contact_handle:'47999991235'}),'telefone distinto excluído');
+  const current = [{direction:'inbound' as const,content:'200 unidades',sender:null,createdAt:'2026-12-08T17:07:04Z'}];
+  const rows = [
+    {conversationId:'v2',direction:'inbound' as const,content:'12345-678',createdAt:'2026-12-08T15:42:21Z'},
+    {conversationId:'v1',direction:'inbound' as const,content:'200 unidades',createdAt:current[0].createdAt},
+    {conversationId:'v2',direction:'inbound' as const,content:'futuro',createdAt:'2026-12-09T17:07:04Z'},
+  ];
+  const evidence = selectCrmContinuityMessages(rows,'v1',current,current[0].createdAt);
+  assert(evidence.length===1 && evidence[0].conversationId==='v2','não duplicar turno atual nem antecipar fatos futuros');
+  const recovered = await buildCrmAiContext('c1','v1',sources({
+    loadConversation: async()=>active,
+    loadMessages: async()=>[{...current[0],created_at:current[0].createdAt}],
+    loadContinuity: async()=>evidence,
+  }));
+  assert(recovered.messages.length===1 && recovered.messages[0].content==='200 unidades','conversa ativa preservada');
+  for(const mode of ['result','reply','next_action'] as const) assert(buildCrmAiRequestContext(recovered,mode).continuity?.[0].conversationId==='v2','referência separada em todos modos');
+  const emptyRead={status:'ok' as const,candidates:1,verified:1,textsRead:0,eligible:0,failedReads:0};
+  const emptyContext=await buildCrmAiContext('c1','v1',sources({loadConversation:async()=>active,loadContinuity:async()=>({references:[],read:emptyRead})}));
+  assert(summarizeCrmAssistantReply(emptyContext,null).continuitySummary?.includes('Referências selecionadas: 0'),'zero precisa aparecer mesmo sem resposta');
+  const failedContext=await buildCrmAiContext('c1','v1',sources({loadConversation:async()=>active,loadContinuity:async()=>{throw new Error('simulação');}}));
+  assert(failedContext.messages.length===1 && failedContext.continuityRead?.status==='failed','falha complementar não impede contexto atual');
+  assert(summarizeCrmAssistantReply(failedContext,null).continuitySummary?.includes('Falha na recuperação'),'erro distinto de zero');
+  const partialContext=await buildCrmAiContext('c1','v1',sources({loadConversation:async()=>active,loadContinuity:async()=>({references:evidence,read:{...emptyRead,status:'partial',failedReads:1,failureStage:'messages'}})}));
+  assert(partialContext.continuity?.length===1 && summarizeCrmAssistantReply(partialContext,null).continuitySummary?.includes('Parcial'),'referências sobreviventes preservadas');
+  assert(!('continuityRead' in buildCrmAiRequestContext(partialContext,'reply')),'diagnóstico local não é enviado ao modelo');
+  assert(summarizeCrmAssistantReply(full,null).continuitySummary?.includes('Não aferida'),'fonte sem recuperação não simula sucesso');
+  const olderReceipt={conversationId:'v1',direction:'inbound' as const,content:'olha acabou de chegar',createdAt:'2026-12-07T12:00:00Z'};
+  const noise=Array.from({length:20},(_,i)=>({conversationId:'v1',direction:'outbound' as const,content:'mensagem '+i,createdAt:new Date(Date.UTC(2026,11,8,10,i)).toISOString()}));
+  const ranked=selectCrmContinuityMessages([olderReceipt,...noise],'v1',[],current[0].createdAt);
+  assert(ranked.length===12 && ranked.some(m=>m.content===olderReceipt.content),'Lote A: relato de chegada não deve perder espaço somente por recência');
+  const waitingGuidance = describeCrmWaitingReferences('v1', current, [
+    olderReceipt,
+    {conversationId:'v2',direction:'outbound',content:'200 trufas de 40 g a R$ 1,50 cada',createdAt:'2026-12-07T13:00:00Z'},
+    {conversationId:'v2',direction:'inbound',content:'CEP 12345-678',createdAt:'2026-12-07T14:00:00Z'},
+    {conversationId:'v1',direction:'inbound',content:'recebi FUTURO',createdAt:'2026-12-09T12:00:00Z'},
+  ]);
+  assert(waitingGuidance.includes('olha acabou de chegar') && waitingGuidance.includes('R$ 1,50') && waitingGuidance.includes('200 unidades') && waitingGuidance.includes('12345-678'),'Lote A residual: orientação interna preserva referências relevantes');
+  assert(waitingGuidance.includes('outra conversa verificada') && waitingGuidance.includes('não confirmação atual') && !waitingGuidance.includes('FUTURO'),'Lote A residual: preservar origem, ressalva e corte temporal');
+  assert(describeCrmWaitingReferences('v1',current,[]).includes('200 unidades'),'referência atual também disponível sem memória viva');
+  assert(describeCrmWaitingReferences(null,current,[olderReceipt])==='','sem conversa ativa não expor referência');
   // B. contato sem compras
   const noPurchase = await buildCrmAiContext('c1', null, sources({
     loadContact: async () => ({ ...baseContact, paid_orders_count: 0, lifetime_value: null }),
@@ -235,6 +350,29 @@ async function run() {
   } catch { blockedCrossContact = true; }
   assert(blockedCrossContact, 'conversa de outro contato deve ser rejeitada antes de montar a IA.');
 
+
+  // CRM19: a registered order is linked by authoritative identity, never recency.
+  const linkedEvent={event_code:'contact_attempted',interaction_date:'2026-12-12T12:00:00Z',event_metadata:{result_code:'CRM-RES-021',conversation_id:'conv1',order_id:'o1'}};
+  const linkedRow={id:'o1',contact_id:'c1',order_number:'legacy100',internal_order_number:'PED-12345',channel:'whatsapp',status:'pendente',operational_status:'preparing'};
+  const linkedOrders=[{...linkedRow,id:'o2',internal_order_number:'PED-12346'},linkedRow];
+  const linked=await buildCrmAiContext('c1','conv1',sources({
+    loadOperationalSignals:async()=>({lastResultEvent:linkedEvent,lastReviewedAt:null,officialTasks:[]}),
+    loadOrders:async()=>linkedOrders
+  }));
+  assert(linked.linkedOrderReference?.number==='PED-12345'&&linked.linkedOrderReference.orderId==='o1','exact canonical order, not the first recent order or external display number');
+  assert(!('linkedOrderReference' in buildCrmAiRequestContext(linked,'reply')),'verified reference stays in local source routing');
+  assert(resolveCrmLinkedOrderReference('c1','conv2',linkedEvent,linkedOrders)===null,'other conversation not reused');
+  assert(resolveCrmLinkedOrderReference('c2','conv1',linkedEvent,linkedOrders)===null,'other contact excluded');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',linkedEvent,[linkedOrders[0]])===null,'missing exact order does not substitute newest');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',linkedEvent,[{...linkedRow,operational_status:'cancelled'}])===null,'cancelled order does not become active reference');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',linkedEvent,[{...linkedRow,internal_order_number:null}])===null,'display number is not canonical PED');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',{...linkedEvent,event_metadata:{...linkedEvent.event_metadata,result_code:'CRM-RES-007'}},linkedOrders)===null,'proposal accepted is not recorded order');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',{...linkedEvent,event_metadata:{...linkedEvent.event_metadata,result_code:'CRM-RES-020'}},linkedOrders)?.number==='PED-12345','verified payment result retains the exact order reference, not receipt proof');
+  const postSaleEvent={...linkedEvent,event_metadata:{conversation_id:'conv1',result_code:'CRM-RES-024',post_sale_order_id:'o1'}};
+  assert(resolveCrmLinkedOrderReference('c1','conv1',postSaleEvent,linkedOrders)?.number==='PED-12345','post-sale result retains its exact order identity');
+  assert(resolveCrmLinkedOrderReference('c1','conv1',{...postSaleEvent,event_metadata:{...postSaleEvent.event_metadata,post_sale_order_id:null}},linkedOrders)===null,'missing post-sale link never substitutes a recent purchase');
+  const historicalOnly=await buildCrmAiContext('c1','conv1',sources({loadHistory:async()=>[linkedEvent],loadOrders:async()=>linkedOrders,loadOperationalSignals:async()=>{throw Error('unavailable')}}));
+  assert(!historicalOnly.linkedOrderReference,'failed authoritative read does not promote historical guess');
   // G. nenhum efeito colateral: apenas leituras
   const calls: string[] = [];
   const base = sources();

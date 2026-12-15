@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarClock, CheckCircle2, ChevronDown, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -8,35 +8,42 @@ import { CRM_CANONICAL_RESULTS } from '@/lib/crm/canonical/results';
 import { filterCrmResults } from '@/lib/crm/resultSearch';
 import type { CrmResultCode } from '@/lib/crm/canonical/types';
 import { getTaskContextResultCodes, getTaskContextQuickResultCodes } from '@/lib/crm/taskResultContext';
-import { getCrmResultScheduledFor, type CrmResultSelectionOrigin } from '@/lib/crm/resultRegistrationPresentation';
+import { getCrmResultScheduledFor, filterCrmResultsKeepingSelection, isCanonicalCrmResultCode, resolveCrmAttendanceOpenRequest, type CrmAttendanceOpenRequest, type CrmResultSelectionOrigin } from '@/lib/crm/resultRegistrationPresentation';
 import { getResultConfirmationContext } from '@/lib/crm/resultConfirmationContext';
 
 interface Props {
   busy?: boolean;
+  writeBlocked?: boolean;
   /** CRM-COR-01/04: identidade do atendimento (contato+conversa) dono deste formulário. */
   contextKey: string;
-  onOutcome: (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin) => Promise<boolean>;
-  onSnooze: (when: number | string) => void | Promise<void>;
-  /** F4.2: Resultado sugerido pela IA. Apenas pré-seleciona; o operador confirma. */
-  presetResultCode?: string | null;
-  /** Abre um fluxo já existente a partir de uma decisão contextual externa. */
-  openModeRequest?: { mode: 'outcome' | 'snooze'; id: number; contextKey?: string } | null;
+  onOutcome: (resultCode: CrmResultCode, scheduledFor?: string | null, contextKey?: string, selectionOrigin?: CrmResultSelectionOrigin, onPersisted?: () => void) => Promise<boolean>;
+  onSnooze: (when: number | string, onPersisted?: () => void) => Promise<boolean>;
+  /** Abertura ou pré-seleção explícita, de uso único e vinculada à conversa. */
+  openModeRequest?: CrmAttendanceOpenRequest | null;
+  onOpenModeRequestHandled?: (id: number) => void;
   /** F1: obrigação oficial em execução. Só ordena/destaca Resultados; nunca bloqueia opções. */
   taskContextTitle?: string | null;
   /** UX-CRM-02: apresenta o formulário no painel contextual sem encolher mensagens. */
   formPortalTarget?: HTMLElement | null;
   onModeChange?: (mode: 'outcome' | 'snooze' | null) => void;
+  reviewRequest?: number;
 }
 
-export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSnooze, presetResultCode, openModeRequest, taskContextTitle, formPortalTarget, onModeChange }: Props) {
+export function AttendanceActionBar({ busy = false, writeBlocked = false, contextKey, onOutcome, onSnooze, openModeRequest, onOpenModeRequestHandled, taskContextTitle, formPortalTarget, onModeChange, reviewRequest }: Props) {
   const [mode, setMode] = useState<'outcome' | 'snooze' | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [resultCode, setResultCode] = useState<CrmResultCode | ''>('');
   const [resultSearch, setResultSearch] = useState('');
   const [selectionOrigin, setSelectionOrigin] = useState<CrmResultSelectionOrigin>('manual');
+  const [suggestionReview,setSuggestionReview]=useState<CrmAttendanceOpenRequest['suggestionReview']>();
+  const staleSuggestion=Boolean(suggestionReview&&!suggestionReview.isCurrent());
   const [submittingResult, setSubmittingResult] = useState(false);
   const resultWriteInFlight = useRef(false);
+  const handledOpenRequestRef = useRef<{ id: number; contextKey: string } | null>(null);
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const currentContextKeyRef = useRef(contextKey);
   currentContextKeyRef.current = contextKey;
   const selectedResult = CRM_CANONICAL_RESULTS.find(result => result.code === resultCode);
@@ -52,79 +59,120 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
   const quickResults = getTaskContextQuickResultCodes(taskContextTitle)
     .map(code => CRM_CANONICAL_RESULTS.find(result => result.code === code))
     .filter((result): result is (typeof CRM_CANONICAL_RESULTS)[number] => Boolean(result));
-  const chooseResult = (code: CrmResultCode) => {
-    setResultSearch('');
+  const chooseResult = (code: string) => {
+    if (busy || writeBlocked || resultWriteInFlight.current || !isCanonicalCrmResultCode(code)) return;
+    if (resultCode === code) return;
     setResultCode(code);
-    setSelectionOrigin('manual');
+    setSelectionOrigin('manual');setSuggestionReview(undefined);
     setDate('');
     setTime('');
   };
   const otherResults = contextualResults.length
     ? CRM_CANONICAL_RESULTS.filter(result => !contextualCodeSet.has(result.code))
     : CRM_CANONICAL_RESULTS;
-  const shownContextualResults = filterCrmResults(contextualResults, resultSearch);
-  const shownOtherResults = filterCrmResults(otherResults, resultSearch);
-  const anyResultMatches = shownContextualResults.length + shownOtherResults.length > 0;
+  const shownContextualResults = filterCrmResultsKeepingSelection(contextualResults, resultSearch, resultCode);
+  const shownOtherResults = filterCrmResultsKeepingSelection(otherResults, resultSearch, resultCode);
+  const anyResultMatches = filterCrmResults(CRM_CANONICAL_RESULTS, resultSearch).length > 0;
 
   // CRM-COR-01: trocar de contato/conversa limpa todo estado temporário do formulário.
   useEffect(() => {
     setMode(null);
     setResultCode('');
     setResultSearch('');
-    setSelectionOrigin('manual');
+    setSelectionOrigin('manual');setSuggestionReview(undefined);
     setDate('');
     setTime('');
   }, [contextKey]);
 
-  // Pré-seleção vinda da sugestão de IA: abre o fluxo canônico já preenchido,
-  // sem gravar nada. A confirmação continua sendo do operador.
+  // RR04: consume once. Repeated or stale requests cannot wipe a manual selection.
   useEffect(() => {
-    if (!presetResultCode) return;
-    if (!CRM_CANONICAL_RESULTS.some(result => result.code === presetResultCode)) return;
-    setResultCode(presetResultCode as CrmResultCode);
-    setSelectionOrigin('assistant_prefill_confirmed');
-    setMode('outcome');
-  }, [presetResultCode]);
-
-  // F5.2.3: os atalhos do limite de follow-up apenas abrem os fluxos canônicos.
-  // Nenhum resultado ou retorno é gravado antes da confirmação do operador.
-  useEffect(() => {
-    if (!openModeRequest || (openModeRequest.contextKey && openModeRequest.contextKey !== contextKey)) return;
-    setMode(openModeRequest.mode);
-    setResultCode('');
+    if (!openModeRequest) return;
+    const previous = handledOpenRequestRef.current;
+    if (previous?.id === openModeRequest.id && previous.contextKey === openModeRequest.contextKey) return;
+    handledOpenRequestRef.current = { id: openModeRequest.id, contextKey: openModeRequest.contextKey };
+    const decision = resolveCrmAttendanceOpenRequest({
+      request: openModeRequest, contextKey, activeMode: mode,
+      blocked: busy || writeBlocked || resultWriteInFlight.current,
+    });
+    onOpenModeRequestHandled?.(openModeRequest.id);
+    if (!decision) return;
+    setMode(decision.mode);
+    setResultCode(decision.resultCode);
+    setSelectionOrigin(decision.selectionOrigin);
+    setSuggestionReview(openModeRequest.suggestionReview);
+    openModeRequest.suggestionReview?.onAccepted();
     setResultSearch('');
-    setSelectionOrigin('manual');
     setDate('');
     setTime('');
-  }, [openModeRequest]);
+  }, [openModeRequest, contextKey, mode, busy, writeBlocked, onOpenModeRequestHandled]);
 
   useEffect(() => {
     onModeChange?.(mode);
   }, [mode, onModeChange]);
 
+  // R05: reveal/focus the existing form, not openModeRequest (which resets it).
+  useEffect(() => {
+    if (!mode) return;
+    const frame = requestAnimationFrame(() => {
+      const heading = headingRef.current;
+      if (heading?.getClientRects().length) heading.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [mode, reviewRequest, formPortalTarget, contextKey]);
+
+  // R04: o escritor já retornou sucesso; a releitura pode continuar.
+  // Fechar o formulário submetido e sincronizar o pai antes do recibo.
+  const closePersistedForm = (submittedContextKey: string) => {
+    if (!mountedRef.current || currentContextKeyRef.current !== submittedContextKey) return;
+    setMode(null);
+    onModeChange?.(null);
+    setResultCode('');
+    setResultSearch('');
+    setSelectionOrigin('manual');setSuggestionReview(undefined);
+    setDate(''); setTime('');
+  };
+
   const submitResult = async () => {
-    if (!resultCode || (needsReturnDate && !date) || busy || resultWriteInFlight.current) return;
+    if (!resultCode || (needsReturnDate && !date) || busy || writeBlocked || resultWriteInFlight.current || (suggestionReview&&!suggestionReview.isCurrent())) return;
     resultWriteInFlight.current = true;
     setSubmittingResult(true);
     const submittedContextKey = contextKey;
     try {
       // O fluxo canônico devolve sucesso real. Falha de persistência mantém
       // formulário, Resultado e data para permitir corrigir/tentar de novo.
-      const confirmed = await onOutcome(resultCode, getCrmResultScheduledFor(resultCode, date, time), submittedContextKey, selectionOrigin);
-      if (!confirmed || currentContextKeyRef.current !== submittedContextKey) return;
-      setMode(null);
-      setResultCode('');
-      setSelectionOrigin('manual');
-      setDate(''); setTime('');
+      let closed = false;
+      const onPersisted = () => {
+        if (closed) return;
+        closed = true;
+        closePersistedForm(submittedContextKey);
+      };
+      const confirmed = await onOutcome(resultCode, getCrmResultScheduledFor(resultCode, date, time), submittedContextKey, selectionOrigin, onPersisted);
+      if (confirmed) onPersisted();
     } finally {
       resultWriteInFlight.current = false;
       setSubmittingResult(false);
     }
   };
 
+  const submitSnooze = async (when: number | string) => {
+    if (busy || writeBlocked || resultWriteInFlight.current) return;
+    resultWriteInFlight.current = true;
+    setSubmittingResult(true);
+    const submittedContextKey = contextKey;
+    try {
+      let closed = false;
+      const onPersisted = () => {
+        if (closed) return;
+        closed = true;
+        closePersistedForm(submittedContextKey);
+      };
+      if (await onSnooze(when, onPersisted)) onPersisted();
+    } finally { resultWriteInFlight.current = false; setSubmittingResult(false); }
+  };
+
   const activeForm = (
     <div className="space-y-2" aria-label={mode === 'outcome' ? 'Registrar resultado' : 'Adiar atendimento'}>
-      <h3 className="text-sm font-semibold">{mode === 'outcome' ? 'Registrar resultado' : 'Adiar atendimento'}</h3>
+      <h3 ref={headingRef} tabIndex={-1} className="text-sm font-semibold">{mode === 'outcome' ? 'Registrar resultado' : 'Adiar atendimento'}</h3>
       {mode === 'outcome' && (
         <div className="space-y-2 rounded-md border bg-background p-2">
           {quickResults.length > 0 && (
@@ -135,7 +183,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
                   <Button key={result.code} type="button" size="sm"
                     variant={resultCode === result.code ? 'default' : 'outline'}
                     className="h-auto min-h-8 whitespace-normal px-2 py-1 text-left text-[11px]"
-                    disabled={busy || submittingResult}
+                    disabled={busy || writeBlocked || submittingResult}
                     aria-pressed={resultCode === result.code}
                     title={result.description}
                     onClick={() => chooseResult(result.code)}>
@@ -150,12 +198,13 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
             aria-label="Buscar nos 33 Resultados"
             placeholder="Buscar Resultado por número ou descrição..."
             value={resultSearch}
+            disabled={busy || writeBlocked || submittingResult}
             onChange={event => setResultSearch(event.target.value)}
             className="h-8 text-xs"
           />
-          {!anyResultMatches && <p role="status" className="text-xs text-muted-foreground">Nenhum Resultado encontrado. Limpe a busca para ver todas as 33 opções.</p>}
-          <Select value={resultCode} onValueChange={value => chooseResult(value as CrmResultCode)}>
-            <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Selecione o resultado do atendimento" /></SelectTrigger>
+          {!anyResultMatches && <p role="status" className="text-xs text-muted-foreground">Nenhum Resultado corresponde à busca. {selectedResult ? 'A seleção atual foi preservada. ' : ''}Limpe a busca para ver todas as 33 opções.</p>}
+          <Select value={resultCode} disabled={busy || writeBlocked || submittingResult} onValueChange={chooseResult}>
+            <SelectTrigger aria-label="Selecionar Resultado do atendimento" className="h-9 text-xs"><SelectValue placeholder="Selecione o resultado do atendimento">{selectedResult ? `${selectedResult.code.replace('CRM-RES-', '')} · ${selectedResult.label}` : undefined}</SelectValue></SelectTrigger>
             <SelectContent className="max-h-72">
               {shownContextualResults.length > 0 && (
                 <>
@@ -169,15 +218,15 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
                       </SelectItem>
                     ))}
                   </SelectGroup>
-                  <SelectSeparator />
-                  <SelectGroup>
+                  {shownOtherResults.length > 0 && <SelectSeparator />}
+                  {shownOtherResults.length > 0 && <SelectGroup>
                     <SelectLabel className="pl-2 text-[10px] uppercase tracking-wide text-muted-foreground">Outros resultados</SelectLabel>
                     {shownOtherResults.map(result => (
                       <SelectItem key={result.code} value={result.code} className="text-xs">
                         {result.code.replace('CRM-RES-', '')} · {result.label}
                       </SelectItem>
                     ))}
-                  </SelectGroup>
+                  </SelectGroup>}
                 </>
               )}
               {shownContextualResults.length === 0 && shownOtherResults.map(result => (
@@ -194,7 +243,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
           )}
           {selectedResult && (
             <div className="rounded-md border px-2 py-1.5 text-[11px]">
-              <strong>Você está confirmando: {selectedResult.label}.</strong> {selectedResult.description}
+              <strong>Selecionado: {selectedResult.code.replace('CRM-RES-', '')} · {selectedResult.label}.</strong> {selectedResult.description}
               {confirmationContext && (
                 <div className="mt-2 space-y-1.5" aria-label="Contexto antes de confirmar Resultado">
                   <p><strong>Fato a conferir:</strong> {confirmationContext.evidence}</p>
@@ -204,6 +253,7 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
               )}
             </div>
           )}
+          {staleSuggestion&&<div role="status" className="rounded border p-2 text-xs"><p>Contexto alterado. Confira novamente o fato; escolha e data preservadas.</p><Button type="button" variant="outline" size="sm" disabled={busy||writeBlocked||submittingResult} onClick={()=>{setSelectionOrigin('manual');setSuggestionReview(undefined)}}>Revisar e manter como escolha manual</Button></div>}
           {(needsReturnDate || date) && (
             <div className="grid grid-cols-2 gap-2">
               <Input type="date" className="h-8 text-xs" value={date} min={new Date().toISOString().slice(0, 10)} onChange={event => setDate(event.target.value)} />
@@ -212,23 +262,23 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
           )}
           {needsReturnDate && <p className="text-[11px] text-amber-700 dark:text-amber-400">Use somente quando o cliente combinou o retorno. Para planejar uma retomada interna sem acordo, use Adiar. Sem horário definido, o retorno fica acionável ao longo do dia.</p>}
           <div className="flex justify-end gap-2">
-            <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => { setMode(null); setResultCode(''); setDate(''); setTime(''); }}>Cancelar</Button>
-            <Button size="sm" className="h-8 text-xs" disabled={!resultCode || (needsReturnDate && !date) || busy || submittingResult} onClick={() => void submitResult()}>{submittingResult ? 'Registrando...' : 'Confirmar resultado'}</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-xs" disabled={busy || submittingResult} onClick={() => { setMode(null); setResultCode(''); setResultSearch(''); setSelectionOrigin('manual');setSuggestionReview(undefined); setDate(''); setTime(''); }}>Cancelar</Button>
+            <Button size="sm" className="h-8 text-xs" disabled={!resultCode || (needsReturnDate && !date) || busy || writeBlocked || submittingResult || staleSuggestion} onClick={() => void submitResult()}>{submittingResult ? 'Registrando...' : 'Confirmar resultado'}</Button>
           </div>
         </div>
       )}
       {mode === 'snooze' && (
         <div className="space-y-2">
           <div className="grid grid-cols-3 gap-1.5">
-            <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={async () => { await onSnooze(1); setMode(null); }}>Amanhã</Button>
-            <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={async () => { await onSnooze(3); setMode(null); }}>3 dias</Button>
-            <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={async () => { await onSnooze(7); setMode(null); }}>7 dias</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-[11px]" disabled={busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(1)}>Amanhã</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-[11px]" disabled={busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(3)}>3 dias</Button>
+            <Button size="sm" variant="ghost" className="h-8 text-[11px]" disabled={busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(7)}>7 dias</Button>
           </div>
           <div className="flex gap-2">
             <Input type="date" className="h-8 text-xs" value={date} min={new Date().toISOString().slice(0, 10)} onChange={event => setDate(event.target.value)} />
-            <Button size="sm" className="h-8 text-xs" disabled={!date} onClick={async () => { await onSnooze(date); setMode(null); setDate(''); }}>Confirmar</Button>
+            <Button size="sm" className="h-8 text-xs" disabled={!date || busy || writeBlocked || submittingResult} onClick={() => void submitSnooze(date)}>Confirmar</Button>
           </div>
-          <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" onClick={() => { setMode(null); setDate(''); setTime(''); }}>Cancelar adiamento</Button>
+          <Button type="button" size="sm" variant="ghost" className="h-8 text-xs" disabled={busy || submittingResult} onClick={() => { setMode(null); setDate(''); setTime(''); }}>Cancelar adiamento</Button>
         </div>
       )}
     </div>
@@ -237,11 +287,11 @@ export function AttendanceActionBar({ busy = false, contextKey, onOutcome, onSno
   return (
     <div className="rounded-lg border bg-muted/20 p-1.5 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy} onClick={() => setMode(mode === 'outcome' ? null : 'outcome')}>
+        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || writeBlocked || mode !== null} onClick={() => setMode('outcome')}>
           {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
           Registrar resultado <ChevronDown className="h-3 w-3" />
         </Button>
-        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy} onClick={() => setMode(mode === 'snooze' ? null : 'snooze')}>
+        <Button size="sm" variant="outline" className="h-9 w-auto shrink-0 gap-1.5 px-3 text-sm" disabled={busy || writeBlocked || mode !== null} onClick={() => setMode('snooze')}>
           <CalendarClock className="h-3.5 w-3.5" /> Adiar
         </Button>
       </div>

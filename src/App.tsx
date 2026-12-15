@@ -3,7 +3,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation, Navigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { getCrmRouteBlockReason } from "@/lib/crm/crmRouteNavigationGuards";
 import { Loader2, RefreshCw, CloudOff } from "lucide-react";
@@ -34,8 +34,6 @@ import Planejamento from "./pages/Planejamento";
 import Calendario from "./pages/Calendario";
 import Rotina from "./pages/Rotina";
 import Operacoes from "./pages/Operacoes";
-import Digital from "./pages/Digital";
-import Planilhas from "./pages/Planilhas";
 import Reunioes from "./pages/Reunioes";
 import ReuniaoDetalhe from "./pages/ReuniaoDetalhe";
 import MinhaArea from "./pages/MinhaArea";
@@ -48,7 +46,6 @@ import Rotas from "./pages/Rotas";
 import Academia from "./pages/Academia";
 import Metas from "./pages/Metas";
 import Oportunidades from "./pages/Oportunidades";
-import Nucleo from "./pages/Nucleo";
 import CapturaCentral from "./pages/CapturaCentral";
 import OAuthConsent from "./pages/OAuthConsent";
 import PoliticaPrivacidade from "./pages/PoliticaPrivacidade";
@@ -61,6 +58,36 @@ import { RoutineAlertOverlay } from "@/components/routine/RoutineAlertOverlay";
 import { CustomAlarmsRuntime } from "@/components/routine/CustomAlarmsRuntime";
 import { useScheduledTaskPromotion } from "./hooks/useScheduledTaskPromotion";
 import { useKeyboardAware } from "./hooks/useKeyboardAware";
+
+// Load only the selected pilot modules when their existing protected route renders.
+// Import failures are local to the module; never automatically reload the app.
+function ModuleLoadFailure() {
+  return (
+    <section className="mx-auto flex min-h-[40vh] max-w-md flex-col items-center justify-center gap-3 p-6 text-center" role="alert">
+      <CloudOff className="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+      <h1 className="text-lg font-semibold">Não foi possível carregar o módulo</h1>
+      <p className="text-sm text-muted-foreground">Verifique a conexão e atualize a página, ou escolha outro módulo.</p>
+      <Button variant="outline" onClick={() => window.location.reload()}><RefreshCw className="mr-2 h-4 w-4" /> Atualizar página</Button>
+    </section>
+  );
+}
+
+const Digital = lazy(() => import("./pages/Digital").catch(() => ({ default: ModuleLoadFailure })));
+const Planilhas = lazy(() => import("./pages/Planilhas").catch(() => ({ default: ModuleLoadFailure })));
+const Nucleo = lazy(() => import("./pages/Nucleo").catch(() => ({ default: ModuleLoadFailure })));
+
+function DeferredRoute({ children }: { children: ReactNode }) {
+  return (
+    <Suspense fallback={
+      <div className="flex min-h-[40vh] items-center justify-center gap-2 text-muted-foreground" role="status" aria-live="polite">
+        <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+        Carregando módulo…
+      </div>
+    }>
+      {children}
+    </Suspense>
+  );
+}
 
 const queryClient = new QueryClient();
 
@@ -85,8 +112,8 @@ function AnimatedRoutes() {
           <Route path="/rotina" element={<Rotina />} />
           <Route path="/operacoes" element={<Operacoes />} />
           <Route path="/operacoes/nossa-producao" element={<ProductionTeamAdmin />} />
-          <Route path="/digital" element={<Digital />} />
-          <Route path="/planilhas" element={<Planilhas />} />
+          <Route path="/digital" element={<DeferredRoute><Digital /></DeferredRoute>} />
+          <Route path="/planilhas" element={<DeferredRoute><Planilhas /></DeferredRoute>} />
           <Route path="/reunioes" element={<Reunioes />} />
           <Route path="/reunioes/:id" element={<ReuniaoDetalhe />} />
           <Route path="/minha-area" element={<MinhaArea />} />
@@ -102,7 +129,7 @@ function AnimatedRoutes() {
           <Route path="/admin/skus-comerciais" element={<SellerSkuAdminG055 />} />
           <Route path="/metas" element={<Metas />} />
           <Route path="/oportunidades" element={<Oportunidades />} />
-          <Route path="/nucleo" element={<Nucleo />} />
+          <Route path="/nucleo" element={<DeferredRoute><Nucleo /></DeferredRoute>} />
           <Route path="/captura" element={<CapturaCentral />} />
           <Route path="/task/:id" element={<TaskEdit />} />
           <Route path="*" element={<NotFound />} />

@@ -31,6 +31,13 @@ export type DirectPriceReference = {
 export const DIRECT_COMMERCIAL_SOURCE =
   'products.attributes.crm_direct_whatsapp_price_table' as const;
 
+/** Vigência comercial no calendário operacional brasileiro, não na virada UTC. */
+export function directCommercialDate(now=new Date()):string{
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
+  const value=(type:string)=>parts.find(p=>p.type===type)?.value??'';
+  return value('year')+'-'+value('month')+'-'+value('day');
+}
+
 export function validateDirectPriceTable(
   table: DirectPriceTable | undefined, quantity: number, today: string,
 ): DirectPriceTier | null {
@@ -58,7 +65,7 @@ export function validateDirectPriceTable(
 
 export function resolveDirectPriceReference(
   rows: DirectCommercialRow[], productName: string, commercialQuantity: number,
-  today = new Date().toISOString().slice(0,10),
+  today = directCommercialDate(),
 ): DirectPriceReference | null {
   const matches = rows.filter(row => row.name === productName && row.is_active && !row.deleted_at);
   if (matches.length !== 1) return null;
@@ -86,24 +93,58 @@ export function matchesDirectCommercialUnit(
     && Number(presentation.conversion_factor) === 1);
 }
 
-/**
- * Sums only same-product/same-commercial-unit lines. No cross-family mixing,
- * no implicit division of physical grams/units, and no price overwrites.
+/** Approved by the owner on 2026-12-14 for direct WhatsApp sales.
+ * Explicit product/label/factor scope from the reconciled catalogue (74
+ * candidate presentations). No extrapolation to other packs or families.
+ * The original exact-unit predicate remains available to existing callers.
  */
+export function directPricingMultiplier(productName:string,presentation:CommercialLineForPricing['commercial_presentation'],unit:DirectCommercialUnit):number|null{
+ if(matchesDirectCommercialUnit({product_id:'',commercial_quantity:1,commercial_presentation:presentation},unit))return 1;
+ if(!presentation)return null;
+ const n=Number(presentation.conversion_factor),label=presentation.commercial_unit_label;
+ if(!Number.isSafeInteger(n)||n<=0)return null;
+ if(productName==='ALFAJOR ARTESANAL 60G DOCE DE LEITE'&&unit==='bandeja'&&label==='kit'&&[36,72,504].includes(n))return n/18;
+ if(unit!=='unit')return null;
+ if(productName==='TRUFA ARTESANAL 30G'&&label==='kit'&&[8,30,60,120,720].includes(n))return n;
+ if(productName==='TRUFA ARTESANAL 40G'&&label==='kit'&&[7,30,60,120,720].includes(n))return n;
+ if(productName==='CHOCOIM ARTESANAL 34G AMENDOIM - EMBALAGEM FLOWPACK'&&(
+  label==='kit'&&[8,40,80].includes(n)||label==='bandeja'&&n===20||label==='caixa'&&n===560))return n;
+ return null;
+}
+export function directPresentationPriceCents(basePrice:number,multiplier:number):number|null{
+ const base=Math.round(basePrice*100),total=base*multiplier;
+ return Number.isSafeInteger(base)&&base>0&&Math.abs(basePrice*100-base)<=1e-7&&Number.isSafeInteger(multiplier)&&multiplier>0&&Number.isSafeInteger(total)?total:null;
+}
+export type DirectSalePriceAdvice=DirectPriceReference&{presentationUnitPrice:number;equivalentUnitsPerPresentation:number};
+/** Aggregate only eligible lines of the same product in the table's base
+ * unit. Return both base price and presentation price. Never overwrite prices. */
 export function resolveDirectSalePriceAdvice(
-  rows: DirectCommercialRow[], product: {id:string; name:string},
-  current: CommercialLineForPricing, lines: CommercialLineForPricing[],
-  today = new Date().toISOString().slice(0,10),
-): DirectPriceReference | null {
-  if (current.product_id !== product.id) return null;
-  const row = rows.find(x => x.name === product.name && x.is_active && !x.deleted_at);
-  const unit = row?.attributes?.crm_direct_whatsapp_price_table?.unit;
-  if (unit !== 'unit' && unit !== 'bandeja') return null;
-  if (!matchesDirectCommercialUnit(current, unit)) return null;
-  const quantity = lines.filter(x => x.product_id === product.id
-    && matchesDirectCommercialUnit(x, unit))
-    .reduce((sum,x) => sum + Number(x.commercial_quantity), 0);
-  return resolveDirectPriceReference(rows, product.name, quantity, today);
+ rows:DirectCommercialRow[],product:{id:string;name:string},
+ current:CommercialLineForPricing,lines:CommercialLineForPricing[],
+ today=directCommercialDate(),
+):DirectSalePriceAdvice|null{
+ if(current.product_id!==product.id)return null;
+ const matches=rows.filter(x=>x.name===product.name&&x.is_active&&!x.deleted_at);
+ if(matches.length!==1)return null;
+ const unit=matches[0].attributes?.crm_direct_whatsapp_price_table?.unit;
+ if(unit!=='unit'&&unit!=='bandeja')return null;
+ const multiplier=directPricingMultiplier(product.name,current.commercial_presentation,unit);
+ if(multiplier===null||!Number.isSafeInteger(current.commercial_quantity)||current.commercial_quantity<1)return null;
+ let quantity=0;
+ for(const line of lines){
+  if(line.product_id!==product.id)continue;
+  const m=directPricingMultiplier(product.name,line.commercial_presentation,unit);
+  if(m===null)continue;
+  if(!Number.isSafeInteger(line.commercial_quantity)||line.commercial_quantity<1)return null;
+  quantity+=line.commercial_quantity*m;
+  if(!Number.isSafeInteger(quantity))return null;
+ }
+ if(quantity<current.commercial_quantity*multiplier)return null;
+ const ref=resolveDirectPriceReference(rows,product.name,quantity,today);
+ if(!ref)return null;
+ const cents=directPresentationPriceCents(ref.unitPrice,multiplier);
+ if(cents===null||!Number.isSafeInteger(cents*current.commercial_quantity))return null;
+ return {...ref,presentationUnitPrice:cents/100,equivalentUnitsPerPresentation:multiplier};
 }
 
 /**

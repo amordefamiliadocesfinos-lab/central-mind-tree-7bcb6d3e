@@ -4,6 +4,7 @@ import {createHmac, timingSafeEqual} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import {makeLivePushPublicHandler} from './shopee-push-live-public-candidate.mjs';
 import {makePushCoreHttpsSender} from './shopee-push-core-https-candidate.mjs';
+import {makePushWakeSender} from './shopee-push-wake-candidate.mjs';
 const port=Number(process.env.PORT??8080);
 if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('invalid_port');
 const callbackPath='/callbacks/shopee/order-status';
@@ -15,6 +16,15 @@ const diagnosticUntil=Date.parse(diagnostic);
 if(diagnostic && (liveEnabled || !partnerKey || !callbackUrl ||
   !Number.isFinite(diagnosticUntil) || diagnosticUntil > Date.now()+15*60_000)){
  throw Error('invalid_push_verify_diagnostic_configuration');
+}
+
+// Save may perform a second technical Verify after Live ingress is ready.
+ // Keep this window independent of the earlier diagnostic-only mode.
+const liveVerify=process.env.SHOPEE_PUSH_LIVE_VERIFY_UNTIL;
+const liveVerifyUntil=liveVerify===undefined?undefined:Date.parse(liveVerify);
+if(liveVerify!==undefined && (!liveEnabled || diagnostic ||
+  !Number.isFinite(liveVerifyUntil) || liveVerifyUntil > Date.now()+15*60_000)){
+ throw Error('invalid_push_live_verify_configuration');
 }
 
 // The temporary Verify window accepts only the signed technical probe, never an order event.
@@ -61,8 +71,14 @@ async function inspectVerify(req){
  return {status:verifiedProbe && Date.now()<diagnosticUntil ? 204 : 422,body:''};
 }
 
+const wakeEnabled=process.env.SHOPEE_PUSH_WAKE_ENABLED==='true';
+const wakeAfterCommit=wakeEnabled ? makePushWakeSender() : undefined;
 const handle=makeLivePushPublicHandler({
  enabled:liveEnabled,
+ wakeAfterCommit,
+ onWake:metadata=>console.log(JSON.stringify(metadata)),
+ verifyProbeUntil:liveVerifyUntil,
+ onVerifyProbe:metadata=>console.log(JSON.stringify(metadata)),
  callbackUrl:process.env.SHOPEE_PUSH_CALLBACK_URL,
  partnerId:Number(process.env.SHOPEE_PUSH_PARTNER_ID),
  partnerKey:process.env.SHOPEE_PUSH_PARTNER_KEY,

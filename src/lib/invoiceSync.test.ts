@@ -34,3 +34,15 @@ test('no linked order or contact results in no database actions',async()=>{
  const {calls,api}=fixture();const r=await api.syncInvoiceIssued({...input,orderId:null,contactId:null});
  assert.deepEqual(calls,[]);assert.equal(r.financialConfirmed,0);
 });
+
+test('fiscal UI preserves local drafts and cannot synthesize emission or cancellation',()=>{
+ const manager=readFileSync(new URL('../components/financial/InvoicesManager.tsx',import.meta.url),'utf8');
+ const dialog=readFileSync(new URL('../components/financial/InvoiceValidationDialog.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(manager,/Math\.random\(/);
+ assert.doesNotMatch(manager,/syncInvoiceIssued\(/);
+ assert.doesNotMatch(manager,/status:\s*['"]emitida['"]/);
+ assert.doesNotMatch(manager,/status:\s*['"]cancelada['"]/);
+ assert.match(manager,/isFiscalDraftStatus\(form.status\)/);
+ assert.match(manager,/Emissão fiscal indisponível/);
+ assert.match(dialog,/onClick=\{onConfirmIssue\} disabled/);
+});

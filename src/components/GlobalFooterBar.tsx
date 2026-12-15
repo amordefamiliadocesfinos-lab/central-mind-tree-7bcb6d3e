@@ -36,6 +36,8 @@ import { RoutineAlertsToggleButton } from "./routine/RoutineAlertsToggleButton";
 import { AssistantPanel } from "./assistant";
 import { buildGlobalTimerSnapshot, restoreGlobalTimerSnapshot, remainingAt, createGlobalTimerWriter, type GlobalTimerStatus, type GlobalTimerSnapshot } from "@/lib/globalTimerPersistence";
 
+let taskCounterChannelSequence = 0;
+
 interface Task {
   id: string;
   status: "estrutural" | "andamento" | "pendente" | "concluído";
@@ -279,42 +281,58 @@ export function GlobalFooterBar() {
   const desktopOverflowItems = NAV_ITEMS.filter((item) => !DESKTOP_PRIMARY_PATHS.includes(item.path as (typeof DESKTOP_PRIMARY_PATHS)[number]));
   const hasActiveDesktopOverflow = desktopOverflowItems.some((item) => isActive(item.path));
 
-  // Fetch tasks for status counters
-  useEffect(() => {
-    if (!showTaskBar) return;
-    
-    const fetchTasks = async () => {
-      const { data, error } = await supabase
-        .from("tasks")
-        .select("id, status")
-        .order("created_at", { ascending: false });
+  const isDesktopCollapsed = !isMobile && footerHeight === 0 && typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
+  const taskCountersActive = showTaskBar && !footerHidden && !isDesktopCollapsed;
 
-      if (!error && data) {
-        setTasks(data as Task[]);
+  // The counters are not displayed by either restore-only footer.
+  useEffect(() => {
+    if (!taskCountersActive) {
+      setTasks([]);
+      return;
+    }
+    let active = true;
+    let running = false;
+    let queued = false;
+    const controller = new AbortController();
+
+    const fetchTasks = async () => {
+      if (!active) return;
+      if (running) { queued = true; return; }
+      running = true;
+      try {
+        const { data, error } = await supabase
+          .from("tasks")
+          .select("id, status")
+          .order("created_at", { ascending: false })
+          .abortSignal(controller.signal);
+        if (active && !error && data) setTasks(data as Task[]);
+      } catch {
+        // Preserve the current counters until a later refresh succeeds.
+      } finally {
+        running = false;
+        if (active && queued) {
+          queued = false;
+          void fetchTasks();
+        }
       }
     };
 
-    fetchTasks();
-
+    void fetchTasks();
     const channel = supabase
-      .channel('tasks-footer')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'tasks'
-        },
-        () => {
-          fetchTasks();
-        }
-      )
-      .subscribe();
+      .channel(`tasks-footer-active-${++taskCounterChannelSequence}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, fetchTasks)
+      .subscribe(status => { if (status === 'SUBSCRIBED') void fetchTasks(); });
+    const onVisible = () => { if (!document.hidden) void fetchTasks(); };
+    document.addEventListener('visibilitychange', onVisible);
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      queued = false;
+      controller.abort();
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
     };
-  }, [showTaskBar]);
+  }, [taskCountersActive]);
 
   const statusCounts = {
     estrutural: tasks.filter(t => t.status === "estrutural").length,
@@ -613,7 +631,7 @@ export function GlobalFooterBar() {
   }
 
   // When collapsed to 0 on desktop, render only a tiny restore handle
-  const isDesktopCollapsed = footerHeight === 0 && typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches;
+
 
   if (isDesktopCollapsed) {
     return (

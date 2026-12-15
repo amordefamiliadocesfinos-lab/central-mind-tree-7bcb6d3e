@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Clock3 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-const WINDOW_MS = 24 * 60 * 60 * 1000;
+import { getMetaWindowPresentation } from '@/lib/crm/whatsappOperational';
 
 interface MetaWindowBadgeProps {
   lastInboundAt?: string | null;
@@ -19,10 +19,10 @@ export function MetaWindowBadge({ lastInboundAt, compact = false, className }: M
   }, []);
 
   const state = useMemo(() => {
-    const inbound = lastInboundAt ? Date.parse(lastInboundAt) : Number.NaN;
-    if (!Number.isFinite(inbound)) return { label: compact ? '24h: sem janela' : 'Meta 24h · sem janela', tone: 'closed' };
-    const remaining = inbound + WINDOW_MS - now;
-    if (remaining <= 0) return { label: compact ? '24h encerrada' : 'Meta 24h · encerrada', tone: 'closed' };
+    const presentation = getMetaWindowPresentation(lastInboundAt, now);
+    if (presentation.state === 'unknown') return { label: compact ? '24h: não confirmada' : 'Meta 24h · não confirmada', tone: 'closed' };
+    if (presentation.state === 'closed') return { label: compact ? '24h encerrada' : 'Meta 24h · encerrada', tone: 'closed' };
+    const remaining = presentation.remainingMs ?? 0;
     const hours = Math.floor(remaining / 3_600_000);
     const minutes = Math.floor((remaining % 3_600_000) / 60_000);
     return {

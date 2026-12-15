@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { supabase } from '@/integrations/supabase/client';
 import { resolvePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
@@ -63,7 +64,7 @@ export interface UnifiedSaleResult {
   already_registered?: boolean;
 }
 
-async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult, receipt:ReturnType<typeof confirmedUnifiedReceipt>) {
+async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult, receipt:ReturnType<typeof confirmedUnifiedReceipt>, conversationId?:string|null) {
   if (!order.contact_id || result.already_registered) return;
 
   const occurredAt = new Date().toISOString();
@@ -80,6 +81,7 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
       eventType: 'order_confirmed',
       timestamp: occurredAt,
       contactId: order.contact_id,
+      conversationId: conversationId??undefined,
       externalId: result.order_id,
       metadata: commonMetadata,
     });
@@ -91,7 +93,7 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
   if (receipt) {
     const paymentFact = await executeExternalCrmFact({
       source:'frontend',eventType:'payment_confirmed',
-      timestamp:occurredAt,contactId:receipt.contactId,externalId:receipt.externalId,
+      timestamp:occurredAt,contactId:receipt.contactId,conversationId:conversationId??undefined,externalId:receipt.externalId,
       metadata:{...commonMetadata,...receipt.metadata},
     });
     if (paymentFact.status !== 'applied') {
@@ -100,7 +102,7 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
   }
 }
 
-export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[]) {
+export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[], conversationId?:string|null) {
   const validItems = items.filter(item => item.product_id && item.quantity > 0);
   if (!validItems.length) throw new Error('Adicione ao menos um produto à venda.');
   await Promise.all(validItems.map(item => resolvePhysicalIdentity(item.product_id, item.variant_id)));
@@ -121,15 +123,15 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
   if(order.payment_status==='pago'&&order.contact_id&&order.financial_account_id&&!result.already_registered){
     try{
       const [entry,movements]=await Promise.all([
-        supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id').eq('id',result.financial_entry_id).maybeSingle(),
-        supabase.from('financial_movements').select('entry_id,account_id,value,movement_date').eq('entry_id',result.financial_entry_id).limit(2),
+        scopeBusinessQuery(supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id')).eq('id',result.financial_entry_id).maybeSingle(),
+        scopeBusinessQuery(supabase.from('financial_movements').select('entry_id,account_id,value,movement_date')).eq('entry_id',result.financial_entry_id).limit(2),
       ]);
       if(!entry.error&&!movements.error&&movements.data)receipt=confirmedUnifiedReceipt(entry.data,movements.data,{entryId:result.financial_entry_id,contactId:order.contact_id,orderId:result.order_id,accountId:order.financial_account_id,value:result.total_value,date:order.payment_date||undefined});
       if(!receipt)console.warn('F6-I: recebimento da venda não confirmado por readback; fato CRM não emitido.');
     }catch(e){console.warn('F6-I: leitura financeira da venda indisponível',e);}
   }
   try {
-    await emitCrmSaleFacts(order, result, receipt);
+    await emitCrmSaleFacts(order, result, receipt, conversationId);
   } catch (factError) {
     // A venda já foi confirmada transacionalmente. Não fabricar rollback lógico.
     // O erro fica explícito para observação/reprocessamento sem reintroduzir writer paralelo no banco.

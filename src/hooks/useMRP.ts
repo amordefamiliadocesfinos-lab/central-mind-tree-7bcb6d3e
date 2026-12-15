@@ -1,11 +1,12 @@
 import { useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
+import { isPendingOperationalDemand, physicalIdentityKey } from '@/lib/operations/operationalDemand';
+import { sumProgrammedProduction, type ProductionOrderRow } from '@/lib/operations/programmedProduction';
+export { physicalIdentityKey } from '@/lib/operations/operationalDemand';
 
 const db = supabase as any;
-const SIMPLE_VARIANT_KEY = '__simple__';
 const OPEN_PURCHASE_STATUSES = ['confirmado', 'em_transito', 'parcialmente_recebido'] as const;
-export const physicalIdentityKey = (productId: string, variantId: string | null) => `${productId}:${variantId ?? SIMPLE_VARIANT_KEY}`;
 
 export interface ProductionDemandOrigin { order_id: string; reference: string; quantity: number; due_date: string | null; }
 export interface ProductionNeed {
@@ -29,14 +30,6 @@ export interface MaterialNeed {
 }
 
 type InventoryRow = { product_id: string; variant_id: string | null; quantity: number | null };
-type ProductionOrderRow = {
-  product_id: string | null;
-  variant_id: string | null;
-  target_quantity: number | null;
-  status: string;
-  items?: Array<{ product_id: string; variant_id: string | null; planned_quantity: number | null }>;
-  facts?: Array<{ product_id: string; variant_id: string | null; quantity: number | null; status: string }>;
-};
 type OpenPurchaseItemRow = { id: string; purchase_order_id: string; product_id: string; variant_id: string | null; ordered_purchase_qty: number | null; conversion_factor: number | null };
 type ConfirmedReceiptRow = { purchase_order_item_id: string; received_purchase_qty: number | null };
 type ReplenishmentPolicyRow = { product_id: string; variant_id: string | null; supplier_contact_id: string; lead_time_days: number; safety_days: number; is_preferred: boolean; supplier?: { name: string } | null; };
@@ -46,33 +39,6 @@ function sumInventory(rows: InventoryRow[]) {
   return rows.reduce<Record<string, number>>((totals, row) => {
     const key = physicalIdentityKey(row.product_id, row.variant_id);
     totals[key] = (totals[key] || 0) + Number(row.quantity || 0);
-    return totals;
-  }, {});
-}
-function sumProgrammedProduction(rows: ProductionOrderRow[]) {
-  return rows.reduce<Record<string, number>>((totals, row) => {
-    if (!row.product_id || !['aberto', 'producao'].includes(row.status)) return totals;
-
-    const producedByIdentity = (row.facts || [])
-      .filter(fact => fact.status === 'confirmed')
-      .reduce<Record<string, number>>((acc, fact) => {
-        const key = physicalIdentityKey(fact.product_id, fact.variant_id);
-        acc[key] = (acc[key] || 0) + Number(fact.quantity || 0);
-        return acc;
-      }, {});
-
-    const items = row.items?.length
-      ? row.items
-      : [{ product_id: row.product_id, variant_id: row.variant_id, planned_quantity: row.target_quantity }];
-
-    for (const item of items) {
-      const key = physicalIdentityKey(item.product_id, item.variant_id);
-      const planned = Number(item.planned_quantity || 0);
-      const realized = producedByIdentity[key] || 0;
-      const remaining = Math.max(0, planned - realized);
-      totals[key] = (totals[key] || 0) + remaining;
-    }
-
     return totals;
   }, {});
 }
@@ -116,10 +82,7 @@ export function useMRP() {
     `).is('deleted_at', null);
     if (ordersError || !orders) { console.error('Erro ao buscar demanda do planejamento:', ordersError); return { production: [] as ProductionNeed[], materials: [] as MaterialNeed[] }; }
 
-    const activeOrders = (orders as any[]).filter(order =>
-      !['cancelado', 'concluido', 'entregue'].includes(order.status) &&
-      !['finalized', 'finalizado', 'concluido', 'cancelado'].includes(order.operational_status || '')
-    );
+    const activeOrders = (orders as any[]).filter(isPendingOperationalDemand);
     const demandRows = activeOrders.flatMap(order => (order.items || []).filter((item: any) => item.product_id).map((item: any) => ({
       order_id: order.id, product_id: item.product_id, variant_id: item.variant_id || null,
       quantity: Number(item.quantity || 0), product: item.product, variant: item.variant,

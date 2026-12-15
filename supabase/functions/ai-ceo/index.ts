@@ -1,3 +1,4 @@
+const BUSINESS_FINANCIAL_CONTEXT_ID = '10000000-0000-4000-8000-000000000001';
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.86.0";
 import { renderCatalogForPrompt, listModules, CAPABILITIES_CATALOG } from "../_shared/capabilities-catalog.ts";
@@ -128,8 +129,8 @@ serve(async (req) => {
       ] = await Promise.all([
         supabase.from("tasks").select("*").is("deleted_at", null).limit(300),
         supabase.from("nodes").select("*"),
-        supabase.from("financial_entries").select("*").order("due_date").limit(200),
-        supabase.from("financial_accounts").select("*"),
+        supabase.from("financial_entries").select("*").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID).order("due_date").limit(200),
+        supabase.from("financial_accounts").select("*").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID),
         supabase.from("routine_blocks").select("*").gte("date", new Date().toISOString().split("T")[0]).limit(100),
         supabase.from("ai_policies").select("*"),
         supabase.from("orders").select("*").is("deleted_at", null).order("due_date").limit(100),
@@ -458,10 +459,10 @@ EXEMPLOS DE PAYLOAD PARA PROPOSTA:
         supabase.from("nodes").select("id, title, color, parent_id"),
         supabase
           .from("financial_entries")
-          .select("id, description, value, type, due_date, payment_date")
+          .select("id, description, value, type, due_date, payment_date").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID)
           .order("due_date")
           .limit(100),
-        supabase.from("financial_accounts").select("id, name, current_balance"),
+        supabase.from("financial_accounts").select("id, name, current_balance").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID),
         supabase
           .from("orders")
           .select("id, customer_name, status, due_date, total_value")
@@ -818,14 +819,14 @@ async function executeAction(
       case "financial_create": {
         const { data, error } = await supabase
           .from("financial_entries")
-          .insert({
+          .insert({ ...({
             description: payload.description,
             value: payload.value,
             type: payload.type || "pagar",
             due_date: payload.due_date,
             category_id: payload.category_id,
             contact_id: payload.contact_id,
-          })
+          }), context_id: BUSINESS_FINANCIAL_CONTEXT_ID })
           .select()
           .single();
         if (error) throw error;
@@ -834,14 +835,14 @@ async function executeAction(
         break;
       }
       case "financial_update": {
-        const { error } = await supabase.from("financial_entries").update(payload).eq("id", payload.id);
+        const { error } = await supabase.from("financial_entries").update(payload).eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID).eq("id", payload.id);
         if (error) throw error;
         actionRecord.status = "ok";
         actionRecord.result = `Lançamento atualizado: ${payload.id}`;
         break;
       }
       case "financial_delete": {
-        const { error } = await supabase.from("financial_entries").delete().eq("id", payload.id);
+        const { error } = await supabase.from("financial_entries").delete().eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID).eq("id", payload.id);
         if (error) throw error;
         actionRecord.status = "ok";
         actionRecord.result = `Lançamento excluído: ${payload.id}`;
@@ -849,12 +850,12 @@ async function executeAction(
       }
       case "financial_pay": {
         // Dar baixa - criar movimento financeiro
-        const { error } = await supabase.from("financial_movements").insert({
+        const { error } = await supabase.from("financial_movements").insert({ ...({
           entry_id: payload.id,
           account_id: payload.account_id,
           value: payload.value,
           movement_date: new Date().toISOString(),
-        });
+        }), context_id: BUSINESS_FINANCIAL_CONTEXT_ID });
         if (error) throw error;
         actionRecord.status = "ok";
         actionRecord.result = `Baixa realizada: R$ ${payload.value}`;

@@ -1,5 +1,8 @@
 name: Shopee Integration Hub Tests and Docker
 on:
+  # Explicit branch-scoped validation fallback; no push trigger on main or deployment.
+  push:
+    branches: [feat/shopee-e28-g35-integrated-proof]
   pull_request:
     branches: [main]
     paths:
@@ -51,6 +54,7 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,source=$GITHUB_WORKSPACE/services/integration-hub/tests,target=/workspace/services/integration-hub/tests,readonly" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/supabase/functions/integration-core-bridge,target=/workspace/supabase/functions/integration-core-bridge,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/supabase/functions/shopee-push-runtime,target=/workspace/supabase/functions/shopee-push-runtime,readonly" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/supabase/functions/shopee-push-persistence,target=/workspace/supabase/functions/shopee-push-persistence,readonly" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/docs/operations/jornada-sku-v13,target=/workspace/docs/operations/jornada-sku-v13,readonly" \
             painel-shopee-hub-ci:${{ github.sha }} \
@@ -58,12 +62,24 @@ jobs:
       - name: Build dedicated public receiver and verify default-off isolation
         run: |
           set -Eeuo pipefail
-          docker build --file services/integration-hub/Dockerfile.push-receiver --tag painel-shopee-push-ci:${{ github.sha }} .
+          # Reproduce the owner's restrictive Cloud Shell source permissions.
+          receiver_context="$(mktemp -d)"
+          trap 'rm -rf "$receiver_context"' EXIT
+          mkdir -p "$receiver_context/services/integration-hub/src"
+          cp services/integration-hub/Dockerfile.push-receiver "$receiver_context/Dockerfile"
+          cp services/integration-hub/src/shopee-push-{public-server,live-public,core-https,http-boundary,order-status,persistence-transport,wake}-candidate.mjs "$receiver_context/services/integration-hub/src/"
+          chmod 0600 "$receiver_context"/services/integration-hub/src/*.mjs
+          docker build --file "$receiver_context/Dockerfile" --tag painel-shopee-push-ci:${{ github.sha }} "$receiver_context"
+          docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c 'test "$(id -u)" != 0 && for f in /app/*.mjs; do test -r "$f" && test ! -w "$f" || exit 1; done'
           docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c 'test ! -e /app/app.mjs && test "$(id -u)" != 0 && node --check shopee-push-public-server-candidate.mjs'
           docker run --rm --network none --entrypoint sh painel-shopee-push-ci:${{ github.sha }} -c '
             node shopee-push-public-server-candidate.mjs & pid=$!
             trap "kill $pid" EXIT
             node --input-type=module -e "for(let i=0;i<30;i++){try{const r=await fetch(\"http://127.0.0.1:8080/health\");if(r.status===204)break;}catch{}await new Promise(r=>setTimeout(r,100));}const base=\"http://127.0.0.1:8080\";for(const [p,s] of [[\"/health\",204],[\"/callbacks/shopee/order-status\",503],[\"/internal/shopee/d11/cycle/run\",404]]){const r=await fetch(base+p,{method:p===\"/health\"?\"GET\":\"POST\"});if(r.status!==s)process.exit(1);}"'
+      - name: Build private Push runtime (no push)
+        run: |
+          docker build --file services/integration-hub/Dockerfile.push-private --tag painel-shopee-private-ci:${{ github.sha }} .
+          docker run --rm --network none --entrypoint sh painel-shopee-private-ci:${{ github.sha }} -c 'test "$(id -u)" != 0 && test ! -e src/app.mjs && node --check src/shopee-push-private-server-candidate.mjs'
       - name: Runtime default-off protection in the built image
         run: |
           docker run --rm --network none painel-shopee-hub-ci:${{ github.sha }} \
@@ -113,7 +129,21 @@ jobs:
         with:
           deno-version: v2.x
       - name: Type-check Core entrypoint (no deploy)
-        run: deno check --node-modules-dir=auto --no-lock supabase/functions/integration-core-bridge/index.ts
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          # Edge functions do not use the root Vite package.json. Deno auto
+          # discovery there otherwise resolves unrelated frontend dependencies.
+          edge="$(mktemp -d "$RUNNER_TEMP/shopee-edge-check-XXXXXX")"
+          trap 'rm -rf "$edge"' EXIT
+          mkdir -p "$edge/supabase"
+          cp -a supabase/functions "$edge/supabase/functions"
+          (
+            cd "$edge"
+            deno check --node-modules-dir=auto --no-lock supabase/functions/integration-core-bridge/index.ts
+            deno check --no-lock supabase/functions/shopee-push-persistence/index.ts
+            deno check --no-lock supabase/functions/shopee-push-runtime/index.ts
+          )
       - name: Execute migrations and assertions in disposable PostgreSQL
         run: |
           psql -X -v ON_ERROR_STOP=1 -f services/integration-hub/tests/sql/cycle-fixture.sql
@@ -241,13 +271,46 @@ jobs:
       - name: E2.7 Core gateway typecheck and role proof (disposable)
         run: |
           set -Eeuo pipefail
-          deno check --no-lock supabase/functions/shopee-push-persistence/index.ts
+          # Both gateway entrypoints were type-checked in the isolated Edge step above.
           unset PGSERVICE PGSERVICEFILE PGHOSTADDR
           export PGHOST=127.0.0.1
           createdb push_e27_gateway_disposable
           trap 'dropdb --if-exists push_e27_gateway_disposable' EXIT
           export PGDATABASE=push_e27_gateway_disposable
           SHOPEE_PUSH_GATEWAY_TEST=1 node --test services/integration-hub/tests/shopee-push-core-gateway-candidate.test.mjs
+
+      - name: E2.8 G3.2 scoped Push Core execution authority (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_g32_disposable
+          trap 'dropdb --if-exists push_g32_disposable' EXIT
+          export PGDATABASE=push_g32_disposable
+          SHOPEE_PUSH_G32_TEST=1 node --test services/integration-hub/tests/shopee-push-g32-authority-postgres.test.mjs
+
+      - name: E2.8 G3.5 four-shop integrated Push proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_g35_disposable
+          trap 'dropdb --if-exists push_g35_disposable' EXIT
+          export PGDATABASE=push_g35_disposable
+          SHOPEE_PUSH_G35_TEST=1 node --test services/integration-hub/tests/shopee-push-g35-integrated-postgres.test.mjs
+
+      - name: G6.5.4 directed read reservation proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb push_g654_disposable
+          trap 'dropdb --if-exists push_g654_disposable' EXIT
+          export PGDATABASE=push_g654_disposable
+          SHOPEE_PUSH_G654_TEST=1 node --test services/integration-hub/tests/shopee-push-directed-read-postgres.test.mjs
 
       - name: Verify concurrent worker leases and document claims in independent sessions
         run: node services/integration-hub/tests/sql/check-concurrency.mjs
@@ -335,7 +398,14 @@ jobs:
           { echo 'BEGIN;'; cat "$GITHUB_WORKSPACE/supabase/proposals/U03_SHOPEE_ENGINE_UNIVERSAL_UNAPPLIED.sql"; echo 'COMMIT;'; } > "$u03migration"
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$u03migration"
           psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -c "NOTIFY pgrst, 'reload schema';"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -1 -f "$GITHUB_WORKSPACE/drizzle/migrations/0022_sho_u04_u05_simplify_cutover.sql"
           node scripts/shopee-d11-local/verify-u03-auth.mjs
+          # G6.5.4: apply only to this already-verified disposable local DB.
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$GITHUB_WORKSPACE/drizzle/migrations/0009_e2_7_shopee_push_persistence.sql"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$GITHUB_WORKSPACE/drizzle/migrations/0015_e2_8_g35_shopee_push_core_runtime_monitor.sql"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -f "$GITHUB_WORKSPACE/supabase/proposals/G6_5_4_SHOPEE_PUSH_DIRECTED_READ_UNAPPLIED.sql"
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -q -c "NOTIFY pgrst, 'reload schema';"
+          node scripts/shopee-d11-local/verify-directed-read.mjs
           mkdir -p "$GITHUB_WORKSPACE/test-results/u03"
           cp "$u03migration" "$GITHUB_WORKSPACE/test-results/u03/"
           sha256sum "$u03migration" | cut -d' ' -f1 > "$GITHUB_WORKSPACE/test-results/u03/sha256.txt"

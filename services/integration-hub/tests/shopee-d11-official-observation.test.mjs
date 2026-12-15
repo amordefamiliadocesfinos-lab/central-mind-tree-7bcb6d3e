@@ -54,3 +54,17 @@ test('D11 receipt failure remains blocked with no retry or writer fallback',asyn
  assert.equal((await f.run(args)).code,'observation_receipt_unconfirmed');
  assert.deepEqual(f.calls,['detail','raw','receipt']);
 });
+
+test('R1.11 terminal observations close only on explicit atomic Core acknowledgement',async()=>{
+ for(const status of ['SHIPPED','TO_CONFIRM_RECEIVE','COMPLETED','CANCELLED']){
+  const f=fixture();const o=f.detail.payload.response.order_list[0];o.order_status=status;delete o.package_list;delete o.item_list;
+  f.receipt.status='terminal_closed';const r=await f.run(args);
+  assert.equal(r.code,'observation_terminal_closed');assert.equal(r.leaseReleased,true);assert.equal(r.ordersWritten,0);
+  assert.deepEqual(f.calls,['detail','raw','receipt']);
+  assert.equal(f.rawInput.payload.response.order_list[0].order_status,status);
+  assert.equal(f.rawInput.payload.response.order_list[0].recipient_address,undefined);
+  f.receipt.status='observation_recorded';assert.equal((await f.run(args)).ok,false);
+ }
+ const f=fixture();f.detail.payload.response.order_list[0].order_status='CANCELLED';f.detail.payload.response.order_list[0].order_sn='OTHERORDER1';
+ assert.equal((await f.run(args)).ok,false);assert.deepEqual(f.calls,['detail']);
+});

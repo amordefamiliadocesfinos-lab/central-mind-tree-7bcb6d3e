@@ -1,4 +1,4 @@
-import { CRM_GLOBAL_ENTRY_PATH, CRM_SECTION_PATHS, getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason, isGlobalNavigationItemActive } from './crmGlobalNavigation';
+import { CRM_GLOBAL_ENTRY_PATH, CRM_SECTION_PATHS, getCrmInboxContactSwitchBlockReason, getCrmInboxNavigationBlockReason, getCrmPendingActionRecovery, isGlobalNavigationItemActive } from './crmGlobalNavigation';
 function assert(value: unknown, why: string): asserts value { if (!value) throw Error('CRM E-01: ' + why); }
 
 assert(CRM_GLOBAL_ENTRY_PATH === '/contatos/inbox', 'link global CRM não inicia atendimento');
@@ -32,3 +32,11 @@ assert(getCrmInboxContactSwitchBlockReason(switchState, 'a', 'a') === null,
 assert(getCrmInboxContactSwitchBlockReason(switchState, 'a', 'b', true) === null,
   'E-03.2: manter passagem pós-commit ao próximo contato');
 console.log('crmGlobalNavigation.test: OK');
+
+const formReason = getCrmInboxNavigationBlockReason(switchState);
+assert(getCrmPendingActionRecovery(formReason, 'outcome')?.label === 'Revisar Resultado', 'R05: recuperar Resultado existente');
+assert(getCrmPendingActionRecovery(formReason, 'snooze')?.label === 'Revisar adiamento', 'R05: recuperar adiamento existente');
+assert(getCrmPendingActionRecovery(formReason, null) === null, 'R05: não abrir formulário novo por aviso antigo');
+assert(getCrmPendingActionRecovery(getCrmInboxNavigationBlockReason({ ...switchState, attendanceWriting: true }), 'outcome') === null, 'R05: não substituir guarda de gravação');
+assert(getCrmPendingActionRecovery(getCrmInboxNavigationBlockReason({ ...switchState, editingProfile: true }), 'snooze') === null, 'R05: preservar edição cadastral');
+assert(getCrmPendingActionRecovery(null, 'outcome') === null, 'R05: sem bloqueio não criar recuperação');

@@ -13,6 +13,8 @@ export function makeOrderStatusReceiver({
   enabled = false, callbackUrl, partnerId, partnerKey, persist,
   maxBodyBytes = 65536, budgetMs = 2000,
   now = () => performance.now(),
+  verifyProbeUntil, wallNow = Date.now, onVerifyProbe = () => {},
+  wakeAfterCommit, onWake = () => {},
 } = {}) {
   let configValid = false;
   try {
@@ -22,10 +24,13 @@ export function makeOrderStatusReceiver({
       (typeof partnerKey === 'string' || Buffer.isBuffer(partnerKey)) &&
       partnerKey.length > 0 && typeof persist === 'function' &&
       positiveInt(maxBodyBytes) && maxBodyBytes <= 1048576 &&
-      positiveInt(budgetMs) && budgetMs <= 2500 && typeof now === 'function';
+      positiveInt(budgetMs) && budgetMs <= 2500 && typeof now === 'function' &&
+      typeof wallNow === 'function' && typeof onVerifyProbe === 'function' &&
+      (verifyProbeUntil === undefined || (Number.isFinite(verifyProbeUntil) &&
+        verifyProbeUntil <= wallNow() + 15 * 60_000));
   } catch { /* refuse unconfigured receiver */ }
 
-  return async function receive({ method, authorization, rawBody } = {}) {
+  return async function receive({ method, authorization, rawBody, remainingHttpMs } = {}) {
     if (enabled !== true || !configValid) return reply(503);
     if (method !== 'POST') return reply(405);
     if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) return reply(400);
@@ -39,6 +44,35 @@ export function makeOrderStatusReceiver({
     try {
       envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(rawBody));
     } catch { return reply(400); }
+    // A Save-time provider challenge is not an order. Only the previously
+    // observed authenticated code-0 shape may bypass commercial persistence,
+    // during an explicit short window. The normal code-3 path is unchanged.
+    if (verifyProbeUntil !== undefined && wallNow() < verifyProbeUntil &&
+        (!isObject(envelope) || envelope.code !== 3)) {
+      const object = isObject(envelope);
+      const hasData = object && Object.hasOwn(envelope, 'data');
+      const hasShopId = object && Object.hasOwn(envelope, 'shop_id');
+      const hasTimestamp = object && Object.hasOwn(envelope, 'timestamp');
+      const accepted = object && envelope.code === 0 && hasData &&
+        !hasShopId && !hasTimestamp && rawBody.length <= 4096 &&
+        (!Object.hasOwn(envelope, 'partner_id') || envelope.partner_id === partnerId);
+      const elapsed = now() - start;
+      const timely = Number.isFinite(elapsed) && elapsed >= 0 && elapsed < budgetMs &&
+        wallNow() < verifyProbeUntil;
+      // Safe metadata only: never log the envelope, HMAC, order or shop IDs.
+      try {
+        onVerifyProbe({ event: 'shopee_live_verify_probe', length: rawBody.length,
+          shape: object ? 'object' : 'other_json',
+          code: object && Number.isInteger(envelope.code) && envelope.code >= 0 && envelope.code <= 255 ? envelope.code : null,
+          hasData, hasShopId, hasTimestamp, signatureValid: true,
+          accepted: accepted && timely });
+      } catch { return reply(503); }
+      // Recheck after metadata emission: an expired window never returns 204.
+      const finalElapsed = now() - start;
+      if (!timely || wallNow() >= verifyProbeUntil || !Number.isFinite(finalElapsed) ||
+          finalElapsed < 0 || finalElapsed >= budgetMs) return reply(503);
+      return reply(accepted ? 204 : 422);
+    }
     if (!isObject(envelope) || envelope.code !== 3 || !positiveInt(envelope.shop_id) ||
         !positiveInt(envelope.timestamp) || !isObject(envelope.data) ||
         (Object.hasOwn(envelope, 'partner_id') && envelope.partner_id !== partnerId)) return reply(422);
@@ -76,6 +110,27 @@ export function makeOrderStatusReceiver({
       if (controller.signal.aborted || elapsed() >= budgetMs ||
           !result || result.eventKey !== eventKey ||
           !['stored', 'duplicate'].includes(result.status)) return reply(503);
+      // Optional acceleration only for a new, confirmed durable commit. Reserve
+      // room inside both existing ACK deadlines; never make wake a condition of ACK.
+      if (result.status === 'stored' && typeof wakeAfterCommit === 'function' &&
+          typeof remainingHttpMs === 'function') {
+        let wakeResult = 'skipped_budget';
+        try {
+          const available = Math.min(budgetMs - elapsed(), remainingHttpMs());
+          if (Number.isFinite(available) && available >= 250) {
+            const wakeController = new AbortController();
+            let wakeTimer;
+            try {
+              wakeResult = await Promise.race([
+                Promise.resolve().then(() => wakeAfterCommit(eventKey, {signal:wakeController.signal})).then(
+                  r => ['accepted','uncertain','refused'].includes(r) ? r : 'uncertain', () => 'uncertain'),
+                new Promise(resolve => { wakeTimer = setTimeout(() => {wakeController.abort();resolve('timeout');}, 120); }),
+              ]);
+            } finally { clearTimeout(wakeTimer); wakeController.abort(); }
+          }
+        } catch { wakeResult = 'uncertain'; }
+        try { onWake({event:'shopee_push_wake',result:wakeResult}); } catch {}
+      }
       return reply(204);
     } catch {
       return reply(503);

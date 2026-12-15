@@ -32,7 +32,7 @@ export default function NucleoCoordinationCenter(){
  const seq=useRef(0), writing=useRef(false);
  const [snap,setSnap]=useState<Snapshot|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const [collaborationMode,setCollaborationMode]=useState(false);
- const [expectationMode,setExpectationMode]=useState(false);
+ const [expectationMode,setExpectationMode]=useState(true);
  const [module,setModule]=useState(""),[selected,setSelected]=useState(""),[draft,setDraft]=useState<Draft|null>(null),[cancel,setCancel]=useState(""),[notice,setNotice]=useState("");
  const refresh=useCallback(async()=>{
    const turn=++seq.current;setLoading(true);setError("");
@@ -51,7 +51,7 @@ export default function NucleoCoordinationCenter(){
    }catch(e){if(live.current===uid&&seq.current===turn){setSnap(null);setError(e instanceof Error?e.message:"Falha de consulta.");}}
    finally{if(live.current===uid&&seq.current===turn)setLoading(false);}
  },[uid]);
- useEffect(()=>{setSnap(null);setCollaborationMode(false);setExpectationMode(false);setDraft(null);setSelected("");setModule("");setCancel("");setNotice("");void refresh();return()=>{seq.current++;};},[refresh]);
+ useEffect(()=>{setSnap(null);setCollaborationMode(false);setExpectationMode(true);setDraft(null);setSelected("");setModule("");setCancel("");setNotice("");void refresh();return()=>{seq.current++;};},[refresh]);
  const data=snap?.user===uid?snap:null;
  const roots=(data?.fronts||[]).filter(f=>f.kind==="modulo"&&!f.parent_id);
  const orders=data?.orders||[];
@@ -79,11 +79,11 @@ export default function NucleoCoordinationCenter(){
  const commandCode=detail?.collaboration_id?data?.fronts.find(f=>f.id===detail.workstream_id)?.code:roots.find(f=>f.id===detail?.module_id)?.code;
  const copy=async(code:string)=>{try{await navigator.clipboard.writeText("EXECUTE A PRÓXIMA ORDEM DO NÚCLEO — "+code+".");setNotice("Comando copiado. Envie ao especialista no Chat normal.");}catch{setNotice("Não foi possível copiar. Use o comando exibido.");}};
  return <section aria-label="Central de Coordenação" className="min-w-0 space-y-4 rounded-2xl border border-blue-200 border-t-4 border-t-blue-600 bg-white p-4 sm:p-6">
-  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-xl font-semibold"><ClipboardList className="h-5 w-5 text-blue-600"/>Central de Coordenação</h2><p className="text-sm text-slate-600">Ordens consultivas independentes do desenvolvimento. Acionamento manual pelo Chat normal.</p></div><div className="flex gap-2"><Button variant="outline" onClick={()=>void refresh()} disabled={loading||busy}><RefreshCw className="mr-2 h-4 w-4"/>Atualizar</Button><Button onClick={begin} disabled={!data||loading||busy||!!draft||collaborationMode||expectationMode}><Plus className="mr-2 h-4 w-4"/>Nova ordem</Button></div></div>
+  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="flex items-center gap-2 text-xl font-semibold"><ClipboardList className="h-5 w-5 text-blue-600"/>Central de Coordenação</h2><p className="text-sm text-slate-600">Acompanhe o que você deseja melhorar e decida quando necessário.</p></div><div className="flex gap-2"><Button variant="outline" onClick={()=>void refresh()} disabled={loading||busy}><RefreshCw className="mr-2 h-4 w-4"/>Atualizar</Button>{!collaborationMode&&!expectationMode&&<Button onClick={begin} disabled={!data||loading||busy||!!draft}><Plus className="mr-2 h-4 w-4"/>Nova ordem</Button>}</div></div>
   {notice&&<p role="status" className="rounded-lg border bg-slate-50 p-3 text-sm">{notice}</p>}
   {loading&&<p role="status" className="text-sm text-slate-600">Consultando Core…</p>}
   {error&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">{error}</p>}
-  {data&&!loading&&<div className="flex flex-wrap gap-2"><Button variant={collaborationMode||expectationMode?"outline":"default"} onClick={()=>{setCollaborationMode(false);setExpectationMode(false);void refresh();}} disabled={busy}>Ordens</Button><Button variant={collaborationMode?"default":"outline"} onClick={()=>{setCollaborationMode(true);setExpectationMode(false);setDraft(null);setSelected("");}} disabled={busy||!!draft}>Colaborações</Button><Button variant={expectationMode?"default":"outline"} onClick={()=>{setExpectationMode(true);setCollaborationMode(false);setSelected("");}} disabled={busy||!!draft}>Expectativas</Button></div>}
+  {data&&!loading&&<div className="flex flex-wrap items-center gap-2"><Button variant={expectationMode?"default":"outline"} onClick={()=>{setExpectationMode(true);setCollaborationMode(false);setSelected("");}} disabled={busy||!!draft}>Expectativas</Button><Button variant={collaborationMode||expectationMode?"outline":"default"} onClick={()=>{setCollaborationMode(false);setExpectationMode(false);void refresh();}} disabled={busy}>Ordens</Button><Button variant={collaborationMode?"default":"outline"} onClick={()=>{setCollaborationMode(true);setExpectationMode(false);setDraft(null);setSelected("");}} disabled={busy||!!draft}>Colaborações</Button></div>}
   {data&&!loading&&collaborationMode&&uid&&<NucleoCollaborationCenter key={uid} uid={uid}/>}
   {data&&!loading&&expectationMode&&uid&&<NucleoManagerExpectations key={uid} uid={uid} fronts={data.fronts}/>}
   {data&&!loading&&!collaborationMode&&!expectationMode&&<>

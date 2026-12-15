@@ -1,3 +1,5 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
+import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -62,41 +64,41 @@ export function QuickFinance() {
         outflowQ,
       ] = await Promise.all([
         // Entradas previstas hoje (a receber, vence hoje, não pago)
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_entries')
-          .select('value, value_paid')
+          .select('value, value_paid, value_supplier_credit, value_historical_settlement'))
           .eq('type', 'receber')
           .eq('due_date', todayStr)
           .is('payment_date', null),
 
         // Pagamentos pendentes (a pagar até hoje, não pago)
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_entries')
-          .select('value, value_paid')
+          .select('value, value_paid, value_supplier_credit, value_historical_settlement'))
           .eq('type', 'pagar')
           .lte('due_date', todayStr)
           .is('payment_date', null),
 
         // Clientes em atraso (a receber vencido)
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_entries')
-          .select('contact_id, value, value_paid')
+          .select('contact_id, value, value_paid, value_supplier_credit, value_historical_settlement'))
           .eq('type', 'receber')
           .lt('due_date', todayStr)
           .is('payment_date', null),
 
         // Movimentações: entradas pagas hoje
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_movements')
-          .select('value, entry_id, financial_entries!inner(type)')
+          .select('value, entry_id, financial_entries!financial_movements_entry_id_fkey!inner(type)'))
           .eq('financial_entries.type', 'receber')
           .gte('created_at', todayStart)
           .lte('created_at', todayEnd),
 
         // Movimentações: saídas pagas hoje
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_movements')
-          .select('value, entry_id, financial_entries!inner(type)')
+          .select('value, entry_id, financial_entries!financial_movements_entry_id_fkey!inner(type)'))
           .eq('financial_entries.type', 'pagar')
           .gte('created_at', todayStart)
           .lte('created_at', todayEnd),
@@ -104,7 +106,7 @@ export function QuickFinance() {
 
       const sumPending = (rows: any[] | null) =>
         (rows || []).reduce(
-          (acc, r) => acc + (Number(r.value) - Number(r.value_paid || 0)),
+          (acc, r) => acc + remainingPrincipal(r),
           0
         );
 
@@ -112,7 +114,7 @@ export function QuickFinance() {
       const overdueClientSet = new Set<string>();
       let overdueValue = 0;
       overdueRows.forEach((r) => {
-        const pendente = Number(r.value) - Number(r.value_paid || 0);
+        const pendente = remainingPrincipal(r);
         if (pendente > 0) {
           overdueValue += pendente;
           if (r.contact_id) overdueClientSet.add(r.contact_id);
@@ -132,7 +134,7 @@ export function QuickFinance() {
         expectedIncome: sumPending(expectedQ.data as any),
         expectedIncomeCount: (expectedQ.data || []).length,
         pendingPayments: sumPending(pendingPayQ.data as any),
-        pendingPaymentsCount: (pendingPayQ.data || []).length,
+        pendingPaymentsCount: (pendingPayQ.data || []).filter(r=>remainingPrincipal(r)>0).length,
         overdueClients: overdueClientSet.size,
         overdueValue,
         operationalBalance: inflowToday - outflowToday,

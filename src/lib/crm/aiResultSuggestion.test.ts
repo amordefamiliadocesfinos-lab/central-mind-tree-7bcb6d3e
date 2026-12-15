@@ -1,5 +1,6 @@
-import { guardCrmResultFactualCoherence, guardShortConfirmationStrongResult, normalizeSuggestionResponse, normalizeSuggestionTemporalReason, suggestCrmResult, suggestCrmResultFromContext } from './aiResultSuggestion';
-import type { CrmAiContextSources } from './aiContext';
+import { classifyCrmAnalysisFailure, guardCrmResultFactualCoherence, guardShortConfirmationStrongResult, normalizeSuggestionResponse, normalizeSuggestionTemporalReason, suggestCrmResult, suggestCrmResultFromContext } from './aiResultSuggestion';
+import type { CrmAiContext, CrmAiContextSources } from './aiContext';
+import { recommendCrmNextAction } from './aiNextActionRecommendation';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FRENTE 4.2 — sugestão de Resultado: ${message}`);
@@ -184,6 +185,69 @@ async function run() {
   assert(endToEndInterest.code === 'CRM-RES-001',
     'C3 integração: pedido explícito mantém Resultado acionável.');
 
+
+  // CRM19: an explicit decision on one proposal uses the existing catalog,
+  // not a strong operational or financial result.
+  const quote='Proposta: 50 trufas 30g e 1 bandeja de alfajor 60g. Total R$ 100,00.';
+  const proposalContext=(request:string,previous=quote):CrmAiContext=>({
+    contact:{id:'c1',stage:'negociacao',optOut:false},
+    conversation:{id:'conv1',status:'open',state:'em_atendimento',needsReply:true},
+    messages:[{direction:'outbound',content:previous,createdAt:'2026-12-12T12:00:00Z'},{direction:'inbound',content:request,createdAt:'2026-12-12T12:01:00Z'}],
+    tasks:[],purchases:{paidOrdersCount:0,lastOrders:[]},lastResult:null
+  } as CrmAiContext);
+  let proposalModelCalls=0;
+  const classify=async(ctx:CrmAiContext)=>suggestCrmResultFromContext(ctx,async()=>{proposalModelCalls++;return {suggested_result_code:null,confidence:0,reason:'Ambíguo'};});
+  const accepted=await classify(proposalContext('Pode fechar o pedido'));
+  assert(accepted.code==='CRM-RES-007'&&accepted.reason.includes('não comprova pedido registrado')&&accepted.evidenceQuotes.includes('Pode fechar o pedido'),'explicit acceptance is proposal accepted, not registered sale');
+  const action=await recommendCrmNextAction(proposalContext('Pode fechar o pedido'),accepted.code!);
+  assert(action?.resultCode==='CRM-RES-007'&&action.candidates.some(c=>c.code==='CRM-PA-010')&&!action.chosenByAi,'reuse sovereign transition candidates for closing');
+  const counter=await classify(proposalContext('Consegue fazer por R$ 90,00?'));
+  assert(counter.code==='CRM-RES-009'&&counter.reason.includes('não conceder desconto'),'counteroffer is requested alteration');
+  assert((await recommendCrmNextAction(proposalContext('Consegue fazer por R$ 90,00?'),counter.code!))?.nextActionCode==='CRM-PA-007','counteroffer uses canonical proposal revision');
+  const review=await classify(proposalContext('Vou analisar a proposta'));
+  assert(review.code==='CRM-RES-008'&&(await recommendCrmNextAction(proposalContext('Vou analisar a proposta'),review.code!))?.nextActionCode===null,'review without automatically scheduling follow-up');
+  const deferred=await classify(proposalContext('Vou pensar melhor'));
+  assert(deferred.code==='CRM-RES-013'&&(await recommendCrmNextAction(proposalContext('Vou pensar melhor'),deferred.code!))?.nextActionCode===null,'deferred decision without inferred date');
+  assert(proposalModelCalls===0,'unambiguous decision needs no free classification');
+  for(const request of ['Sim','Pode fechar?','Pode fechar se tiver frete grátis','Não quero fechar','Já paguei','Consegue fazer por R$ 0,00?']){
+    assert((await classify(proposalContext(request))).code===null,'ambiguous or distinct manifestation uses existing route: '+request);
+  }
+  assert((await classify(proposalContext('Pode fechar','Opção 1: '+quote+' ou opção 2: 100 trufas. Total R$ 130,00.'))).code===null,'multiple alternatives require selection');
+  assert((await classify(proposalContext('Pode fechar','Pedido confirmado. '+quote))).code===null,'confirmed order is not proposal');
+  const supplier=proposalContext('Pode fechar');supplier.contact.relationshipType='fornecedor';
+  assert((await classify(supplier)).code===null,'supplier does not trigger sale acceptance');
+  const restricted=proposalContext('Pode fechar');restricted.contact.optOut=true;
+  assert((await classify(restricted)).code===null,'opt-out excluded');
+  const occurrence=proposalContext('Pode fechar');occurrence.lastResult={code:'CRM-RES-024'} as any;
+  assert((await classify(occurrence)).code===null,'existing occurrence keeps its route');
+
+
+  // CRM19: explicit manifestations about the verified order; no new writer.
+  const feedbackCtx=(text:string,code='CRM-RES-021',prior='Gostaria de saber se o pedido PED-12345 chegou direitinho e se está tudo certo com os produtos?'):CrmAiContext=>({
+    ...proposalContext(text,prior),lastResult:{code,label:'Resultado anterior',description:''},lastResultAt:'2026-12-12T11:00:00Z',
+    linkedOrderReference:{orderId:'o1',number:'PED-12345',resultAt:'2026-12-12T11:00:00Z'}
+  });
+  const received=await classify(feedbackCtx('Chegou direitinho!'));
+  assert(received.code==='CRM-RES-023'&&received.evidenceQuotes[0]==='Chegou direitinho!','literal receipt linked to previous question');
+  const issue=await classify(feedbackCtx('Ainda não recebi'));
+  assert(issue.code==='CRM-RES-024'&&issue.reason.includes('Operações'),'nonreceipt is an occurrence, not received');
+  assert((await recommendCrmNextAction(feedbackCtx('Ainda não recebi'),issue.code!))?.nextActionCode==='CRM-PA-017','reuse canonical occurrence follow-up');
+  assert((await classify(feedbackCtx('Adorei os produtos'))).code==='CRM-RES-026','positive experience distinct from receipt');
+  assert((await classify(feedbackCtx('Não gostei dos produtos'))).code==='CRM-RES-028','negative experience without invented cause');
+  assert((await classify(feedbackCtx('Quero reposição'))).code==='CRM-RES-032','explicit replacement request');
+  assert((await classify(feedbackCtx('Meu estoque está baixo'))).code==='CRM-RES-031','low stock does not imply purchase');
+  assert((await classify(feedbackCtx('O problema foi resolvido','CRM-RES-024','O problema do pedido PED-12345 foi resolvido?'))).code==='CRM-RES-025','explicit resolution after occurrence');
+  assert((await classify(feedbackCtx('O problema foi resolvido'))).code===null,'no closure without previous occurrence');
+  assert((await classify(feedbackCtx('Adorei os produtos','CRM-RES-024'))).code===null,'satisfaction does not close open issue');
+  assert((await classify(feedbackCtx('O pedido PED-98765 chegou direitinho'))).code===null,'different order not associated');
+  assert((await classify(feedbackCtx('Chegou direitinho','CRM-RES-021','Olá! Tudo bem?'))).code===null,'no generic reference inferred');
+  assert((await classify({...feedbackCtx('Chegou direitinho'),linkedOrderReference:undefined})).code===null,'no verified order, no local classification');
+  assert((await classify(feedbackCtx('Sim'))).code===null,'short ambiguous answer not upgraded');
+  assert((await classify(feedbackCtx('Chegou direitinho?'))).code===null,'question is not confirmation');
+  const audioFeedback=feedbackCtx('Chegou direitinho');audioFeedback.messages[1].contentAvailability='audio_untranscribed';
+  assert((await classify(audioFeedback)).code===null,'untranscribed audio not interpreted');
+  const staleFeedback=feedbackCtx('Chegou direitinho');staleFeedback.lastResultAt='2026-10-01T12:00:00Z';staleFeedback.linkedOrderReference!.resultAt=staleFeedback.lastResultAt;
+  assert((await classify(staleFeedback)).code===null,'stale reference not reused');
   // Fluxo completo com invoke simulado
   const suggestion = await suggestCrmResult('c1', 'conv1', {
     sources,
@@ -192,6 +256,14 @@ async function run() {
   assert(suggestion.code === 'CRM-RES-019' && suggestion.label === 'Pagamento informado', 'a sugestão deve trazer código e label canônicos.');
   assert(suggestion.evidenceQuotes.length === 1 && suggestion.evidenceQuotes[0] === 'já fiz o pix', 'o fluxo completo deve preservar a evidência rastreável.');
 
+  // CRM19-02: billing rejection must not appear as an ordinary transient failure.
+  assert(classifyCrmAnalysisFailure({name:'FunctionsHttpError',context:new Response(null,{status:402})})==='credits_exhausted','HTTP 402 remains identifiable.');
+  for(const status of [401,403,429,500,502,503]){
+    assert(classifyCrmAnalysisFailure({name:'FunctionsHttpError',context:new Response(null,{status})})==='generic','Other statuses are not misclassified as exhausted credits.');
+  }
+  assert(classifyCrmAnalysisFailure(new Error('Not enough credits'))==='generic','Unverified error text is not a billing diagnosis.');
+  assert(classifyCrmAnalysisFailure({name:'FunctionsFetchError',context:{status:402}})==='generic','Transport error is not HTTP rejection.');
+  assert(classifyCrmAnalysisFailure(null)==='generic','Missing error is generic.');
   // Erro controlado da função
   let failed = false;
   try {

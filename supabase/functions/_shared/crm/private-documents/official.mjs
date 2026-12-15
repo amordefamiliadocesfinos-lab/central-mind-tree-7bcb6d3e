@@ -50,7 +50,7 @@ export async function serveOfficialPrivateReview(request,env){
  // Exact origin only; not an authorization boundary. Auth + session + grants apply.
  const origin=request.headers.get('origin'),allowed=env('CRM_PRIVATE_DOCUMENTS_APP_ORIGIN')||'https://central-mind-tree.lovable.app';
  if(origin&&(!allowed||origin!==allowed))return denied();
- const cors=origin?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info'}:{};
+ const cors=origin?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Expose-Headers':'Server-Timing'}:{};
  if(request.method==='OPTIONS')return origin?new Response(null,{status:204,headers:{...cors,'Cache-Control':'no-store'}}):denied();
  try{
   const ports=createPrivateDocumentPorts(serverOptions(env,false));

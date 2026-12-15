@@ -9,19 +9,20 @@ import { R1_V16_PROTECTED_MODELS, rodada1V16PhysicalBlocker } from './shopee-rod
 import { MALTO_ADAO_MODELS, maltoAdaoPhysicalBlocker } from './shopee-maltodextrina-adao-v14-guard.mjs';
 import { GLUCODRY_ADAO_MODELS, glucodryAdaoPhysicalBlocker } from './shopee-glucodry-adao-v13-guard.mjs';
 import { DU_PORTO_ADAO_V12_MODELS } from './shopee-po-sorvete-adao-v12-contract.mjs';
-import { duPortoPhysicalBlocker } from './shopee-po-sorvete-adao-v12-guard.mjs';
+import { duPortoPhysicalBlocker, duPortoPackCompositionBlocker } from './shopee-po-sorvete-adao-v12-guard.mjs';
+import { DU_PORTO_VIVIANE_ACCOUNT_ID, DU_PORTO_VIVIANE_ITEM, DU_PORTO_VIVIANE_MODELS } from './shopee-po-sorvete-viviane-v40-contract.mjs';
 const MASS_IN_GRAMS = { g: 1, kg: 1000, mg: 0.001 };
 
 // Accept only one explicit mass. Ranges/multiple sizes are deliberately not
 // guessed. A model's explicit size takes precedence over the generic title.
 function explicitMass(text) {
-  const matches = [...String(text ?? '').toLowerCase().matchAll(/\b(\d+(?:[.,]\d+)?)\s*(kg|mg|g)\b/g)];
+  const matches = [...String(text ?? '').toLowerCase().matchAll(/\b(\d+(?:[.,]\d+)?)\s*(kg|mg|gr|g)\b/g)];
   if (matches.length !== 1) return null;
   // "1 a 4 kg" / "1-4kg" do not describe a single sold presentation.
-  if (/\d\s*(?:a|até|ate|[-–/|])\s*\d+(?:[.,]\d+)?\s*(?:kg|mg|g)\b/i.test(String(text))) return null;
+  if (/\d\s*(?:a|até|ate|[-–/|])\s*\d+(?:[.,]\d+)?\s*(?:kg|mg|gr|g)\b/i.test(String(text))) return null;
   if (/\b\d+\s*[x×]|\b(?:kit|caixa|pacote)s?\s*(?:com|de)?\s*\d|\b\d+\s*(?:pacotes|sacos|unidades)\b/i.test(String(text))) return null;
   const m = matches[0];
-  return Number(m[1].replace(',', '.')) * MASS_IN_GRAMS[m[2]];
+  return Number(m[1].replace(',', '.')) * MASS_IN_GRAMS[m[2] === 'gr' ? 'g' : m[2]];
 }
 
 // Original sealed packages are counted per package, never as loose grams/units.
@@ -137,6 +138,12 @@ export function mappingPhysicalBlocker(item, mapping, scope = {}) {
     return chocoimPhysicalBlocker(item, components, scope, CHOCOIM_ADAO_MODELS[amendoimKey]);
   }
   if (Object.hasOwn(DU_PORTO_ADAO_V12_MODELS, amendoimKey)) return duPortoPhysicalBlocker(item, components, scope, DU_PORTO_ADAO_V12_MODELS[amendoimKey]);
+  if (String(item?.itemId) === DU_PORTO_VIVIANE_ITEM) {
+    if (scope?.channelAccountId !== DU_PORTO_VIVIANE_ACCOUNT_ID || mapping?.channel_account_id !== DU_PORTO_VIVIANE_ACCOUNT_ID)
+      return 'du_porto_account_unverified';
+    if (!Object.hasOwn(DU_PORTO_VIVIANE_MODELS, String(item?.modelId))) return 'du_porto_model_unverified';
+    return duPortoPackCompositionBlocker(item, components, DU_PORTO_VIVIANE_MODELS[String(item.modelId)]);
+  }
   if (Object.hasOwn(GLUCODRY_ADAO_MODELS, amendoimKey)) {
     return glucodryAdaoPhysicalBlocker(item, components, scope, GLUCODRY_ADAO_MODELS[amendoimKey]);
   }
@@ -183,7 +190,7 @@ export function mappingPhysicalBlocker(item, mapping, scope = {}) {
       // Weighted compositions need explicit commercial composition evidence;
       // this guard does not infer a kit's physical split from its title.
       if (components.length !== 1) return 'physical_composition_requires_review';
-      const modelHasMass = /\b\d+(?:[.,]\d+)?\s*(?:kg|mg|g)\b/i.test(String(item.modelName ?? ''));
+      const modelHasMass = /\b\d+(?:[.,]\d+)?\s*(?:kg|mg|gr|g)\b/i.test(String(item.modelName ?? ''));
       const grams = explicitMass(modelHasMass ? item.modelName : item.itemName);
       if (grams === null || grams <= 0) return 'sold_mass_unverified';
       if (Math.abs(multiplier * scale - grams) > 0.000001) return 'physical_multiplier_mismatch';

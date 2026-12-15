@@ -43,6 +43,7 @@ import { useNavigate } from 'react-router-dom';
 import { useContacts, Contact } from '@/hooks/useContacts';
 
 import { ContactFormDialog } from './ContactFormDialog';
+import { SalaryTermsDialog } from './SalaryTermsDialog';
 import { updateContactOfficialNextAction } from '@/lib/crm/contactProfileWriter';
 import { toast } from 'sonner';
 import { isCrmNextActionChanged } from '@/lib/crm/contactEditContract';
@@ -67,6 +68,7 @@ export function ContactsManager() {
   const { contacts, loading, fetchContacts, createContact, updateContact, deleteContact } = useContacts();
   const navigate = useNavigate();
 
+  const [salaryTermsOpen, setSalaryTermsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [showOnlyActive, setShowOnlyActive] = useState(true);
@@ -241,6 +243,8 @@ export function ContactsManager() {
           </Select>
         </div>
         
+        <Button variant="outline" onClick={() => setSalaryTermsOpen(true)}>Remuneração</Button>
+        {salaryTermsOpen && <SalaryTermsDialog open={salaryTermsOpen} onOpenChange={setSalaryTermsOpen}/>}
         <Button onClick={handleCreateClick} className="bg-green-600 hover:bg-green-700">
           <Plus className="h-4 w-4 mr-2" />
           Incluir cadastro

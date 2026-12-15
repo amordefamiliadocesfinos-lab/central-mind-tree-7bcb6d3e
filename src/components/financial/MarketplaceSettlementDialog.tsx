@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useState} from 'react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
@@ -33,9 +34,9 @@ export function MarketplaceSettlementDialog({open,onOpenChange,onInspectReceipt,
   const controller=new AbortController();setLoading(true);setError('');setEntries([]);setShops([]);setAccounts([]);setShop('');setAccount('');setSelected([]);setGross('');setFee('');setCredit('');
   Promise.all([
    supabase.from('channel_accounts').select('id,name,platform:digital_platforms!inner(name)').eq('is_active',true).ilike('platform.name','%shopee%').order('name'),
-   supabase.from('financial_accounts').select('id,name').eq('is_active',true).eq('type','banco').order('name'),
+   scopeBusinessQuery(supabase.from('financial_accounts').select('id,name')).eq('is_active',true).eq('type','banco').order('name'),
    readFinancialPages<Entry>(async(from,to)=>{
-    const response=await supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,channel_account_id,order:orders!financial_entries_order_id_fkey!inner(id,order_number,customer_name,channel,channel_account_id,deleted_at)',{count:'exact'}).eq('type','receber').eq('lifecycle_status','active').eq('order.channel','shopee').is('order.deleted_at',null).order('id').range(from,to).abortSignal(controller.signal);
+    const response=await scopeBusinessQuery(supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,channel_account_id,order:orders!financial_entries_order_id_fkey!inner(id,order_number,customer_name,channel,channel_account_id,deleted_at)',{count:'exact'})).eq('type','receber').eq('lifecycle_status','active').eq('order.channel','shopee').is('order.deleted_at',null).order('id').range(from,to).abortSignal(controller.signal);
     return {...response,data:response.data as unknown as Entry[]|null};
    },controller.signal)
   ]).then(([s,a,e])=>{

@@ -1,0 +1,34 @@
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const commands=JSON.parse(fs.readFileSync('src/lib/nucleo/operationalCommands.ts','utf8').split(' = [')[1].split('];')[0].replace(/^/,'[')+']');
+const kdg=JSON.parse(fs.readFileSync('src/lib/nucleo/generalKnowledge.ts','utf8').split(' = [')[1].split('] as const;')[0].replace(/^/,'[')+']');
+const get=code=>commands.find(x=>x.code===code);
+const tail=code=>get(code).body.split('Complemento KDG').at(-1);
+for(const code of ['ASS1','MAP1','MET1']){
+ const t=tail(code);
+ assert.match(t,/11\/12\/2026/);
+ assert.match(t,/rotineir/);
+ assert.match(t,/Drizzle/);
+ assert.match(t,/NUC-EF/);
+ assert.match(t,/publicação direta|deploy_project/);
+ assert.match(t,/leitura atual|fonte já conferida/);
+}
+assert.match(tail('MET1'),/Nunca DDL pelo query_database/);
+assert.match(tail('MET1'),/não homologado pelo fornecedor/);
+assert.match(tail('MET1'),/impedimento real antes da chamada Builder/);
+assert.match(tail('MET1'),/Não invente migration de contraprova/);
+assert.match(get('CHK1').body,/créditos efetivamente observados/);
+assert.equal(get('ASS1').authority,'model');
+assert.equal(get('MAP1').authority,'approved');
+assert.equal(get('MET1').authority,'model');
+assert.equal(get('CHK1').authority,'model');
+assert.equal(new Set(commands.map(x=>x.code)).size,commands.length);
+assert.equal(new Set(kdg.map(x=>x.id)).size,kdg.length);
+const route=kdg.find(x=>x.id==='kdg-apply');
+assert.match(route.summary,/inclusive rotineira/);
+assert.match(route.summary,/deploy_project direto/);
+assert.match(route.summary,/impedimento concreto/);
+const drizzle=kdg.find(x=>x.id==='drizzle');
+assert.match(drizzle.summary,/migração/);
+assert.match(drizzle.summary,/não homologou/);
+assert.match(drizzle.summary,/Não executar DDL por query_database/);
+console.log('NUC_KDG_DECISION_POINT_CONTRACT_PASS (text integrity only; not agent behavior)');

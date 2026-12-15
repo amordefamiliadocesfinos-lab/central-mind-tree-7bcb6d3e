@@ -78,6 +78,7 @@ export async function applyCanonicalAttendanceResult(input: {
   resultCode: CrmResultCode;
   scheduledFor?: string | null;
   selectionOrigin?: CrmResultSelectionOrigin;
+  referencedOrderId?: string | null;
 }) {
   const now = new Date().toISOString();
   const canonicalResult = getCanonicalResult(input.resultCode);
@@ -97,6 +98,19 @@ export async function applyCanonicalAttendanceResult(input: {
     .eq('contact_id', input.contactId)
     .maybeSingle();
   if (conversationError || !conversation) throw conversationError || new Error('Conversa não encontrada para este contato');
+
+  // Reuse the existing canonical history field, never infer an order from
+  // recency. Failure to read the link must not undo a registered sale.
+  let verifiedOrderId:string|null=null;
+  if(['CRM-RES-020','CRM-RES-021'].includes(input.resultCode)&&input.referencedOrderId
+    &&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.referencedOrderId)){
+    try{
+      const {data,error}=await supabase.from('orders').select('id,contact_id,deleted_at')
+        .eq('id',input.referencedOrderId).eq('contact_id',input.contactId).is('deleted_at',null).maybeSingle();
+      if(!error&&data?.id===input.referencedOrderId&&data.contact_id===input.contactId&&!data.deleted_at)verifiedOrderId=data.id;
+      else console.warn('Vínculo do pedido não confirmado; Resultado sem referência de pedido.');
+    }catch{console.warn('Leitura do vínculo do pedido indisponível; Resultado sem referência de pedido.');}
+  }
 
   // O Resultado canônico substitui a programação dependente anterior. A F4-A
   // decide isso antes de qualquer escrita; a materialização continua no writer
@@ -251,6 +265,7 @@ export async function applyCanonicalAttendanceResult(input: {
     event_code: CRM_EVENT_CODES.CONTACT_ATTEMPTED,
     event_metadata: {
       source: 'inbox_canonical_result',
+      conversation_id: input.conversationId,
       // O modelo pode sugerir, mas o operador sempre confirma a escolha.
       selection_origin: input.selectionOrigin ?? 'unspecified',
       result_code: input.resultCode,
@@ -259,6 +274,7 @@ export async function applyCanonicalAttendanceResult(input: {
       return_at: returnAt,
       operational_state: decision.desiredOperationalState,
       handoff_required: decision.handoff.required,
+      ...(verifiedOrderId ? { order_id: verifiedOrderId } : {}),
       ...(postSaleOrderContext ? { post_sale_order_id: postSaleOrderContext.orderId } : {}),
       ...(previousTemporalSnapshot.returnAt ? { previous_return_at: previousTemporalSnapshot.returnAt } : {}),
       ...(temporalInvalidations.reassessNextAction ? { temporal_reassessment: true } : {}),
@@ -299,6 +315,7 @@ export async function applyCanonicalAttendanceResult(input: {
 
   return {
     label: canonicalResult.label,
+    recordedAt: now,
     decision,
     stage: stageResolution,
     nextActionLabel: nextAction?.label ?? null,
@@ -415,8 +432,8 @@ export async function snoozeAttendance(input: { contactId: string; conversationI
 
   await setCrmNextAction({ contactId: input.contactId, title, dueAt: returnAt, conversationId: input.conversationId, syncConversationReturn: true });
   if (input.conversationId) {
-    const { error } = await supabase.from('service_conversations').update({ attendance_state: 'retornar_em', return_at: returnAt, needs_reply: false }).eq('id', input.conversationId);
-    if (error) throw error;
+    const { data: updated, error } = await supabase.from('service_conversations').update({ attendance_state: 'retornar_em', return_at: returnAt, needs_reply: false }).eq('id', input.conversationId).eq('contact_id', input.contactId).select('id').maybeSingle();
+    if (error || updated?.id !== input.conversationId) throw error || new Error('Adiamento sem confirmação da conversa. Confira a obrigação antes de repetir.');
   }
   const { error: historyError } = await supabase.from('contact_history').insert({
     contact_id: input.contactId, event_type: 'follow_up', interaction_type: 'follow_up', event_code: CRM_EVENT_CODES.FOLLOW_UP_SCHEDULED,

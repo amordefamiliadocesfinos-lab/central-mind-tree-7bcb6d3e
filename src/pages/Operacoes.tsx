@@ -1,3 +1,5 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
+import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useContacts } from '@/hooks/useContacts';
@@ -16,6 +18,7 @@ import { CurrencyInput } from '@/components/ui/currency-input';
 import { formatBrazilianCurrencyInput, parseBrazilianCurrencyInput } from '@/lib/currencyInput';
 import { parseDecimalInput } from '@/lib/decimal';
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
+import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
@@ -370,7 +373,7 @@ export default function Operacoes() {
     price_override: number | null;
     unit: string | null;
   }>>([]);
-  const [financialAccounts, setFinancialAccounts] = useState<Array<{ id: string; name: string }>>([]);
+  const [financialAccounts, setFinancialAccounts] = useState<CommercialAccount[]>([]);
   const [glucodrySealedSacks, setGlucodrySealedSacks] = useState<number | null>(null);
   const [chocolateSealedSacks, setChocolateSealedSacks] = useState<Record<string,number> | null>(null);
   const [amendoimSealedSacks, setAmendoimSealedSacks] = useState<number | null>(null);
@@ -407,7 +410,7 @@ export default function Operacoes() {
   }, [showSaleDialog]);
 
   useEffect(() => {
-    supabase.from('financial_accounts').select('id,name').eq('is_active', true).order('name')
+    scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active', true).order('name')
       .then(({ data }) => setFinancialAccounts(data || []));
   }, []);
 
@@ -522,6 +525,10 @@ export default function Operacoes() {
   };
 
   const handleCreateOrder = async () => {
+    if ((newSale.payment_status === 'pago' || newSale.financial_account_id) && !commercialCashAccounts(financialAccounts).some(a => a.id === newSale.financial_account_id)) {
+      toast.error('Selecione uma conta bancária ou caixa válida para o recebimento.');
+      return;
+    }
     if (missingSaleVariantProduct) {
       toast.error(`Selecione a variante física de ${missingSaleVariantProduct.name}.`);
       return;
@@ -550,7 +557,7 @@ export default function Operacoes() {
       toast.error('Informe o custo real do frete.');
       return;
     }
-    if (register_logistics_cost && logistics_cost_status === 'pago' && !logistics_cost_account_id) {
+    if (register_logistics_cost && logistics_cost_status === 'pago' && !commercialCashAccounts(financialAccounts).some(a => a.id === logistics_cost_account_id)) {
       toast.error('Selecione a conta que pagou o frete.');
       return;
     }
@@ -991,10 +998,10 @@ export default function Operacoes() {
                       </Select>
                     </div>
                     <div>
-                      <Label>{newSale.payment_status === 'pago' ? 'Conta que recebeu' : 'Conta prevista'}</Label>
+                      <Label>{newSale.payment_status === 'pago' ? 'Conta bancária ou caixa que recebeu' : 'Conta prevista para receber'}</Label>
                       <Select value={newSale.financial_account_id} onValueChange={v => setNewSale({ ...newSale, financial_account_id: v })}>
                         <SelectTrigger className="h-12"><SelectValue placeholder="Selecione" /></SelectTrigger>
-                        <SelectContent>{financialAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}</SelectContent>
+                        <SelectContent>{commercialCashAccounts(financialAccounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}</SelectContent>
                       </Select>
                     </div>
                   </div>
@@ -1159,7 +1166,7 @@ export default function Operacoes() {
                         />
                       </div>
                       <div>
-                        <Label>Frete</Label>
+                        <Label>Frete cobrado do cliente</Label>
                         <DecimalInput
                           className="h-10"
                           placeholder="0,00"
@@ -1178,7 +1185,7 @@ export default function Operacoes() {
                       </div>
                     </div>
 
-                    {newSale.shipping_amount > 0 && (
+                    {(
                       <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
                         <div className="flex items-center justify-between gap-3">
                           <div>
@@ -1192,14 +1199,14 @@ export default function Operacoes() {
                             onCheckedChange={(checked) => setNewSale(prev => ({
                               ...prev,
                               register_logistics_cost: checked,
-                              logistics_cost_amount: checked && prev.logistics_cost_amount <= 0 ? prev.shipping_amount : prev.logistics_cost_amount,
-                              logistics_cost_text: checked && !prev.logistics_cost_text ? String(prev.shipping_amount || '') : prev.logistics_cost_text,
+                              // O custo efetivo é informado explicitamente, sem copiar o frete cobrado.
                             }))}
                           />
                         </div>
 
                         {newSale.register_logistics_cost && (
                           <div className="space-y-3">
+                            <FreightMarginSummary charged={newSale.shipping_amount} cost={newSale.logistics_cost_amount > 0 ? newSale.logistics_cost_amount : null} />
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                               <div>
                                 <Label>Custo real do frete</Label>
@@ -1234,14 +1241,14 @@ export default function Operacoes() {
                             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                               {newSale.logistics_cost_status === 'pago' && (
                                 <div>
-                                  <Label>Conta que pagou</Label>
+                                  <Label>Conta bancária ou caixa que pagou</Label>
                                   <Select
                                     value={newSale.logistics_cost_account_id}
                                     onValueChange={value => setNewSale({ ...newSale, logistics_cost_account_id: value })}
                                   >
                                     <SelectTrigger className="h-10"><SelectValue placeholder="Selecione" /></SelectTrigger>
                                     <SelectContent>
-                                      {financialAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}
+                                      {commercialCashAccounts(financialAccounts).map(account => <SelectItem key={account.id} value={account.id}>{commercialAccountLabel(account)}</SelectItem>)}
                                     </SelectContent>
                                   </Select>
                                 </div>

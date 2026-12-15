@@ -1,3 +1,5 @@
+import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
+import { scopeBusinessQuery, businessFinancialRow } from '@/lib/financial/businessContext';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
@@ -34,6 +36,9 @@ export interface FinancialEntry {
   description: string;
   value: number;
   value_paid: number;
+  value_supplier_credit?: number;
+  value_historical_settlement?: number;
+  lifecycle_status?: string;
   due_date: string;
   payment_date?: string;
   category_id?: string;
@@ -109,13 +114,14 @@ export function getEntryStatus(entry: FinancialEntry): EntryStatus {
   // Use parseISO to respect local timezone (avoids UTC shift for YYYY-MM-DD strings)
   const dueDate = startOfDay(parseISO(entry.due_date));
 
-  if (entry.value_paid >= entry.value) {
+  const settled=settledPrincipal(entry);
+  if (settled >= entry.value) {
     return 'pago';
   }
-  if (entry.value_paid > 0 && entry.value_paid < entry.value) {
+  if (settled > 0 && settled < entry.value) {
     return 'parcial';
   }
-  if (isBefore(dueDate, today) && entry.value_paid < entry.value) {
+  if (isBefore(dueDate, today) && settled < entry.value) {
     return 'atrasada';
   }
   return 'em_aberto';
@@ -137,9 +143,9 @@ export function useFinancial() {
   const latestFilters=useRef(filters);
   latestFilters.current=filters;
   const fetchCategories = useCallback(async () => {
-    const { data, error } = await supabase
+    const { data, error } = await scopeBusinessQuery(supabase
       .from('financial_categories')
-      .select('*')
+      .select('*'))
       .eq('is_active', true)
       .order('name');
 
@@ -149,9 +155,9 @@ export function useFinancial() {
   }, []);
 
   const fetchAccounts = useCallback(async () => {
-    const { data, error } = await supabase
+    const { data, error } = await scopeBusinessQuery(supabase
       .from('financial_accounts')
-      .select('*')
+      .select('*'))
       .eq('is_active', true)
       .order('name');
 
@@ -169,15 +175,15 @@ export function useFinancial() {
     try {
     const data=await readFinancialPages(async(from,to)=>{
 
-    let query = supabase
+    let query = scopeBusinessQuery(supabase
       .from('financial_entries')
       .select(`
         *,
-        category:financial_categories(*),
-        account:financial_accounts(*),
+        category:financial_categories!financial_entries_category_id_fkey(*),
+        account:financial_accounts!financial_entries_account_id_fkey(*),
         contact:contacts(id, name),
         production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)
-      `,{count:'exact'})
+      `,{count:'exact'}))
       .eq('lifecycle_status','active')
       .order('due_date', { ascending: true }).order('id');
 
@@ -223,7 +229,7 @@ export function useFinancial() {
     const recurrenceSeriesId = entry.recurrence_type ? crypto.randomUUID() : null;
     const { data, error } = await supabase
       .from('financial_entries')
-      .insert({
+      .insert(businessFinancialRow({
         type: entry.type,
         description: entry.description,
         value: entry.value,
@@ -247,7 +253,7 @@ export function useFinancial() {
         original_due_date: entry.due_date,
         recurrence_series_id: recurrenceSeriesId,
         recurrence_sequence: recurrenceSeriesId ? 0 : null,
-      } as any)
+      }) as any)
       .select()
       .single();
 
@@ -282,7 +288,7 @@ export function useFinancial() {
         parent_entry_id: data.id,
       }));
       if (occurrences.length) {
-        const { error: recurrenceError } = await supabase.from('financial_entries').insert(occurrences as any);
+        const { error: recurrenceError } = await supabase.from('financial_entries').insert(occurrences.map(businessFinancialRow) as any);
         if (recurrenceError) throw recurrenceError;
       }
     }
@@ -309,9 +315,9 @@ export function useFinancial() {
       if (key in updates) payload[key] = updates[key] as unknown;
     }
 
-    const { error } = await supabase
+    const { error } = await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .update(payload as any)
+      .update(payload as any))
       .eq('id', id);
 
     if (error) {
@@ -329,9 +335,9 @@ export function useFinancial() {
    * (re)gera as ocorrências futuras da série sem tocar nas já pagas.
    */
   const syncRecurrenceSeries = async (id: string) => {
-    const { data: row, error } = await supabase
+    const { data: row, error } = await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .select('*')
+      .select('*'))
       .eq('id', id)
       .maybeSingle();
     if (error || !row) return;
@@ -344,23 +350,23 @@ export function useFinancial() {
     let seriesId: string = entry.recurrence_series_id;
     if (!seriesId) {
       seriesId = crypto.randomUUID();
-      await supabase
+      await scopeBusinessQuery(supabase
         .from('financial_entries')
-        .update({ recurrence_series_id: seriesId, recurrence_sequence: 0 } as any)
+        .update({ recurrence_series_id: seriesId, recurrence_sequence: 0 } as any))
         .eq('id', id);
     }
 
     // Remove ocorrências futuras ainda não pagas para reaplicar a regra atual.
-    await supabase
+    await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .delete()
+      .delete())
       .eq('parent_entry_id', id)
       .eq('value_paid', 0)
       .is('payment_date', null);
 
-    const { data: remaining } = await supabase
+    const { data: remaining } = await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .select('due_date')
+      .select('due_date'))
       .eq('parent_entry_id', id);
     const existingDates = new Set((remaining || []).map((r: any) => r.due_date));
 
@@ -381,7 +387,7 @@ export function useFinancial() {
       parent_entry_id: id,
     }));
 
-    const { error: insertError } = await supabase.from('financial_entries').insert(occurrences as any);
+    const { error: insertError } = await supabase.from('financial_entries').insert(occurrences.map(businessFinancialRow) as any);
     if (insertError) console.error('Error generating recurrence occurrences:', insertError);
   };
 
@@ -389,19 +395,19 @@ export function useFinancial() {
   const deleteEntry = async (id: string) => {
     // A deletion of financial_entries cascades to movements and allocated order links.
     // Only a manual unpaid obligation with no known origin/history may be removed here.
-    const {data:current,error:readError}=await supabase.from('financial_entries')
-      .select('id,value_paid,payment_date,is_conciliated,lifecycle_status,order_id,purchase_order_id,parent_entry_id,recurrence_series_id,updated_at')
+    const {data:current,error:readError}=await scopeBusinessQuery(supabase.from('financial_entries')
+      .select('id,value_paid,payment_date,is_conciliated,lifecycle_status,order_id,purchase_order_id,parent_entry_id,recurrence_series_id,updated_at'))
       .eq('id',id).maybeSingle();
     if(readError||!current)throw Error('Não foi possível confirmar a obrigação; nenhuma exclusão executada.');
     if(!isManualDeletionCandidate(current))throw Error('Obrigação com histórico, origem ou recorrência protegida. Use a revisão financeira ou a rotina de origem.');
     const [moves,links,production,children]=await Promise.all([
-      supabase.from('financial_movements').select('id').eq('entry_id',id).limit(1),
+      scopeBusinessQuery(supabase.from('financial_movements').select('id')).eq('entry_id',id).limit(1),
       (supabase.from as any)('financial_order_links').select('id').eq('financial_entry_id',id).limit(1),
       supabase.from('production_closing_financial_entries').select('financial_entry_id').eq('financial_entry_id',id).limit(1),
-      supabase.from('financial_entries').select('id').eq('parent_entry_id',id).limit(1),
+      scopeBusinessQuery(supabase.from('financial_entries').select('id')).eq('parent_entry_id',id).limit(1),
     ]);
     if([moves,links,production,children].some(r=>r.error||!Array.isArray(r.data)||r.data.length>0))throw Error('Há histórico ou vínculo financeiro, ou a consulta não foi confirmada. Nenhuma exclusão executada.');
-    const {data,error}=await supabase.from('financial_entries').delete().eq('id',id)
+    const {data,error}=await scopeBusinessQuery(supabase.from('financial_entries').delete()).eq('id',id)
       .eq('updated_at',current.updated_at).eq('value_paid',0).eq('lifecycle_status','active').eq('is_conciliated',false)
       .is('payment_date',null).is('order_id',null).is('purchase_order_id',null).is('parent_entry_id',null).is('recurrence_series_id',null).select('id').maybeSingle();
     if(error||!data)throw Error('Exclusão não confirmada. Atualize e confira a obrigação antes de repetir.');
@@ -410,27 +416,27 @@ export function useFinancial() {
 
   const registerPayment = async (entryId: string, value: number, accountId?: string, notes?: string, paymentDate?: string) => {
     if (!accountId) throw new Error('Selecione a conta financeira da baixa.');
-    const { data: current, error: currentError } = await supabase
+    const { data: current, error: currentError } = await scopeBusinessQuery(supabase
       .from('financial_entries')
-      .select('value,value_paid,type,contact_id,order_id,lifecycle_status')
+      .select('*'))
       .eq('id', entryId)
       .single();
     if (currentError) throw currentError;
     if(current.lifecycle_status!=='active')throw new Error('A obrigação não está ativa.');
-    const payment=validateManualPayment(value,current.value,current.value_paid??0);
-    const {data:account,error:accountError}=await supabase.from('financial_accounts').select('id,is_active').eq('id',accountId).maybeSingle();
+    const payment=validateManualPayment(value,current.value,settledPrincipal(current as unknown as FinancialEntry));
+    const {data:account,error:accountError}=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,is_active')).eq('id',accountId).maybeSingle();
     if(accountError)throw accountError;
     if(!account?.is_active)throw new Error('Selecione uma conta financeira ativa.');
     const movementDate = paymentDate || format(new Date(), 'yyyy-MM-dd');
     const { error } = await supabase
       .from('financial_movements')
-      .insert({
+      .insert(businessFinancialRow({
         entry_id: entryId,
         account_id: accountId,
         value:payment.amount,
         movement_date: movementDate,
         notes,
-      });
+      }));
 
     if (error) {
       console.error('Error registering payment:', error);
@@ -441,9 +447,9 @@ export function useFinancial() {
 
     // Update payment_date if fully paid
     if (fullyPaid) {
-      const {error:dateError}=await supabase
+      const {error:dateError}=await scopeBusinessQuery(supabase
         .from('financial_entries')
-        .update({ payment_date: movementDate })
+        .update({ payment_date: movementDate }))
         .eq('id', entryId);
       if(dateError){fetchEntries();fetchAccounts();throw new Error('Movimento registrado, mas a data de quitação não foi confirmada. Confira antes de repetir.');}
     }
@@ -451,7 +457,7 @@ export function useFinancial() {
     // F6-I: o Financeiro produz o fato; somente o motor canônico F5 decide/materializa CRM.
     if (fullyPaid && current.type === 'receber' && current.contact_id && current.order_id) {
       try {
-        const {data:row,error:readbackError}=await supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id').eq('id',entryId).maybeSingle();
+        const {data:row,error:readbackError}=await scopeBusinessQuery(supabase.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id')).eq('id',entryId).maybeSingle();
         const fact=readbackError?null:confirmedLegacyReceipt(row,{entryId,contactId:current.contact_id,orderId:current.order_id,date:movementDate,value:current.value});
         if(!fact)console.warn('F6-I: quitação persistida não confirmada; fato CRM não emitido.');
         else {
@@ -481,12 +487,12 @@ export function useFinancial() {
   };
 
   const conciliateEntry = async (id: string) => {
-    const { error } = await supabase
+    const { error } = await scopeBusinessQuery(supabase
       .from('financial_entries')
       .update({
         is_conciliated: true,
         conciliated_at: new Date().toISOString(),
-      })
+      }))
       .eq('id', id);
 
     if (error) {
@@ -502,8 +508,8 @@ export function useFinancial() {
     const realizedEntries = typeEntries.filter(e => Number(e.value_paid || 0) > 0);
     
     return {
-      total_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').reduce((sum, e) => sum + (e.value - e.value_paid), 0),
-      total_overdue: typeEntries.filter(e => getEntryStatus(e) === 'atrasada').reduce((sum, e) => sum + (e.value - e.value_paid), 0),
+      total_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').reduce((sum, e) => sum + remainingPrincipal(e), 0),
+      total_overdue: typeEntries.filter(e => getEntryStatus(e) === 'atrasada').reduce((sum, e) => sum + remainingPrincipal(e), 0),
       // Resultado realizado inclui somente baixas efetivas, inclusive parciais.
       total_paid: realizedEntries.reduce((sum, e) => sum + Number(e.value_paid || 0), 0),
       count_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').length,
@@ -536,7 +542,7 @@ export function useFinancial() {
       previstoEntradas,
       previstoSaidas,
       abertoEntradas: Math.max(0, previstoEntradas - recebido),
-      abertoSaidas: Math.max(0, previstoSaidas - pago),
+      abertoSaidas: entries.filter(e=>e.type==='pagar').reduce((sum,e)=>sum+remainingPrincipal(e),0),
       totalAccountsBalance: accounts.reduce((sum, a) => sum + a.current_balance, 0),
     };
   }, [getSummary, accounts, entries]);
@@ -547,12 +553,14 @@ export function useFinancial() {
     if(loading||readError)return;
     const dataToExport = type ? entries.filter(e => e.type === type) : entries;
     
-    const headers = ['Descrição', 'Tipo', 'Valor', 'Valor Pago', 'Vencimento', 'Status', 'Categoria', 'Conta'];
+    const headers = ['Descrição', 'Tipo', 'Valor', 'Valor Pago', 'Crédito fornecedor', 'Saldo restante', 'Vencimento', 'Status', 'Categoria', 'Conta'];
     const rows = dataToExport.map(e => [
       e.description,
       e.type === 'pagar' ? 'A Pagar' : 'A Receber',
       e.value.toFixed(2),
       e.value_paid.toFixed(2),
+      supplierCredit(e).toFixed(2),
+      remainingPrincipal(e).toFixed(2),
       format(parseISO(e.due_date), 'dd/MM/yyyy'),
       getEntryStatus(e),
       e.category?.name || '',
@@ -570,9 +578,9 @@ export function useFinancial() {
   // Create/Update Category
   const saveCategory = async (category: Partial<FinancialCategory> & { name: string; type: string }) => {
     if (category.id) {
-      await supabase.from('financial_categories').update(category).eq('id', category.id);
+      await scopeBusinessQuery(supabase.from('financial_categories').update(category)).eq('id', category.id);
     } else {
-      await supabase.from('financial_categories').insert(category);
+      await supabase.from('financial_categories').insert(businessFinancialRow(category));
     }
     fetchCategories();
   };
@@ -580,12 +588,12 @@ export function useFinancial() {
   // Create/Update Account
   const saveAccount = async (account: Partial<FinancialAccount> & { name: string; type: string }) => {
     if (account.id) {
-      await supabase.from('financial_accounts').update(account).eq('id', account.id);
+      await scopeBusinessQuery(supabase.from('financial_accounts').update(account)).eq('id', account.id);
     } else {
-      await supabase.from('financial_accounts').insert({
+      await supabase.from('financial_accounts').insert(businessFinancialRow({
         ...account,
         current_balance: account.initial_balance || 0,
-      });
+      }));
     }
     fetchAccounts();
   };

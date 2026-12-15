@@ -171,7 +171,6 @@ DO $$ DECLARE x jsonb; a uuid:='b4027369-5abf-4ac1-ab24-862334fae892'; BEGIN
  THEN RAISE EXCEPTION 'duplicate acquisition admitted'; END IF;
 END $$;
 RESET ROLE;
-\ir u03-engine-admin-reader-candidate.sql
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE x jsonb; BEGIN
  x:=public.read_shopee_engine_admin_accounts();

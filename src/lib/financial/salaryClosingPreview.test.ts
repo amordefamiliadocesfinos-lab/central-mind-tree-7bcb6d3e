@@ -1,0 +1,11 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {salaryFortnightForDate} from './salaryFortnight.ts';
+import {selectSalaryTerm,fixedFortnightAmount,salarySourceGroups,salaryCandidateDates,type SalaryTerm} from './salaryClosingPreview.ts';
+const p=salaryFortnightForDate('2026-12-10');
+const base:SalaryTerm={contact_id:'c',contact_name:'Contato',employee_user_id:'u',employee_name:'Operador',revision:1,mode:'fixed',monthly_amount:3000,effective_from:null};
+test('pending date never activates fixed salary',()=>assert.equal(selectSalaryTerm([base],p).state,'pending'));
+test('term effective for whole period and future revision',()=>{assert.equal(selectSalaryTerm([{...base,effective_from:'2026-12-01'},{...base,revision:2,effective_from:'2027-01-01'}],p).term.revision,1);assert.equal(selectSalaryTerm([{...base,effective_from:'2026-12-10'}],p).state,'change');assert.equal(selectSalaryTerm([{...base,effective_from:'2027-01-01'}],p).state,'future');});
+test('explicit split only, complementary cents, no default 1500',()=>{assert.equal(fixedFortnightAmount(3000,'',p),null);assert.equal(fixedFortnightAmount(3000,'1500',p),1500);assert.equal(fixedFortnightAmount('3000.01','1400.01',salaryFortnightForDate('2026-12-20')),1600);assert.equal(fixedFortnightAmount(3000,'3000.01',p),null);assert.equal(fixedFortnightAmount(3000,'1.001',p),null);});
+test('mixed source identity not attributed by name',()=>{const a=salarySourceGroups([{id:'1',employee_name:'A',employee_user_id:'u',total_value:'10.005'},{id:'2',employee_name:' a ',employee_user_id:null,total_value:'20.005'},{id:'3',employee_name:'B',employee_user_id:'v',total_value:30}]);assert.equal(a[0].employeeId,null);assert.ok(Math.abs(a[0].total-30.01)<1e-9);assert.equal(a[1].employeeId,'v');});
+test('card use date and due date are candidates, not automatic allocations',()=>{const e={id:'1',contact_id:'c',description:'Compra',value:100,value_paid:0,import_transaction_date:'2026-12-11',competence_date:null,due_date:'2026-12-17',payment_date:null,account_id:'card'};assert.deepEqual(salaryCandidateDates(e,p),[{label:'Uso/importação',date:'2026-12-11'}]);assert.deepEqual(salaryCandidateDates(e,salaryFortnightForDate('2026-12-31')),[]);});

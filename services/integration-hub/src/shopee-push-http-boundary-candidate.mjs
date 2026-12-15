@@ -31,7 +31,7 @@ export function makePushHttpBoundary({enabled=false,receive,path,maxBytes=65536,
     }
     if(length.length&&Number(length[0])!==size)return reply(400);
     if(expired||performance.now()-start>=budgetMs)return reply(503);
-    const result=await receive({method:'POST',authorization:auth[0],rawBody:Buffer.concat(chunks,size)});
+    const result=await receive({method:'POST',authorization:auth[0],rawBody:Buffer.concat(chunks,size),remainingHttpMs:()=>budgetMs-(performance.now()-start)});
     if(expired||performance.now()-start>=budgetMs)return reply(503);
     return result?.status===204&&result.body===''?reply(204):
       reply([400,401,405,413,422,503].includes(result?.status)?result.status:503);

@@ -17,3 +17,13 @@ test('saved comparison remains partial unless validated and linked prediction ex
  assert.equal(r.rows[0].margin,null);assert.equal(r.rows[0].profit,null);
  assert.equal(economicDecisionCoverage([order],[review],[]).rows[0].validatedCount,0);
 });
+
+test('block coverage preserves missing observations and does not promote partial comparison',()=>{
+ const order={id:'o',order_number:'O',channel:'direto',status:'concluido',deleted_at:null,total_value:100};
+ const review={id:'r',order_id:'o',prediction_snapshot_id:'p',status:'partial',created_at:'2026-11-02',observed_snapshot:{},comparison_snapshot:{economic:{blocks:{B4:{observedAmount:0},B5:{observedAmount:10,predictedAmount:9,delta:1,status:'validated'}}}}};
+ const p={id:'p',product_id:null,variant_id:null,marketplace:'direto',channel_account_id:null,effective_at:'2026-11-01',result_snapshot:{}};
+ const r=economicDecisionCoverage([order,{...order,id:'o2'}],[review],[p]);
+ assert.deepEqual(r.blockCoverage.find(x=>x.block==='B4'),{block:'B4',missing:1,partial:1,validated:0});
+ assert.deepEqual(r.blockCoverage.find(x=>x.block==='B5'),{block:'B5',missing:1,partial:0,validated:1});
+ assert.deepEqual(r.blockCoverage.find(x=>x.block==='B1'),{block:'B1',missing:2,partial:0,validated:0});
+});

@@ -34,5 +34,6 @@ export function economicDecisionCoverage(orders:EconomicOrderSource[],reviews:Ro
  const summarize=(group:typeof rows)=>({orders:group.length,withGross:group.filter(r=>r.gross!==null).length,recordedGross:group.some(r=>r.gross!==null)?group.reduce((s,r)=>s+(r.gross??0),0):null,reviewed:group.filter(r=>!!r.review).length,withPrediction:group.filter(r=>!!r.prediction).length,withObserved:group.filter(r=>r.observedCount>0).length,allDirectCompared:group.filter(r=>r.validatedCount===DIRECT.length).length});
  const channels=new Map<string,typeof rows>();
  for(const r of rows){const key=r.order.channel||'Sem canal informado';const group=channels.get(key)||[];group.push(r);channels.set(key,group);}
- return {rows,total:summarize(rows),channels:[...channels].sort(([a],[b])=>a.localeCompare(b)).map(([channel,group])=>({channel,...summarize(group)})),predictions:predictions.length,excludedReviews:[...byOrder.keys()].filter(id=>!eligible.some(o=>o.id===id)).length};
+ const blockCoverage=DIRECT.map(block=>({block,missing:rows.filter(r=>r.comparison.find(x=>x.block===block)?.status==='missing').length,partial:rows.filter(r=>r.comparison.find(x=>x.block===block)?.status==='partial').length,validated:rows.filter(r=>r.comparison.find(x=>x.block===block)?.status==='validated').length}));
+ return {rows,blockCoverage,total:summarize(rows),channels:[...channels].sort(([a],[b])=>a.localeCompare(b)).map(([channel,group])=>({channel,...summarize(group)})),predictions:predictions.length,excludedReviews:[...byOrder.keys()].filter(id=>!eligible.some(o=>o.id===id)).length};
 }

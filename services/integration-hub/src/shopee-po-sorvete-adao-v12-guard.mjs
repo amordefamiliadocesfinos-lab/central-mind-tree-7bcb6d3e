@@ -3,6 +3,11 @@ import { DU_PORTO_ADAO_ACCOUNT_ID, DU_PORTO_PRODUCT_ID, DU_PORTO_FLAVOR_VARIANTS
 // Compare exact physical composition of sealed 1 kg packets to known official model.
 export function duPortoPhysicalBlocker(item, components, scope, packCounts) {
   if (scope?.channelAccountId !== DU_PORTO_ADAO_ACCOUNT_ID) return 'du_porto_account_unverified';
+  return duPortoPackCompositionBlocker(item, components, packCounts);
+}
+
+// Shared exact-composition validator; account/model admission belongs to the caller.
+export function duPortoPackCompositionBlocker(item, components, packCounts) {
   const expected = new Map();
   packCounts.forEach((count, index) => {
     if (count > 0) expected.set(DU_PORTO_FLAVOR_VARIANTS[index], count * 1000);

@@ -1,0 +1,31 @@
+import {createServer} from 'vite';import {resolve} from 'node:path';import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {pathToFileURL} from 'node:url';import assert from 'node:assert/strict';
+const {chromium}=await import(pathToFileURL(process.env.CRM11_PLAYWRIGHT).href);
+const envDir=await mkdtemp(resolve(tmpdir(),'crm15-s2-'));
+const server=await createServer({configFile:false,root:process.cwd(),envDir,optimizeDeps:{entries:['tests/crm15_s2/index.html']},server:{host:'127.0.0.1',port:4181,strictPort:true},resolve:{alias:[{find:'@/integrations/supabase/client',replacement:resolve('tests/crm15_s2/client.ts')},{find:'./liveContext',replacement:resolve('tests/crm15_s2/live.ts')},{find:'@',replacement:resolve('src')}]},esbuild:{jsx:'automatic'}});
+let browser;
+try{
+ await server.listen();browser=await chromium.launch({headless:true});const context=await browser.newContext({viewport:{width:1100,height:900},serviceWorkers:'block'});
+ const outside=[],errors=[];await context.route('**/*',route=>{if(new URL(route.request().url()).origin==='http://127.0.0.1:4181')return route.continue();outside.push(route.request().url());return route.abort()});
+ const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));const btn=name=>page.getByRole('button',{name,exact:true});
+ const state=async(name)=>JSON.parse(await page.getByTestId(name).textContent());
+ const go=async(existing=false)=>{await page.goto('http://127.0.0.1:4181/tests/crm15_s2/'+(existing?'?existing=1':''));await btn(existing?'Revisar continuidade':'Preparar retomada').waitFor()};
+ const choose=async(name)=>{await page.getByRole('combobox',{name:'Responsável da tarefa'}).click();await page.getByRole('option',{name,exact:true}).click()};
+ await go();await btn('Preparar retomada').click();
+ assert.equal(await page.getByLabel('Data da próxima ação').inputValue(),'');assert.equal(await page.getByLabel('Horário da próxima ação').inputValue(),'');
+ assert.deepEqual(await state('writes'),[]);assert.equal(await page.getByTestId('active').textContent(),'true');
+ await btn('Rejeitar revisão / cancelar').click();assert.deepEqual(await state('writes'),[]);
+ console.log('PASS S2_UI_PREPARAR_E_REJEITAR_SEM_EFEITO');
+ await btn('Preparar retomada').click();await page.getByLabel('Data da próxima ação').fill('2099-12-05');await page.getByLabel('Horário da próxima ação').fill('14:30');await choose('Operador B');
+ await btn('Alterar contexto').click();await page.getByText('Contexto alterado ou leitura indisponível. Cancele e revise novamente; sua edição foi preservada.',{exact:true}).waitFor();
+ assert.equal(await btn('Confirmar continuidade').isDisabled(),true);assert.equal(await page.getByLabel('Horário da próxima ação').inputValue(),'14:30');assert.deepEqual(await state('writes'),[]);
+ console.log('PASS S2_UI_CONTEXTO_ALTERADO_PRESERVA_EDICAO');
+ await go();await btn('Preparar retomada').click();await page.getByLabel('Data da próxima ação').fill('2099-12-05');await page.getByLabel('Horário da próxima ação').fill('14:30');await choose('Operador B');await btn('Alterar fato no servidor').click();await btn('Confirmar continuidade').click();await page.waitForFunction(()=>!document.querySelector('input[type=time]')?.disabled);assert.deepEqual(await state('writes'),[]);
+ console.log('PASS S2_UI_FATO_NAO_CONFERIDO_ABSTEM');
+ await go();await btn('Preparar retomada').click();await page.getByLabel('Data da próxima ação').fill('2099-12-05');await page.getByLabel('Horário da próxima ação').fill('14:30');await choose('Operador B');assert.deepEqual(await state('writes'),[]);await btn('Confirmar continuidade').click();await page.getByText('Obrigação conferida',{exact:true}).waitFor();
+ assert.equal((await state('tasks')).length,1);assert.equal((await state('tasks'))[0].assigned_to,'user-b');assert.equal((await state('writes')).filter(x=>x.table==='tasks'&&x.kind==='insert').length,1);
+ console.log('PASS S2_UI_CONFIRMACAO_HUMANA_E_READBACK');
+ await go(true);await btn('Revisar continuidade').click();await choose('Operador B');assert.deepEqual(await state('writes'),[]);await btn('Confirmar continuidade').click();await page.getByText('Obrigação conferida',{exact:true}).waitFor();
+ assert.equal((await state('tasks'))[0].id,'official');assert.equal((await state('tasks'))[0].status,'andamento');assert.equal((await state('tasks'))[0].assigned_to,'user-b');assert.equal((await state('writes')).filter(x=>x.table==='tasks'&&x.kind==='insert').length,0);
+ console.log('PASS S2_UI_REUTILIZA_TAREFA_EXISTENTE');
+ assert.deepEqual(outside,[]);assert.deepEqual(errors,[]);console.log('PASS S2_UI_ZERO_REDE_EXTERNA');
+}finally{await browser?.close();await server.close();await rm(envDir,{recursive:true,force:true})}

@@ -58,6 +58,26 @@ async function run() {
     invoke: async () => ({ suggested_reply: 'Bom dia! Como posso ajudar?' }),
   });
   assert(normal.reply?.includes('Bom dia'), 'resposta normal preservada');
+  // Combined price and explicitly requested Pix: preserve both needs without
+  // turning the suggestion into a confirmed purchase or a payment instruction.
+  const mixed = ctx([inbound('Quanto custa a trufa de 30g?'), inbound('Me manda a chave Pix')]);
+  let officialReads = 0;
+  const mixedOptions = {
+    priceLookup: async () => 'Trufa 30g: R$ 2,00 por unidade',
+    knowledgeFetcher: async () => {
+      officialReads++;
+      return [{ id: 'test-pix', question: 'Qual é o PIX?', answer: 'PIX: exemplo@invalid.test', category: 'Pagamento', keywords: ['pix'], platformId: null }];
+    },
+    invoke: async () => { throw Error('modelo não deve ser chamado'); },
+  };
+  const combined = await suggestCrmReplyFromContext(mixed, mixedOptions);
+  assert(combined.reply?.includes('R$ 2,00') && combined.reply.includes('exemplo@invalid.test') && combined.reply.includes('Antes de efetuar o pagamento') && officialReads === 1, 'preço e Pix explícito preservados com fonte oficial');
+  const noOfficial = await suggestCrmReplyFromContext(mixed, {...mixedOptions, knowledgeFetcher: async()=>[]});
+  assert(noOfficial.reply?.includes('R$ 2,00') && noOfficial.reply.includes('conferir os dados oficiais') && !noOfficial.reply.includes('@'), 'fonte Pix ausente preserva preço sem inventar chave');
+  const priceOnly = await suggestCrmReplyFromContext(ctx([inbound('Qual o valor no Pix da trufa de 30g?')]), mixedOptions);
+  assert(priceOnly.reply?.includes('R$ 2,00') && !priceOnly.reply.includes('exemplo@invalid.test') && officialReads === 1, 'preço no Pix não solicita chave');
+  const negotiated = await suggestCrmReplyFromContext(ctx([outbound('Trufas: R$ 2,50'), inbound('Qual o valor combinado da trufa 30g? Me manda a chave Pix')]), mixedOptions);
+  assert(negotiated.reply === null && negotiated.reason.includes('Pix') && officialReads === 1, 'valor negociado preservado e necessidade Pix sinalizada sem chave');
   console.log('crmPaymentSafety.test: OK');
 }
 await run();

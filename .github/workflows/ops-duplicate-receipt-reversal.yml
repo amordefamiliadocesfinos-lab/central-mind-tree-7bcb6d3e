@@ -1,0 +1,33 @@
+name: Operations duplicate receipt reversal
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'drizzle/migrations/0037_ops_duplicate_received_purchase_reversal.sql'
+      - 'supabase/tests/ops_duplicate_received_purchase_reversal_disposable.sql'
+      - '.github/workflows/ops-duplicate-receipt-reversal.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: localtest
+          POSTGRES_DB: ops_disposable
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise canonical reversal on disposable database
+        env:
+          PGPASSWORD: localtest
+        run: psql -X -h localhost -U postgres -d ops_disposable -v ON_ERROR_STOP=1 -f supabase/tests/ops_duplicate_received_purchase_reversal_disposable.sql

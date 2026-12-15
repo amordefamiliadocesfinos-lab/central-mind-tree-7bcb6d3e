@@ -1,3 +1,5 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
+import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -207,11 +209,11 @@ export function BottleneckCard() {
   const load = useCallback(async () => {
     const today = format(new Date(), 'yyyy-MM-dd');
     const [accounts, orders, productionOrders, tasks, entries] = await Promise.all([
-      supabase.from('financial_accounts').select('current_balance').eq('is_active', true),
+      scopeBusinessQuery(supabase.from('financial_accounts').select('current_balance')).eq('is_active', true),
       supabase.from('orders').select('id, operational_status, created_at').is('deleted_at', null).gte('created_at', OPERATIONAL_START_DATE),
       supabase.from('production_orders').select('id, status, created_at').gte('created_at', OPERATIONAL_START_DATE),
       supabase.from('tasks').select('id, status, due_date').is('deleted_at', null),
-      supabase.from('financial_entries').select('type, value, value_paid, due_date, payment_date'),
+      scopeBusinessQuery(supabase.from('financial_entries').select('type, value, value_paid, value_supplier_credit, value_historical_settlement, due_date, payment_date')),
     ]);
 
     const cashBalance = (accounts.data || []).reduce((s, a: any) => s + (Number(a.current_balance) || 0), 0);
@@ -232,8 +234,8 @@ export function BottleneckCard() {
 
     const receivablesLate = (entries.data || [])
       .filter((e: any) => e.type === 'receber' && !e.payment_date && inPeriod(e.due_date) && e.due_date < today
-        && ((Number(e.value) || 0) - (Number(e.value_paid) || 0)) > 0.009)
-      .reduce((s, e: any) => s + ((Number(e.value) || 0) - (Number(e.value_paid) || 0)), 0);
+        && remainingPrincipal(e) > 0.009)
+      .reduce((s, e: any) => s + remainingPrincipal(e), 0);
 
     setBottleneck(
       pickBottleneck({ cashBalance, salesMonth: 0, productionPending, ordersPending, tasksLate, lowStockCount, receivablesLate })

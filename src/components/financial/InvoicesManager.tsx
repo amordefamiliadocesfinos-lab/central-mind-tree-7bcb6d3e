@@ -22,7 +22,7 @@ import {
 } from '@/lib/invoiceValidation';
 import { InvoiceValidationDialog } from './InvoiceValidationDialog';
 import { IssuedInvoiceDetails, type IssuedInvoice } from './IssuedInvoiceDetails';
-import { syncInvoiceIssued, buildSyncSummary } from '@/lib/invoiceSync';
+import { isFiscalDraftStatus } from '@/lib/invoiceValidation';
 
 type InvoiceType = 'NFe' | 'NFCe' | 'NFSe';
 type InvoiceStatus = 'pendente' | 'pronta' | 'emitida' | 'cancelada';
@@ -60,8 +60,8 @@ interface OrderOption {
 const STATUS_CONFIG: Record<InvoiceStatus, { label: string; className: string }> = {
   pendente: { label: 'Pendente', className: 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30' },
   pronta: { label: 'Pronta para emitir', className: 'bg-blue-500/15 text-blue-700 dark:text-blue-400 border-blue-500/30' },
-  emitida: { label: 'Emitida', className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' },
-  cancelada: { label: 'Cancelada', className: 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30' },
+  emitida: { label: 'Emitida (registro local)', className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30' },
+  cancelada: { label: 'Cancelada (registro local)', className: 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30' },
 };
 
 const TYPE_LABEL: Record<InvoiceType, string> = {
@@ -214,6 +214,9 @@ export function InvoicesManager() {
   };
 
   const save = async () => {
+    if (!isFiscalDraftStatus(form.status) || (editing && !isFiscalDraftStatus(editing.status))) {
+      toast({title:'Somente rascunhos podem ser editados localmente',variant:'destructive'});return;
+    }
     if (!form.value || Number(form.value) <= 0) {
       toast({ title: 'Informe o valor da nota', variant: 'destructive' });
       return;
@@ -230,7 +233,7 @@ export function InvoicesManager() {
       notes: form.notes || null,
     };
     const res = editing
-      ? await supabase.from('invoices').update(payload).eq('id', editing.id)
+      ? await supabase.from('invoices').update(payload).eq('id', editing.id).in('status',['pendente','pronta']).select('id').single()
       : await supabase.from('invoices').insert(payload);
     if (res.error) {
       toast({ title: 'Erro ao salvar', description: res.error.message, variant: 'destructive' });
@@ -291,70 +294,9 @@ export function InvoicesManager() {
     setValidationOpen(true);
   };
 
-  /** Confirma emissão após validação aprovada */
-  const confirmIssue = async () => {
-    if (!pendingIssueInvoice) return;
-    const inv = pendingIssueInvoice;
-    setIssuingId(inv.id);
-    const number = inv.invoice_number || `${inv.invoice_type}-${Date.now().toString().slice(-8)}`;
-    const accessKey = `${Math.floor(Math.random() * 1e44).toString().padStart(44, '0')}`;
-    const { error } = await supabase
-      .from('invoices')
-      .update({
-        status: 'emitida',
-        invoice_number: number,
-        access_key: accessKey,
-        issue_date: new Date().toISOString().slice(0, 10),
-      })
-      .eq('id', inv.id);
-    setIssuingId(null);
-    setValidationOpen(false);
-    setPendingIssueInvoice(null);
-    setValidationResult(null);
-    if (error) {
-      toast({ title: 'Erro ao emitir', description: error.message, variant: 'destructive' });
-      return;
-    }
-    toast({ title: '✅ Nota emitida', description: `Número: ${number}` });
-
-    // 🔄 Sincronização automática: Pedido → Faturado, Financeiro → Receita confirmada,
-    // CRM → Pedido concluído, Timeline → Nota fiscal emitida
-    const issueDate = new Date().toISOString().slice(0, 10);
-    try {
-      const sync = await syncInvoiceIssued({
-        invoiceId: inv.id,
-        invoiceNumber: number,
-        invoiceType: inv.invoice_type,
-        accessKey,
-        issueDate,
-        value: Number(inv.value),
-        orderId: inv.order_id,
-        contactId: inv.contact_id,
-        customerName: inv.customer_name,
-      });
-      if (sync.errors.length === 0) {
-        toast({ title: '🔄 Sistema sincronizado', description: buildSyncSummary(sync) });
-      } else {
-        toast({
-          title: '⚠ Sincronização parcial',
-          description: sync.errors.join(' · '),
-          variant: 'destructive',
-        });
-      }
-    } catch (e: any) {
-      toast({ title: 'Erro na sincronização', description: e?.message || 'Erro inesperado', variant: 'destructive' });
-    }
-
-    // Abrir o painel de detalhes pós-emissão automaticamente
-    setDetailsInvoice({
-      ...inv,
-      status: 'emitida',
-      invoice_number: number,
-      access_key: accessKey,
-      issue_date: issueDate,
-    } as any);
-    setDetailsOpen(true);
-    load();
+  // Local validation is not fiscal authorization. No synthetic key, status or downstream effects.
+  const confirmIssue = () => {
+    toast({title:'Emissão fiscal indisponível',description:'A autorização pelo provedor fiscal ainda não está conectada. Nenhuma nota foi emitida.',variant:'destructive'});
   };
 
   /** Navega para a área correta para corrigir o problema */
@@ -370,28 +312,16 @@ export function InvoicesManager() {
     }
   };
 
-  const cancelInvoice = async (inv: Invoice) => {
-    const reason = window.prompt('Motivo do cancelamento:');
-    if (!reason) return;
-    const { error } = await supabase
-      .from('invoices')
-      .update({
-        status: 'cancelada',
-        cancellation_reason: reason,
-        cancelled_at: new Date().toISOString(),
-      })
-      .eq('id', inv.id);
-    if (error) {
-      toast({ title: 'Erro ao cancelar', description: error.message, variant: 'destructive' });
-      return;
-    }
-    toast({ title: 'Nota cancelada' });
-    load();
+  const cancelInvoice = (_inv: Invoice) => {
+    toast({title:'Cancelamento fiscal indisponível',description:'Exige confirmação do provedor fiscal. O registro original foi preservado.',variant:'destructive'});
   };
 
   const removeInvoice = async (inv: Invoice) => {
+    if (!isFiscalDraftStatus(inv.status) || inv.access_key || inv.pdf_url || inv.xml_url || inv.issue_date) {
+      toast({title:'Documento preservado',description:'Somente rascunhos sem evidência fiscal podem ser removidos.',variant:'destructive'});return;
+    }
     if (!window.confirm('Remover esta nota? Esta ação não pode ser desfeita.')) return;
-    const { error } = await supabase.from('invoices').delete().eq('id', inv.id);
+    const { error } = await supabase.from('invoices').delete().eq('id', inv.id).in('status',['pendente','pronta']).is('access_key',null).is('pdf_url',null).is('xml_url',null).is('issue_date',null).select('id').single();
     if (error) {
       toast({ title: 'Erro ao remover', description: error.message, variant: 'destructive' });
       return;
@@ -412,18 +342,19 @@ export function InvoicesManager() {
             </CardTitle>
             <Button onClick={openNew} className="gap-2">
               <Send className="h-4 w-4" />
-              Emitir Nota Fiscal
+              Preparar Nota Fiscal
             </Button>
           </div>
         </CardHeader>
         <CardContent>
+          <p role="status" className="mb-3 text-sm text-muted-foreground">Pré-validação e rascunhos locais. Emissão e cancelamento oficiais dependem de autorização do provedor fiscal; status históricos locais não comprovam autorização.</p>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {[
               { key: 'total', label: 'Total', value: counts.total, color: 'text-foreground' },
               { key: 'pendente', label: 'Pendentes', value: counts.pendente, color: 'text-amber-600' },
               { key: 'pronta', label: 'Prontas', value: counts.pronta, color: 'text-blue-600' },
-              { key: 'emitida', label: 'Emitidas', value: counts.emitida, color: 'text-emerald-600' },
-              { key: 'cancelada', label: 'Canceladas', value: counts.cancelada, color: 'text-red-600' },
+              { key: 'emitida', label: 'Status emitida', value: counts.emitida, color: 'text-emerald-600' },
+              { key: 'cancelada', label: 'Status cancelada', value: counts.cancelada, color: 'text-red-600' },
             ].map((s) => (
               <button
                 key={s.key}
@@ -521,7 +452,7 @@ export function InvoicesManager() {
                         onClick={() =>
                           inv.status === 'emitida'
                             ? (setDetailsInvoice(inv as any), setDetailsOpen(true))
-                            : openEdit(inv)
+                            : isFiscalDraftStatus(inv.status) ? openEdit(inv) : undefined
                         }
                       >
                         <TableCell className="font-mono text-xs">
@@ -552,7 +483,7 @@ export function InvoicesManager() {
                                 className="gap-1 h-8"
                               >
                                 <Send className="h-3 w-3" />
-                                Emitir
+                                Pré-validar
                               </Button>
                             )}
                             {inv.status === 'emitida' && (
@@ -614,6 +545,7 @@ export function InvoicesManager() {
                             <Button
                               size="icon"
                               variant="ghost"
+                              disabled={!isFiscalDraftStatus(inv.status)||!!(inv.access_key||inv.pdf_url||inv.xml_url||inv.issue_date)}
                               onClick={() => removeInvoice(inv)}
                               className="h-8 w-8 text-muted-foreground hover:text-red-600"
                             >
@@ -657,8 +589,6 @@ export function InvoicesManager() {
                   <SelectContent>
                     <SelectItem value="pendente">Pendente</SelectItem>
                     <SelectItem value="pronta">Pronta para emitir</SelectItem>
-                    <SelectItem value="emitida">Emitida</SelectItem>
-                    <SelectItem value="cancelada">Cancelada</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

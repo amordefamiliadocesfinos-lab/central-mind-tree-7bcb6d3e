@@ -1,3 +1,6 @@
+import {SupplierCreditDialog} from './SupplierCreditDialog';
+import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
+import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
 import {toast} from 'sonner';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
@@ -45,6 +48,7 @@ interface FinancialEntriesListProps {
   onDeleteEntry: (id: string) => Promise<void>;
   onRegisterPayment: (id: string, value: number, accountId?: string, notes?: string, paymentDate?: string) => Promise<void>;
   onConciliate: (id: string) => Promise<void>;
+  onRefreshEntries?:()=>void;
   onExport: () => void;
   statusFilter: EntryStatus | 'all';
   onStatusFilterChange: (status: EntryStatus | 'all') => void;
@@ -79,6 +83,7 @@ export function FinancialEntriesList({
   onDeleteEntry,
   onRegisterPayment,
   onConciliate,
+  onRefreshEntries,
   onExport,
   statusFilter,
   onStatusFilterChange,
@@ -90,6 +95,8 @@ export function FinancialEntriesList({
   const isMobile = useIsMobile();
   const [formOpen, setFormOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<FinancialEntry | undefined>();
+  const [creditEntry,setCreditEntry]=useState<FinancialEntry|null>(null);
+  const [historyEntry,setHistoryEntry]=useState<FinancialEntry|null>(null);
   const [paymentEntry, setPaymentEntry] = useState<FinancialEntry | undefined>();
   const [advancedPaymentEntries, setAdvancedPaymentEntries] = useState<FinancialEntry[]>([]);
   const [isPartialPayment, setIsPartialPayment] = useState(false);
@@ -215,7 +222,7 @@ export function FinancialEntriesList({
 
   // Summary
   const summary = useMemo(() => {
-    const total = filteredEntries.reduce((sum, e) => sum + (e.value - e.value_paid), 0);
+    const total = filteredEntries.reduce((sum, e) => sum + remainingPrincipal(e), 0);
     
     // Calculate selected items summary
     const selectedItems = filteredEntries.filter(e => selectedIds.includes(e.id));
@@ -246,7 +253,7 @@ export function FinancialEntriesList({
   const handleBatchPayment = async () => {
     const selected = filteredEntries.filter(e => selectedIds.includes(e.id) && getEntryStatus(e) !== 'pago');
     for (const entry of selected) {
-      await onRegisterPayment(entry.id, entry.value - entry.value_paid);
+      await onRegisterPayment(entry.id, remainingPrincipal(entry));
     }
     setSelectedIds([]);
   };
@@ -325,7 +332,7 @@ export function FinancialEntriesList({
 
   const handleUnifiedSave = async (data: any) => {
     if (editingEntry) {
-      const remaining=remainingCents(data.value??editingEntry.value,editingEntry.value_paid);
+      const remaining=remainingCents(data.value??editingEntry.value,settledPrincipal(editingEntry));
       if(data.saveAndPay&&(remaining===null||remaining===0))throw new Error('Saldo não permite baixa integral; confira a integridade financeira.');
       await onUpdateEntry(editingEntry.id, data);
       if (data.saveAndPay && remaining!==null) await onRegisterPayment(editingEntry.id,remaining/100,data.account_id);
@@ -702,8 +709,10 @@ export function FinancialEntriesList({
                         </TableCell>
                         <TableCell>
                           <Badge className={cn("text-xs", statusColors[status])}>
-                            {getStatusLabel(status)}
+                            {Number(entry.value_historical_settlement??0)>0?'Quitada por histórico':supplierCredit(entry)>0?'Liquidada por crédito':getStatusLabel(status)}
                           </Badge>
+                          {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">Quitação histórica · sem nova movimentação</p>}
+                          {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
                           {entry.is_conciliated && (
                             <span className="ml-1 text-muted-foreground">🔄</span>
                           )}
@@ -734,7 +743,9 @@ export function FinancialEntriesList({
                                   </DropdownMenuItem>
                                 </>
                               )}
-                              {status === 'pago' && !entry.is_conciliated && (
+                              {onRefreshEntries&&(canRecognizeHistoricalPurchase(entry)||Number(entry.value_historical_settlement??0)>0)&&<DropdownMenuItem onClick={()=>setHistoryEntry(entry)}>{Number(entry.value_historical_settlement??0)>0?'Reverter quitação histórica':'Regularizar quitação histórica'}</DropdownMenuItem>}
+                              {status!=='pago'&&entry.type==='pagar'&&entry.purchase_order_id&&onRefreshEntries&&<DropdownMenuItem onClick={()=>setCreditEntry(entry)}>Compensar crédito do fornecedor</DropdownMenuItem>}
+                              {status === 'pago' && !entry.is_conciliated && !Number(entry.value_historical_settlement??0) && (
                                 <DropdownMenuItem onClick={() => onConciliate(entry.id)}>
                                   <CheckCircle className="mr-2 h-4 w-4" />
                                   Conciliar
@@ -1065,6 +1076,8 @@ export function FinancialEntriesList({
         </DialogContent>
       </Dialog>
 
+      {historyEntry&&<HistoricalPurchaseSettlementDialog entry={historyEntry} onClose={()=>setHistoryEntry(null)} onApplied={()=>onRefreshEntries?.()}/>}
+      {creditEntry&&<SupplierCreditDialog entry={creditEntry} onClose={()=>setCreditEntry(null)} onApplied={()=>onRefreshEntries?.()}/>}
       {paymentEntry && (
         <PaymentDialog
           open={!!paymentEntry}

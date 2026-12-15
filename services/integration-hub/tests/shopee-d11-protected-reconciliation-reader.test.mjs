@@ -29,8 +29,8 @@ function fixture(){
    now:()=>NOW,readPolicy:async()=>({ok:f.policy,profile:{account:A,revision:f.revision,partner:2047685,shop:123,
     action:'intake',history_cutoff:NOW/1000-3600,expires_at:iso(NOW+60000)}}),
    checkLease:async()=>({ok:f.valid}),
-   readAccount:async()=>({account:{id:A,name:'SYNTHETIC'}}),
-   readMappings:async()=>({mappings:[{id:'m1'}]}),attachPhysical:async(_core,mappings)=>({mappings}),
+   readAccount:async()=>{f.calls.push('account');return {account:{id:A,name:'SYNTHETIC'}};},
+   readMappings:async()=>{f.calls.push('catalog');return {mappings:[{id:'m1'}]};},attachPhysical:async(_core,mappings)=>{f.calls.push('physical');return {mappings};},
    verifyOrder:async(_core,payload)=>{f.calls.push('verify');return {ok:true,status:'verified_existing',channel_account_id:A,order_number:payload.order_number,order_id:I};}
  });
  return f;
@@ -94,4 +94,32 @@ test('D11 reader refuses a different receipt even when order and content are ide
  assert.equal(r.ok,true);assert.equal(r.observationId,I);
  f.observationId=A;
  assert.equal((await r.readExistingBatch(batch)).ok,false);
+});
+
+test('R1.10 verify-only does not load or serve a second mapping catalog',async()=>{
+ const f=fixture(),r=await f.run({...scope,expectedObservationId:I,verificationOnly:true});
+ assert.equal(r.ok,true);
+ assert.equal((await r.readExistingBatch(batch)).ok,false);
+ assert.equal((await r.verifyCanonicalOrder(projection)).order_id,I);
+ assert.equal((await r.verifyCanonicalOrder(projection)).ok,false);
+ assert.equal(f.calls.filter(x=>['account','catalog','physical'].includes(x)).length,0);
+ assert.equal(f.calls.filter(x=>x==='verify').length,1);
+});
+test('R1.10 verify-only preserves receipt, lease, candidate and scope checks',async()=>{
+ for(const alter of [f=>f.valid=false,f=>f.policy=false,f=>f.observationId=A,f=>f.noReceipt=true,f=>f.queue.state='blocked',f=>f.state.lease_id=I,f=>f.rows[0].payload_hash='b'.repeat(64)]){
+  const f=fixture(),r=await f.run({...scope,expectedObservationId:I,verificationOnly:true});
+  assert.equal(r.ok,true);alter(f);
+  assert.equal((await r.verifyCanonicalOrder(projection)).ok,false);
+  assert.equal(f.calls.includes('verify'),false);
+ }
+ const f=fixture(),r=await f.run({...scope,expectedObservationId:I,verificationOnly:true});
+ assert.equal((await r.verifyCanonicalOrder({...projection,channel_account_id:I})).ok,false);
+ assert.equal((await r.verifyCanonicalOrder({...projection,order_number:'OTHERORDER1'})).ok,false);
+ assert.equal(f.calls.includes('verify'),false);
+});
+test('R1.10 normal read still loads account, mappings and physical evidence',async()=>{
+ const f=fixture(),r=await f.run(scope);
+ assert.equal(r.ok,true);
+ assert.equal((await r.readExistingBatch(batch)).ok,true);
+ assert.deepEqual(f.calls.filter(x=>['account','catalog','physical'].includes(x)),['account','catalog','physical']);
 });

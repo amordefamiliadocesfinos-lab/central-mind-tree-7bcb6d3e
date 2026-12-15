@@ -10,7 +10,6 @@ import { Input } from '@/components/ui/input';
 // No privileged client, token export, direct policy insert or simulated session.
 type Account = { id: string; name: string; mode?: 'legacy' | 'transitioning' | 'd11' | 'unknown'; policy_revision?: number | null; fiscal_mode?: string | null };
 const legacy = new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b', 'b4027369-5abf-4ac1-ab24-862334fae892']);
-const evidencePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/#-]{0,299}$/;
 const localMinute = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -26,8 +25,6 @@ export function ShopeeCyclePolicyControl() {
   const [revision, setRevision] = useState('0');
   const [operation, setOperation] = useState<'configure' | 'pause'>('configure');
   const [cutoff, setCutoff] = useState(localMinute);
-  const [days, setDays] = useState('29');
-  const [evidence, setEvidence] = useState('');
   const [fiscal, setFiscal] = useState('cpf_no_invoice_step');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,26 +75,26 @@ export function ShopeeCyclePolicyControl() {
 
   async function submit() {
     if (!admin || lock.current || uncertain || !confirmed || !selected || (selected.mode !== undefined && selected.mode !== 'd11' && selected.mode !== 'transitioning')) return;
-    const expected = Number(revision), duration = Number(days);
+    const expected = Number(revision);
     const boundary = Math.floor(new Date(cutoff).getTime() / 1000);
     const now = Date.now();
-    if (!revision.trim() || !Number.isSafeInteger(expected) || expected < 0 || !evidencePattern.test(evidence)
+    if (!revision.trim() || !Number.isSafeInteger(expected) || expected < 0
         || (operation === 'pause' && expected < 1)
         || (operation === 'configure' && (!Number.isSafeInteger(boundary) || boundary <= 0 || boundary > Math.floor(now / 1000)
-          || !Number.isSafeInteger(duration) || duration < 1 || duration > 29
           || !['cpf_no_invoice_step', 'pj_shopee_issuer'].includes(fiscal)))) {
-      setNotice('Revise a revisão esperada, data de corte, vigência e referência de evidência.');
+      setNotice('Confira a conta, o perfil fiscal e a data de corte.');
       return;
     }
     lock.current = true; setBusy(true); setConfirmed(false);
     const request = crypto.randomUUID();
+    const evidence = `SHO-D11/${operation}/${request}`;
     let dispatched = false;
     try {
       await requireSession();
       const config = operation === 'pause' ? null : {
         capabilities: { discover: true, intake: true, ship: true, label: true, refresh: true },
         page_size: 5, max_actions_per_cycle: 1, work_budget_ms: 48000,
-        history_cutoff: boundary, expires_at: new Date(now + duration * 86400000).toISOString(),
+        history_cutoff: boundary, expires_at: 'infinity',
         fiscal_mode: fiscal, shipping_mode: 'simple_dropoff',
         shipping_evidence_ref: evidence, document_type: 'NORMAL_AIR_WAYBILL',
       };
@@ -138,7 +135,7 @@ export function ShopeeCyclePolicyControl() {
             <Button type="button" variant="outline" onClick={() => void load()} disabled={busy || uncertain}>Conferir contas Shopee</Button>
             <label className="block">Conta
               <select className="mt-1 w-full rounded-md border bg-background p-2" value={account} disabled={busy || uncertain}
-                onChange={e => { const a = accounts.find(x => x.id === e.target.value); setAccount(e.target.value); setRevision(String(a?.policy_revision ?? 0)); setFiscal(a?.fiscal_mode === 'pj_shopee_issuer' ? 'pj_shopee_issuer' : a?.fiscal_mode === 'cpf_no_invoice_step' ? 'cpf_no_invoice_step' : ''); setEvidence(''); setConfirmed(false); }}>
+                onChange={e => { const a = accounts.find(x => x.id === e.target.value); setAccount(e.target.value); setRevision(String(a?.policy_revision ?? 0)); setFiscal(a?.fiscal_mode === 'pj_shopee_issuer' ? 'pj_shopee_issuer' : a?.fiscal_mode === 'cpf_no_invoice_step' ? 'cpf_no_invoice_step' : ''); setConfirmed(false); }}>
                 <option value="">Selecione</option>
                 {accounts.map(a => <option key={a.id} value={a.id} disabled={a.mode === 'legacy' || a.mode === 'unknown'}>{a.name}{a.mode === 'legacy' ? ' — legado' : a.mode === 'unknown' ? ' — não confirmado' : a.mode === 'transitioning' ? ' — em transição' : ''}</option>)}
               </select>
@@ -157,9 +154,7 @@ export function ShopeeCyclePolicyControl() {
               <label className="block">Não processar pedidos criados até esta data/hora (hora local)
                 <Input type="datetime-local" value={cutoff} disabled={busy || uncertain} onChange={e => { setCutoff(e.target.value); setConfirmed(false); }} />
               </label>
-              <label className="block">Vigência (1 a 29 dias)
-                <Input type="number" min={1} max={29} step={1} value={days} disabled={busy || uncertain} onChange={e => { setDays(e.target.value); setConfirmed(false); }} />
-              </label>
+              <p>Vigência permanente até pausa ou desativação. A autorização da Shopee deve permanecer válida.</p>
               <label className="block">Perfil fiscal comprovado
                 <select className="mt-1 w-full rounded-md border bg-background p-2" value={fiscal} disabled={busy || uncertain} onChange={e => { setFiscal(e.target.value); setConfirmed(false); }}>
                   <option value="">Selecione o perfil comprovado</option>
@@ -169,9 +164,7 @@ export function ShopeeCyclePolicyControl() {
               </label>
               <p>Descoberta, importação, envio por postagem simples, etiqueta oficial e renovação OAuth. Até 5 pedidos por página, 1 claim externo por rodada, orçamento de 48s.</p>
             </>}
-            <label className="block">Referência da decisão / evidência
-              <Input value={evidence} maxLength={300} disabled={busy || uncertain} onChange={e => { setEvidence(e.target.value); setConfirmed(false); }} placeholder="URL do checkpoint homologado" />
-            </label>
+            <p className="text-muted-foreground">O protocolo da decisão será gerado automaticamente.</p>
             <label className="flex items-start gap-2">
               <input type="checkbox" checked={confirmed} disabled={busy || uncertain || !account} onChange={e => setConfirmed(e.target.checked)} />
               Confirmo esta decisão para a conta selecionada, com as condições exibidas.

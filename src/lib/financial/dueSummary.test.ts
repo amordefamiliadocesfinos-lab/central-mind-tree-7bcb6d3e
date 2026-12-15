@@ -14,3 +14,7 @@ test('invalid dates and incompatible rows are errors, not zero summaries',()=>{
  assert.throws(()=>summarizeDuePeriod([row,row],'2026-11-01','2026-11-30'));
  assert.throws(()=>summarizeDuePeriod([{...row,value:'bad'}],'2026-11-01','2026-11-30'));
 });
+
+test('compensated supplier payable has zero open principal, preserves actual paid cash',()=>{const s=summarizeDuePeriod([{id:'ivoti',type:'pagar',value:'1471.60',value_paid:'962.20',value_supplier_credit:'509.40',due_date:'2026-12-08'}],'2026-12-01','2026-12-31');assert.equal(s.pagar_pago,962.20);assert.equal(s.pagar_credito_fornecedor,509.40);assert.equal(s.pagar_aberto,0);});
+
+test('historical settlement removes open principal without changing cash paid',()=>{const s=summarizeDuePeriod([{id:'historical',type:'pagar',value:'528.88',value_paid:'0',value_historical_settlement:'528.88',due_date:'2026-11-17'}],'2026-11-01','2026-11-30');assert.equal(s.pagar_pago,0);assert.equal(s.pagar_aberto,0);assert.equal(s.pagar_quitacao_historica,528.88);});
