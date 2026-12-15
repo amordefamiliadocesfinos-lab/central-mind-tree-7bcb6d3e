@@ -287,6 +287,16 @@ test('CRM approximate suggestions preserve numeric tokens and require corroborat
 
  test('R10 scopes contact reads without dropping old contacts or implying a conversation exists',()=>{const ids=Array.from({length:121},(_,i)=>String(i));assert.deepEqual(crmContactReadBatches([...ids,'1']).flat(),ids);assert.deepEqual(crmContactReadBatches(ids).map(a=>a.length),[50,50,21]);const row={conversation_id:'',last_inbound_at:null,last_outbound_at:null,last_summary:null,channel:null,platform_name:null};assert.equal(crmConversationSearchLabel(row),'Cadastro sem conversa localizada');assert.equal(crmConversationSearchLabel({...row,conversation_id:'c',channel:'whatsapp',last_inbound_at:'2026-12-08'}),'whatsapp · Histórico disponível')});
 
+test('CRM20 C2 preserves explicit card charge separately from commercial amounts',()=>{
+ const receipt=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Comprovante de pagamento',hints:[
+ {label:'Total cobrado no cartão',value:'R$ 208,45',page:1,line:2,source:'ocr'},
+ {label:'Parcelamento declarado',value:'3x',page:1,line:2,source:'ocr'},
+ {label:'Data/hora declarada',value:'14/12/2026 19:47',page:1,line:6,source:'ocr'}]});
+ assert.ok(receipt);
+ assert.deepEqual(structureCrmDocumentFields(receipt).find(g=>g.id==='amounts')?.fields.map(f=>f.label),['Total cobrado no cartão','Parcelamento declarado']);
+ assert.equal(receipt.fields.some(f=>f.label==='Valor declarado no comprovante'),false);
+});
+
 test('CRM20 C3: reviewed receipt transfers only explicit scoped method and literal references',()=>{
  const hint=(label:string,value:string,line:number)=>({label,value,page:1,line,source:'ocr'});
  const receipt=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Comprovante de pagamento',hints:[hint('Valor declarado no comprovante','R$ 149,90',2),hint('Data/hora declarada','14/12/2026 15:40',3),hint('Descrição no comprovante','Pix Enviado',4)]});
