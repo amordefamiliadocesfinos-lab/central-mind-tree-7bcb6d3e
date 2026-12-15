@@ -554,6 +554,13 @@
       "when": 1797029241509,
       "tag": "0078_sho_f12_recuperacao_evidencia_externa",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797029241510,
+      "tag": "0079_fin_mc_personal_catalog",
+      "breakpoints": true
     }
   ]
 }
