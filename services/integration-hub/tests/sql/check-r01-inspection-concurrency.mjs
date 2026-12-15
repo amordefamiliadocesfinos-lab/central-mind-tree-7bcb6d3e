@@ -44,5 +44,28 @@ await race('r01_queue_reader',queue('blocked'));
 query(queue('pending'));
 await race('r01_lease_reader',"UPDATE public.shopee_cycle_state SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE channel_account_id='"+a+"'");
 query("UPDATE public.shopee_cycle_state SET lease_expires_at=clock_timestamp()+interval '60 seconds' WHERE channel_account_id='"+a+"'");
+// Inject a deterministic pause INSIDE the exact candidate, immediately
+// after the observation RPC, to expose a stale queue return. Test-only
+// instrumentation: never shipped, original function restored afterwards.
+const original=query("SELECT pg_get_functiondef('public.r01_inspection_candidate(uuid,uuid,integer)'::regprocedure)");
+const needle=" e:=public.read_shopee_cycle_observation(a,l,rev,'intake');";
+assert.ok(original.includes(needle));
+const instrumented=original.replace(needle,needle+"\n PERFORM pg_catalog.pg_sleep(3);");
+query(instrumented);
+refresh();
+const inside=exec('psql',[...flags,'-c','SET ROLE service_role','-c',candidate],{env:{...process.env,PGAPPNAME:'r01_inside_reader'}});
+try{
+ await waitSleeping('r01_inside_reader');
+ query(queue('blocked'));
+ const {stdout}=await inside;
+ // Baseline diagnostic: a queue mutation after receipt validation is not
+ // covered by the final lease-only check. Report it, do not claim atomicity.
+ assert.equal(stdout.trim(),'t','expected baseline stale-queue exposure');
+ console.log('SHO_F12_R01_INTRACALL_STALE_QUEUE_REPRODUCED');
+}finally{
+ await inside.catch(()=>{});
+ query(original);
+ query(queue('pending'));
+}
 await race('r01_policy_reader',"SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',false); SET ROLE authenticated; SELECT public.append_shopee_cycle_policy_revision('"+a+"',2,gen_random_uuid(),'pause',NULL,'fixture/r01-pause')");
 console.log('SHO_F12_R01_INDEPENDENT_SESSIONS_PASS: blocked candidate, expired lease and policy pause rejected at next inspection');
