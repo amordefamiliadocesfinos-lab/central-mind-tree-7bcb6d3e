@@ -330,8 +330,9 @@ function BusinessFinanceiro() {
         </Tabs>
 
         {/* FIN-UX05.2: ferramentas tradicionais acessíveis após o painel visual no desktop. */}
-        <section aria-label="Operações rápidas" className="financeiro-nucleo-panel space-y-3">
-          <h2 className="text-sm font-semibold">Operações do dia a dia</h2>
+        <details aria-label="Operações tradicionais e marketplace" className="financeiro-nucleo-panel finux053-additional-tools">
+          <summary className="finux053-summary cursor-pointer text-sm font-semibold text-[#174ea6]">Ferramentas operacionais adicionais <span className="finux053-summary-hint">Atalhos principais já disponíveis no painel acima</span></summary>
+          <div className="finux053-additional-content space-y-3 pt-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('receber')}><TrendingUp className="h-5 w-5 text-emerald-600" /> Receber · nova conta</Button>
             <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('pagar')}><TrendingDown className="h-5 w-5 text-red-500" /> Pagar · nova conta</Button>
@@ -347,7 +348,8 @@ function BusinessFinanceiro() {
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
             </div>
           </details>
-        </section>
+          </div>
+        </details>
         {/* Filtro temporal sempre visível; filtros operacionais avançados sob demanda. */}
         <section aria-label="Período e filtros financeiros" className="financeiro-nucleo-filter-panel space-y-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -407,11 +409,14 @@ function BusinessFinanceiro() {
           </Button>
           </div>
         </details>
-        <div className="grid gap-2 sm:grid-cols-3" aria-label="Acessos frequentes">
-          <CreditCardsManagement/>
-          <BankAccountsManagement/>
-          <Button variant="outline" onClick={()=>setImporterOpen(true)} className="min-h-11 gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
-        </div>
+        <details className="finux053-support-areas rounded-lg border bg-card" aria-label="Cartões e contas bancárias">
+          <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Gestão de cartões e contas bancárias</summary>
+          <div className="grid gap-2 border-t p-3 sm:grid-cols-3" aria-label="Acessos frequentes">
+            <CreditCardsManagement/>
+            <BankAccountsManagement/>
+            <Button variant="outline" onClick={()=>setImporterOpen(true)} className="min-h-11 gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
+          </div>
+        </details>
         <details className="rounded-lg border bg-card">
           <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Fechamento e ferramentas adicionais</summary>
           <div className="border-t p-3"><Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>
