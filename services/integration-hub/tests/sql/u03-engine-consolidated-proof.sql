@@ -396,6 +396,35 @@ ROLLBACK TO SAVEPOINT r1132;
 SAVEPOINT r1133;
 \ir ../../../../drizzle/migrations/0067_sho_f12_r1133_ship_observation_window.sql
 SELECT set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
+-- R01 candidate only, rolled back with fixture; no production migration.
+CREATE FUNCTION public.r01_inspection_candidate(a uuid,l uuid,rev integer)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+DECLARE p jsonb; v public.shopee_cycle_state%ROWTYPE; e jsonb; q jsonb;
+BEGIN
+ p:=public.read_shopee_cycle_policy(a);
+ IF p IS NULL OR NOT public.check_shopee_cycle_policy_lease(a,l,rev,'intake') THEN RETURN NULL; END IF;
+ SELECT * INTO v FROM public.shopee_cycle_state WHERE channel_account_id=a;
+ IF NOT FOUND OR v.lease_id IS DISTINCT FROM l OR v.lease_policy_revision IS DISTINCT FROM rev
+ OR v.halted_code IS NOT NULL OR v.lease_expires_at IS NULL OR v.lease_expires_at<=clock_timestamp() THEN RETURN NULL; END IF;
+ SELECT to_jsonb(x) INTO q FROM (SELECT channel_account_id,order_sn,state FROM public.shopee_cycle_orders
+ WHERE channel_account_id=a AND order_sn=v.candidate_order_sn AND state='pending') x;
+ IF q IS NULL THEN RETURN NULL; END IF;
+ e:=public.read_shopee_cycle_observation(a,l,rev,'intake');
+ IF e IS NULL OR e->>'order_sn' IS DISTINCT FROM v.candidate_order_sn
+ OR NOT public.check_shopee_cycle_policy_lease(a,l,rev,'intake') THEN RETURN NULL; END IF;
+ -- Recheck the captured context after receipt validation. This is an
+ -- optimistic consistency fence, not a lock or a commercial authorization.
+ IF public.read_shopee_cycle_policy(a) IS DISTINCT FROM p
+ OR (SELECT to_jsonb(x) FROM public.shopee_cycle_state x WHERE x.channel_account_id=a) IS DISTINCT FROM to_jsonb(v)
+ OR (SELECT to_jsonb(x) FROM (SELECT channel_account_id,order_sn,state FROM public.shopee_cycle_orders
+ WHERE channel_account_id=a AND order_sn=v.candidate_order_sn AND state='pending') x) IS DISTINCT FROM q
+ OR public.read_shopee_cycle_observation(a,l,rev,'intake') IS DISTINCT FROM e
+ OR NOT public.check_shopee_cycle_policy_lease(a,l,rev,'intake') THEN RETURN NULL; END IF;
+ RETURN jsonb_build_object('policy',p,'state',to_jsonb(v),'candidate',q,'observation',e);
+END $$;
+REVOKE ALL ON FUNCTION public.r01_inspection_candidate(uuid,uuid,integer) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.r01_inspection_candidate(uuid,uuid,integer) TO service_role;
+
 DO $r1133$
 DECLARE a uuid:='d26c7a30-aa4a-4441-8012-600d70453689'; l uuid; x jsonb;
  sn text:='R1133SHIP01'; ph text:=repeat('9',64); shop bigint; cut bigint;
@@ -438,10 +467,27 @@ BEGIN
  IF public.read_shopee_cycle_observation(a,l,2,'label') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'intake') IS NULL OR public.read_shopee_cycle_observation(a,l,2,'ship') IS NULL
  THEN RAISE EXCEPTION 'fresh observation unavailable'; END IF;
  RESET ROLE;
+ SET LOCAL ROLE service_role;
+ x:=public.r01_inspection_candidate(a,l,2);
+ IF x IS NULL OR x->'observation' IS DISTINCT FROM public.read_shopee_cycle_observation(a,l,2,'intake')
+ OR x->'policy' IS DISTINCT FROM public.read_shopee_cycle_policy(a)
+ OR x->'candidate'->>'order_sn' IS DISTINCT FROM sn
+ OR public.r01_inspection_candidate(a,gen_random_uuid(),2) IS NOT NULL
+ OR public.r01_inspection_candidate(a,l,1) IS NOT NULL
+ OR public.r01_inspection_candidate(gen_random_uuid(),l,2) IS NOT NULL
+ THEN RAISE EXCEPTION 'R01 candidate parity or identity failed'; END IF;
+ RESET ROLE;
+ IF has_function_privilege('anon','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
+ OR has_function_privilege('authenticated','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
+ OR NOT has_function_privilege('service_role','public.r01_inspection_candidate(uuid,uuid,integer)','EXECUTE')
+ THEN RAISE EXCEPTION 'R01 ACL failed'; END IF;
+ UPDATE public.shopee_cycle_orders SET state='blocked' WHERE channel_account_id=a AND order_sn=sn;
+ IF public.r01_inspection_candidate(a,l,2) IS NOT NULL THEN RAISE EXCEPTION 'R01 blocked candidate admitted'; END IF;
+ UPDATE public.shopee_cycle_orders SET state='pending' WHERE channel_account_id=a AND order_sn=sn;
  UPDATE public.shopee_cycle_observations SET response_received_at=clock_timestamp()-interval '35 seconds' WHERE id=obs;
  SET LOCAL ROLE service_role;
  IF public.read_shopee_cycle_observation(a,l,2,'label')->>'observation_id' IS DISTINCT FROM obs::text
- OR public.read_shopee_cycle_observation(a,l,2,'intake') IS NOT NULL OR public.read_shopee_cycle_observation(a,l,2,'ship')->>'observation_id' IS DISTINCT FROM obs::text
+ OR public.read_shopee_cycle_observation(a,l,2,'intake') IS NOT NULL OR public.r01_inspection_candidate(a,l,2) IS NOT NULL OR public.read_shopee_cycle_observation(a,l,2,'ship')->>'observation_id' IS DISTINCT FROM obs::text
  OR public.read_shopee_cycle_observation(a,gen_random_uuid(),2,'label') IS NOT NULL
  OR public.read_shopee_cycle_observation(a,gen_random_uuid(),2,'ship') IS NOT NULL
  THEN RAISE EXCEPTION '35s ship/label-only and lease boundary failed'; END IF;
@@ -457,6 +503,7 @@ BEGIN
 END $r1133$;
 ROLLBACK TO SAVEPOINT r1133;
 \echo SHO_F12_R1133_EFFECT_WINDOW_PASS
+\echo SHO_F12_R01_INSPECTION_SQL_CANDIDATE_PASS
 
 -- SHO-F12: exact 0069 selection, synthetic attempt records only (no external POST).
 SAVEPOINT f12_completion;
