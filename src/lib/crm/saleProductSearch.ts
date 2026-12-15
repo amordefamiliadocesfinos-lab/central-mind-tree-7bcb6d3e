@@ -46,3 +46,23 @@ export function reusableQuoteQuantity(row:{unit:string;quantity:string},physical
  const quantity=Number(row.quantity.replace(/\./g,'').replace(',','.'));
  return Number.isSafeInteger(quantity)&&quantity>0?quantity:null;
 }
+
+type SalePresentationSearchRow = { id:string; product_id:string; variant_id:string|null; name:string; commercial_unit_label:string; conversion_factor:number; is_active:boolean; composition_mode?:string };
+
+/** Search registered presentations without creating a physical identity or
+ * assuming that a package belongs to a particular variant. */
+export function findSalePresentationCandidates<T extends SalePresentationSearchRow>(
+ product:Product, variants:(Variant & {id:string})[], presentations:T[], query:string,
+):T[]{
+ const tokens=normalizeSaleSearch(query).split(/\s+/).filter(Boolean);
+ if(!tokens.length)return [];
+ const master=normalizeSaleSearch(product.name+' '+(product.sku??''));
+ return presentations.filter(p=>{
+  if(!p.is_active||p.product_id!==product.id||!Number.isFinite(Number(p.conversion_factor))||Number(p.conversion_factor)<=0)return false;
+  const variant=p.variant_id?variants.find(v=>v.id===p.variant_id&&v.product_id===product.id):null;
+  if(p.variant_id&&!variant)return false;
+  const presentation=normalizeSaleSearch(p.name+' '+p.commercial_unit_label+' '+p.conversion_factor);
+  const identity=[master,variant?normalizeSaleSearch(variant.variant_name+' '+variant.sku):'',presentation].join(' ');
+  return tokens.every(token=>identity.includes(token))&&tokens.some(token=>presentation.includes(token));
+ });
+}
