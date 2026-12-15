@@ -140,7 +140,7 @@ export function describeRegisteredDirectPrice(
     });
     const unit=table.unit==='bandeja'?'bandeja':'unidade';
     const compatible=presentations.some(p=>p.product_id===product.id&&p.is_active&&directPricingMultiplier(product.name,p,table.unit)!==null);
-    return 'Tabela WhatsApp direto vigente desde '+table.valid_from+(table.valid_until?' até '+table.valid_until:'')+' · preço por '+unit+' · faixas de quantidade: '+tiers.join(' | ')+'. '+(compatible?'Existe apresentação cadastrada com unidade ou equivalência comercial compatível.':'Equivalência com a apresentação comercial solicitada precisa ser conferida.')+' Referência interna da tabela, não cotação, total, desconto ou condição negociada.';
+    return 'Tabela WhatsApp direto vigente desde '+table.valid_from+(table.valid_until?' até '+table.valid_until:'')+' · preço por '+unit+' · faixas de quantidade: '+tiers.join(' | ')+'. '+(compatible?'Existe apresentação cadastrada com unidade comercial compatível, diretamente ou por equivalência autorizada.':'Equivalência com a apresentação comercial solicitada precisa ser conferida.')+' Referência interna da tabela, não cotação, total, desconto ou condição negociada.';
   }catch{return 'Preço WhatsApp direto: tabela inválida ou não reconciliada; conferir.';}
 }
 
