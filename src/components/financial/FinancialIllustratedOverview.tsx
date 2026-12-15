@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { format, parseISO, isValid } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from 'recharts';
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from 'recharts';
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatCurrency } from '@/lib/utils';
@@ -58,6 +58,32 @@ export function FinancialIllustratedOverview({
     return [...months.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-8);
   }, [entries]);
 
+  // Com um unico mes, uma serie temporal mensal conteria apenas dois pontos isolados.
+  // Exibir faixas semanais reais do mes; 0 significa ausência de vencimentos no recorte.
+  const singleMonth = grouped.length === 1;
+  const weeklyGroups = useMemo(() => {
+    if (!singleMonth) return [];
+    const monthKey = grouped[0].key;
+    const monthDate = parseISO(monthKey + '-01');
+    const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate();
+    const boundaries = [1, 8, 15, 22, 29].filter(start => start <= daysInMonth);
+    const buckets = boundaries.map(start => ({
+      key: monthKey + '-' + String(start).padStart(2, '0'),
+      label: String(start).padStart(2, '0') + '–' + String(Math.min(start + 6, daysInMonth)).padStart(2, '0'),
+      receber: 0, pagar: 0,
+    }));
+    for (const entry of entries) {
+      if (!entry.due_date || !entry.due_date.startsWith(monthKey + '-')) continue;
+      const parsed = parseISO(entry.due_date);
+      if (!isValid(parsed)) continue;
+      const bucketIndex = Math.min(Math.floor((parsed.getDate() - 1) / 7), buckets.length - 1);
+      const bucket = buckets[bucketIndex];
+      if (bucket) bucket[entry.type] += Number(entry.value || 0);
+    }
+    return buckets;
+  }, [entries, grouped, singleMonth]);
+  const chartData = singleMonth ? weeklyGroups : grouped;
+
   const upcoming = useMemo(() => [...entries]
     .filter(e => e.due_date && isValid(parseISO(e.due_date)) && getEntryStatus(e) !== 'pago')
     .sort((a, b) => a.due_date.localeCompare(b.due_date))
@@ -110,12 +136,23 @@ export function FinancialIllustratedOverview({
         <article className="finux05-surface finux05-chart-wide">
           <div className="finux05-card-heading">
             <span className="finux05-card-symbol"><TrendingUp size={19}/></span>
-            <div><h3>Compromissos por mês</h3><p>Valores nominais dos lançamentos por vencimento · não é evolução do saldo bancário</p></div>
+            <div><h3>{singleMonth ? "Vencimentos por semana do mês" : "Compromissos por mês"}</h3><p>{singleMonth ? `Faixas de dias de ${grouped[0].label} · valores nominais por vencimento` : "Valores nominais por vencimento no período consultado"} · não é evolução do saldo bancário</p></div>
           </div>
           {canShow && grouped.length ? (
-            <div role="img" aria-label="Gráfico de obrigações a receber e a pagar por mês" className="finux05-chart-area">
+            <div role="img" aria-label={singleMonth ? "Barras de valores nominais a receber e a pagar por faixa de dias no mês" : "Gráfico de obrigações a receber e a pagar por mês"} className="finux05-chart-area">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={grouped} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
+                {singleMonth ? (
+                  <BarChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }} barGap={4}>
+                    <CartesianGrid stroke="#e6edf8" vertical={false}/>
+                    <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                    <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                    <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']} labelFormatter={(label) => 'Dias ' + label}/>
+                    <Legend formatter={value => value === 'receber' ? 'Receber (nominal)' : 'Pagar (nominal)'}/>
+                    <Bar dataKey="receber" fill="#1a73e8" radius={[5,5,0,0]} maxBarSize={35}/>
+                    <Bar dataKey="pagar" fill="#ff9b42" radius={[5,5,0,0]} maxBarSize={35}/>
+                  </BarChart>
+                ) : (
+                <AreaChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="finux05-in" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#1a73e8" stopOpacity={0.3}/><stop offset="100%" stopColor="#1a73e8" stopOpacity={0.01}/></linearGradient>
                     <linearGradient id="finux05-out" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ffb463" stopOpacity={0.18}/><stop offset="100%" stopColor="#ffb463" stopOpacity={0}/></linearGradient>
@@ -128,6 +165,7 @@ export function FinancialIllustratedOverview({
                   <Area type="monotone" dataKey="receber" stroke="#1a73e8" strokeWidth={2.8} fill="url(#finux05-in)" dot={{r:3}}/>
                   <Area type="monotone" dataKey="pagar" stroke="#ff9b42" strokeWidth={2.5} fill="url(#finux05-out)" dot={{r:3}}/>
                 </AreaChart>
+                )}
               </ResponsiveContainer>
             </div>
           ) : <p className="finux05-empty">{canShow ? 'Não há vencimentos para construir este gráfico.' : 'Gráfico indisponível até confirmar a leitura.'}</p>}

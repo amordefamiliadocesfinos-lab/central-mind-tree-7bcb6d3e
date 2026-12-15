@@ -90,3 +90,36 @@
 }
 
 /* FIN-UX05.2: Layout ordering lives in Financeiro.tsx, not CSS order rules. */
+
+/* FIN-UX05.3: compact desktop workflows; the original buttons remain under details. */
+@media (min-width: 768px) {
+  .financeiro-nucleo-main > .finux053-additional-tools {
+    padding: 12px 18px;
+    border-radius: 16px;
+    box-shadow: 0 7px 22px -20px rgba(29,90,150,.3);
+  }
+  .finux053-summary {
+    list-style-position: inside;
+    padding: 3px 0;
+    line-height: 1.6;
+  }
+  .finux053-summary-hint {
+    display: inline-block;
+    margin-left: 10px;
+    font-size: 11px;
+    color: #73829a;
+    font-weight: 400;
+  }
+  .finux053-additional-content > div:first-child > button {
+    border-color: #d7e5f6;
+    border-radius: 14px;
+    background: #f7faff;
+    color: #173d79;
+  }
+  .finux053-support-areas summary:hover,
+  .finux053-additional-tools summary:hover { color: #1a73e8; }
+  .financeiro-nucleo-main > .financeiro-nucleo-filter-panel {
+    padding: 12px 18px;
+    border-radius: 16px;
+  }
+}
