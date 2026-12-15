@@ -129,6 +129,7 @@ function HistoricalSetEditor({
             {" · "}
             Descanso após {formatSeriesClock(set.rest_seconds)}
           </p>
+          {set.notes?.trim()?<details className="mt-1 text-xs"><summary className="cursor-pointer font-medium text-muted-foreground">Observação da série</summary><p className="mt-1 whitespace-pre-wrap break-words">{set.notes}</p></details>:null}
         </div>
         <Button
           size="icon"

@@ -254,27 +254,33 @@ export function useHealthWorkoutTimerF19(
         loadUnit?: string;
         reps?: number;
         rir?: number;
+        notes?: string | null;
       },
     ) => {
-      if (!athleteId) throw new Error("Atleta não disponível.");
+      if (!athleteId || !sessionId) throw new Error("Sessão não disponível.");
 
       const patch: Record<string, unknown> = {};
       if (values.loadValue !== undefined) patch.load_value = values.loadValue;
       if (values.loadUnit !== undefined) patch.load_unit = values.loadUnit;
       if (values.reps !== undefined) patch.reps = values.reps;
       if (values.rir !== undefined) patch.rir = values.rir;
+      if (values.notes !== undefined) {
+        if ((values.notes?.length ?? 0)>1000) throw new Error("Observação deve ter até 1000 caracteres.");
+        patch.notes = values.notes?.trim() || null;
+      }
 
       if (!Object.keys(patch).length) return;
 
-      await call(() =>
-        db
-          .from("health_workout_sets")
-          .update(patch)
-          .eq("id", workoutSetId)
-          .eq("athlete_id", athleteId),
-      );
+      await call(async () => {
+        const result = await db.from("health_workout_sets").update(patch)
+          .eq("id", workoutSetId).eq("athlete_id", athleteId).eq("session_id", sessionId)
+          .eq("status", "completed").select("id,notes").single();
+        if (result.error) throw new Error(result.error.message);
+        if (result.data?.id!==workoutSetId || (values.notes!==undefined && result.data.notes!==patch.notes)) throw new Error("Resultado da série não confirmado.");
+        return result;
+      });
     },
-    [athleteId, call],
+    [athleteId, sessionId, call],
   );
 
   const cancelInterval = useCallback(

@@ -26,13 +26,13 @@ const makeRest=(n:number)=>({
  workout_set_id:"s-"+n,set_number:n,started_at:"2026-11-23T22:00:00Z",
  target_seconds:90,pause_accumulated_seconds:0,paused_at:null,ended_at:null
 });
-function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),historyLoading=false,scope,paused=false,ready=false,working=false,onFinishWork=()=>{},onEnd=()=>{}}:{
- initialCount?:number;onStart?:(target:string)=>void;history?:Map<string,F24ExerciseHistoryStatus>;historyLoading?:boolean;scope?:string;paused?:boolean;ready?:boolean;working?:boolean;onFinishWork?:()=>void;onEnd?:()=>void
+function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),historyLoading=false,scope,paused=false,ready=false,working=false,onFinishWork=()=>{},onEnd=()=>{},onSaveResult=()=>{},initialNote=null}:{
+ initialCount?:number;onStart?:(target:string)=>void;history?:Map<string,F24ExerciseHistoryStatus>;historyLoading?:boolean;scope?:string;paused?:boolean;ready?:boolean;working?:boolean;onFinishWork?:()=>void;onEnd?:()=>void;onSaveResult?:(id:string,values:{notes?:string|null;loadValue?:number;reps?:number;rir?:number})=>void;initialNote?:string|null
 }){
  const [count,setCount]=useState(initialCount);
  const [prepared,setPrepared]=useState(false);
  const rest=useMemo(()=>makeRest(count),[count]);
- const sets=useMemo(()=>Array.from({length:count},(_,i)=>completed(i+1)),[count]);
+ const sets=useMemo(()=>Array.from({length:count},(_,i)=>({...completed(i+1),notes:i===0?initialNote:null})),[count,initialNote]);
  const timer={
   available:true,loading:false,saving:false,activeInterval:ready||prepared?null:working?{...rest,interval_type:"work",workout_set_id:null}:rest,intervals:ready?[]:[rest],
   sessionTiming:{id:"synthetic-session-timer",status:paused?"paused":"active",
@@ -45,7 +45,7 @@ function ExerciseHarness({initialCount=3,onStart=()=>{},history=new Map(),histor
    }else setPrepared(true);
   },
   startWorkInterval:async(id:string)=>onStart(id),finishWorkStartRest:async()=>{onFinishWork();},
-  updateSetExecution:async()=>{},pauseWorkout:async()=>{},
+  updateSetExecution:async(id:string,values:{notes?:string|null;loadValue?:number;reps?:number;rir?:number})=>onSaveResult(id,values),pauseWorkout:async()=>{},
   resumeWorkout:async()=>{},cancelInterval:async()=>{}
  } as unknown as HealthWorkoutTimerF19Controller;
  return <HealthWorkoutInteractiveTimerF19
@@ -246,6 +246,40 @@ describe("F24 exercise preparation transition",()=>{
   expect(screen.getByText(/Plano: 6–10 reps · RIR 2 · descanso 90s/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Iniciar série",exact:true}));
   await waitFor(()=>expect(starts).toEqual(["ex2"]));
+  cleanup();
+ });
+});
+
+describe("F24 — observação opcional por série",()=>{
+ it("keeps the text field closed by default, cancels without saving and applies with the result",async()=>{
+  const writes:Array<{id:string;notes?:string|null;loadValue?:number}>=[];
+  render(<ExerciseHarness initialCount={1} onSaveResult={(id,v)=>writes.push({id,...v})}/>);
+  expect(screen.queryByRole("textbox",{name:"Observação",exact:true})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"Adicionar observação da série"}));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Observação",{exact:true}),{target:{value:"Dor descartada"}});
+  fireEvent.click(screen.getByRole("button",{name:"Cancelar",exact:true}));
+  expect(writes).toEqual([]);
+  fireEvent.click(screen.getByRole("button",{name:"Adicionar observação da série"}));
+  expect((screen.getByLabelText("Observação",{exact:true}) as HTMLTextAreaElement).value).toBe("");
+  fireEvent.change(screen.getByLabelText("Observação",{exact:true}),{target:{value:"Desconforto no ombro direito"}});
+  fireEvent.click(screen.getByRole("button",{name:"Aplicar",exact:true}));
+  expect(writes).toEqual([]);
+  expect(screen.getByRole("button",{name:"Editar observação da série"})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Salvar resultado",exact:true}));
+  await waitFor(()=>expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({id:"s-1",notes:"Desconforto no ombro direito",loadValue:80});
+  cleanup();
+ });
+ it("reads a stored observation and explicitly clears it only when applied",async()=>{
+  const writes:Array<string|null|undefined>=[];
+  render(<ExerciseHarness initialCount={1} initialNote="Dor leve no cotovelo" onSaveResult={(_,v)=>writes.push(v.notes)}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Editar observação da série"}));
+  expect((screen.getByLabelText("Observação",{exact:true}) as HTMLTextAreaElement).value).toBe("Dor leve no cotovelo");
+  fireEvent.change(screen.getByLabelText("Observação",{exact:true}),{target:{value:""}});
+  fireEvent.click(screen.getByRole("button",{name:"Aplicar",exact:true}));
+  fireEvent.click(screen.getByRole("button",{name:"Salvar resultado",exact:true}));
+  await waitFor(()=>expect(writes).toEqual([null]));
   cleanup();
  });
 });
