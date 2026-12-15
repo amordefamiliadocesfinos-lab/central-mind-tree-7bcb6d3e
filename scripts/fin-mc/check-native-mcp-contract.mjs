@@ -23,6 +23,17 @@ function normalize(manifest){
  const copy=structuredClone(manifest);
  for(const t of copy.mcp.tools){
   t.inputSchema=canonical(t.inputSchema);
+  // Only normalize a mathematically impossible optional property in the
+  // exact no-argument tool. Never normalize a missing/true closed-object flag.
+  const s=t.inputSchema;
+  if(t.name==="financial_context_references"&&s?.type==="object"&&
+     s.additionalProperties===false&&Object.keys(s.properties??{}).length===1&&
+     Object.hasOwn(s.properties,"__no_arguments")&&
+     JSON.stringify(s.properties.__no_arguments)==='{"not":{}}'&&
+     (!Object.hasOwn(s,"required")||(Array.isArray(s.required)&&s.required.length===0))){
+   s.properties={};
+   if(Object.hasOwn(s,"required"))delete s.required;
+  }
   t.outputSchema=canonical(t.outputSchema);
  }
  return canonical(copy);
