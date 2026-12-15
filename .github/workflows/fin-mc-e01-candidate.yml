@@ -14,7 +14,7 @@ on:
       - 'src/hooks/useEconomic*.ts'
       - 'src/lib/mcp/tools/financial-summary.ts'
       - 'scripts/fin-mc/**'
-      - 'drizzle/migrations/0076_fin_mc_transition_b.sql'
+      - 'drizzle/migrations/0077_fin_mc_transition_b.sql'
       - 'drizzle/migrations/meta/_journal.json'
       - 'docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql'
       - 'src/components/financial/StrategicPositionPanel.tsx'
@@ -115,8 +115,8 @@ jobs:
       - run: node scripts/fin-mc/build-transition-b.mjs /tmp/fin-mc-b-candidate.sql
       - name: Verify exact migration source and journal
         run: |
-          node -e 'const fs=require("fs"),sql=fs.readFileSync("drizzle/migrations/0076_fin_mc_transition_b.sql","utf8"),ref=fs.readFileSync("/tmp/fin-mc-b-candidate.sql","utf8");if(sql.split("\n--> statement-breakpoint").join("")!==ref)throw Error("SQL drift");const j=require("./drizzle/migrations/meta/_journal.json").entries,a=j.at(-2),b=j.at(-1);if(a.tag!=="0075_sho_f12_espera_externa_justa"||b.tag!=="0076_fin_mc_transition_b"||b.idx!==a.idx+1||b.when!==a.when+1)throw Error("journal drift");console.log("PASS migration B source and journal");'
-          sha256sum drizzle/migrations/0076_fin_mc_transition_b.sql
-      - run: psql -X -v ON_ERROR_STOP=1 -v FIN_MC_B_SQL=drizzle/migrations/0076_fin_mc_transition_b.sql -h 127.0.0.1 -U postgres -d fin_mc_representative -f supabase/tests/fin_mc_e01_representative.disposable.sql
+          node -e 'const fs=require("fs"),sql=fs.readFileSync("drizzle/migrations/0077_fin_mc_transition_b.sql","utf8"),ref=fs.readFileSync("/tmp/fin-mc-b-candidate.sql","utf8");if(sql.split("\n--> statement-breakpoint").join("")!==ref)throw Error("SQL drift");const j=require("./drizzle/migrations/meta/_journal.json").entries,a=j.at(-2),b=j.at(-1);if(a.tag!=="0076_sho_f12_progressao_inteligente"||b.tag!=="0077_fin_mc_transition_b"||b.idx!==a.idx+1||b.when!==a.when+1)throw Error("journal drift");console.log("PASS migration B source and journal");'
+          sha256sum drizzle/migrations/0077_fin_mc_transition_b.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -v FIN_MC_B_SQL=drizzle/migrations/0077_fin_mc_transition_b.sql -h 127.0.0.1 -U postgres -d fin_mc_representative -f supabase/tests/fin_mc_e01_representative.disposable.sql
         env:
           PGPASSWORD: disposable

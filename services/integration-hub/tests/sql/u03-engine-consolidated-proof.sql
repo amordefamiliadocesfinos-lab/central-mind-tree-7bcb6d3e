@@ -669,6 +669,18 @@ SAVEPOINT f12_wait_fairness;
 ROLLBACK TO SAVEPOINT f12_wait_fairness;
 \echo SHO_F12_EXTERNAL_WAIT_FAIRNESS_PASS
 
+SAVEPOINT f12_progression;
+\ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql
+\ir ../../../../drizzle/migrations/0070_sho_f12_jornada_continua.sql
+\ir ../../../../drizzle/migrations/0072_sho_f12_recovery.sql
+\ir ../../../../drizzle/migrations/0073_sho_f12_prioridade_comercial.sql
+\ir ../../../../drizzle/migrations/0075_sho_f12_espera_externa_justa.sql
+\ir ../../../../drizzle/migrations/0076_sho_f12_progressao_inteligente.sql
+\ir sho12-intelligent-progression.sql
+ROLLBACK TO SAVEPOINT f12_progression;
+\echo SHO_F12_INTELLIGENT_PROGRESSION_PASS
+
+
 
 
 
