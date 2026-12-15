@@ -427,45 +427,14 @@ export function FinancialEntriesList({
                 </Select>
               </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs">Tipo de pagamento</Label>
-                <Select defaultValue="all">
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="Todas" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todas</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              {/* FIN-UX06 U1: filtro de tipo de pagamento ainda não ligado aos dados; não apresentar controle inerte. */}
               <div className="space-y-1"><Label className="text-xs">Canal de venda</Label><Select value={channelFilter} onValueChange={setChannelFilter}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todos os canais</SelectItem>{SALES_CHANNELS.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent></Select></div>
               <div className="space-y-1"><Label className="text-xs">Conta do canal</Label><Select value={channelAccountFilter} onValueChange={setChannelAccountFilter}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todas as lojas</SelectItem>{channelAccounts.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent></Select></div>
 
-              <div className="space-y-1">
-                <Label className="text-xs">Forma de pagamento</Label>
-                <Select defaultValue="all">
-                  <SelectTrigger className="h-9">
-                    <SelectValue placeholder="Todas" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todas</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label className="text-xs">Valor</Label>
-                  <Input placeholder="" className="h-9" />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">N° documento</Label>
-                  <Input placeholder="" className="h-9" />
-                </div>
-              </div>
+              {/* FIN-UX06 U1: controles de forma, valor e documento sem ligação ao filtro removidos até implementação real. */}
 
               <Button variant="outline" size="sm" className="w-full" onClick={clearFilters}>
-                Filtrar
+                Limpar filtros
               </Button>
             </div>
           </Card>
@@ -478,7 +447,7 @@ export function FinancialEntriesList({
             <div className="relative flex-1 min-w-[200px]">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Pesquise por nome, e-mail, CPF/CNPJ ou histórico"
+                placeholder="Pesquisar por nome ou histórico do lançamento"
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
                 className="pl-9"
@@ -588,22 +557,16 @@ export function FinancialEntriesList({
                     >
                       Mês passado
                     </Button>
-                    <Button 
-                      variant="default" 
-                      size="sm" 
-                      className="w-full justify-start bg-emerald-600 hover:bg-emerald-700 mt-2"
-                    >
-                      Período customizado
-                    </Button>
+                    <p className="px-3 pt-2 text-xs text-muted-foreground">Para um período personalizado, selecione as datas nos calendários ao lado e clique em Filtrar.</p>
                   </div>
                 </div>
               </PopoverContent>
             </Popover>
-            <Button variant="outline" size="icon">
+            <Button variant="outline" size="icon" disabled aria-label="Impressão ainda não disponível" title="Impressão ainda não disponível">
               <Printer className="h-4 w-4" />
             </Button>
-            <Button variant="outline" size="icon" onClick={onExport}>
-              <Trash2 className="h-4 w-4" />
+            <Button variant="outline" size="icon" onClick={onExport} aria-label="Exportar lançamentos em CSV" title="Exportar CSV">
+              <Download className="h-4 w-4" />
             </Button>
             {!showFilters && (
               <Button variant="outline" size="icon" onClick={() => setShowFilters(true)}>
@@ -790,13 +753,13 @@ export function FinancialEntriesList({
                 <CheckCircle className="h-4 w-4" />
                 Baixar selecionados
               </Button>
-              <Button variant="outline" className="w-full justify-start gap-2">
+              <Button variant="outline" className="w-full justify-start gap-2" disabled title="Impressão agrupada ainda não disponível">
                 <Printer className="h-4 w-4" />
-                Imprimir agrupado por {type === 'pagar' ? 'fornecedor' : 'cliente'}
+                Imprimir agrupado por {type === 'pagar' ? 'fornecedor' : 'cliente'} · indisponível
               </Button>
-              <Button variant="outline" className="w-full justify-start gap-2">
+              <Button variant="outline" className="w-full justify-start gap-2" disabled title="Emissão de recibos ainda não disponível">
                 <FileText className="h-4 w-4" />
-                Gerar recibos
+                Gerar recibos · indisponível
               </Button>
             </Card>
 
