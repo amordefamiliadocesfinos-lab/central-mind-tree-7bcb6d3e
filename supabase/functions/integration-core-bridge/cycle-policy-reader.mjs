@@ -1,3 +1,4 @@
+// SHO-F12 R01 (3685d1b2): intake inspection via migration 0080.
 // Protected D11 reader. Not imported by the live bridge.
 // Only the service-side RPC supplies policy and canonical connection identity.
 import {resolveCyclePolicy} from './cycle-policy.mjs';
