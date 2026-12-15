@@ -547,6 +547,13 @@
       "when": 1797029241508,
       "tag": "0077_fin_mc_transition_b",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797029241509,
+      "tag": "0078_sho_f12_recuperacao_evidencia_externa",
+      "breakpoints": true
     }
   ]
 }
