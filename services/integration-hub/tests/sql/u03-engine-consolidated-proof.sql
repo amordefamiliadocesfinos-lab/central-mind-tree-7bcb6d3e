@@ -420,15 +420,6 @@ BEGIN
  WHERE channel_account_id=a AND order_sn=v.candidate_order_sn AND state='pending') x) IS DISTINCT FROM q
  OR public.read_shopee_cycle_observation(a,l,rev,'intake') IS DISTINCT FROM e
  OR NOT public.check_shopee_cycle_policy_lease(a,l,rev,'intake') THEN RETURN NULL; END IF;
- -- Revalidate the exact evidence and scope after assembly; never return
- -- a candidate already known to have changed during inspection.
- IF public.read_shopee_cycle_policy(a) IS DISTINCT FROM p
- OR (SELECT to_jsonb(s) FROM public.shopee_cycle_state s WHERE s.channel_account_id=a) IS DISTINCT FROM to_jsonb(v)
- OR public.read_shopee_cycle_observation(a,l,rev,'intake') IS DISTINCT FROM e
- OR (SELECT to_jsonb(x) FROM (SELECT channel_account_id,order_sn,state FROM public.shopee_cycle_orders
- WHERE channel_account_id=a AND order_sn=v.candidate_order_sn AND state='pending') x) IS DISTINCT FROM q
- OR NOT public.check_shopee_cycle_policy_lease(a,l,rev,'intake')
- THEN RETURN NULL; END IF;
  RETURN jsonb_build_object('policy',p,'state',to_jsonb(v),'candidate',q,'observation',e);
 END $$;
 REVOKE ALL ON FUNCTION public.r01_inspection_candidate(uuid,uuid,integer) FROM PUBLIC,anon,authenticated;
