@@ -79,7 +79,7 @@ jobs:
       - run: node scripts/fin-mc/audit-consumers.mjs
       - run: node scripts/fin-mc/check-mcp-manifest.mjs
       - run: node --test tests/performance/deferred-routes.test.mjs
-      - run: node --experimental-strip-types --test src/lib/financial/contextPosition.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts
+      - run: node --experimental-strip-types --test src/lib/financial/contextPosition.test.ts src/lib/financial/personalContextCatalog.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts
       - run: npm run build
       - name: Capture candidate MCP generated diff
         run: git diff -- supabase/functions/mcp/index.ts .lovable/mcp/manifest.json

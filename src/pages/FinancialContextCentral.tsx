@@ -1,9 +1,9 @@
 import { Link } from 'react-router-dom';
-import { Building2, UserRound, Users, TrendingUp, Coins, PlusCircle, Factory, LayoutDashboard, ArrowRight } from 'lucide-react';
+import { Building2, Users, TrendingUp, Coins, PlusCircle, Factory, LayoutDashboard, ArrowRight } from 'lucide-react';
+import { PersonalFinancialCard } from '@/components/financial/PersonalFinancialCard';
 import { MobileHeader } from '@/components/ui/mobile-header';
 
 const models = [
- { title: 'Pessoal', description: 'Receitas, despesas e compromissos individuais', icon: UserRound },
  { title: 'Familiar', description: 'Gestão compartilhada, orçamento e metas', icon: Users },
  { title: 'Investimentos', description: 'Patrimônio, aportes e rendimentos', icon: TrendingUp },
  { title: 'Outras rendas', description: 'Atividades e receitas complementares', icon: Coins },
@@ -12,8 +12,8 @@ const models = [
  { title: 'Criar operação', description: 'Escolher um modelo financeiro', icon: PlusCircle },
 ] as const;
 
-// E01: navigation preview only. No data fetching, context impersonation or
-// alternative authorization path. The existing company route is unchanged.
+// E02.1: personal read-only pilot uses the existing scoped position engine.
+// The existing company route and future model previews remain unchanged.
 export default function FinancialContextCentral() {
  return <div className="min-h-screen bg-background">
   <MobileHeader title="Central Financeira" showBack />
@@ -26,13 +26,14 @@ export default function FinancialContextCentral() {
      <p className="mt-1 text-sm text-muted-foreground">Financeiro empresarial existente</p>
      <span className="mt-4 inline-flex items-center gap-2 text-sm font-medium">Abrir Financeiro <ArrowRight className="h-4 w-4" aria-hidden="true"/></span>
     </Link>
+    <PersonalFinancialCard />
     {models.map(({title,description,icon:Icon})=><article key={title} className="rounded-xl border bg-card p-5">
       <Icon className="mb-3 h-7 w-7 text-muted-foreground" aria-hidden="true"/>
       <h2 className="font-semibold">{title}</h2><p className="mt-1 text-sm text-muted-foreground">{description}</p>
       <p className="mt-4 text-xs text-muted-foreground">Modelo previsto · ainda não habilitado</p>
     </article>)}
    </div>
-   <p className="text-xs text-muted-foreground">Prévia E01. Nenhum saldo de outros contextos é consultado ou exibido nesta tela.</p>
+   <p className="text-xs text-muted-foreground">E02.1 · A consulta pessoal depende de um contexto ativo autorizado no Core. A operação empresarial mantém sua própria rota.</p>
   </main>
  </div>;
 }
