@@ -526,6 +526,13 @@
       "when": 1797029241505,
       "tag": "0074_fin_mc_transition_a",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797029241506,
+      "tag": "0075_sho_f12_espera_externa_justa",
+      "breakpoints": true
     }
   ]
 }
