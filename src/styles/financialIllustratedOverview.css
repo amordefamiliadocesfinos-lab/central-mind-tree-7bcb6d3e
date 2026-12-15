@@ -89,21 +89,4 @@
   .finux05-bottom-grid > :last-child { grid-column:auto; }
 }
 
-/* FIN-UX05.1: place the illustrated dashboard in the first viewport.
- * Previous operational controls remain present below; no event handlers change.
- * This is intentionally desktop-only, per owner decision to defer mobile.
- */
-@media (min-width: 768px) {
-  .financeiro-nucleo-main {
-    display: flex;
-    flex-direction: column;
-  }
-  .financeiro-nucleo-main > .financeiro-nucleo-hero { order: 0; }
-  .financeiro-nucleo-main > .finux05-shell { order: 1; }
-  .financeiro-nucleo-main > .financeiro-nucleo-panel { order: 2; }
-  .financeiro-nucleo-main > .financeiro-nucleo-filter-panel { order: 3; }
-  .financeiro-nucleo-main > .financeiro-nucleo-panel,
-  .financeiro-nucleo-main > .financeiro-nucleo-filter-panel {
-    scroll-margin-top: 80px;
-  }
-}
+/* FIN-UX05.2: Layout ordering lives in Financeiro.tsx, not CSS order rules. */

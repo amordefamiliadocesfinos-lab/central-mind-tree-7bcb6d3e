@@ -5,16 +5,58 @@
 // src/lib/mcp/index.ts
 import { auth, defineMcp } from "npm:@lovable.dev/mcp-js@0.20.0";
 
-// src/lib/mcp/tools/list-contacts.ts
+// src/lib/mcp/supabaseUserClient.ts
 import { createClient } from "npm:@supabase/supabase-js@^2.86.0";
-import { defineTool } from "npm:@lovable.dev/mcp-js@0.20.0";
-import { z } from "npm:zod@^3.25.76";
-function sb(ctx) {
-  return createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
-    global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
+function runtimeEnv(name) {
+  const edge = globalThis.Deno;
+  return edge?.env?.get(name) ?? (typeof process !== "undefined" ? process.env[name] : void 0);
+}
+function publicKey(value) {
+  if (typeof value !== "string") return void 0;
+  const key = value.trim();
+  if (/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) return key;
+  const parts = key.split(".");
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return void 0;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return payload?.role === "anon" ? key : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function resolveMcpSupabaseConfig(read = runtimeEnv) {
+  const url = read("SUPABASE_URL")?.trim();
+  if (!url) return null;
+  let current;
+  try {
+    const keys = JSON.parse(read("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
+    current = publicKey(keys?.default);
+  } catch {
+  }
+  const key = current ?? publicKey(read("SUPABASE_ANON_KEY")) ?? publicKey(read("SUPABASE_PUBLISHABLE_KEY"));
+  return key ? { url, key } : null;
+}
+var McpConfigError = class extends Error {
+  constructor() {
+    super("Canal MCP indispon\xEDvel.");
+    this.name = "McpConfigError";
+  }
+};
+function createMcpUserClient(ctx, read = runtimeEnv) {
+  if (!ctx.isAuthenticated()) throw new Error("N\xE3o autenticado");
+  const token = ctx.getToken();
+  if (!token || !token.trim()) throw new Error("N\xE3o autenticado");
+  const config = resolveMcpSupabaseConfig(read);
+  if (!config) throw new McpConfigError();
+  return createClient(config.url, config.key, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
     auth: { persistSession: false, autoRefreshToken: false }
   });
 }
+
+// src/lib/mcp/tools/list-contacts.ts
+import { defineTool } from "npm:@lovable.dev/mcp-js@0.20.0";
+import { z } from "npm:zod@^3.25.76";
 var list_contacts_default = defineTool({
   name: "list_contacts",
   title: "Listar contatos",
@@ -27,7 +69,7 @@ var list_contacts_default = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async ({ search, funnel_status, limit }, ctx) => {
     if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "N\xE3o autenticado" }], isError: true };
-    let q = sb(ctx).from("contacts").select("id,name,email,phone,whatsapp,funnel_status,client_classification,lifetime_value,city,state,ultimo_contato").eq("is_active", true).order("updated_at", { ascending: false }).limit(limit ?? 25);
+    let q = createMcpUserClient(ctx).from("contacts").select("id,name,email,phone,whatsapp,funnel_status,client_classification,lifetime_value,city,state,ultimo_contato").eq("is_active", true).order("updated_at", { ascending: false }).limit(limit ?? 25);
     if (funnel_status) q = q.eq("funnel_status", funnel_status);
     if (search) {
       const s = `%${search}%`;
@@ -40,15 +82,8 @@ var list_contacts_default = defineTool({
 });
 
 // src/lib/mcp/tools/get-contact.ts
-import { createClient as createClient2 } from "npm:@supabase/supabase-js@^2.86.0";
 import { defineTool as defineTool2 } from "npm:@lovable.dev/mcp-js@0.20.0";
 import { z as z2 } from "npm:zod@^3.25.76";
-function sb2(ctx) {
-  return createClient2(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
-    global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-}
 var get_contact_default = defineTool2({
   name: "get_contact",
   title: "Detalhes do contato",
@@ -57,7 +92,7 @@ var get_contact_default = defineTool2({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async ({ contact_id }, ctx) => {
     if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "N\xE3o autenticado" }], isError: true };
-    const c = sb2(ctx);
+    const c = createMcpUserClient(ctx);
     const [{ data: contact, error: e1 }, { data: orders }, { data: history }] = await Promise.all([
       c.from("contacts").select("*").eq("id", contact_id).maybeSingle(),
       c.from("orders").select("id,order_number,status,total_value,order_date,due_date").eq("contact_id", contact_id).order("order_date", { ascending: false }).limit(10),
@@ -71,15 +106,8 @@ var get_contact_default = defineTool2({
 });
 
 // src/lib/mcp/tools/list-orders.ts
-import { createClient as createClient3 } from "npm:@supabase/supabase-js@^2.86.0";
 import { defineTool as defineTool3 } from "npm:@lovable.dev/mcp-js@0.20.0";
 import { z as z3 } from "npm:zod@^3.25.76";
-function sb3(ctx) {
-  return createClient3(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
-    global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-}
 var list_orders_default = defineTool3({
   name: "list_orders",
   title: "Listar pedidos",
@@ -94,7 +122,7 @@ var list_orders_default = defineTool3({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async ({ status, contact_id, from_date, to_date, limit }, ctx) => {
     if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "N\xE3o autenticado" }], isError: true };
-    let q = sb3(ctx).from("orders").select("id,order_number,status,total_value,order_date,due_date,contact_id").order("order_date", { ascending: false }).limit(limit ?? 25);
+    let q = createMcpUserClient(ctx).from("orders").select("id,order_number,status,total_value,order_date,due_date,contact_id").order("order_date", { ascending: false }).limit(limit ?? 25);
     if (status) q = q.eq("status", status);
     if (contact_id) q = q.eq("contact_id", contact_id);
     if (from_date) q = q.gte("order_date", from_date);
@@ -106,15 +134,8 @@ var list_orders_default = defineTool3({
 });
 
 // src/lib/mcp/tools/list-tasks.ts
-import { createClient as createClient4 } from "npm:@supabase/supabase-js@^2.86.0";
 import { defineTool as defineTool4 } from "npm:@lovable.dev/mcp-js@0.20.0";
 import { z as z4 } from "npm:zod@^3.25.76";
-function sb4(ctx) {
-  return createClient4(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
-    global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-}
 var list_tasks_default = defineTool4({
   name: "list_tasks",
   title: "Listar tarefas",
@@ -129,7 +150,7 @@ var list_tasks_default = defineTool4({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: async ({ status, contact_id, from_date, to_date, limit }, ctx) => {
     if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "N\xE3o autenticado" }], isError: true };
-    let q = sb4(ctx).from("tasks").select("id,title,status,scheduled_date,scheduled_time,due_date,contact_id,assigned_to,node_id").order("scheduled_date", { ascending: true }).limit(limit ?? 50);
+    let q = createMcpUserClient(ctx).from("tasks").select("id,title,status,scheduled_date,scheduled_time,due_date,contact_id,assigned_to,node_id").order("scheduled_date", { ascending: true }).limit(limit ?? 50);
     if (status) q = q.eq("status", status);
     if (contact_id) q = q.eq("contact_id", contact_id);
     if (from_date) q = q.gte("scheduled_date", from_date);
@@ -141,16 +162,9 @@ var list_tasks_default = defineTool4({
 });
 
 // src/lib/mcp/tools/create-task.ts
-import { createClient as createClient5 } from "npm:@supabase/supabase-js@^2.86.0";
 import { defineTool as defineTool5 } from "npm:@lovable.dev/mcp-js@0.20.0";
 import { z as z5 } from "npm:zod@^3.25.76";
 var ROOT_NODE = "d7c76db8-b7e0-4ce1-87ca-21275c346326";
-function sb5(ctx) {
-  return createClient5(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
-    global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-}
 var create_task_default = defineTool5({
   name: "create_task",
   title: "Criar tarefa",
@@ -177,7 +191,7 @@ var create_task_default = defineTool5({
       due_date: input.due_date ?? null,
       assigned_to: input.assigned_to ?? null
     };
-    const { data, error } = await sb5(ctx).from("tasks").insert(row2).select().maybeSingle();
+    const { data, error } = await createMcpUserClient(ctx).from("tasks").insert(row2).select().maybeSingle();
     if (error) return { content: [{ type: "text", text: error.message }], isError: true };
     return { content: [{ type: "text", text: `Tarefa criada: ${data?.id}` }], structuredContent: { task: data } };
   }
@@ -190,7 +204,6 @@ function scopeBusinessQuery(query) {
 }
 
 // src/lib/mcp/tools/financial-summary.ts
-import { createClient as createClient6 } from "npm:@supabase/supabase-js@^2.86.0";
 import { defineTool as defineTool6 } from "npm:@lovable.dev/mcp-js@0.20.0";
 import { z as z6 } from "npm:zod@^3.25.76";
 
@@ -264,12 +277,6 @@ async function readFinancialPages(load, signal) {
 }
 
 // src/lib/mcp/tools/financial-summary.ts
-function sb6(ctx) {
-  return createClient6(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
-    global: { headers: { Authorization: `Bearer ${ctx.getToken()}` } },
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
-}
 var financial_summary_default = defineTool6({
   name: "financial_summary",
   title: "Resumo financeiro",
@@ -284,7 +291,7 @@ var financial_summary_default = defineTool6({
     if (!ctx.isAuthenticated()) return denied();
     try {
       validateDuePeriod(from_date, to_date);
-      const client = sb6(ctx);
+      const client = createMcpUserClient(ctx);
       const { data: authData, error: authError } = await client.auth.getUser(ctx.getToken());
       if (authError || !authData.user) return denied();
       const { data: profile, error: profileError } = await client.from("app_users").select("is_active,access_model,role").eq("auth_user_id", authData.user.id).eq("is_active", true).maybeSingle();
@@ -302,7 +309,6 @@ var financial_summary_default = defineTool6({
 });
 
 // src/lib/mcp/tools/financial-context-tools.ts
-import { createClient as createClient7 } from "npm:@supabase/supabase-js@^2.86.0";
 import { defineTool as defineTool7 } from "npm:@lovable.dev/mcp-js@0.20.0";
 import { z as z7 } from "npm:zod@^3.25.76";
 var uuid = z7.string().uuid();
@@ -332,13 +338,8 @@ var fail = (message) => ({ content: [{ type: "text", text: message }], isError: 
 async function invoke(ctx, name, args = {}) {
   if (!ctx.isAuthenticated()) return fail("Acesso financeiro n\xE3o autenticado.");
   try {
-    const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_PUBLISHABLE_KEY;
-    if (!url || !key) return fail("Canal financeiro indispon\xEDvel.");
     const token = ctx.getToken();
-    const client = createClient7(url, key, {
-      global: { headers: { Authorization: "Bearer " + token } },
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
+    const client = createMcpUserClient(ctx);
     const { data: identity, error: authError } = await client.auth.getUser(token);
     if (authError || !identity.user || identity.user.is_anonymous) return fail("Identidade financeira n\xE3o autorizada.");
     const { data, error } = await client.rpc(name, args);
@@ -352,7 +353,8 @@ async function invoke(ctx, name, args = {}) {
     }
     if (!data || typeof data !== "object" || Array.isArray(data)) return fail("Resposta financeira n\xE3o confirmada.");
     return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
-  } catch {
+  } catch (error) {
+    if (error instanceof McpConfigError) return fail("Canal financeiro indispon\xEDvel.");
     return fail("Canal financeiro indispon\xEDvel. Nenhuma conclus\xE3o de registro pode ser assumida.");
   }
 }
