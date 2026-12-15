@@ -10,3 +10,8 @@ export function validatePersonalContexts(rows:unknown,count:unknown):PersonalCon
  }
  return rows as PersonalContext[];
 }
+
+// A singleton authorized catalog needs no manual choice. Never guess among multiple contexts.
+export function defaultPersonalContextId(contexts:readonly PersonalContext[]):string{
+ return contexts.length===1?contexts[0].id:'';
+}
