@@ -22,7 +22,7 @@ CREATE TEMP TABLE original_facts AS
  SELECT 'movement',to_jsonb(m) FROM public.financial_movements m UNION ALL
  SELECT 'account',to_jsonb(a) FROM public.financial_accounts a UNION ALL
  SELECT 'category',to_jsonb(c) FROM public.financial_categories c;
-\ir ../../docs/architecture/proposals/FIN_MC_E01_TRANSITION_A_NAO_APLICAR.sql
+\ir ../../drizzle/migrations/0074_fin_mc_transition_a.sql
 DO $$ BEGIN
  IF EXISTS(SELECT * FROM original_facts EXCEPT ALL (
  SELECT 'entry',to_jsonb(e)-'context_id' FROM public.financial_entries e UNION ALL
@@ -44,6 +44,7 @@ END $$;
 \ir ../../docs/architecture/proposals/FIN_MC_E01_UNIVERSAL_REMAINING_SCOPE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_FINAL_DIRECT_SCOPE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_G3_AUTHORITY_SCOPE_NAO_APLICAR.sql
+\ir ../../docs/architecture/proposals/FIN_MC_E01_BUSINESS_MEMBERSHIP_SCOPE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_MANUAL_OBLIGATION_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_IMPORT_NEW_FACTS_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_RECONCILIATION_NAO_APLICAR.sql
@@ -51,7 +52,6 @@ END $$;
 \echo FIN-MC all candidate definitions installed on representative schema
 INSERT INTO public.financial_contexts(id,name,model,policy) VALUES ('10000000-0000-4000-8000-000000000002','Family fixture','family','standard');
 INSERT INTO public.financial_context_members(context_id,auth_user_id,access_level) VALUES
- ('10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001','owner'),
  ('10000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000002','owner');
 INSERT INTO public.financial_accounts(id,context_id,name,type,initial_balance,current_balance,balance_opening_date)
 VALUES ('30000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002','Family bank','banco',200,200,current_date-30);
@@ -112,6 +112,16 @@ DO $$ BEGIN
  IF jsonb_array_length(public.list_fin_bank_account_management())<>1 THEN RAISE EXCEPTION 'business banking availability lost'; END IF;
 END $$;
 RESET ROLE;
+
+-- Existing owner bootstrap and deactivated corporate profile must both be verified.
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.financial_context_members WHERE context_id='10000000-0000-4000-8000-000000000001')<>1 THEN RAISE EXCEPTION 'unexpected corporate member grants'; END IF;
+ UPDATE public.app_users SET is_active=false WHERE auth_user_id='20000000-0000-4000-8000-000000000001';
+ PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000001',true);
+ IF public.fin_mc_can_access('10000000-0000-4000-8000-000000000001',false) THEN RAISE EXCEPTION 'inactive corporate profile still has access'; END IF;
+ UPDATE public.app_users SET is_active=true WHERE auth_user_id='20000000-0000-4000-8000-000000000001';
+ IF NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001',true) THEN RAISE EXCEPTION 'active owner lost access'; END IF;
+END $$;
 
 -- OAuth delegated access on the reconstructed Auth schema, not only the minimal fixture.
 INSERT INTO auth.oauth_clients(id,registration_type,redirect_uris,grant_types,client_type,token_endpoint_auth_method)
