@@ -1,6 +1,6 @@
 import { evaluateCrmHandoffEvidence } from './handoffEvidence';
-import { evaluateCrmHandoffQueueEvidence } from './handoffQueueEvidence';
-import type { CrmOrderSeparationEvidenceRow } from './handoffOperationalAction';
+import { evaluateCrmHandoffQueueEvidence, summarizeCrmOperationalContinuity } from './handoffQueueEvidence';
+import { evaluateCrmOperationalActionEvidence, type CrmOrderSeparationEvidenceRow } from './handoffOperationalAction';
 
 function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(`CRM F4-C.1: ${message}`);
@@ -62,3 +62,16 @@ for (const [lookup, state] of [
     'consulta não confirmada não pode reaproveitar linha anterior');
 }
 console.log('handoffQueueEvidence.test: OK');
+
+const summarize = (lookup: 'found'|'missing'|'error'|'loading', separation: CrmOrderSeparationEvidenceRow|null) =>
+  summarizeCrmOperationalContinuity(linked, evaluateCrmHandoffQueueEvidence({orderLink:linked,lookup,separation}), evaluateCrmOperationalActionEvidence({orderLink:linked,lookup,separation}));
+assert(!summarize('missing',null).verifiedInFlow && summarize('missing',null).message.includes('sem registro'), 'pedido pago não comprova separação');
+assert(!summarize('found',row).verifiedInFlow && summarize('found',row).message.includes('Entrada'), 'fila não comprova assunção');
+const preparing = {...row,separation_status:'preparing',first_printed_at:'2026-10-14T12:00:00Z',first_printed_by:'operator'};
+assert(summarize('found',preparing).verifiedInFlow,'ato atribuído comprova assunção no fluxo');
+const finalized = {...preparing,separation_status:'finalized',finalized_at:'2026-10-14T13:00:00Z',finalized_by:'operator'};
+assert(summarize('found',finalized).verifiedInFlow && summarize('found',finalized).message.includes('não comprova entrega'),'finalização não comprova entrega');
+assert(!summarize('found',{...preparing,order_id:'other'}).verifiedInFlow,'não reutilizar outro pedido');
+assert(!summarize('error',preparing).verifiedInFlow && !summarize('loading',preparing).verifiedInFlow,'leitura indisponível não prova atuação');
+assert(!summarize('found',{...preparing,separation_status:'todo'}).verifiedInFlow,'retorno a fazer não comprova assunção atual');
+assert(!summarizeCrmOperationalContinuity(cancelled,entry,null).verifiedInFlow,'cancelamento prevalece');

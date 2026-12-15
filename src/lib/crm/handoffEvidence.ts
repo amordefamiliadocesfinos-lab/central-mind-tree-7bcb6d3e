@@ -11,6 +11,7 @@ export interface CrmReferencedOrder {
   order_number: string | null;
   sale_origin: string | null;
   operational_status: string | null;
+  status?: string | null;
 }
 
 export type CrmOrderLookup = 'not_requested' | 'loading' | 'found' | 'missing' | 'error';
@@ -76,7 +77,7 @@ export function evaluateCrmHandoffEvidence(input: {
       message: 'O ID de Pedido do último Resultado não foi confirmado para este contato. Verifique em Operações.',
     };
   }
-  const cancelled = input.order.operational_status === 'cancelled';
+  const cancelled = input.order.operational_status === 'cancelled' || input.order.status === 'cancelado';
   return {
     state: cancelled ? 'linked_cancelled_order' : 'linked_order',
     orderId: input.order.id,
