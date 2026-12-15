@@ -5,7 +5,7 @@ import { expandCommercialOrderItem, getDefaultCommercialUnitPrice, isSaleVariant
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { validatePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
-import { directCommercialDate, matchesDirectCommercialUnit, resolveDirectPriceReference } from '@/lib/operations/commercialPricing';
+import { directCommercialDate, directPricingMultiplier, directPresentationPriceCents, resolveDirectPriceReference } from '@/lib/operations/commercialPricing';
 import { boundedBudgetCandidates, describeRegisteredDirectPrice, readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, type PricePresentation } from './commercialPriceContext';
 import { isCrmProductionQuestion, isCrmShortCatalogAvailabilityQuestion } from './dynamicLiveData';
 
@@ -396,33 +396,33 @@ function presentationPriceBasis(rows:CrmCommercialPriceRow[],product:Availabilit
  if(exact.length!==1||exact[0].id!==product.id)return null;
  const table=exact[0].attributes?.crm_direct_whatsapp_price_table;
  const factor=Number(selected.conversion_factor);
- if(!table||!Number.isSafeInteger(factor)||factor<=0||!['unit','bandeja'].includes(table.unit)||!matchesDirectCommercialUnit({product_id:product.id,commercial_quantity:1,commercial_presentation:{commercial_unit_label:selected.commercial_unit_label,conversion_factor:factor}},table.unit))return null;
- return table;
+ if(!table||!Number.isSafeInteger(factor)||factor<=0||!['unit','bandeja'].includes(table.unit))return null;
+ const multiplier=directPricingMultiplier(product.name,{commercial_unit_label:selected.commercial_unit_label,conversion_factor:factor},table.unit);
+ return multiplier===null?null:{table,multiplier};
 }
 function resolvePresentationPriceReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,quantity:number,componentProductIds:string[],today=directCommercialDate()){
- const table=presentationPriceBasis(rows,product,selected,componentProductIds);
- if(!table||!Number.isSafeInteger(quantity)||quantity<=0)return null;
- const unit=table.unit;
- const ref=resolveDirectPriceReference(rows,product.name,quantity,today);
+ const basis=presentationPriceBasis(rows,product,selected,componentProductIds);
+ if(!basis||!Number.isSafeInteger(quantity)||quantity<=0||!Number.isSafeInteger(quantity*basis.multiplier))return null;
+ const {table,multiplier}=basis,unit=table.unit;
+ const ref=resolveDirectPriceReference(rows,product.name,quantity*multiplier,today);
  if(!ref||ref.unit!==unit)return null;
- const scaled=ref.unitPrice*100;
- const cents=Math.round(scaled);
- if(!Number.isSafeInteger(cents)||cents<=0||Math.abs(scaled-cents)>1e-7||!Number.isSafeInteger(cents*quantity))return null;
- return {ref,unit,cents,totalCents:cents*quantity};
+ const cents=directPresentationPriceCents(ref.unitPrice,multiplier);
+ if(cents===null||!Number.isSafeInteger(cents*quantity))return null;
+ return {ref,unit,cents,totalCents:cents*quantity,multiplier};
 }
 export function describePresentationPriceReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,quantity:number,componentProductIds:string[],today=directCommercialDate()):string{
  const priced=resolvePresentationPriceReference(rows,product,selected,quantity,componentProductIds,today);
  if(!priced)return 'Preço oficial da apresentação não confirmado; não calcular total nem substituir por preço cadastral, histórico ou negociado.';
- const {ref,unit,cents}=priced;
+ const {ref,unit,cents,multiplier}=priced;
  const money=(n:number)=>'R$ '+(n/100).toFixed(2).replace('.',',');
- return 'Tabela WhatsApp direto · faixa '+ref.tier+' · '+quantity+' '+(unit==='bandeja'?'bandeja(s)':'unidade(s)')+' a '+money(cents)+' · total de referência dos produtos '+money(cents*quantity)+' · vigência desde '+ref.validFrom+(ref.validUntil?' até '+ref.validUntil:'')+'. Não é cotação aprovada para este cliente; preservar condições negociadas. Frete e demais condições não incluídos.';
+ return 'Tabela WhatsApp direto · faixa '+ref.tier+' · '+(multiplier===1?quantity+' '+(unit==='bandeja'?'bandeja(s)':'unidade(s)')+' a '+money(cents):quantity+' apresentação(ões) a '+money(cents)+' · '+ref.quantity+' '+(unit==='bandeja'?'bandejas equivalentes':'unidades físicas')+' a '+money(Math.round(ref.unitPrice*100))+' por unidade-base')+' · total de referência dos produtos '+money(cents*quantity)+' · vigência desde '+ref.validFrom+(ref.validUntil?' até '+ref.validUntil:'')+'. Não é cotação aprovada para este cliente; preservar condições negociadas. Frete e demais condições não incluídos.';
 }
 /** Same candidate algorithm as the existing budget engine, with a reconciled physical cap. */
 export function describePresentationBudgetReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,budgetCents:number,capacity:number,componentProductIds:string[],today=directCommercialDate()):string{
  const absent='Não foi possível reconciliar a tabela oficial com esta apresentação e orçamento; nenhuma alternativa calculada.';
- const table=presentationPriceBasis(rows,product,selected,componentProductIds);
- if(!table||!Number.isSafeInteger(budgetCents)||budgetCents<=0)return absent;
- const candidates=boundedBudgetCandidates(table,budgetCents,capacity,today,qty=>resolveDirectPriceReference(rows,product.name,qty,today)?.unitPrice??null);
+ const basis=presentationPriceBasis(rows,product,selected,componentProductIds);
+ if(!basis||!Number.isSafeInteger(budgetCents)||budgetCents<=0)return absent;
+ const candidates=boundedBudgetCandidates(basis.table,budgetCents,capacity,today,qty=>resolveDirectPriceReference(rows,product.name,qty,today)?.unitPrice??null,basis.multiplier);
  if(!candidates)return absent;
  const money=(cents:number)=>'R$ '+(cents/100).toFixed(2).replace('.',',');
  const caveat=' Subtotais de produtos; frete, desconto e demais condições não incluídos. Referência interna sem reserva ou cotação aprovada; preservar condições negociadas.';
@@ -517,9 +517,10 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
    signedBalances.set(k,{productId:p.id,variantId:row.variant_id,balance:value.planningBalance});
   }
   const rows=await reader.priceRows(),today=directCommercialDate();
-  const ta=presentationPriceBasis(rows,ea.product,a,ea.expanded.map(r=>r.product_id));
-  const tb=presentationPriceBasis(rows,eb.product,b,eb.expanded.map(r=>r.product_id));
-  if(!ta||!tb)return fail();
+  const basisA=presentationPriceBasis(rows,ea.product,a,ea.expanded.map(r=>r.product_id));
+  const basisB=presentationPriceBasis(rows,eb.product,b,eb.expanded.map(r=>r.product_id));
+  if(!basisA||!basisB)return fail();
+  const {table:ta,multiplier:ma}=basisA,{table:tb,multiplier:mb}=basisB;
   const pa=(qty:number)=>resolveDirectPriceReference(rows,ea.product.name,qty,today)?.unitPrice??null;
   const pb=(qty:number)=>resolveDirectPriceReference(rows,eb.product.name,qty,today)?.unitPrice??null;
   const same=ea.product.id===eb.product.id;
@@ -532,11 +533,11 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
   const capB=capacity(needsB,needsA,1);
   const none=()=>reason('Nenhuma composição com pelo menos uma de cada apresentação cabe simultaneamente no orçamento e no estoque compartilhado. Confira preferências; nenhuma substituição automática.');
   if(capA<1||capB<1)return none();
-  const upper=boundedBudgetCandidates(ta,request.budgetCents,same?capA+1:capA,today,pa);
+  const upper=boundedBudgetCandidates(ta,request.budgetCents,capA,today,pa,ma);
   // For same-product tiers a lower combined price may enable a larger A
   // quantity than pricing A alone. Use the minimum tier price as an upper bound.
   const minCents=Math.min(...ta.prices.map(t=>Math.round(t.price_brl*100)));
-  const maxA=Math.min(capA,Math.floor(request.budgetCents/minCents));
+  const maxA=Math.min(capA,Math.floor(request.budgetCents/(minCents*ma)));
   if(!upper||!Number.isSafeInteger(maxA))return fail();
   if(maxA>10000)return reason('Mix fora do limite de busca exata desta versão (10.000 unidades da primeira apresentação); confira no formulário de vendas. Nenhuma composição presumida.');
   type Choice={qa:number;qb:number;ca:number;cb:number;total:number};
@@ -546,18 +547,18 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
    if(maxB<1)continue;
    let ca:number,cb:number,qb:number;
    if(same){
-    const candidates=boundedBudgetCandidates(ta,request.budgetCents,qa+maxB,today,pa);
+    const candidates=boundedBudgetCandidates(ta,request.budgetCents,maxB,today,pa,mb,qa*ma);
     if(!candidates)return fail();
-    const choice=candidates.find(c=>c.qty>qa);
+    const choice=candidates[0];
     if(!choice)continue;
-    qb=choice.qty-qa;ca=cb=choice.unitCents;
+    qb=choice.qty;cb=choice.unitCents;ca=cb/mb*ma;
    }else{
-    const price=pa(qa);if(price===null)return fail();
-    ca=Math.round(price*100);
-    if(!Number.isSafeInteger(ca)||ca<=0||Math.abs(price*100-ca)>1e-7)return fail();
+    const price=pa(qa*ma);if(price===null)return fail();
+    const cents=directPresentationPriceCents(price,ma);if(cents===null)return fail();
+    ca=cents;
     const remaining=request.budgetCents-qa*ca;
     if(remaining<0)continue;
-    const candidates=boundedBudgetCandidates(tb,remaining,maxB,today,pb);
+    const candidates=boundedBudgetCandidates(tb,remaining,maxB,today,pb,mb);
     if(!candidates)return fail();
     if(!candidates.length)continue;
     qb=candidates[0].qty;cb=candidates[0].unitCents;
@@ -573,9 +574,10 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
   const consumption=[...balances].map(([k,v])=>v.label+': consumo '+((needsA.get(k)??0)*result.qa+(needsB.get(k)??0)*result.qb)+' de '+v.saldo+' un. após demanda').join('; ');
   if(prepareProposal){
    // The draft consumes the optimizer's typed result directly, not its prose.
-   const ra=resolveDirectPriceReference(rows,ea.product.name,same?result.qa+result.qb:result.qa,today);
-   const rb=resolveDirectPriceReference(rows,eb.product.name,same?result.qa+result.qb:result.qb,today);
-   if(!ra||!rb||Math.abs(ra.unitPrice*100-result.ca)>1e-7||Math.abs(rb.unitPrice*100-result.cb)>1e-7)return fail();
+   const combined=result.qa*ma+result.qb*mb;
+   const ra=resolveDirectPriceReference(rows,ea.product.name,same?combined:result.qa*ma,today);
+   const rb=resolveDirectPriceReference(rows,eb.product.name,same?combined:result.qb*mb,today);
+   if(!ra||!rb||directPresentationPriceCents(ra.unitPrice,ma)!==result.ca||directPresentationPriceCents(rb.unitPrice,mb)!==result.cb)return fail();
    const line=(product:AvailabilityProduct,p:BiscuitPresentation,qty:number,cents:number,needs:Map<string,number>)=>[
     'Produto: '+product.name,
     'Apresentação: '+p.name+' ['+p.commercial_unit_label+']',
@@ -599,7 +601,7 @@ export async function prepareRegisteredPresentationMix(request:PresentationMixRe
     'Frete, desconto e pagamento: a definir; total final não calculado.',
     'Prazo e entrega: a confirmar.',
    ].join('\n');
-   const pricing='Faixa item 1: '+ra.tier+' · vigência desde '+ra.validFrom+(ra.validUntil?' até '+ra.validUntil:'')+'; faixa item 2: '+rb.tier+' · vigência desde '+rb.validFrom+(rb.validUntil?' até '+rb.validUntil:'')+'.';
+   const pricing='Quantidade equivalente para faixa item 1: '+ra.quantity+'; item 2: '+rb.quantity+'. Faixa item 1: '+ra.tier+' · vigência desde '+ra.validFrom+(ra.validUntil?' até '+ra.validUntil:'')+'; faixa item 2: '+rb.tier+' · vigência desde '+rb.validFrom+(rb.validUntil?' até '+rb.validUntil:'')+'.';
    const stockRead=[...snapshots.values()].map(v=>v.readAt).join(', ');
    return reason(draft+'\n\nCONFERÊNCIA INTERNA\nConsumo agregado: '+consumption+'. Leitura de estoque: '+stockRead+'. '+pricing+' '+(same?'Faixa aplicada à quantidade comercial conjunta do mesmo produto. ':'Faixas calculadas separadamente por produto. ')+'Critério: maior número de apresentações, desempate por equilíbrio de quantidade e aproveitamento do investimento; não equivale a maior lucro. Somente saldo atual após demanda; produção futura não utilizada. Revise estoque, embalagem, preferências e condições antes de apresentar. Nenhuma reserva, aprovação, envio ou registro de venda; utilize o fluxo oficial após aceite.');
   }
