@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { canReconcileManualOrderResult } from './saleIntegrity';
 import { resolveCrmCanonicalReplyState } from './pendingReply';
 import { clearCrmNextAction, setCrmNextAction, syncCrmNextActionTask } from '@/lib/crm/nextAction';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
@@ -173,15 +174,15 @@ export async function applyCanonicalAttendanceResult(input: {
       .eq('event_type', 'contact').eq('event_code', CRM_EVENT_CODES.CONTACT_ATTEMPTED).maybeSingle();
     if (readError || !previous) throw readError || new Error('Resultado anterior não encontrado.');
     const metadata = previous.event_metadata as Record<string, unknown> | null;
-    if (!metadata || metadata.source !== 'inbox_canonical_result' ||
-        metadata.result_code !== 'CRM-RES-021' || metadata.conversation_id !== input.conversationId ||
-        metadata.selection_origin !== 'manual' || (metadata.order_id != null && metadata.order_id !== verifiedOrderId)) {
+    if (!metadata || !canReconcileManualOrderResult(metadata, input.conversationId, verifiedOrderId)) {
       throw new Error('Resultado anterior não é elegível para este pedido.');
     }
     if (metadata.order_id !== verifiedOrderId) {
       const { data: linked, error: linkError } = await supabase.from('contact_history')
         .update({ event_metadata: { ...metadata, order_id: verifiedOrderId, order_link_reconciled_at: now } as any })
         .eq('id', previous.id).eq('contact_id', input.contactId)
+        .eq('event_type', 'contact').eq('event_code', CRM_EVENT_CODES.CONTACT_ATTEMPTED)
+        .eq('event_metadata->>source', 'inbox_canonical_result')
         .eq('event_metadata->>conversation_id', input.conversationId)
         .eq('event_metadata->>result_code', 'CRM-RES-021')
         .eq('event_metadata->>selection_origin', 'manual')
@@ -190,7 +191,7 @@ export async function applyCanonicalAttendanceResult(input: {
     }
     return {
       label: canonicalResult.label, recordedAt: previous.interaction_date || previous.created_at || now,
-      decision, stage: resolveFunnelStageFromCanonicalResult({ result: input.resultCode, currentStage: contact.funnel_status, decision, hasLegitimateFutureReturn: Boolean(conversation.return_at) }),
+      decision, stage: { action: 'KEEP' as const, previousStage: normalizeCrmStage(contact.funnel_status), nextStage: normalizeCrmStage(contact.funnel_status), reason: 'Resultado existente vinculado; transição não repetida.' },
       nextActionLabel: contact.next_action_text, nextActionDate: contact.next_action_date,
       returnAt: conversation.return_at, handoffPending: decision.handoff.required,
       conversationResolved: conversation.status === 'resolved',
