@@ -327,7 +327,7 @@ var row = z7.object({
   due_date: day,
   category_id: uuid.optional()
 }).strict();
-var scope = { context_id: uuid, account_id: uuid, kind };
+var financialAccountScope = { context_id: uuid, account_id: uuid, kind };
 var fail = (message) => ({ content: [{ type: "text", text: message }], isError: true });
 async function invoke(ctx, name, args = {}) {
   if (!ctx.isAuthenticated()) return fail("Acesso financeiro n\xE3o autenticado.");
@@ -335,14 +335,19 @@ async function invoke(ctx, name, args = {}) {
     const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_PUBLISHABLE_KEY;
     if (!url || !key) return fail("Canal financeiro indispon\xEDvel.");
     const token = ctx.getToken();
-    const client = createClient7(url, key, { global: { headers: { Authorization: "Bearer " + token } }, auth: { persistSession: false, autoRefreshToken: false } });
+    const client = createClient7(url, key, {
+      global: { headers: { Authorization: "Bearer " + token } },
+      auth: { persistSession: false, autoRefreshToken: false }
+    });
     const { data: identity, error: authError } = await client.auth.getUser(token);
     if (authError || !identity.user || identity.user.is_anonymous) return fail("Identidade financeira n\xE3o autorizada.");
     const { data, error } = await client.rpc(name, args);
     if (error) {
       if (error.code === "42501") return fail("Contexto, conta ou autoriza\xE7\xE3o do conector indispon\xEDvel.");
-      if (error.code === "23505") return fail("Identidade repetida ou fato semelhante. Revise o registro existente antes de continuar.");
-      if (["55P03", "40001", "40P01"].includes(error.code)) return fail("Opera\xE7\xE3o concorrente. Confira o resultado antes de repetir com os mesmos identificadores.");
+      if (error.code === "23505")
+        return fail("Identidade repetida ou fato semelhante. Revise o registro existente antes de continuar.");
+      if (["55P03", "40001", "40P01"].includes(error.code))
+        return fail("Opera\xE7\xE3o concorrente. Confira o resultado antes de repetir com os mesmos identificadores.");
       return fail("Opera\xE7\xE3o financeira n\xE3o confirmada. Consulte o contexto antes de repetir.");
     }
     if (!data || typeof data !== "object" || Array.isArray(data)) return fail("Resposta financeira n\xE3o confirmada.");
@@ -366,25 +371,71 @@ var financialContextAccountState = defineTool7({
   name: "financial_context_account_state",
   title: "Consultar conta financeira autorizada",
   description: "Consulta saldo registrado, obriga\xE7\xF5es por vencimento e movimentos por data na conta autorizada. N\xE3o representa saldo banc\xE1rio verificado. Pagina\xE7\xE3o independente dos dois grupos.",
-  inputSchema: { ...scope, from_date: day, to_date: day, limit: z7.number().int().min(1).max(300).optional(), offset: z7.number().int().min(0).max(1e6).optional() },
+  inputSchema: {
+    ...financialAccountScope,
+    from_date: day,
+    to_date: day,
+    limit: z7.number().int().min(1).max(300).optional(),
+    offset: z7.number().int().min(0).max(1e6).optional()
+  },
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
-  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_account_state_v1", { p_context: i.context_id, p_account: i.account_id, p_kind: i.kind, p_from: i.from_date, p_to: i.to_date, p_limit: i.limit ?? 100, p_offset: i.offset ?? 0 })
+  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_account_state_v1", {
+    p_context: i.context_id,
+    p_account: i.account_id,
+    p_kind: i.kind,
+    p_from: i.from_date,
+    p_to: i.to_date,
+    p_limit: i.limit ?? 100,
+    p_offset: i.offset ?? 0
+  })
 });
 var financialContextImport = defineTool7({
   name: "financial_context_import_new",
   title: "Registrar fatos novos de extrato",
   description: "Registra fatos novos comprovados ap\xF3s revis\xE3o do extrato original. OFX/CSV banc\xE1rio com identificadores est\xE1veis; OFX de compras no cart\xE3o com vencimento de fatura. N\xE3o invente identidade, digest, valores ou datas. N\xE3o executa pagamentos externos. Repetir a mesma identidade n\xE3o duplica fatos.",
-  inputSchema: { ...scope, ...file, rows: z7.array(row).min(1).max(300) },
+  inputSchema: { ...financialAccountScope, ...file, rows: z7.array(row).min(1).max(300) },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_import_new_v1", { p_context: i.context_id, p_account: i.account_id, p_kind: i.kind, p_file_name: i.file_name, p_file_type: i.file_type, p_file_digest: i.file_digest, p_rows: i.rows })
+  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_import_new_v1", {
+    p_context: i.context_id,
+    p_account: i.account_id,
+    p_kind: i.kind,
+    p_file_name: i.file_name,
+    p_file_type: i.file_type,
+    p_file_digest: i.file_digest,
+    p_rows: i.rows
+  })
 });
 var financialContextReconcile = defineTool7({
   name: "financial_context_reconcile_bank",
   title: "Conciliar fato banc\xE1rio com registro existente",
   description: "Ap\xF3s conferir evid\xEAncia original e identificar exatamente uma obriga\xE7\xE3o (entry) ou movimento existente (movement), registra a baixa ou vincula evid\xEAncia sem repetir o caixa. N\xE3o paga externamente, n\xE3o liquida faturas ou estornos.",
-  inputSchema: { context_id: uuid, account_id: uuid, ...file, mode: z7.enum(["entry", "movement"]), target_id: uuid, external_id: externalId, type: z7.enum(["pagar", "receber"]), description: z7.string().min(1).max(1e3), value: amount, movement_date: day },
+  inputSchema: {
+    context_id: uuid,
+    account_id: uuid,
+    ...file,
+    mode: z7.enum(["entry", "movement"]),
+    target_id: uuid,
+    external_id: externalId,
+    type: z7.enum(["pagar", "receber"]),
+    description: z7.string().min(1).max(1e3),
+    value: amount,
+    movement_date: day
+  },
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_reconcile_v1", { p_context: i.context_id, p_account: i.account_id, p_mode: i.mode, p_target: i.target_id, p_file_name: i.file_name, p_file_type: i.file_type, p_file_digest: i.file_digest, p_external: i.external_id, p_type: i.type, p_description: i.description, p_value: i.value, p_date: i.movement_date })
+  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_reconcile_v1", {
+    p_context: i.context_id,
+    p_account: i.account_id,
+    p_mode: i.mode,
+    p_target: i.target_id,
+    p_file_name: i.file_name,
+    p_file_type: i.file_type,
+    p_file_digest: i.file_digest,
+    p_external: i.external_id,
+    p_type: i.type,
+    p_description: i.description,
+    p_value: i.value,
+    p_date: i.movement_date
+  })
 });
 
 // src/lib/mcp/index.ts
