@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,legacyEvidenceState,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
 import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact,distinctDailyBankFact,distinctDailyBatchRows} from '@/lib/financial/statementExactMatches';
@@ -547,16 +548,16 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     const hashLookup=async(table:'financial_entries'|'financial_movements')=>{
       const unique=[...new Set(hashes)],data:any[]=[];
       for(let i=0;i<unique.length;i+=50){
-        const result=await paged((supabase as any).from(table).select('id,import_hash',{count:'exact'}).in('import_hash',unique.slice(i,i+50)));
+        const result=await paged(scopeBusinessQuery((supabase as any).from(table).select('id,import_hash',{count:'exact'})).in('import_hash',unique.slice(i,i+50)));
         data.push(...result.data);
       }
       return {data,error:null};
     };
     const [existingByRange, existingByHash, movementByRange, movementByHash, historyRes] = await (Promise.all([
       minDate && maxDate
-        ? paged(supabase
+        ? paged(scopeBusinessQuery(supabase
             .from('financial_entries')
-            .select('id,type,value:value::text,value_paid:value_paid::text,due_date,payment_date,description,import_hash,import_source,lifecycle_status,account_id,is_conciliated,order_id,purchase_order_id,external_freight_purchase_order_id,value_supplier_credit', {count:'exact'})
+            .select('id,type,value:value::text,value_paid:value_paid::text,due_date,payment_date,description,import_hash,import_source,lifecycle_status,account_id,is_conciliated,order_id,purchase_order_id,external_freight_purchase_order_id,value_supplier_credit', {count:'exact'}))
             .eq('lifecycle_status','active')
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('due_date', rangeStart!)
@@ -564,17 +565,17 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
         : Promise.resolve({ data: [] as any[], error: null }),
       hashLookup('financial_entries'),
       minDate && maxDate && !isCreditCard
-        ? paged((supabase as any)
+        ? paged(scopeBusinessQuery((supabase as any)
             .from('financial_movements')
-            .select('id,entry_id,account_id,value:value::text,movement_date,notes,import_hash,import_source,import_external_id,import_file_type,imported_at,entry:financial_entries!inner(id,type,description,lifecycle_status,account_id,is_conciliated,value:value::text,value_paid:value_paid::text,import_hash,import_transaction_date,import_source)', {count:'exact'})
+            .select('id,entry_id,account_id,value:value::text,movement_date,notes,import_hash,import_source,import_external_id,import_file_type,imported_at,entry:financial_entries!financial_movements_entry_id_fkey!inner(id,type,description,lifecycle_status,account_id,is_conciliated,value:value::text,value_paid:value_paid::text,import_hash,import_transaction_date,import_source)', {count:'exact'}))
             .or(`account_id.eq.${accountId},account_id.is.null`)
             .gte('movement_date', rangeStart!)
             .lte('movement_date', rangeEnd!))
         : Promise.resolve({ data: [] as any[], error: null }),
       hashLookup('financial_movements'),
-      supabase
+      scopeBusinessQuery(supabase
         .from('financial_entries')
-        .select('description, type, category_id, contact_id, contact:contacts(id, name)')
+        .select('description, type, category_id, contact_id, contact:contacts(id, name)'))
         .not('description', 'is', null)
         .order('updated_at', { ascending: false })
         .limit(2000),
@@ -587,7 +588,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     if(!isCreditCard){
       const ids=[...externalFrequency.keys()];
       for(let i=0;i<ids.length;i+=50){
-        const observed=await paged((supabase as any).from('financial_movements').select('id,import_external_id,import_hash',{count:'exact'}).eq('account_id',accountId).in('import_external_id',ids.slice(i,i+50)));
+        const observed=await paged(scopeBusinessQuery((supabase as any).from('financial_movements').select('id,import_external_id,import_hash',{count:'exact'})).eq('account_id',accountId).in('import_external_id',ids.slice(i,i+50)));
         for(const m of observed.data){if(!existingExternal.has(m.import_external_id))existingExternal.set(m.import_external_id,new Set());existingExternal.get(m.import_external_id)!.add(m.import_hash??'');}
       }
     }
@@ -693,7 +694,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
     const completeMovements:any[]=[];
     if(!isCreditCard){
       const ids=[...new Set(existingList.filter(e=>e.import_source==='extrato_arquivo'&&e.is_conciliated).map(e=>e.id))];
-      for(let i=0;i<ids.length;i+=50){const observed=await paged((supabase as any).from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,import_hash,import_source,import_external_id,import_file_type,imported_at',{count:'exact'}).in('entry_id',ids.slice(i,i+50)));completeMovements.push(...observed.data);}
+      for(let i=0;i<ids.length;i+=50){const observed=await paged(scopeBusinessQuery((supabase as any).from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,import_hash,import_source,import_external_id,import_file_type,imported_at',{count:'exact'})).in('entry_id',ids.slice(i,i+50)));completeMovements.push(...observed.data);}
     }
     const rawPool:EvidenceMovement[]=movementList.flatMap(m=>{
       const e=Array.isArray(m.entry)?m.entry[0]:m.entry;
@@ -810,10 +811,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           const hashes=[...new Set(hashed.map(r=>r.hash))];
           const baseFields='id,import_hash,account_id,type,value:value::text,value_paid:value_paid::text,due_date,payment_date,lifecycle_status,import_source,is_conciliated';
           let sourceDateAvailable=true;
-          let entryResult=await (supabase as any).from('financial_entries').select(baseFields+',import_transaction_date',{count:'exact'}).in('import_hash',hashes);
+          let entryResult=await scopeBusinessQuery((supabase as any).from('financial_entries').select(baseFields+',import_transaction_date',{count:'exact'})).in('import_hash',hashes);
           if(entryResult.error?.code==='42703'&&String(entryResult.error.message).includes('import_transaction_date')){
             sourceDateAvailable=false;
-            entryResult=await (supabase as any).from('financial_entries').select(baseFields,{count:'exact'}).in('import_hash',hashes);
+            entryResult=await scopeBusinessQuery((supabase as any).from('financial_entries').select(baseFields,{count:'exact'})).in('import_hash',hashes);
           }
           const {data:entries,error,count}=entryResult;
           if(error||count!==(entries||[]).length)throw Error('Conferência dos identificadores indisponível.');
@@ -822,8 +823,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           const paymentDates=[...new Set(parsed.filter(r=>r.type==='entrada'&&/pagamento (recebido|de fatura|da fatura)|pagamento fatura/i.test(r.description)).map(r=>r.date))];
           let groups:CardPaymentGroup[]=[];
           if(paymentDates.length){
-            const {data:movements,error:movementError,count:movementCount}=await supabase.from('financial_movements')
-              .select('id,account_id,value:value::text,movement_date,notes,entry:financial_entries!inner(account_id,type,lifecycle_status)',{count:'exact'})
+            const {data:movements,error:movementError,count:movementCount}=await scopeBusinessQuery(supabase.from('financial_movements')
+              .select('id,account_id,value:value::text,movement_date,notes,entry:financial_entries!financial_movements_entry_id_fkey!inner(account_id,type,lifecycle_status)',{count:'exact'}))
               .eq('entry.account_id',accountId).eq('entry.type','pagar').eq('entry.lifecycle_status','active')
               .in('movement_date',paymentDates).ilike('notes','%fatura%');
             if(movementError||movementCount!==(movements||[]).length)throw Error('Conferência integral do pagamento da fatura indisponível.');
@@ -832,8 +833,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             // Only read accounts referenced by the historical payment. Do not
             // expand the active-account list used by posting/authorization.
             if(paymentAccountIds.length){
-              const {data:historicalAccounts,error:historicalError,count:historicalCount}=await supabase.from('financial_accounts')
-                .select('id,name,type,is_active',{count:'exact'}).in('id',paymentAccountIds);
+              const {data:historicalAccounts,error:historicalError,count:historicalCount}=await scopeBusinessQuery(supabase.from('financial_accounts')
+                .select('id,name,type,is_active',{count:'exact'})).in('id',paymentAccountIds);
               if(historicalError||historicalCount!==(historicalAccounts||[]).length||historicalCount!==paymentAccountIds.length)
                 throw Error('Conferência das contas históricas de pagamento indisponível.');
               groups=groupCardPayments(historicalMovements,historicalAccounts||[]);
@@ -848,8 +849,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           if(missing.length){
             const dates=missing.map(r=>r.date).sort();
             const low=format(addDays(parseISO(dates[0]),-7),'yyyy-MM-dd'),high=format(addDays(parseISO(dates[dates.length-1]),7),'yyyy-MM-dd');
-            const nearQuery=(supabase as any).from('financial_entries')
-              .select('import_hash,due_date,value:value::text'+(sourceDateAvailable?',import_transaction_date':''),{count:'exact'}).eq('account_id',accountId).eq('type','pagar').eq('lifecycle_status','active');
+            const nearQuery=scopeBusinessQuery((supabase as any).from('financial_entries')
+              .select('import_hash,due_date,value:value::text'+(sourceDateAvailable?',import_transaction_date':''),{count:'exact'})).eq('account_id',accountId).eq('type','pagar').eq('lifecycle_status','active');
             const {data:nearby,error:nearError,count:nearCount}=await (sourceDateAvailable
               ?nearQuery.or(`and(import_transaction_date.gte.${low},import_transaction_date.lte.${high}),and(import_transaction_date.is.null,due_date.gte.${low},due_date.lte.${high})`)
               :nearQuery.gte('due_date',low).lte('due_date',high));
@@ -857,8 +858,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               const purchaseCandidates:CardNearbyEntry[]=[];
               const amounts=[...new Set(missing.filter(row=>row.amount!==null).map(row=>(row.amount!/100).toFixed(2)))];
               for(let i=0;i<amounts.length;i+=40){
-                const {data:existing,error:purchaseError,count:purchaseCount}=await (supabase as any).from('financial_entries')
-                  .select('purchase_order_id,import_hash,due_date,value:value::text',{count:'exact'})
+                const {data:existing,error:purchaseError,count:purchaseCount}=await scopeBusinessQuery((supabase as any).from('financial_entries')
+                  .select('purchase_order_id,import_hash,due_date,value:value::text',{count:'exact'}))
                   .eq('type','pagar').eq('lifecycle_status','active').not('purchase_order_id','is',null)
                   .is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null)
                   .or('account_id.eq.'+accountId+',account_id.is.null').in('value',amounts.slice(i,i+40));
@@ -876,7 +877,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       // When the Core has not installed movement import metadata, offer a
       // separate, non-submittable comparison instead of treating missing hashes as absent.
       if(!isCreditCard){
-        const probe=await (supabase as any).from('financial_movements').select('import_hash,import_source,import_external_id,imported_at').limit(1);
+        const probe=await scopeBusinessQuery((supabase as any).from('financial_movements').select('import_hash,import_source,import_external_id,imported_at')).limit(1);
         if(probe.error){
           if(!movementMetadataMissing(probe.error))throw Error('Não foi possível consultar os metadados dos movimentos.');
           if(parsed.length>300)throw Error('Limite de 300 linhas para conferência integral.');
@@ -885,15 +886,15 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           const entries:{id:string;import_hash:string|null}[]=[];
           for(let i=0;i<hashes.length;i+=50){
             entries.push(...await readFinancialPages<{id:string;import_hash:string|null}>(async(from,to)=>
-              supabase.from('financial_entries').select('id,import_hash',{count:'exact'}).in('import_hash',hashes.slice(i,i+50)).order('id').range(from,to)));
+              scopeBusinessQuery(supabase.from('financial_entries').select('id,import_hash',{count:'exact'})).in('import_hash',hashes.slice(i,i+50)).order('id').range(from,to)));
           }
           const dates=[...new Set(hashed.filter(r=>r.date&&isValid(parseISO(r.date))).map(r=>r.date))];
           type Observed={id:string;account_id:string|null;movement_date:string;value:string;entry:{type:string;lifecycle_status:string}|null};
           const movements:Observed[]=[];
           for(let i=0;i<dates.length;i+=50){
             movements.push(...await readFinancialPages<Observed>(async(from,to)=>{
-              const q=await supabase.from('financial_movements')
-                .select('id,account_id,movement_date,value:value::text,entry:financial_entries!inner(type,lifecycle_status)',{count:'exact'})
+              const q=await scopeBusinessQuery(supabase.from('financial_movements')
+                .select('id,account_id,movement_date,value:value::text,entry:financial_entries!financial_movements_entry_id_fkey!inner(type,lifecycle_status)',{count:'exact'}))
                 .eq('account_id',accountId).in('movement_date',dates.slice(i,i+50)).order('id').range(from,to);
               return {...q,data:q.data as unknown as Observed[]|null};
             }));

@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
@@ -409,7 +410,7 @@ export default function Operacoes() {
   }, [showSaleDialog]);
 
   useEffect(() => {
-    supabase.from('financial_accounts').select('id,name,type').eq('is_active', true).order('name')
+    scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active', true).order('name')
       .then(({ data }) => setFinancialAccounts(data || []));
   }, []);
 

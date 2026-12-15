@@ -1,3 +1,4 @@
+import { scopeBusinessQuery, businessFinancialRow } from '@/lib/financial/businessContext';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -257,17 +258,17 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     try{
     const rows=await readFinancialPages<MovementWithDetails>(async(from,to)=>{
     
-    let query = supabase
+    let query = scopeBusinessQuery(supabase
       .from('financial_movements')
       .select(`
         *,
-        entry:financial_entries(
+        entry:financial_entries!financial_movements_entry_id_fkey(
           id, type, description, category_id, contact_id, is_conciliated, sales_channel, marketplace_account,
-          category:financial_categories(id, name, color),
+          category:financial_categories!financial_entries_category_id_fkey(id, name, color),
           contact:contacts(id, name)
         ),
-        account:financial_accounts(id, name, type)
-      `,{count:'exact'})
+        account:financial_accounts!financial_movements_account_id_fkey(id, name, type)
+      `,{count:'exact'}))
       .order('movement_date', { ascending: false })
       .order('created_at', { ascending: false }).order('id');
     
@@ -291,9 +292,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   // Fetch categories for filter
   const fetchCategories = async () => {
-    const { data } = await supabase
+    const { data } = await scopeBusinessQuery(supabase
       .from('financial_categories')
-      .select('id, name, type')
+      .select('id, name, type'))
       .eq('is_active', true);
     if (data) setCategories(data);
   };
@@ -469,7 +470,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       const {data,error}=await supabase.from('financial_entries').insert([
         {type:'pagar',description:'Transferência para '+to.name,value,due_date:date,account_id:from.id,notes},
         {type:'receber',description:'Transferência de '+from.name,value,due_date:date,account_id:to.id,notes},
-      ]).select('id,type,account_id');
+      ].map(businessFinancialRow)).select('id,type,account_id');
       if(error)throw error;
       const debit=data?.find(x=>x.type==='pagar'&&x.account_id===from.id);
       const credit=data?.find(x=>x.type==='receber'&&x.account_id===to.id);
@@ -477,7 +478,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       const {error:movementError}=await supabase.from('financial_movements').insert([
         {entry_id:debit.id,account_id:from.id,value,movement_date:date,notes},
         {entry_id:credit.id,account_id:to.id,value,movement_date:date,notes},
-      ]);
+      ].map(businessFinancialRow));
       if(movementError)throw movementError;
       toast({title:'Transferência realizada!'});
       setTransferDialogOpen(false);
@@ -512,8 +513,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     try{
       type Row={id:string;description:string;due_date:string;value:string;value_paid:string};
       const data=await readFinancialPages<Row>(async(from,to)=>{
-        const q=await supabase.from('financial_entries')
-          .select('id,description,due_date,value:value::text,value_paid:value_paid::text',{count:'exact'})
+        const q=await scopeBusinessQuery(supabase.from('financial_entries')
+          .select('id,description,due_date,value:value::text,value_paid:value_paid::text',{count:'exact'}))
           .eq('account_id',cardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).eq('value_supplier_credit',0)
           .gte('due_date',start).lte('due_date',end).order('due_date').order('id').range(from,to).abortSignal(controller.signal);
         return {...q,data:q.data as unknown as Row[]|null};
@@ -549,7 +550,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         const data:InvoiceFact[]=[];
         for(let i=0;i<ids.length;i+=50){
           data.push(...await readFinancialPages<InvoiceFact>(async(from,to)=>{
-            const q=await supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,due_date,payment_date',{count:'exact'}).in('id',ids.slice(i,i+50)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).eq('value_supplier_credit',0).order('id').range(from,to);
+            const q=await scopeBusinessQuery(supabase.from('financial_entries').select('id,value:value::text,value_paid:value_paid::text,due_date,payment_date',{count:'exact'})).in('id',ids.slice(i,i+50)).eq('account_id',payInvoiceCardId).eq('type','pagar').eq('lifecycle_status','active').eq('is_conciliated',false).eq('value_supplier_credit',0).order('id').range(from,to);
             return {...q,data:q.data as unknown as InvoiceFact[]|null};
           }));
         }
@@ -559,7 +560,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         const data:InvoiceMovement[]=[];
         for(let i=0;i<ids.length;i+=50){
           data.push(...await readFinancialPages<InvoiceMovement>(async(from,to)=>{
-            const q=await supabase.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes',{count:'exact'}).in('entry_id',ids.slice(i,i+50)).order('id').range(from,to);
+            const q=await scopeBusinessQuery(supabase.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes',{count:'exact'})).in('entry_id',ids.slice(i,i+50)).order('id').range(from,to);
             return {...q,data:q.data as unknown as InvoiceMovement[]|null};
           }));
         }
@@ -588,7 +589,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       const marker='FIN-E3:invoice-review:'+token+' · Pagamento fatura '+cardName+' · vencimentos '+payInvoiceStart+' a '+payInvoiceEnd;
       const movements=selected.map(s=>({entry_id:s.id,account_id:payInvoiceBankId,value:s.remaining!/100,movement_date:payInvoiceDate,notes:marker}));
       submitted=true;
-      const {data:created,error:movErr}=await supabase.from('financial_movements').insert(movements).select('id,entry_id');
+      const {data:created,error:movErr}=await supabase.from('financial_movements').insert(movements.map(businessFinancialRow)).select('id,entry_id');
       if(movErr||!created||created.length!==selected.length||new Set(created.map(m=>m.id)).size!==selected.length||selected.some(s=>created.filter(m=>m.entry_id===s.id).length!==1))throw Error('Movimentos do pagamento não confirmados.');
       const [paid,after]=await Promise.all([facts(),movementsFor()]);
       if(paid.length!==selected.length||after.length!==before.length+selected.length||selected.some(s=>{
@@ -598,7 +599,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       }))throw Error('Baixa integral ou movimento correspondente não confirmado.');
       for(let i=0;i<ids.length;i+=50){
         const batch=ids.slice(i,i+50);
-        const {data,error}=await supabase.from('financial_entries').update({payment_date:payInvoiceDate}).in('id',batch).eq('account_id',payInvoiceCardId).eq('lifecycle_status','active').select('id,payment_date');
+        const {data,error}=await scopeBusinessQuery(supabase.from('financial_entries').update({payment_date:payInvoiceDate})).in('id',batch).eq('account_id',payInvoiceCardId).eq('lifecycle_status','active').select('id,payment_date');
         if(error||data?.length!==batch.length||data.some(row=>row.payment_date!==payInvoiceDate||!batch.includes(row.id)))throw Error('Data de pagamento não confirmada.');
       }
       toast({title:'Fatura paga: '+selected.length+' compra(s) quitada(s)'});
@@ -611,7 +612,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   };
 
   const readCashAccount=async(id:string)=>{
-    const {data,error}=await supabase.from('financial_accounts').select('id,name,type,is_active,current_balance').eq('id',id).maybeSingle();
+    const {data,error}=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type,is_active,current_balance')).eq('id',id).maybeSingle();
     if(error||!data||!data.is_active||!['caixa','banco'].includes(data.type))throw Error('Selecione uma conta ativa de caixa ou banco.');
     return data;
   };
@@ -720,9 +721,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     if (!accountToDelete) return;
 
     // Check if account has movements
-    const { data: accountMovements } = await supabase
+    const { data: accountMovements } = await scopeBusinessQuery(supabase
       .from('financial_movements')
-      .select('id')
+      .select('id'))
       .eq('account_id', accountToDelete.id)
       .limit(1);
 
@@ -737,9 +738,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       return;
     }
 
-    const { error } = await supabase
+    const { error } = await scopeBusinessQuery(supabase
       .from('financial_accounts')
-      .delete()
+      .delete())
       .eq('id', accountToDelete.id);
 
     if (error) {

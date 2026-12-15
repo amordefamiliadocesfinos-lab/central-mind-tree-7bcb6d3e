@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {supabase} from '@/integrations/supabase/client';
@@ -21,7 +22,7 @@ export function ProtectedOwnerDecision({identity}:{identity:OperationIdentity}){
   if(error)throw error;
   const next=readOwnerOperationReview(data,identity,Date.now());
   const ids=[next.sourceId,next.kind==='transfer'?next.targetId:next.cardId];
-  const accounts=await supabase.from('financial_accounts').select('id,name').in('id',ids);
+  const accounts=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,name')).in('id',ids);
   if(accounts.error||accounts.data?.length!==2||ids.some(id=>!accounts.data?.some(x=>x.id===id)))throw Error('Contas não confirmadas');
   setLabels(Object.fromEntries(accounts.data.map(x=>[x.id,x.name])));
   const factors=await supabase.auth.mfa.listFactors();

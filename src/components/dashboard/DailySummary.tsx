@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '@/integrations/supabase/client';
@@ -101,9 +102,9 @@ export function DailySummary() {
             .or(`production_date.eq.${today},due_date.eq.${today}`),
 
           // 💰 Pagamento pendente: receber em aberto vencido (não totalmente pago)
-          supabase
+          scopeBusinessQuery(supabase
             .from('financial_entries')
-            .select('id', { count: 'exact', head: true })
+            .select('id', { count: 'exact', head: true }))
             .eq('type', 'receber')
             .gte('due_date', OPERATIONAL_START_DATE)
             .lte('due_date', today)

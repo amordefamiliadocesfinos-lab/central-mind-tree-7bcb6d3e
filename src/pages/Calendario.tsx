@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -174,7 +175,7 @@ const Calendario = () => {
         .not("scheduled_date", "is", null),
       supabase.from('routine_blocks').select('id,title,date,planned_start,status,destination_path').eq('is_active', true),
       supabase.from('orders').select('id,order_number,customer_name,due_date,status').not('due_date', 'is', null),
-      supabase.from('financial_entries').select('id,description,due_date,type,payment_date').not('due_date', 'is', null),
+      scopeBusinessQuery(supabase.from('financial_entries').select('id,description,due_date,type,payment_date')).not('due_date', 'is', null),
       supabase.from('campaign_executions').select('id,title,planned_at,status').not('planned_at', 'is', null),
     ]);
 

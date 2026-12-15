@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -63,41 +64,41 @@ export function QuickFinance() {
         outflowQ,
       ] = await Promise.all([
         // Entradas previstas hoje (a receber, vence hoje, não pago)
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_entries')
-          .select('value, value_paid, value_supplier_credit, value_historical_settlement')
+          .select('value, value_paid, value_supplier_credit, value_historical_settlement'))
           .eq('type', 'receber')
           .eq('due_date', todayStr)
           .is('payment_date', null),
 
         // Pagamentos pendentes (a pagar até hoje, não pago)
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_entries')
-          .select('value, value_paid, value_supplier_credit, value_historical_settlement')
+          .select('value, value_paid, value_supplier_credit, value_historical_settlement'))
           .eq('type', 'pagar')
           .lte('due_date', todayStr)
           .is('payment_date', null),
 
         // Clientes em atraso (a receber vencido)
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_entries')
-          .select('contact_id, value, value_paid, value_supplier_credit, value_historical_settlement')
+          .select('contact_id, value, value_paid, value_supplier_credit, value_historical_settlement'))
           .eq('type', 'receber')
           .lt('due_date', todayStr)
           .is('payment_date', null),
 
         // Movimentações: entradas pagas hoje
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_movements')
-          .select('value, entry_id, financial_entries!inner(type)')
+          .select('value, entry_id, financial_entries!financial_movements_entry_id_fkey!inner(type)'))
           .eq('financial_entries.type', 'receber')
           .gte('created_at', todayStart)
           .lte('created_at', todayEnd),
 
         // Movimentações: saídas pagas hoje
-        supabase
+        scopeBusinessQuery(supabase
           .from('financial_movements')
-          .select('value, entry_id, financial_entries!inner(type)')
+          .select('value, entry_id, financial_entries!financial_movements_entry_id_fkey!inner(type)'))
           .eq('financial_entries.type', 'pagar')
           .gte('created_at', todayStart)
           .lte('created_at', todayEnd),

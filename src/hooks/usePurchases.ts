@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
@@ -28,8 +29,8 @@ export function usePurchases() {
   const [orders, setOrders] = useState<PurchaseOrder[]>([]); const [loading, setLoading] = useState(true);
   const refetch = useCallback(async () => { setLoading(true); const { data, error } = await db.from('purchase_orders').select('*, supplier:contacts!purchase_orders_supplier_contact_id_fkey(name), items:purchase_order_items(*, product:products(name,variation_mode,unit), variant:product_variants(variant_name)), receipts:purchase_receipts(*, location:storage_locations(name), items:purchase_receipt_items(*)), closure:purchase_final_closures(effective_amount,reason,created_at)').order('created_at', { ascending: false }); if (!error) {
     // Separate read: an unavailable freight relation must never hide ordinary purchases.
-    const { data: freightRows, error: freightError } = await db.from('financial_entries')
-      .select('id,description,value,external_freight_purchase_order_id')
+    const { data: freightRows, error: freightError } = await scopeBusinessQuery(db.from('financial_entries')
+      .select('id,description,value,external_freight_purchase_order_id'))
       .not('external_freight_purchase_order_id', 'is', null)
       .eq('lifecycle_status', 'active')
       .order('id');

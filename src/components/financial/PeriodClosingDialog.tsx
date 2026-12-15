@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
 import {CashPlanComparison} from './CashPlanComparison';
@@ -48,7 +49,7 @@ export function PeriodClosingDialog({open,onOpenChange}:{open:boolean;onOpenChan
   async function read(){
    const rows:ClosingEntry[]=[];let countExpected:number|null=null;
    for(let offset=0;;offset+=500){
-    const {data,error,count}=await supabase.from('financial_entries').select('id,type,description,notes,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date,category_id,is_conciliated,payment_date,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)',{count:'exact'}).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
+    const {data,error,count}=await scopeBusinessQuery(supabase.from('financial_entries').select('id,type,description,notes,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date,category_id,is_conciliated,payment_date,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)',{count:'exact'})).eq('lifecycle_status','active').gte('due_date',period.start).lte('due_date',period.end).order('id').range(offset,offset+499).abortSignal(controller.signal);
     if(error||count===null||!data||(countExpected!==null&&countExpected!==count))throw Error('Consulta de obrigações incompleta ou alterada.');
     countExpected=count;rows.push(...data as unknown as ClosingEntry[]);
     if(rows.length===count)break;
