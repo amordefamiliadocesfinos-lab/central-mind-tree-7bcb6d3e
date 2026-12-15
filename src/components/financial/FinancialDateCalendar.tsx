@@ -15,6 +15,7 @@ export function FinancialDateCalendar(props: CalendarProps) {
       captionLayout="dropdown-buttons"
       fromYear={2015}
       toYear={new Date().getFullYear() + 5}
+      classNames={{ ...props.classNames, caption_label: 'sr-only', caption_dropdowns: 'flex items-center justify-center gap-2', dropdown: 'rounded-md border border-[#d5e2f4] bg-white px-2 py-1 text-xs text-[#174ea6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8]', vhidden: 'sr-only' }}
       className={['pointer-events-auto', props.className].filter(Boolean).join(' ')}
     />
   );
