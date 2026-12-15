@@ -480,6 +480,34 @@ export function getAcceptedCrmProposalReference(messages:readonly ProposalSource
   return {...result,lines};
 }
 
+/** Recover an accepted proposal before subsequent customer attachments.
+ * Keep the original adjacent-pair parser authoritative. Any later text,
+ * outbound event or unknown message type may change the agreement: do not
+ * silently fall back to an older proposal in those cases.
+ * This is a reference for review, never payment or a new commercial fact.
+ */
+export function findRecentAcceptedCrmProposal(messages:readonly ProposalSourceMessage[],conversationId:string):AcceptedCrmProposalReference|null {
+  if(!conversationId||messages.length<2||messages.length>40)return null;
+  if(messages.some(m=>m.conversation_id!==conversationId||!m.id||!m.created_at||!Number.isFinite(Date.parse(m.created_at))))return null;
+  if(new Set(messages.map(m=>m.id)).size!==messages.length)return null;
+  for(let i=1;i<messages.length;i++)if(Date.parse(messages[i].created_at!)<=Date.parse(messages[i-1].created_at!))return null;
+  let end=messages.length;
+  while(end>2){
+    const m=messages[end-1];
+    if(m.direction!=='inbound'||m.sender!=='customer'||!['image','document'].includes(m.message_type??''))break;
+    // Captions can contain counteroffers or corrections; only absent or
+    // explicitly generic attachment placeholders are transparent.
+    const caption=normalize(m.content??'').trim();
+    if(caption&&!['imagem recebida','documento recebido','[imagem]','[documento]'].includes(caption))break;
+    end--;
+  }
+  const pair=messages.slice(end-2,end);
+  if(pair[1].direction!=='inbound'||pair[1].sender!=='customer'||pair[0].direction!=='outbound')return null;
+  const age=Date.parse(messages[messages.length-1].created_at!)-Date.parse(pair[0].created_at!);
+  if(age>48*3600*1000)return null;
+  return getAcceptedCrmProposalReference(pair,conversationId);
+}
+
 type ProposalSaleIdentity={id:string;name:string;unit?:string|null;variation_mode?:string|null};
 type ProposalSaleVariant={id:string;product_id:string;unit?:string|null;variant_name?:string|null};
 type ProposalSalePresentation={product_id:string;variant_id:string|null;is_active:boolean;commercial_unit_label:string;conversion_factor:number;composition_mode?:string};

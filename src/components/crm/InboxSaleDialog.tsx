@@ -32,7 +32,7 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { upsertOrderLogisticsExpense } from '@/lib/financial/orderLogisticsExpense';
 import { FreightMarginSummary } from '@/components/operations/FreightMarginSummary';
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
-import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
+import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, findRecentAcceptedCrmProposal, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { getSaleDiscountBasis, discountForNegotiatedTotal, isSaleDiscountReviewRequired } from '@/lib/crm/saleIntegrity';
@@ -168,10 +168,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
     try{
       const {data,error}=await supabase.from('service_messages')
         .select('id,conversation_id,direction,sender,message_type,delivery_status,source,content,created_at')
-        .eq('conversation_id',conversationId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(2);
+        .eq('conversation_id',conversationId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(40);
       if(sequence!==proposalReadRef.current||scope!==proposalScopeRef.current)return;
       if(error)throw error;
-      const reference=getAcceptedCrmProposalReference([...(data??[])].reverse(),conversationId);
+      const reference=findRecentAcceptedCrmProposal([...(data??[])].reverse(),conversationId);
       setProposalRead({scope,reference});
       const used=proposalUsedRef.current;
       setProposalUsed(used&&reference&&used.scope===scope&&used.proposalId===reference.proposalId?used.lines:[]);

@@ -1,6 +1,6 @@
 import { getUnsupportedCrmLiveDataRequirement as route } from './dynamicLiveData';
 import { isDynamicCrmKnowledgeQuestion, resolveCrmKnowledgeContext, shouldQueryCrmKnowledge } from './knowledgeContext';
-import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type CrmCommercialPriceRow } from './commercialPriceContext';
+import { getOfficialWhatsappPriceQuote, getOfficialWhatsappBudgetAlternatives, parseCrmBudgetQuestion, parseCrmMixedBudgetQuestion, parseCrmResaleBudgetQuestion, buildCrmQualifiedBudgetReference, getAcceptedCrmProposalReference, findRecentAcceptedCrmProposal, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type CrmCommercialPriceRow } from './commercialPriceContext';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
 import type { CrmAiContext } from './aiContext';
 
@@ -201,6 +201,16 @@ async function run(){
     {id:'a1',conversation_id:'conv1',direction:'inbound',sender:'customer',message_type:'text',source:'provider',delivery_status:'received',content:acceptance,created_at:'2026-12-12T12:01:00Z'}
   ];
   const reference=getAcceptedCrmProposalReference(proposalMessages(),'conv1');
+  const attachment={id:'img1',conversation_id:'conv1',direction:'inbound',sender:'customer',message_type:'image',source:'provider',delivery_status:'received',content:'Imagem recebida',created_at:'2026-12-12T12:02:00Z'};
+  assert(findRecentAcceptedCrmProposal([...proposalMessages(),attachment],'conv1')?.lines.length===2,'recover accepted proposal before generic image');
+  assert(findRecentAcceptedCrmProposal(proposalMessages(),'conv1')?.proposalId==='q1','preserve direct accepted pair');
+  assert(findRecentAcceptedCrmProposal([...proposalMessages(),{...attachment,content:'Quero mudar a quantidade'}],'conv1')===null,'caption may change the agreement');
+  assert(findRecentAcceptedCrmProposal([...proposalMessages(),{...attachment,message_type:'text',content:'Cancela'}],'conv1')===null,'later text prevents reuse');
+  assert(findRecentAcceptedCrmProposal([...proposalMessages(),{...attachment,conversation_id:'other'}],'conv1')===null,'never cross conversation');
+  assert(findRecentAcceptedCrmProposal([...proposalMessages(),{...attachment,created_at:'2026-12-15T12:00:00Z'}],'conv1')===null,'old proposal not silently reused');
+  assert(findRecentAcceptedCrmProposal([...proposalMessages(originalQuote,'Sim'),attachment],'conv1')===null,'ambiguous acceptance remains ambiguous');
+  assert(findRecentAcceptedCrmProposal([...proposalMessages(),{...attachment,direction:'outbound',sender:'agent'}],'conv1')===null,'outbound attachment may revise proposal');
+
   assert(reference?.lines.length===2&&reference.lines[0].unitCents===125&&reference.lines[1].quantity===1,'literal negotiated prices and quantities from accepted proposal');
   assert(reference?.original===originalQuote&&reference.accepted==='Pode fechar o pedido','original source and acceptance retained');
   assert(getAcceptedCrmProposalReference(proposalMessages(),'another')===null,'no cross-conversation source');
