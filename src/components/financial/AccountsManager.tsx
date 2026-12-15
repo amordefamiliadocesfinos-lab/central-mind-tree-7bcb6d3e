@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
-import { Calendar as CalendarComponent } from '@/components/ui/calendar';
+import { FinancialPeriodPicker } from './FinancialPeriodPicker';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
 import {balanceAdjustment,requirePositiveMoney,moneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {postDirectCash} from '@/lib/financial/directCashPosting';
@@ -162,54 +162,6 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const [conciliationFilter, setConciliationFilter] = useState('all');
   const [channelFilter, setChannelFilter] = useState('all');
   const [categories, setCategories] = useState<{ id: string; name: string; type: string }[]>([]);
-
-  // Period picker (controls the global period via onPeriodChange)
-  const [periodPickerOpen, setPeriodPickerOpen] = useState(false);
-  const [tempPeriodStart, setTempPeriodStart] = useState<Date | undefined>(startDate ?? startOfMonth(new Date()));
-  const [tempPeriodEnd, setTempPeriodEnd] = useState<Date | undefined>(endDate ?? endOfMonth(new Date()));
-
-  const applyPeriodPreset = (preset: 'today' | 'thisWeek' | 'lastWeek' | 'thisMonth' | 'lastMonth') => {
-    const today = new Date();
-    let start: Date;
-    let end: Date;
-
-    switch (preset) {
-      case 'today':
-        start = startOfDay(today);
-        end = endOfDay(today);
-        break;
-      case 'thisWeek':
-        start = startOfWeek(today, { weekStartsOn: 1 });
-        end = endOfWeek(today, { weekStartsOn: 1 });
-        break;
-      case 'lastWeek':
-        start = startOfWeek(subWeeks(today, 1), { weekStartsOn: 1 });
-        end = endOfWeek(subWeeks(today, 1), { weekStartsOn: 1 });
-        break;
-      case 'thisMonth':
-        start = startOfMonth(today);
-        end = endOfMonth(today);
-        break;
-      case 'lastMonth':
-        start = startOfMonth(subMonths(today, 1));
-        end = endOfMonth(subMonths(today, 1));
-        break;
-    }
-
-    setTempPeriodStart(start);
-    setTempPeriodEnd(end);
-  };
-
-  const handleApplyPeriod = () => {
-    onPeriodChange?.(tempPeriodStart, tempPeriodEnd);
-    setPeriodPickerOpen(false);
-  };
-
-  const handleCancelPeriod = () => {
-    setTempPeriodStart(startDate ?? startOfMonth(new Date()));
-    setTempPeriodEnd(endDate ?? endOfMonth(new Date()));
-    setPeriodPickerOpen(false);
-  };
 
   const [form, setForm] = useState({
     name: '',
@@ -874,130 +826,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 className="pl-9"
               />
             </div>
-            <Popover
-              open={periodPickerOpen}
-              onOpenChange={(open) => {
-                setPeriodPickerOpen(open);
-                if (open) {
-                  setTempPeriodStart(startDate ?? startOfMonth(new Date()));
-                  setTempPeriodEnd(endDate ?? endOfMonth(new Date()));
-                }
-              }}
-            >
-              <PopoverTrigger asChild>
-                <Button variant="outline" size="sm">
-                  <Calendar className="h-4 w-4 mr-1" />
-                  {startDate && endDate ? (
-                    `${format(startDate, 'dd/MM/yyyy')} até ${format(endDate, 'dd/MM/yyyy')}`
-                  ) : (
-                    'Selecionar período'
-                  )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="start">
-                <div className="flex">
-                  {/* Calendars */}
-                  <div className="p-4 border-r">
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <Label className="text-sm font-medium">Início do período</Label>
-                          <Input
-                            type="text"
-                            value={tempPeriodStart ? format(tempPeriodStart, 'dd/MM/yyyy') : ''}
-                            readOnly
-                            className="h-9"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label className="text-sm font-medium">Fim do período</Label>
-                          <Input
-                            type="text"
-                            value={tempPeriodEnd ? format(tempPeriodEnd, 'dd/MM/yyyy') : ''}
-                            readOnly
-                            className="h-9"
-                          />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-4">
-                        <CalendarComponent
-                          mode="single"
-                          selected={tempPeriodStart}
-                          onSelect={setTempPeriodStart}
-                          locale={ptBR}
-                          className="pointer-events-auto"
-                        />
-                        <CalendarComponent
-                          mode="single"
-                          selected={tempPeriodEnd}
-                          onSelect={setTempPeriodEnd}
-                          locale={ptBR}
-                          className="pointer-events-auto"
-                        />
-                      </div>
-                      <div className="flex justify-end gap-2 pt-2 border-t">
-                        <Button variant="outline" size="sm" onClick={handleCancelPeriod}>
-                          Cancelar
-                        </Button>
-                        <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={handleApplyPeriod}>
-                          Filtrar
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                  {/* Presets */}
-                  <div className="p-4 space-y-1 min-w-[160px]">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => applyPeriodPreset('today')}
-                    >
-                      Hoje
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => applyPeriodPreset('thisWeek')}
-                    >
-                      Esta semana
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => applyPeriodPreset('lastWeek')}
-                    >
-                      Semana passada
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => applyPeriodPreset('thisMonth')}
-                    >
-                      Este mês
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="w-full justify-start"
-                      onClick={() => applyPeriodPreset('lastMonth')}
-                    >
-                      Mês passado
-                    </Button>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      className="w-full justify-start bg-emerald-600 hover:bg-emerald-700 mt-2"
-                    >
-                      Período customizado
-                    </Button>
-                  </div>
-                </div>
-              </PopoverContent>
-            </Popover>
+            <FinancialPeriodPicker
+              startDate={startDate}
+              endDate={endDate}
+              onChange={(start, end) => onPeriodChange?.(start, end)}
+            />
             <Button variant="outline" size="sm">
               <Printer className="h-4 w-4 mr-1" />
               {!isMobile && "Imprimir saldos"}
