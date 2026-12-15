@@ -494,13 +494,31 @@ export function MobileFinancialView({
         </>
       )}
 
-      {/* FAB */}
-      {section !== 'mais' && (
-        <button
-          onClick={() => openCreate(section === 'pagar' ? 'pagar' : 'receber')}
+      {/* FIN-UX03: no Resumo, exigir escolha explícita do tipo antes do formulário. */}
+      {section === 'resumo' && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button"
+              className="fixed bottom-20 right-4 z-30 h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 flex items-center justify-center active:scale-95 transition-transform"
+              aria-label="Escolher tipo do novo lançamento">
+              <Plus className="h-6 w-6" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="end" sideOffset={8} className="w-56">
+            <DropdownMenuItem className="min-h-11 gap-2" onSelect={() => openCreate('receber')}>
+              <TrendingUp className="h-4 w-4 text-emerald-600"/> Nova conta a receber
+            </DropdownMenuItem>
+            <DropdownMenuItem className="min-h-11 gap-2" onSelect={() => openCreate('pagar')}>
+              <TrendingDown className="h-4 w-4 text-red-500"/> Nova conta a pagar
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {(section === 'receber' || section === 'pagar') && (
+        <button type="button"
+          onClick={() => openCreate(section)}
           className="fixed bottom-20 right-4 z-30 h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 flex items-center justify-center active:scale-95 transition-transform"
-          aria-label="Novo lançamento"
-        >
+          aria-label={section === 'receber' ? 'Nova conta a receber' : 'Nova conta a pagar'}>
           <Plus className="h-6 w-6" />
         </button>
       )}
@@ -522,7 +540,7 @@ export function MobileFinancialView({
         <SheetContent side="bottom" className="h-[92vh] rounded-t-2xl p-0 flex flex-col">
           <SheetHeader className="px-4 pt-4 pb-2 border-b">
             <SheetTitle className="text-left flex items-center gap-2">
-              {editing ? 'Editar lançamento' : 'Novo lançamento'}
+              {editing ? 'Editar lançamento' : formType === 'receber' ? 'Nova conta a receber' : 'Nova conta a pagar'}
             </SheetTitle>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
