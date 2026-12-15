@@ -235,6 +235,7 @@ export function GlobalFooterBar() {
     const saved = parseInt(localStorage.getItem("footerHeight") || "");
     return Number.isFinite(saved) && saved >= 0 && saved <= 64 ? saved : 30;
   });
+  const [financeGlobalOpen, setFinanceGlobalOpen] = useState(false);
   const [footerHidden, setFooterHidden] = useState<boolean>(() => {
     return localStorage.getItem("footerHidden") === "true";
   });
@@ -608,6 +609,23 @@ export function GlobalFooterBar() {
     return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
 
+  // FIN-UX03: a barra financeira mobile ocupa o rodapé. Oferecer acesso
+  // explícito à navegação global, sem interceptar os controles locais.
+  const financeMobileRoute = isMobile && location.pathname === "/financeiro";
+  if (financeMobileRoute && !financeGlobalOpen) {
+    return (
+      <Button
+        data-finance-global-launcher="true"
+        size="sm" variant="outline"
+        className="fixed right-3 top-3 z-40 min-h-11 gap-1 shadow bg-background"
+        onClick={() => setFinanceGlobalOpen(true)}
+        aria-label="Abrir navegação global"
+      >
+        <Home className="h-4 w-4" /> Global
+      </Button>
+    );
+  }
+
   // When fully hidden, render only a tiny show handle
   if (footerHidden) {
     return (
@@ -660,7 +678,12 @@ export function GlobalFooterBar() {
   }
 
   return (
-    <div data-global-footer="true" data-global-footer-dock="true" className="fixed inset-x-0 bottom-0 z-[9999] flex justify-center pointer-events-none" style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}>
+    <div data-global-footer="true" data-global-footer-dock="true" className={cn("fixed inset-x-0 z-[9999] flex justify-center pointer-events-none", financeMobileRoute ? "top-16 bottom-auto" : "bottom-0")} style={{ paddingBottom: financeMobileRoute ? 0 : "env(safe-area-inset-bottom, 0px)" }}>
+      {financeMobileRoute && (
+        <Button type="button" size="sm" variant="outline" className="pointer-events-auto h-11 shrink-0 rounded-r-none" aria-label="Fechar navegação global" onClick={() => setFinanceGlobalOpen(false)}>
+          <EyeOff className="h-4 w-4" />
+        </Button>
+      )}
       {/* Single global dock: centered, content-sized and flush with the viewport bottom. */}
       <div
         className="pointer-events-auto flex w-full md:w-max max-w-full md:max-w-[calc(100vw-0.5rem)] flex-wrap md:flex-nowrap items-center justify-between md:justify-center gap-1.5 md:gap-1 rounded-t-2xl border border-b-0 border-border bg-background/95 px-2 md:px-3 shadow-[0_-2px_16px_rgba(0,0,0,0.12)] backdrop-blur-md md:[min-height:var(--footer-h,30px)] md:overflow-x-auto scrollbar-none"

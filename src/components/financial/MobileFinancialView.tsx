@@ -346,8 +346,8 @@ export function MobileFinancialView({
           <section aria-label="Operações rápidas" className="space-y-2 px-3 pt-3">
             <h2 className="text-sm font-semibold">Operações do dia a dia</h2>
             <div className="grid grid-cols-3 gap-2">
-            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Nova conta a receber</Button>
-            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Nova conta a pagar</Button>
+            <Button variant="outline" aria-label="Nova conta a receber" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Receber</Button>
+            <Button variant="outline" aria-label="Nova conta a pagar" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Pagar</Button>
             <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => { setQuickTransfer(true); setSubSection('contas'); }}><ArrowRightLeft className="h-4 w-4 text-blue-600" /> Transferir</Button>
 
             </div>
