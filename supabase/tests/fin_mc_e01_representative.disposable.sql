@@ -184,5 +184,6 @@ DO $$ BEGIN
  IF (SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000001')<>80 OR (SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000002')<>170.70 THEN RAISE EXCEPTION 'integrated context balance mismatch'; END IF;
 END $$;
 
+\ir fin_mc_e02_personal_catalog.fixture.sql
 \echo FIN-MC representative integrated test passed
 ROLLBACK;
