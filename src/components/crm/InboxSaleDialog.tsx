@@ -114,6 +114,32 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const saveInFlightRef = useRef(false);
   const saleRequestKeyRef = useRef<string | null>(null);
 
+  const [previousOrderResults, setPreviousOrderResults] = useState<Array<{id: string; created_at: string}>>([]);
+  const [previousResultChoice, setPreviousResultChoice] = useState('');
+  const [previousResultsState, setPreviousResultsState] = useState<'loading' | 'ready' | 'error'>('loading');
+  useEffect(() => {
+    let active = true;
+    setPreviousOrderResults([]); setPreviousResultChoice(''); setPreviousResultsState('loading');
+    if (!open) return () => { active = false; };
+    if (!conversationId) { setPreviousResultsState('ready'); return () => { active = false; }; }
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from('contact_history').select('id,created_at')
+          .eq('contact_id', contactId).eq('event_type', 'contact')
+          .eq('event_metadata->>source', 'inbox_canonical_result')
+          .eq('event_metadata->>conversation_id', conversationId)
+          .eq('event_metadata->>result_code', 'CRM-RES-021')
+          .eq('event_metadata->>selection_origin', 'manual')
+          .is('event_metadata->>order_id', null)
+          .order('created_at', { ascending: false }).limit(10);
+        if (!active) return;
+        if (error) throw error;
+        setPreviousOrderResults(data ?? []); setPreviousResultsState('ready');
+      } catch { if (active) setPreviousResultsState('error'); }
+    })();
+    return () => { active = false; };
+  }, [open, contactId, conversationId]);
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && matchesSaleProduct(product,variants,productSearch)),[products,variants,productSearch,onlyFinishedProducts]);
   const [quoteSelection,setQuoteSelection]=useState<{messageId:string;line:number}|null>(null);
@@ -422,6 +448,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   const handleSave = async () => {
     if (saveInFlightRef.current) return;
+    if (previousResultsState === 'loading') return toast.info('Aguarde a consulta do histórico comercial.');
+    if ((previousOrderResults.length > 0 || previousResultsState === 'error') && !previousResultChoice) return toast.error('Confirme se esta venda corresponde a um Resultado anterior ou a um novo fato.');
     if (discountNeedsReview) return toast.error('Confira o desconto e o total negociado após alterar a composição ou o frete.');
     const validItems = items.filter(item => item.product_id && item.quantity > 0);
     if (!validItems.length) return toast.error('Adicione ao menos um produto para registrar a venda.');
@@ -457,8 +485,9 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
         const variant = item.variant_id ? variants.find(candidate => candidate.id === item.variant_id) : null;
         if (!product) throw new Error('Produto não encontrado.');
         return expandCommercialOrderItem(product, variant, item.commercial_quantity || 0, price!.number, item.commercial_presentation, undefined, { products, variants });
-      }),conversationId);
+      }),conversationId, previousResultChoice && previousResultChoice !== 'new' ? previousResultChoice : null);
       setSavePhase('extras');
+      if (result.crm_fact_warning) toast.warning('Venda registrada; houve falha na materialização do Resultado CRM. Confira o histórico antes de repetir.');
       // F5-C: aproveita o ato REAL de registrar Venda na Inbox.
       // A consulta valida envio + resposta na mesma conversa + Pedido real.
       // Um erro no vínculo jamais causa novo createUnifiedSale ou falso rollback.
@@ -864,6 +893,14 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           </div>}
           </section>
 
+          {(previousOrderResults.length > 0 || previousResultsState === 'error') && <section className="space-y-2 rounded-xl border p-3 sm:p-4">
+            <h3 className="text-sm font-semibold">Resultado comercial anterior</h3>
+            <p className="text-xs text-muted-foreground">{previousResultsState === 'error' ? 'Não foi possível consultar os Resultados anteriores. Confira o histórico antes de confirmar um novo fato.' : 'Se esta venda corresponde ao mesmo Pedido confirmado já registrado, vincule o Resultado existente. Para outra compra, escolha Novo fato comercial.'}</p>
+            <Select value={previousResultChoice} onValueChange={setPreviousResultChoice}>
+              <SelectTrigger className="h-9"><SelectValue placeholder="Identifique o fato comercial" /></SelectTrigger>
+              <SelectContent><SelectItem value="new">Novo fato comercial</SelectItem>{previousOrderResults.map(row => <SelectItem key={row.id} value={row.id}>Pedido confirmado · {new Date(row.created_at).toLocaleString('pt-BR')}</SelectItem>)}</SelectContent>
+            </Select>
+          </section>}
           <section className="space-y-3 rounded-xl border p-3 sm:p-4"><h3 className="text-sm font-semibold">Documentos</h3>
           <PendingOrderDocumentsFields value={pendingDocuments} onChange={setPendingDocuments} />
           </section>
