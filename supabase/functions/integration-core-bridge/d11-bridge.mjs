@@ -179,7 +179,7 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
     order_id:r.data.order_id,separation_id:r.data.separation_id,observation_id:p.observation_id}};
   }
   if(p.action===D11_ACTIONS[3]||p.action===D11_ACTIONS[4]||p.action===D11_ACTIONS[9]){
-   const reader=await prepareReconciliation(core,{now,readPolicy,checkLease,universalAdmission})({...scope,expectedObservationId:p.observation_id,verificationOnly:p.action===D11_ACTIONS[4]});
+   const reader=await prepareReconciliation(core,{now,universalAdmission})({...scope,expectedObservationId:p.observation_id,verificationOnly:p.action===D11_ACTIONS[4]});
    if(reader?.ok!==true||reader.orderSn!==v.candidate_order_sn||reader.shopId!==profile.shop
     ||reader.observationId!==p.observation_id||!id(reader.rawId))return blocked('d11_reconciliation_refused');
    // Verify-only already revalidates the live receipt and candidate inside

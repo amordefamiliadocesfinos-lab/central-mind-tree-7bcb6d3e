@@ -14,6 +14,11 @@ export async function readCyclePolicy(core,{accountId,action,now=Date.now()}={})
   try{
     const {data,error}=await core.rpc('read_shopee_cycle_policy',{p_channel_account_id:accountId});
     if(error)return denied('policy_storage_unavailable');
+    return resolveStoredCyclePolicy(data,{accountId,action,now});
+  }catch{return denied('policy_storage_unavailable');}
+}
+export function resolveStoredCyclePolicy(data,{accountId,action,now}){
+  try{
     if(!data)return denied('policy_absent_or_disabled');
     const {policy,channel,connection}=data;
     if(!policy||!channel||!connection)return denied('policy_storage_invalid');
