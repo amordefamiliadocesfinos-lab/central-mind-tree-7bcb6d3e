@@ -2299,6 +2299,7 @@ DECLARE
   v_fee_entry uuid;
   v_fee_category uuid;
 BEGIN
+  IF current_setting('role',true) IS DISTINCT FROM 'service_role' AND NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001'::uuid,true) THEN RAISE EXCEPTION 'business settlement authority required' USING ERRCODE='42501'; END IF;
   IF v_account_id IS NULL THEN RAISE EXCEPTION 'Selecione a conta que recebeu o repasse.'; END IF;
   IF COALESCE(array_length(p_entry_ids, 1), 0) = 0 THEN RAISE EXCEPTION 'Selecione ao menos um pedido.'; END IF;
 
@@ -3051,6 +3052,7 @@ BEGIN
   IF auth.role() <> 'authenticated' THEN
     RAISE EXCEPTION 'Usuário não autenticado.';
   END IF;
+  IF NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001'::uuid,true) THEN RAISE EXCEPTION 'business reconciliation authority required' USING ERRCODE='42501'; END IF;
 
   IF p_status NOT IN ('pending', 'partial', 'reconciled', 'inconclusive') THEN
     RAISE EXCEPTION 'Status de reconciliação inválido.';

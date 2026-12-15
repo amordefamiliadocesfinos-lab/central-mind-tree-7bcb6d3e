@@ -428,6 +428,7 @@ BEGIN
   IF auth.role() <> 'authenticated' THEN
     RAISE EXCEPTION 'Usuário não autenticado.';
   END IF;
+  IF NOT public.fin_mc_can_access('10000000-0000-4000-8000-000000000001'::uuid,true) THEN RAISE EXCEPTION 'business reconciliation authority required' USING ERRCODE='42501'; END IF;
 
   IF p_status NOT IN ('pending', 'partial', 'reconciled', 'inconclusive') THEN
     RAISE EXCEPTION 'Status de reconciliação inválido.';

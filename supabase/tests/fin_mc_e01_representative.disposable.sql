@@ -68,6 +68,14 @@ DECLARE ctx uuid:='10000000-0000-4000-8000-000000000002'; acc uuid:='30000000-00
 BEGIN
  IF (SELECT count(*) FROM public.financial_accounts)<>1 OR EXISTS(SELECT 1 FROM public.financial_entries) THEN RAISE EXCEPTION 'family visibility invalid'; END IF;
  BEGIN
+  PERFORM public.reconcile_marketplace_settlement('{}'::jsonb,ARRAY[]::uuid[]);
+  RAISE EXCEPTION 'family administrator inherited business settlement authority';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
+  PERFORM public.create_economic_prediction_reconciliation(gen_random_uuid(),'pending',NULL,NULL,NULL,'{}','{}','{}','{}',NULL);
+  RAISE EXCEPTION 'family administrator inherited business economic authority';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN
   PERFORM public.list_fin_bank_account_management();
   RAISE EXCEPTION 'family administrator inherited corporate banking';
  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
