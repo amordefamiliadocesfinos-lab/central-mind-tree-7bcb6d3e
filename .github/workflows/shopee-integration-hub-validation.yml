@@ -178,9 +178,9 @@ jobs:
           set -Eeuo pipefail
           unset PGSERVICE PGSERVICEFILE PGHOSTADDR
           export PGHOST=127.0.0.1
-          createdb r01_inspection_disposable
-          trap 'dropdb --if-exists r01_inspection_disposable' EXIT
-          export PGDATABASE=r01_inspection_disposable
+          createdb p4_shopee_writer_disposable
+          trap 'dropdb --if-exists p4_shopee_writer_disposable' EXIT
+          export PGDATABASE=p4_shopee_writer_disposable
           sed '/^CREATE ROLE /d' supabase/tests/p4_shopee_writer_fixture_disposable.sql | psql -X -v ON_ERROR_STOP=1
           node services/integration-hub/tests/sql/check-r01-inspection-concurrency.mjs
 
