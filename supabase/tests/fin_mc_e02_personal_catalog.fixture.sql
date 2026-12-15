@@ -1,5 +1,5 @@
 -- Executed only inside the representative test transaction, after B.
-\ir ../../docs/architecture/proposals/FIN_MC_E02_PERSONAL_CATALOG_NAO_APLICAR.sql
+\ir ../../drizzle/migrations/0079_fin_mc_personal_catalog.sql
 INSERT INTO public.financial_contexts(id,name,model,policy) VALUES ('10000000-0000-4000-8000-000000000003','Personal fixture','personal','standard');
 INSERT INTO public.financial_context_members(context_id,auth_user_id,access_level) VALUES ('10000000-0000-4000-8000-000000000003','20000000-0000-4000-8000-000000000001','owner');
 CREATE TEMP TABLE personal_catalog_baseline AS SELECT (SELECT count(*) FROM public.financial_entries) AS entries,(SELECT count(*) FROM public.financial_movements) AS movements,(SELECT count(*) FROM fin_mc_private.agent_import_grants) AS grants,(SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000001') AS business_balance;
