@@ -34,7 +34,7 @@ import { FreightMarginSummary } from '@/components/operations/FreightMarginSumma
 import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
 import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, findRecentAcceptedCrmProposal, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
-import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
+import { getCrmSaleDocumentReference, getCrmSaleReceiptReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { getSaleDiscountBasis, discountForNegotiatedTotal, isSaleDiscountReviewRequired } from '@/lib/crm/saleIntegrity';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
 import { resolveDirectSalePriceAdvice, directCommercialDate } from '@/lib/operations/commercialPricing';
@@ -70,6 +70,7 @@ const CHANNELS: Array<[string, string]> = [
 ];
 
 export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId, contactName, contactHandle, onCreated, onSaleCreated, documentEvidence }: InboxSaleDialogProps) {
+  const receiptReference = open ? getCrmSaleReceiptReference(documentEvidence, contactId, conversationId) : null;
   const documentReference = open ? getCrmSaleDocumentReference(documentEvidence, contactId, conversationId) : null;
   const { products, loading:productsLoading } = useProductsList();
   const commercialPresentations = useCommercialPresentations();
@@ -884,6 +885,12 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </div>
           </div>
 
+          {receiptReference && <div className="space-y-2 rounded-md border p-2 text-xs" aria-label="Comprovante conferido na conversa">
+            <p className="font-medium">Comprovante conferido na conversa</p>
+            {[receiptReference.amount, receiptReference.date, receiptReference.description, receiptReference.installments].filter(Boolean).map((field,index)=><p key={index}>{field!.label}: {field!.value} · pág. {field!.page}, linha {field!.line}</p>)}
+            <p className="text-muted-foreground">Referência documental: não confirma quitação, conta de liquidação ou valor comercial. Confira o original e o recebimento efetivo.</p>
+            {receiptReference.method && paymentMethod!==receiptReference.method && <Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>{if(receiptReference.method)setPaymentMethod(receiptReference.method)}}>Usar forma indicada: {receiptReference.method==='pix'?'PIX':'Cartão'}</Button>}
+          </div>}
           {paymentStatus === 'pago' && <div className="space-y-1">
             <Label className="text-[11px] text-muted-foreground">Conta bancária ou caixa que recebeu</Label>
             <Select value={accountId} onValueChange={setAccountId}>
