@@ -519,6 +519,13 @@
       "when": 1797029241504,
       "tag": "0073_sho_f12_prioridade_comercial",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797029241505,
+      "tag": "0074_fin_mc_transition_a",
+      "breakpoints": true
     }
   ]
 }
