@@ -3,7 +3,7 @@
 ALTER TABLE public.shopee_cycle_orders
  ADD COLUMN d11_progress_hash text CHECK (d11_progress_hash IS NULL OR d11_progress_hash ~ '^[a-f0-9]{64}$'),
  ADD COLUMN d11_progress_reason text CHECK (d11_progress_reason IN
- ('progress_observed','buyer_pickup_pending','external_release_pending','reconciliation_pending','effect_pending','preflight_pending')),
+ ('baseline_recorded','progress_observed','buyer_pickup_pending','external_release_pending','reconciliation_pending','effect_pending','preflight_pending')),
  ADD COLUMN d11_no_progress_count integer NOT NULL DEFAULT 0 CHECK (d11_no_progress_count BETWEEN 0 AND 1000),
  ADD COLUMN d11_next_check_at timestamptz;
 
@@ -284,7 +284,7 @@ BEGIN
   SELECT * INTO prior FROM public.shopee_cycle_orders WHERE channel_account_id=p_account AND order_sn=p_candidate FOR UPDATE;
   progress:=shopee_engine_private.d11_progress_evidence(p_account,p_candidate);
   IF p_code='d11_intake_written' OR prior.d11_progress_hash IS DISTINCT FROM progress->>'hash' THEN
-   streak:=0; reason:='progress_observed'; delay_minutes:=0;
+   streak:=0; reason:=CASE WHEN prior.d11_progress_hash IS NULL AND p_code<>'d11_intake_written' THEN 'baseline_recorded' ELSE 'progress_observed' END; delay_minutes:=0;
   ELSE
    streak:=least(prior.d11_no_progress_count+1,1000);
    reason:=CASE WHEN p_code='d11_effect_pending' AND lower(trim(coalesce(progress->>'carrier','')))='retirada pelo comprador' THEN 'buyer_pickup_pending'
