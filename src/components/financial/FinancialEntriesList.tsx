@@ -56,6 +56,9 @@ interface FinancialEntriesListProps {
   onQuickCreateConsumed?: () => void;
   searchQuery: string;
   onSearchChange: (query: string) => void;
+  periodStart?: Date;
+  periodEnd?: Date;
+  onPeriodChange?: (start: Date | undefined, end: Date | undefined) => void;
 }
 
 const statusLabels: Record<EntryStatus, string> = {
@@ -91,9 +94,13 @@ export function FinancialEntriesList({
   onSearchChange,
   quickCreate,
   onQuickCreateConsumed,
+  periodStart,
+  periodEnd,
+  onPeriodChange,
 }: FinancialEntriesListProps) {
   const isMobile = useIsMobile();
   const [formOpen, setFormOpen] = useState(false);
+  const [viewEntry, setViewEntry] = useState<FinancialEntry | null>(null);
   const [editingEntry, setEditingEntry] = useState<FinancialEntry | undefined>();
   const [creditEntry,setCreditEntry]=useState<FinancialEntry|null>(null);
   const [historyEntry,setHistoryEntry]=useState<FinancialEntry|null>(null);
@@ -111,10 +118,14 @@ export function FinancialEntriesList({
   
   // Period picker state
   const [periodPickerOpen, setPeriodPickerOpen] = useState(false);
-  const [periodStart, setPeriodStart] = useState<Date | undefined>(startOfMonth(new Date()));
-  const [periodEnd, setPeriodEnd] = useState<Date | undefined>(endOfMonth(new Date()));
   const [tempPeriodStart, setTempPeriodStart] = useState<Date | undefined>(periodStart);
   const [tempPeriodEnd, setTempPeriodEnd] = useState<Date | undefined>(periodEnd);
+  useEffect(() => {
+    if (!periodPickerOpen) {
+      setTempPeriodStart(periodStart);
+      setTempPeriodEnd(periodEnd);
+    }
+  }, [periodStart, periodEnd, periodPickerOpen]);
 
   // Form state
   const [form, setForm] = useState({
@@ -172,8 +183,11 @@ export function FinancialEntriesList({
   };
 
   const handleApplyPeriod = () => {
-    setPeriodStart(tempPeriodStart);
-    setPeriodEnd(tempPeriodEnd);
+    if (!tempPeriodStart || !tempPeriodEnd || tempPeriodStart > tempPeriodEnd) {
+      toast.error('Selecione um intervalo de datas válido.');
+      return;
+    }
+    onPeriodChange?.(tempPeriodStart, tempPeriodEnd);
     setPeriodPickerOpen(false);
   };
 
@@ -187,14 +201,9 @@ export function FinancialEntriesList({
   const filteredEntries = useMemo(() => {
     let filtered = [...typeEntries];
 
-    // Filter by period
-    if (periodStart && periodEnd) {
-      filtered = filtered.filter(e => {
-        const dueDate = parseISO(e.due_date);
-        return dueDate >= startOfDay(periodStart) && dueDate <= endOfDay(periodEnd);
-      });
-    }
-
+    // O periodo ja foi aplicado pela consulta global (conforme a base temporal
+    // selecionada: vencimento, competencia ou quitacao). Nao aplicar segundo
+    // filtro local por vencimento, que ocultaria registros validos.
     if (statusFilter !== 'all') {
       filtered = filtered.filter(e => getEntryStatus(e) === statusFilter);
     }
@@ -218,7 +227,7 @@ export function FinancialEntriesList({
     if (channelAccountFilter !== 'all') filtered = filtered.filter(e => e.marketplace_account === channelAccountFilter);
 
     return filtered;
-  }, [typeEntries, statusFilter, searchQuery, categoryFilter, selectedAccount, channelFilter, channelAccountFilter, periodStart, periodEnd]);
+  }, [typeEntries, statusFilter, searchQuery, categoryFilter, selectedAccount, channelFilter, channelAccountFilter]);
 
   // Summary
   const summary = useMemo(() => {
@@ -715,6 +724,10 @@ export function FinancialEntriesList({
                                 </DropdownMenuItem>
                               )}
                               {financialOriginLinks(entry).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
+                              <DropdownMenuItem onClick={() => setViewEntry(entry)}>
+                                <FileText className="mr-2 h-4 w-4" />
+                                Visualizar detalhes
+                              </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => handleEdit(entry)}>
                                 <Edit className="mr-2 h-4 w-4" />
                                 Editar
@@ -807,6 +820,32 @@ export function FinancialEntriesList({
         )}
       </div>
 
+      <Dialog open={!!viewEntry} onOpenChange={(open) => { if (!open) setViewEntry(null); }}>
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Detalhes da conta a {viewEntry?.type === 'pagar' ? 'pagar' : 'receber'}</DialogTitle>
+            <p className="text-xs text-muted-foreground">Somente consulta. Nenhum dado será alterado nesta tela.</p>
+          </DialogHeader>
+          {viewEntry && (
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div className="col-span-2"><dt className="text-muted-foreground">Histórico</dt><dd className="font-medium break-words">{viewEntry.description || 'Não informado'}</dd></div>
+              <div className="col-span-2"><dt className="text-muted-foreground">{viewEntry.type === 'pagar' ? 'Fornecedor' : 'Cliente'}</dt><dd>{viewEntry.contact?.name || 'Não informado'}</dd></div>
+              <div><dt className="text-muted-foreground">Valor original</dt><dd className="font-semibold">{formatCurrency(viewEntry.value)}</dd></div>
+              <div><dt className="text-muted-foreground">Situação</dt><dd>{Number(viewEntry.value_historical_settlement || 0) > 0 ? 'Quitação histórica registrada' : getStatusLabel(getEntryStatus(viewEntry))}</dd></div>
+              <div><dt className="text-muted-foreground">Vencimento</dt><dd>{viewEntry.due_date ? format(parseISO(viewEntry.due_date), 'dd/MM/yyyy') : 'Não informado'}</dd></div>
+              <div><dt className="text-muted-foreground">Data de quitação</dt><dd>{viewEntry.payment_date ? format(parseISO(viewEntry.payment_date), 'dd/MM/yyyy') : 'Não informada'}</dd></div>
+              <div><dt className="text-muted-foreground">Valor registrado como pago/recebido</dt><dd>{formatCurrency(Number(viewEntry.value_paid || 0))}</dd></div>
+              <div><dt className="text-muted-foreground">Saldo principal restante</dt><dd>{formatCurrency(remainingPrincipal(viewEntry))}</dd></div>
+              <div><dt className="text-muted-foreground">Conta financeira</dt><dd>{viewEntry.account?.name || accounts.find(a => a.id === viewEntry.account_id)?.name || 'Não informada'}</dd></div>
+              <div><dt className="text-muted-foreground">Categoria</dt><dd>{viewEntry.category?.name || categories.find(c => c.id === viewEntry.category_id)?.name || 'Não informada'}</dd></div>
+              <div><dt className="text-muted-foreground">Conciliação</dt><dd>{viewEntry.is_conciliated ? 'Marcada como conciliada' : 'Não conciliada'}</dd></div>
+              <div><dt className="text-muted-foreground">Documento</dt><dd>{viewEntry.document_number || 'Não informado'}</dd></div>
+              {viewEntry.notes && <div className="col-span-2"><dt className="text-muted-foreground">Observações</dt><dd className="break-words whitespace-pre-wrap">{viewEntry.notes}</dd></div>}
+            </dl>
+          )}
+          <div className="flex justify-end"><Button type="button" variant="outline" onClick={() => setViewEntry(null)}>Fechar consulta</Button></div>
+        </DialogContent>
+      </Dialog>
       <FinancialEntryForm
         open={formOpen}
         onOpenChange={setFormOpen}

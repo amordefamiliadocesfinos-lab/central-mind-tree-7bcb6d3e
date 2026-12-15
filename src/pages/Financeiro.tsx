@@ -269,6 +269,9 @@ function BusinessFinanceiro() {
               onStatusFilterChange={setReceberStatus}
               searchQuery={receberSearch}
               onSearchChange={setReceberSearch}
+              periodStart={filters.startDate}
+              periodEnd={filters.endDate}
+              onPeriodChange={handleDateRangeChange}
             />}
           </TabsContent>
 
@@ -292,6 +295,9 @@ function BusinessFinanceiro() {
               onStatusFilterChange={setPagarStatus}
               searchQuery={pagarSearch}
               onSearchChange={setPagarSearch}
+              periodStart={filters.startDate}
+              periodEnd={filters.endDate}
+              onPeriodChange={handleDateRangeChange}
             />}
           </TabsContent>
 
