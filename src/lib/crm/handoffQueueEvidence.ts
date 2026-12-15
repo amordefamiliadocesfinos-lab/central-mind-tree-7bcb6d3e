@@ -69,3 +69,22 @@ export function evaluateCrmHandoffQueueEvidence(input: {
     message: 'Pedido registrado na fila de Separação. A entrada na fila não comprova, por si só, início do atendimento.',
   };
 }
+
+
+/** Compact read-only summary of the existing F4 evidence, not formal acceptance. */
+export function summarizeCrmOperationalContinuity(
+  link: CrmHandoffEvidence | null,
+  queue: CrmHandoffQueueEvidence | null,
+  action: import('./handoffOperationalAction').CrmOperationalActionEvidence | null,
+): { message: string; verifiedInFlow: boolean } {
+  if (link?.state === 'linked_cancelled_order') return { message: 'Pedido cancelado; continuidade operacional não vigente.', verifiedInFlow: false };
+  if (link?.state === 'checking_order' || queue?.state === 'checking') return { message: 'Consultando continuidade em Operações.', verifiedInFlow: false };
+  if (link?.state !== 'linked_order' || !link.explicitOrderLinkVerified) return { message: 'Vínculo do Pedido ainda não confirmado. Confira os detalhes.', verifiedInFlow: false };
+  if (queue?.state === 'registered' && queue.queueRegistrationVerified && action?.assumedInFlowVerified) return {
+    message: action.state === 'separation_finalized' ? 'Separação finalizada em Operações; não comprova entrega.' : 'Atendimento assumido no fluxo de Operações.',
+    verifiedInFlow: true,
+  };
+  if (queue?.state === 'registered' && queue.queueRegistrationVerified) return { message: 'Entrada na Separação confirmada; início operacional ainda não comprovado.', verifiedInFlow: false };
+  if (queue?.state === 'not_registered') return { message: 'Pedido vinculado; sem registro de entrada na Separação.', verifiedInFlow: false };
+  return { message: 'Pedido vinculado; evidência de Separação indisponível ou não confirmada.', verifiedInFlow: false };
+}
