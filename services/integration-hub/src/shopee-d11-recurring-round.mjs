@@ -41,9 +41,10 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
   const deadline=Math.min(outerDeadline,started+lease.work_budget_ms,Date.parse(lease.expires_at)-1000);
   const within=()=>now()>=started&&now()<deadline;
   let writes=0,effects=0;
+  let observationId;
   const diagnostic=(stage,code,effect=null)=>{
    try{logDiagnostic({event:'d11_effect_diagnostic',stage,code:typeof code==='string'&&/^[a-z][a-z0-9_]{0,99}$/.test(code)?code:'unconfirmed',
-    effect,account_id:accountId,remaining_ms:Math.max(0,Math.floor(deadline-now()))});}catch{/* Logging is never an operational dependency. */}
+    ...(observationId?{observation_id:observationId}:{}),effect,account_id:accountId,remaining_ms:Math.max(0,Math.floor(deadline-now()))});}catch{/* Logging is never an operational dependency. */}
   };
   const finish=async(code,r,missing)=>{
    try{
@@ -95,8 +96,11 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    }
    if(!within()||p?.ok!==true||p.code!=='d11_preflight_verified_existing'||p.accountId!==accountId
      ||p.orderSn!==scope.orderSn||!id(p.orderId)||!id(p.observationId)||p.ordersWritten!==0||p.effects!==0
-     ||p.outcome!=='pending'||p.effectAuthorized!==false)
+     ||p.outcome!=='pending'||p.effectAuthorized!==false){
+    diagnostic('reconciliation',within()?'d11_round_reconciliation_refused':'d11_round_budget_exhausted');
     return finish('d11_preflight_reconciliation_refused',result(false,'d11_round_reconciliation_refused'));
+   }
+   observationId=p.observationId;
    const pin={...scope,observationId:p.observationId};
    // Choose by the Core's current receipt and capability, not caller order
    // status. At most one external effect per round, never ship then label
@@ -108,9 +112,13 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    const effect=shipScope?.status==='effect_scope'&&shipScope.effect==='ship'?'ship':
     labelScope?.status==='effect_scope'&&labelScope.effect==='label'?'label':null;
    if(!within()||!effect){
-    diagnostic('scope',within()?'d11_round_effect_not_eligible':'d11_round_budget_exhausted');
+    diagnostic('scope',within()&&deadline-now()>5000?'d11_round_effect_not_eligible':'d11_round_budget_exhausted');
     return finish('d11_effect_pending',result(false,'d11_round_effect_not_eligible'));
    }
+   const budgetPending=()=>{
+    diagnostic('executor','d11_round_budget_exhausted',effect);
+    return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
+   };
    // A previous private label commit may have reached Core after the Hub
    // stopped waiting. Use the existing conditional finish with a fresh
    // observation, before downloading or claiming another label.
@@ -126,7 +134,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
      return result(false,'d11_round_finish_unconfirmed',{orderSn:scope.orderSn,leaseReleased:false,reconciliationRequired:true});
     // A definite refusal does not authorize any effect. Continue only through
     // the existing executor's independent scope, fiscal and claim checks.
-    if(deadline-now()<=5000)return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
+    if(deadline-now()<=5000)return budgetPending();
    }
    // Pass the already verified result, not another expensive read/observation.
    // Both executors independently recheck receipt and live detail before any
@@ -140,7 +148,7 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
    const execute=(effect==='ship'?makeShip:makeLabel)({enabled,now,call,getEnv,adapters,reconcile});
    // Reserve Core final confirmation inside the existing round budget.
    const effectDeadline=deadline-5000;
-   if(now()>=effectDeadline)return finish('d11_effect_pending',result(false,'d11_round_budget_exhausted'));
+   if(now()>=effectDeadline)return budgetPending();
    const x=await execute({...scope,deadline:effectDeadline});
    diagnostic('executor',x?.code,effect);
    effects=x?.effects===0||x?.effects===1?x.effects:null;
