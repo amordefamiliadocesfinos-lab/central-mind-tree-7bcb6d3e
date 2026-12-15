@@ -1,6 +1,7 @@
 import '@/styles/financialNucleoDesktop.css';
 import '@/styles/financialIllustratedOverview.css';
 import { FinancialIllustratedOverview } from '@/components/financial/FinancialIllustratedOverview';
+import { FinancialPeriodPicker } from '@/components/financial/FinancialPeriodPicker';
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
@@ -362,34 +363,11 @@ function BusinessFinanceiro() {
         <section aria-label="Período e filtros financeiros" className="financeiro-nucleo-filter-panel space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium">Período</span>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="outline" className="justify-start text-left font-normal">
-                <CalendarIcon className="mr-2 h-4 w-4" />
-                {filters.startDate && filters.endDate ? (
-                  <>
-                    {format(filters.startDate, "dd/MM/yyyy", { locale: ptBR })} -{' '}
-                    {format(filters.endDate, "dd/MM/yyyy", { locale: ptBR })}
-                  </>
-                ) : (
-                  <span>Selecionar período</span>
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0" align="start">
-              <Calendar
-                mode="range"
-                selected={{
-                  from: filters.startDate,
-                  to: filters.endDate,
-                }}
-                onSelect={(range) => {
-                  handleDateRangeChange(range?.from, range?.to);
-                }}
-                locale={ptBR}
-              />
-            </PopoverContent>
-          </Popover>
+          <FinancialPeriodPicker
+            startDate={filters.startDate}
+            endDate={filters.endDate}
+            onChange={handleDateRangeChange}
+          />
           
           <Button
             variant="ghost"
