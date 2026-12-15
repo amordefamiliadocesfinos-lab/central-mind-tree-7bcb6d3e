@@ -412,6 +412,13 @@ BEGIN
  e:=public.read_shopee_cycle_observation(a,l,rev,'intake');
  IF e IS NULL OR e->>'order_sn' IS DISTINCT FROM v.candidate_order_sn
  OR NOT public.check_shopee_cycle_policy_lease(a,l,rev,'intake') THEN RETURN NULL; END IF;
+ -- Revalidate the captured context after receipt retrieval. Keep the
+ -- external before/after proof fences; this is not an effect claim.
+ IF public.read_shopee_cycle_policy(a) IS DISTINCT FROM p
+ OR NOT EXISTS(SELECT 1 FROM public.shopee_cycle_state s WHERE s.channel_account_id=a AND to_jsonb(s)=to_jsonb(v))
+ OR NOT EXISTS(SELECT 1 FROM public.shopee_cycle_orders x WHERE x.channel_account_id=a AND x.order_sn=v.candidate_order_sn AND x.state='pending')
+ OR public.read_shopee_cycle_observation(a,l,rev,'intake') IS DISTINCT FROM e
+ THEN RETURN NULL; END IF;
  RETURN jsonb_build_object('policy',p,'state',to_jsonb(v),'candidate',q,'observation',e);
 END $$;
 REVOKE ALL ON FUNCTION public.r01_inspection_candidate(uuid,uuid,integer) FROM PUBLIC,anon,authenticated;
