@@ -36,7 +36,7 @@ import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, findRecentAc
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { getSaleDiscountBasis, discountForNegotiatedTotal, isSaleDiscountReviewRequired } from '@/lib/crm/saleIntegrity';
-import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
+import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity, findSalePresentationCandidates } from '@/lib/crm/saleProductSearch';
 import { resolveDirectSalePriceAdvice, directCommercialDate } from '@/lib/operations/commercialPricing';
 
 interface SaleItem {
@@ -142,7 +142,32 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   }, [open, contactId, conversationId]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && matchesSaleProduct(product,variants,productSearch)),[products,variants,productSearch,onlyFinishedProducts]);
+  const [presentationSearchRows,setPresentationSearchRows]=useState<CommercialPresentation[]>([]);
+  const [presentationSearchState,setPresentationSearchState]=useState<'idle'|'loading'|'ready'|'error'>('idle');
+  useEffect(()=>{
+    let active=true;
+    setPresentationSearchRows([]);setPresentationSearchState('idle');
+    if(!open||!productSearch.trim())return ()=>{active=false;};
+    setPresentationSearchState('loading');
+    void (async()=>{
+      try {
+        const rows:CommercialPresentation[]=[];
+        for(let offset=0;offset<5000;offset+=500){
+          const {data,error}=await (supabase as any).from('commercial_presentations')
+            .select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,is_active,composition_mode')
+            .eq('is_active',true).order('id').range(offset,offset+499);
+          if(!active)return;
+          if(error)throw error;
+          rows.push(...(data??[]));
+          if((data??[]).length<500){setPresentationSearchRows(rows);setPresentationSearchState('ready');return;}
+        }
+        throw Error('Limite de pesquisa de apresentações atingido.');
+      } catch {if(active)setPresentationSearchState('error');}
+    })();
+    return ()=>{active=false;};
+  },[open,Boolean(productSearch.trim())]);
+  const presentationMatches=useMemo(()=>products.filter(p=>!onlyFinishedProducts||p.category==='Doces').flatMap(product=>findSalePresentationCandidates(product,variants,presentationSearchRows,productSearch).map(presentation=>({product,presentation}))),[products,variants,presentationSearchRows,productSearch,onlyFinishedProducts]);
+  const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && (matchesSaleProduct(product,variants,productSearch)||presentationMatches.some(m=>m.product.id===product.id))),[products,variants,productSearch,onlyFinishedProducts,presentationMatches]);
   const [quoteSelection,setQuoteSelection]=useState<{messageId:string;line:number}|null>(null);
   const selectedQuoteRow=documentReference?.messageId===quoteSelection?.messageId?documentReference?.quoteRows.find(row=>row.line===quoteSelection?.line):undefined;
   useEffect(()=>{setQuoteSelection(null)},[contactId,conversationId,open,documentReference?.messageId]);
@@ -667,13 +692,16 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Input ref={searchInputRef} aria-label="Buscar produto para venda" className="h-8 min-w-[180px] flex-1 text-xs" placeholder="Buscar produto, variante ou SKU..." value={productSearch} onChange={e => setProductSearch(e.target.value)} />
+            <Input ref={searchInputRef} aria-label="Buscar produto para venda" className="h-8 min-w-[180px] flex-1 text-xs" placeholder="Buscar produto, variante, SKU ou apresentação..." value={productSearch} onChange={e => setProductSearch(e.target.value)} />
             <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
               <input type="checkbox" checked={onlyFinishedProducts} onChange={e => setOnlyFinishedProducts(e.target.checked)} />
               Somente doces
             </label>
           </div>
           {productSearch.trim() && <div role="status" className="text-xs space-y-1">{productsLoading?'Consultando produtos…':`${searchMatches.length} produto(s) encontrado(s) no filtro atual.`}{!productsLoading&&searchMatches.length===0&&<p>Sem correspondência nesta busca. Edite os termos ou confira o filtro; não significa ausência definitiva no catálogo.</p>}{searchMatches.slice(0,8).map(p=><p key={p.id}>{p.name} · {p.sku} · {p.unit}</p>)}</div>}
+          {productSearch.trim()&&presentationSearchState==='loading'&&<p className="text-xs text-muted-foreground">Consultando apresentações comerciais…</p>}
+          {productSearch.trim()&&presentationSearchState==='error'&&<p role="status" className="text-xs text-muted-foreground">Não foi possível consultar apresentações; a pesquisa de produtos permanece disponível.</p>}
+          {presentationMatches.length>0&&<div className="space-y-1 text-xs rounded border p-2"><p className="font-medium">Apresentações cadastradas ({presentationMatches.length})</p><p>Confira a variante e a unidade antes de selecionar o item. Nenhuma quantidade ou preço é aplicado automaticamente.</p>{presentationMatches.slice(0,12).map(({product,presentation})=><div key={presentation.id} className="flex flex-wrap items-center gap-2 border-t pt-1"><span className="flex-1">{product.name} · {presentation.name} · {presentation.variant_id?variants.find(v=>v.id===presentation.variant_id)?.variant_name: presentation.composition_mode==='composite'?'Composição cadastrada':'Sem variante'} · fator {presentation.conversion_factor}</span><Button type="button" size="sm" variant="outline" onClick={()=>setProductSearch(product.sku||product.name)}>Localizar produto</Button></div>)}</div>}
           {selectedQuoteRow&&<div className="rounded border p-2 text-xs"><p>Solicitado: {selectedQuoteRow.description} · {selectedQuoteRow.quantity} {selectedQuoteRow.unit}</p><Button type="button" variant="ghost" size="sm" onClick={()=>setQuoteSelection(null)}>Limpar referência de quantidade</Button></div>}
           {approximateMatches.length>0&&<div className="space-y-1 text-xs"><p>Possíveis correspondências — confira o original, não são equivalências confirmadas.</p>{approximateMatches.map(({product:p})=><div key={p.id} className="flex flex-wrap items-center gap-2"><span>{p.name} · {p.sku} · {p.unit}</span><Button type="button" size="sm" variant="outline" onClick={()=>setProductSearch(p.sku||p.name)}>Consultar candidato</Button></div>)}</div>}
           <div className="space-y-1">
