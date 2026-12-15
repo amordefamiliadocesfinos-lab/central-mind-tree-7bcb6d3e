@@ -1,6 +1,6 @@
 import {crmContactReadBatches,crmConversationSearchLabel} from './inboxConversationSearch';
 import {buildPortfolio,portfolioImageUrl} from './commercialPortfolio';
-import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from './saleProductSearch';
+import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity, findSalePresentationCandidates } from './saleProductSearch';
 import { createElement } from 'react';
 // Browser SSR entry avoids Node's CommonJS stream dependency in the ESM test bundle.
 import { renderToStaticMarkup } from 'react-dom/server.browser';
@@ -312,4 +312,17 @@ test('CRM20 C3: reviewed receipt transfers only explicit scoped method and liter
  assert.equal(getCrmSaleReceiptReference({...receipt,fields:[{label:'Total cobrado no cartão',value:'R$ 208,45',page:1,line:2,source:'ocr'}]},scope.contactId,scope.conversationId)?.method,'cartao');
  assert.equal(Object.hasOwnProperty.call(ref,'paymentStatus'),false);
  assert.equal(Object.hasOwnProperty.call(ref,'accountId'),false);
+});
+
+test('CRM20 C4: search registered presentation identity without inferring variant or quantity',()=>{
+ const p={id:'biscoito',name:'BISCOITO PARA ALFAJOR',sku:'BISCOITO-ALFAJOR-MESTRE'};
+ const variants=[{id:'trad',product_id:p.id,variant_name:'Tradicional',sku:'BISC-TRAD'},{id:'choc',product_id:p.id,variant_name:'Chocolate',sku:'BISC-CHOC'}];
+ const base={id:'p1',product_id:p.id,variant_id:'trad',name:'Pacote 22 un',commercial_unit_label:'pacote',conversion_factor:22,is_active:true};
+ const rows=[base,{...base,id:'p2',variant_id:'choc'},{...base,id:'p3',is_active:false},{...base,id:'p4',variant_id:'unknown'},{...base,id:'p5',product_id:'other'},{...base,id:'p6',conversion_factor:0}];
+ assert.deepEqual(findSalePresentationCandidates(p,variants,rows,'biscoito pacote 22').map(x=>x.id),['p1','p2']);
+ assert.deepEqual(findSalePresentationCandidates(p,variants,rows,'biscoito tradicional pacote 22').map(x=>x.id),['p1']);
+ assert.deepEqual(findSalePresentationCandidates(p,variants,rows,'BISC-CHOC pacote').map(x=>x.id),['p2']);
+ assert.deepEqual(findSalePresentationCandidates(p,variants,rows,'pacote 24'),[]);
+ assert.deepEqual(findSalePresentationCandidates(p,variants,rows,' '),[]);
+ assert.equal(base.conversion_factor,22);
 });
