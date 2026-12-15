@@ -179,7 +179,7 @@ jobs:
           unset PGSERVICE PGSERVICEFILE PGHOSTADDR
           export PGHOST=127.0.0.1
           createdb p4_shopee_writer_disposable
-          trap 'dropdb --if-exists p4_shopee_writer_disposable' EXIT
+          trap 'dropdb --if-exists p4_shopee_writer_disposable; psql -X -d cycle_test -v ON_ERROR_STOP=1 -c "DROP ROLE IF EXISTS d11_policy_author"' EXIT
           export PGDATABASE=p4_shopee_writer_disposable
           sed '/^CREATE ROLE /d' supabase/tests/p4_shopee_writer_fixture_disposable.sql | psql -X -v ON_ERROR_STOP=1
           node services/integration-hub/tests/sql/check-r01-inspection-concurrency.mjs
