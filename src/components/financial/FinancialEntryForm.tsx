@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Switch } from '@/components/ui/switch';
-import { Calendar } from '@/components/ui/calendar';
+import { FinancialDateCalendar } from './FinancialDateCalendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandInput, CommandList, CommandGroup, CommandItem, CommandEmpty } from '@/components/ui/command';
 import { FinancialEntry, FinancialCategory, FinancialAccount } from '@/hooks/useFinancial';
@@ -253,7 +253,7 @@ export function FinancialEntryForm({
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
+                  <FinancialDateCalendar
                     mode="single"
                     selected={form.issue_date ? parseISO(form.issue_date) : undefined}
                     onSelect={(date) => setForm({ ...form, issue_date: date ? format(date, 'yyyy-MM-dd') : '' })}
@@ -279,7 +279,7 @@ export function FinancialEntryForm({
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
+                  <FinancialDateCalendar
                     mode="single"
                     selected={form.competence_date ? parseISO(form.competence_date) : undefined}
                     onSelect={(date) => setForm({ ...form, competence_date: date ? format(date, 'yyyy-MM-dd') : '' })}
@@ -306,7 +306,7 @@ export function FinancialEntryForm({
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
-                  <Calendar
+                  <FinancialDateCalendar
                     mode="single"
                     selected={form.due_date ? parseISO(form.due_date) : undefined}
                     onSelect={(date) => { if (dueDateEditable) setForm({ ...form, due_date: date ? format(date, 'yyyy-MM-dd') : '' }); }}
@@ -482,7 +482,7 @@ export function FinancialEntryForm({
                           </Button>
                         </PopoverTrigger>
                         <PopoverContent className="w-auto p-0 pointer-events-auto" align="start">
-                          <Calendar
+                          <FinancialDateCalendar
                             mode="single"
                             selected={form.recurrence_end_date ? parseISO(form.recurrence_end_date) : undefined}
                             onSelect={(date) => setForm({ ...form, recurrence_end_date: date ? format(date, 'yyyy-MM-dd') : '' })}
