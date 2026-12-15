@@ -10,7 +10,10 @@ on:
       - 'src/hooks/useOrders.ts'
       - 'src/hooks/usePurchases.ts'
       - 'src/lib/unifiedSales.ts'
-      - 'src/components/financial/StatementImporter.tsx'
+      - 'src/components/financial/**'
+      - 'src/hooks/useEconomic*.ts'
+      - 'src/lib/mcp/tools/financial-summary.ts'
+      - 'scripts/fin-mc/**'
       - 'docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql'
       - 'src/components/financial/StrategicPositionPanel.tsx'
       - 'src/lib/financial/businessContext.ts'
@@ -74,6 +77,15 @@ jobs:
       - run: node --test tests/performance/deferred-routes.test.mjs
       - run: node --experimental-strip-types --test src/lib/financial/contextPosition.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts
       - run: npm run build
+      - name: Capture candidate MCP generated diff
+        run: git diff -- supabase/functions/mcp/index.ts .lovable/mcp/manifest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fin-mc-generated-mcp
+          path: |
+            supabase/functions/mcp/index.ts
+            .lovable/mcp/manifest.json
+          include-hidden-files: true
 
   representative-core:
     runs-on: ubuntu-latest
