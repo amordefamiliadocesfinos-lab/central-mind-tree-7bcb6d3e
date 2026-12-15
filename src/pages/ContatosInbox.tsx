@@ -59,7 +59,7 @@ import { getOfficialCrmNextActionAt } from '@/lib/crm/officialTask';
 import { crmUniqueOfficialTask, type CrmContinuityTask } from '@/lib/crm/continuityReview';
 import { evaluateCrmHandoffEvidence, type CrmOrderLookup, type CrmReferencedOrder } from '@/lib/crm/handoffEvidence';
 import { evaluateCrmOperationalActionEvidence, type CrmOrderSeparationEvidenceRow, type CrmSeparationLookup } from '@/lib/crm/handoffOperationalAction';
-import { evaluateCrmHandoffQueueEvidence } from '@/lib/crm/handoffQueueEvidence';
+import { evaluateCrmHandoffQueueEvidence, summarizeCrmOperationalContinuity } from '@/lib/crm/handoffQueueEvidence';
 import { resolveCampaignContext, type CampaignContext } from '@/lib/crm/campaignContext';
 
 interface InboxItem {
@@ -1107,7 +1107,8 @@ export default function ContatosInbox() {
     }
     setHandoffLookup({ contextKey, lookup: 'loading', order: null });
     void supabase.from('orders')
-      .select('id,contact_id,order_number,sale_origin,operational_status')
+      .select('id,contact_id,order_number,sale_origin,operational_status,status')
+      .is('deleted_at', null)
       .eq('id', orderId)
       .eq('contact_id', contactId)
       .maybeSingle()
@@ -1178,6 +1179,7 @@ export default function ContatosInbox() {
           ? separationLookup.separation : null,
       })
     : null;
+  const operationalContinuity = summarizeCrmOperationalContinuity(handoffEvidence, handoffQueueEvidence, operationalActionEvidence);
   // Dono visual das operações assíncronas do atendimento. Uma operação pode
   // terminar depois da troca de contato, mas nunca pode atualizar o novo painel.
   const selectedContextRef = useRef<string>('');
@@ -2467,7 +2469,7 @@ export default function ContatosInbox() {
                     </div>
                   )}
                   {selectedOrientation.handoffUnverified && !orientationExpanded && (
-                    <p className="mt-1 text-amber-700 dark:text-amber-300">Atenção: continuidade operacional ainda não verificada. Consulte os detalhes.</p>
+                    <p className={operationalContinuity.verifiedInFlow ? "mt-1 text-emerald-700 dark:text-emerald-300" : "mt-1 text-amber-700 dark:text-amber-300"}>{operationalContinuity.message}</p>
                   )}
                   {orientationExpanded && (
                     <>

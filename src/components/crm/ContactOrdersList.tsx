@@ -6,27 +6,18 @@ import { Package, ExternalLink } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { formatCurrency } from '@/lib/utils';
 import { useNavigate } from 'react-router-dom';
+import { ORDER_OPERATIONAL_STATUS, type OrderOperationalStatus } from '@/lib/orders/operationalStatus';
 
 interface ContactOrder {
   id: string;
   order_number: string | null;
   status: string;
+  operational_status: string | null;
+  payment_status: string | null;
   total_value: number | null;
   order_date: string;
   order_type: string;
 }
-
-const STATUS_LABELS: Record<string, { label: string; className: string }> = {
-  pendente: { label: 'Pendente', className: 'bg-yellow-100 text-yellow-800 border-yellow-300' },
-  confirmado: { label: 'Confirmado', className: 'bg-blue-100 text-blue-800 border-blue-300' },
-  em_producao: { label: 'Em Produção', className: 'bg-amber-100 text-amber-800 border-amber-300' },
-  producao: { label: 'Em Produção', className: 'bg-amber-100 text-amber-800 border-amber-300' },
-  pronto: { label: 'Pronto', className: 'bg-emerald-100 text-emerald-800 border-emerald-300' },
-  enviado: { label: 'Enviado', className: 'bg-indigo-100 text-indigo-800 border-indigo-300' },
-  entregue: { label: 'Entregue', className: 'bg-green-100 text-green-800 border-green-300' },
-  concluido: { label: 'Concluído', className: 'bg-green-100 text-green-800 border-green-300' },
-  cancelado: { label: 'Cancelado', className: 'bg-red-100 text-red-800 border-red-300' },
-};
 
 interface ContactOrdersListProps {
   contactId: string;
@@ -36,21 +27,26 @@ interface ContactOrdersListProps {
 export function ContactOrdersList({ contactId, onClose }: ContactOrdersListProps) {
   const [orders, setOrders] = useState<ContactOrder[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
+    let active = true;
     const fetchOrders = async () => {
-      setLoading(true);
-      const { data } = await supabase
+      setLoading(true); setFailed(false); setOrders([]);
+      const { data, error } = await supabase
         .from('orders')
-        .select('id, order_number, status, total_value, order_date, order_type')
+        .select('id, order_number, status, operational_status, payment_status, total_value, order_date, order_type')
         .eq('contact_id', contactId)
         .is('deleted_at', null)
         .order('order_date', { ascending: false });
-      setOrders((data || []) as ContactOrder[]);
+      if (!active) return;
+      setFailed(Boolean(error));
+      setOrders(error ? [] : (data || []) as ContactOrder[]);
       setLoading(false);
     };
     fetchOrders();
+    return () => { active = false; };
   }, [contactId]);
 
   if (loading) {
@@ -61,6 +57,8 @@ export function ContactOrdersList({ contactId, onClose }: ContactOrdersListProps
       </div>
     );
   }
+
+  if (failed) return <p role="alert" className="text-sm text-muted-foreground">Não foi possível consultar os pedidos vinculados.</p>;
 
   if (orders.length === 0) {
     return (
@@ -73,11 +71,13 @@ export function ContactOrdersList({ contactId, onClose }: ContactOrdersListProps
   return (
     <div className="space-y-2">
       {orders.map((order) => {
-        const statusInfo = STATUS_LABELS[order.status] || { label: order.status, className: 'bg-muted text-muted-foreground' };
+        const operational = order.status === 'cancelado' ? 'cancelled' : order.operational_status;
+        const operationalLabel = operational && Object.prototype.hasOwnProperty.call(ORDER_OPERATIONAL_STATUS, operational) ? ORDER_OPERATIONAL_STATUS[operational as OrderOperationalStatus].label : 'Não informado';
+        const paymentLabel = order.payment_status === 'pago' ? 'Pago' : order.payment_status === 'parcial' ? 'Parcial' : order.payment_status === 'pendente' ? 'A receber' : 'Não informado';
         return (
           <div
             key={order.id}
-            className="flex items-center justify-between p-3 rounded-lg border bg-card hover:bg-accent/50 cursor-pointer transition-colors"
+            className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border bg-card hover:bg-accent/50 cursor-pointer transition-colors"
             onClick={() => {
               onClose?.();
               navigate(`/operacoes?tab=orders&orderId=${order.id}`);
@@ -98,9 +98,8 @@ export function ContactOrdersList({ contactId, onClose }: ContactOrdersListProps
               <span className="font-semibold text-sm">
                 {formatCurrency(order.total_value || 0)}
               </span>
-              <Badge variant="outline" className={`text-xs ${statusInfo.className}`}>
-                {statusInfo.label}
-              </Badge>
+              <div className="flex flex-col gap-1"><Badge variant="outline" className="text-xs">Financeiro: {paymentLabel}</Badge>
+              <Badge variant="outline" className="text-xs">Operações: {operationalLabel}</Badge></div>
               <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
             </div>
           </div>
