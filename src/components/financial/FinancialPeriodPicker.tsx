@@ -24,13 +24,14 @@ export function FinancialPeriodPicker({ startDate, endDate, onChange, className 
   const [open, setOpen] = useState(false);
   const [draftStart, setDraftStart] = useState<Date | undefined>(startDate);
   const [draftEnd, setDraftEnd] = useState<Date | undefined>(endDate);
+  const [viewMonth, setViewMonth] = useState<Date>(startDate ?? startOfMonth(new Date()));
   const today = new Date();
-  const first = draftStart ?? startOfMonth(today);
 
   const openChanged = (value: boolean) => {
     if (value) {
       setDraftStart(startDate);
       setDraftEnd(endDate);
+      setViewMonth(startDate ?? startOfMonth(new Date()));
     }
     setOpen(value);
   };
@@ -80,27 +81,42 @@ export function FinancialPeriodPicker({ startDate, endDate, onChange, className 
           </div>
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1 text-xs font-medium text-[#365176]">Início
-              <Input aria-label="Data inicial" type="date" value={toInput(draftStart)} onChange={(e) => setDraftStart(fromInput(e.target.value))} className="h-10 bg-white"/>
+              <Input aria-label="Data inicial" type="date" value={toInput(draftStart)} onChange={(e) => { const date = fromInput(e.target.value); setDraftStart(date); if (date) setViewMonth(startOfMonth(date)); }} className="h-10 bg-white"/>
             </label>
             <label className="space-y-1 text-xs font-medium text-[#365176]">Fim
               <Input aria-label="Data final" type="date" value={toInput(draftEnd)} onChange={(e) => setDraftEnd(fromInput(e.target.value))} className="h-10 bg-white"/>
             </label>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-[#e1e6ee] bg-[#f7faff]">
-            <Calendar
-              key={format(first, 'yyyy-MM')}
-              mode="range"
-              selected={{ from: draftStart, to: draftEnd } as DateRange}
-              onSelect={(range) => { setDraftStart(range?.from); setDraftEnd(range?.to); }}
-              defaultMonth={first}
-              numberOfMonths={2}
-              captionLayout="dropdown-buttons"
-              fromYear={2015}
-              toYear={today.getFullYear()+5}
-              locale={ptBR}
-              className="pointer-events-auto"
-              classNames={{ months: 'flex flex-col sm:flex-row justify-center gap-3 space-y-0', month: 'space-y-3', caption: 'flex justify-center pt-1 relative items-center', caption_label: 'sr-only', caption_dropdowns: 'flex items-center justify-center gap-2', dropdown: 'rounded-md border border-[#d5e2f4] bg-white px-2 py-1 text-xs text-[#174ea6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8]', vhidden: 'sr-only' }}
-            />
+          <div className="rounded-xl border border-[#e1e6ee] bg-[#f7faff] p-2">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2">
+              <span className="text-xs font-medium text-[#365176]">Ir diretamente ao mês e ano</span>
+              <Input
+                type="month"
+                aria-label="Mês e ano exibidos nos calendários"
+                value={format(viewMonth, 'yyyy-MM')}
+                min="2015-01"
+                max={String(today.getFullYear() + 5) + '-12'}
+                onChange={(event) => {
+                  const month = fromInput(event.target.value + '-01');
+                  if (month) setViewMonth(startOfMonth(month));
+                }}
+                className="h-9 w-[164px] border-[#d5e2f4] bg-white text-xs"
+              />
+            </div>
+            <div className="overflow-x-auto">
+              <Calendar
+                mode="range"
+                selected={{ from: draftStart, to: draftEnd } as DateRange}
+                onSelect={(range) => { setDraftStart(range?.from); setDraftEnd(range?.to); }}
+                month={viewMonth}
+                onMonthChange={setViewMonth}
+                numberOfMonths={2}
+                captionLayout="buttons"
+                locale={ptBR}
+                className="pointer-events-auto"
+                classNames={{ months: 'flex flex-col sm:flex-row justify-center gap-3 space-y-0', month: 'space-y-3' }}
+              />
+            </div>
           </div>
           <div className="flex items-center justify-between gap-2 border-t border-[#e5edf8] pt-3">
             <p className="text-xs text-muted-foreground">{draftStart && draftEnd ? `${day(draftStart)} – ${day(draftEnd)}` : 'Escolha início e fim'}</p>
