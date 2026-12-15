@@ -627,7 +627,7 @@ export function GlobalFooterBar() {
   }
 
   // When fully hidden, render only a tiny show handle
-  if (footerHidden && !financeMobileRoute) {
+  if (footerHidden) {
     return (
       <div data-global-footer="true" className="fixed bottom-1 right-2 z-[9999]">
         <Tooltip>
