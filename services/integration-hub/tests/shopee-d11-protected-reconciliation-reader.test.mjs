@@ -13,22 +13,17 @@ function fixture(){
    recipient_address:{name:'private fixture'},item_list:[{item_id:123,model_id:456,buyer_private:'redact'}],
    package_list:[{package_number:'PKG1',logistics_status:'LOGISTICS_READY'}]}]}}}]};
  const core={rpc:async(name,args)=>{
-  assert.equal(name,'read_shopee_cycle_observation');
-  assert.deepEqual(args,{p_account:A,p_lease:L,p_revision:1,p_action:'intake'});
+  assert.equal(name,'read_shopee_cycle_inspection');
+  f.calls.push('inspect');
+  assert.deepEqual(args,{a:A,l:L,rev:1});
   const row=f.rows[0];
-  if(!row||f.rows.length!==1||f.noReceipt)return {data:null};
-  return {data:{...row,observation_id:f.observationId??I,raw_id:L,shop_id:123,order_sn:row.external_entity_id,
-    original_observed_at:iso(NOW-60000),response_received_at:row.observed_at,recorded_at:iso(NOW-500)}};
- },from(table){
-  f.calls.push(table);
-  const q={select(){return q},eq(){return q},order(){return q},limit(n){assert.equal(n,2);return Promise.resolve({data:f.rows})},
-   maybeSingle(){return Promise.resolve({data:table==='shopee_cycle_state'?f.state:f.queue})}};
-  return q;
+  if(!f.valid||!row||f.rows.length!==1||f.noReceipt)return {data:null};
+  return {data:{policy:f.policy,state:f.state,candidate:f.queue,observation:{...row,observation_id:f.observationId??I,raw_id:L,shop_id:123,order_sn:row.external_entity_id,
+    original_observed_at:iso(NOW-60000),response_received_at:row.observed_at,recorded_at:iso(NOW-500)}}};
  }};
  f.run=createProtectedReconciliationReader(core,{
-   now:()=>NOW,readPolicy:async()=>({ok:f.policy,profile:{account:A,revision:f.revision,partner:2047685,shop:123,
+   now:()=>NOW,resolvePolicy:policy=>({ok:policy,profile:{account:A,revision:f.revision,partner:2047685,shop:123,
     action:'intake',history_cutoff:NOW/1000-3600,expires_at:iso(NOW+60000)}}),
-   checkLease:async()=>({ok:f.valid}),
    readAccount:async()=>{f.calls.push('account');return {account:{id:A,name:'SYNTHETIC'}};},
    readMappings:async(_core,account,name,options)=>{f.calls.push('catalog');f.catalogOptions=options;return {mappings:[{id:'m1'}]};},attachPhysical:async(_core,mappings)=>{f.calls.push('physical');return {mappings};},
    verifyOrder:async(_core,payload)=>{f.calls.push('verify');return {ok:true,status:'verified_existing',channel_account_id:A,order_number:payload.order_number,order_id:I};}
@@ -126,9 +121,9 @@ test('R1.10 normal read still loads account, mappings and physical evidence',asy
 
 test('IP2.2 verify-only performs three full inspections with proof fenced before and after',async()=>{
  const f=fixture(),r=await f.run({...scope,expectedObservationId:I,verificationOnly:true});
- assert.equal(r.ok,true);assert.equal(f.calls.filter(x=>x==='shopee_cycle_state').length,1);
+ assert.equal(r.ok,true);assert.equal(f.calls.filter(x=>x==='inspect').length,1);
  assert.equal((await r.verifyCanonicalOrder(projection)).order_id,I);
- assert.equal(f.calls.filter(x=>x==='shopee_cycle_state').length,3);
+ assert.equal(f.calls.filter(x=>x==='inspect').length,3);
  const g=fixture(),v=await g.run({...scope,expectedObservationId:I,verificationOnly:true});
  g.valid=false;assert.equal((await v.verifyCanonicalOrder(projection)).ok,false);
  assert.equal(g.calls.includes('verify'),false);
@@ -137,5 +132,5 @@ test('IP2.2 normal reader forwards only receipt Item list and retains all three 
  const f=fixture(),r=await f.run(scope);
  assert.equal(r.ok,true);assert.deepEqual(f.catalogOptions.orderItems,f.rows[0].payload.response.order_list[0].item_list);
  assert.equal((await r.readExistingBatch(batch)).ok,true);
- assert.equal(f.calls.filter(x=>x==='shopee_cycle_state').length,3);
+ assert.equal(f.calls.filter(x=>x==='inspect').length,3);
 });
