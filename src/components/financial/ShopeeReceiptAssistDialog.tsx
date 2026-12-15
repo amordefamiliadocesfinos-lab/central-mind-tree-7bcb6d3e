@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useState,useEffect,useRef} from 'react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
@@ -45,7 +46,7 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange,initial,onChanged}:
   reset();setShops([]);setShop('');setCashAccounts([]);setCashAccount('');setSaved(null);setReview(false);setDate(initial?.date||format(new Date(),'yyyy-MM-dd'));setAmount(initial?.amount||'');setLoading(true);
   Promise.all([
    supabase.from('channel_accounts').select('id,name,platform_id,platform:digital_platforms!inner(name)').eq('is_active',true).ilike('platform.name','%shopee%').order('name'),
-   supabase.from('financial_accounts').select('id,name,type').eq('is_active',true).in('type',['caixa','banco']).order('name'),
+   scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active',true).in('type',['caixa','banco']).order('name'),
   ]).then(([stores,accounts])=>{
    if(cancelled)return;
    if(stores.error||accounts.error){setError('Não foi possível carregar lojas e contas financeiras.');}
@@ -56,13 +57,13 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange,initial,onChanged}:
  },[open,initial]);
  const reset=()=>{setConfirmed(false);setPendingMatches([]);setChecked(false);setMatches([]);setDayReceipts([]);setRecordedAccount('');setChosenIds([]);setUnassigned(null);setLinked(null);setError('');};
  const loadReceipts=(day:string,signal?:AbortSignal)=>readFinancialPages<Receipt>(async(from,to)=>{
-   let query=supabase.from('financial_movements').select('id,value:value::text,movement_date,account_id,account:financial_accounts(name),entry:financial_entries!inner(description,marketplace_account,channel_account_id,lifecycle_status,type)',{count:'exact'}).eq('entry.type','receber').eq('movement_date',day).order('id').range(from,to);
+   let query=scopeBusinessQuery(supabase.from('financial_movements').select('id,value:value::text,movement_date,account_id,account:financial_accounts!financial_movements_account_id_fkey(name),entry:financial_entries!financial_movements_entry_id_fkey!inner(description,marketplace_account,channel_account_id,lifecycle_status,type)',{count:'exact'})).eq('entry.type','receber').eq('movement_date',day).order('id').range(from,to);
    if(signal)query=query.abortSignal(signal);
    const response=await query;return {...response,data:response.data as unknown as Receipt[]|null};
  },signal);
  const loadPending=async(selectedShop:string,day:string,value:number)=>{
    const rows=await readFinancialPages<{id:string;description:string;channel_account_id:string|null;marketplace_account:string|null;sales_channel:string|null}>(async(from,to)=>{
-    const response=await supabase.from('financial_entries').select('id,description,channel_account_id,marketplace_account,sales_channel',{count:'exact'}).eq('type','receber').eq('due_date',day).eq('value',value).is('order_id',null).order('id').range(from,to);
+    const response=await scopeBusinessQuery(supabase.from('financial_entries').select('id,description,channel_account_id,marketplace_account,sales_channel',{count:'exact'})).eq('type','receber').eq('due_date',day).eq('value',value).is('order_id',null).order('id').range(from,to);
     return response;
    });
    return rows.filter(row=>(row.sales_channel==='shopee'||row.channel_account_id===selectedShop||Boolean(row.marketplace_account))&&receiptIdentityConflict(row,selectedShop));
@@ -79,8 +80,8 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange,initial,onChanged}:
   try{
    const [receipts,unknown,orders,pending]=await Promise.all([
     loadReceipts(date,controller.signal),
-    supabase.from('financial_entries').select('id,order:orders!financial_entries_order_id_fkey!inner(channel)',{count:'exact',head:true}).eq('lifecycle_status','active').eq('type','receber').in('order.channel',['marketplace','ecommerce','shopee']).is('channel_account_id',null).not('order_id','is',null),
-    supabase.from('financial_entries').select('id',{count:'exact',head:true}).eq('lifecycle_status','active').eq('type','receber').eq('channel_account_id',selected.id).not('order_id','is',null),
+    scopeBusinessQuery(supabase.from('financial_entries').select('id,order:orders!financial_entries_order_id_fkey!inner(channel)',{count:'exact',head:true})).eq('lifecycle_status','active').eq('type','receber').in('order.channel',['marketplace','ecommerce','shopee']).is('channel_account_id',null).not('order_id','is',null),
+    scopeBusinessQuery(supabase.from('financial_entries').select('id',{count:'exact',head:true})).eq('lifecycle_status','active').eq('type','receber').eq('channel_account_id',selected.id).not('order_id','is',null),
     loadPending(selected.id,date,value/100)
    ]);
    if(controller.signal.aborted)return;
@@ -104,9 +105,9 @@ export function ShopeeReceiptAssistDialog({open,onOpenChange,initial,onChanged}:
    // Refresh identities and the complete same-day duplicate check immediately before writing.
    const [store,account,category,existing,receipts,pending,session]=await Promise.all([
     supabase.from('channel_accounts').select('id,name,platform_id,platform:digital_platforms!inner(name)').eq('id',shop).eq('is_active',true).ilike('platform.name','%shopee%').maybeSingle(),
-    supabase.from('financial_accounts').select('id,type,is_active').eq('id',cashAccount).eq('is_active',true).in('type',['caixa','banco']).maybeSingle(),
-    supabase.from('financial_categories').select('id').eq('type','receber').eq('is_active',true).ilike('name','Vendas').limit(2),
-    supabase.from('financial_entries').select('id').eq('id',id).maybeSingle(),
+    scopeBusinessQuery(supabase.from('financial_accounts').select('id,type,is_active')).eq('id',cashAccount).eq('is_active',true).in('type',['caixa','banco']).maybeSingle(),
+    scopeBusinessQuery(supabase.from('financial_categories').select('id')).eq('type','receber').eq('is_active',true).ilike('name','Vendas').limit(2),
+    scopeBusinessQuery(supabase.from('financial_entries').select('id')).eq('id',id).maybeSingle(),
     loadReceipts(date),loadPending(shop,date,v.value),supabase.auth.getUser(),
    ]);
    if(session.error||!session.data.user)throw Error('Sessão inválida. Entre novamente para registrar o recebimento.');

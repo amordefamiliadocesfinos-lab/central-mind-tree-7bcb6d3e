@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { supabase } from '@/integrations/supabase/client';
 import { confirmedUnifiedReceipt, type PaymentReadback } from '@/lib/financial/paymentReadback';
 import { moneyCents } from '@/lib/financial/manualMoney';
@@ -83,8 +84,8 @@ export async function lookupExistingOrderFacts(contactId:string,question:string)
       if(error||!['Administrador','VENDA','LIDER PRODUÇÃO'].includes(role))throw Error('Visibilidade do pedido indisponível');
       return completeRows<CommercialOrder>(db.from('orders').select('id,contact_id,internal_order_number,channel,deleted_at,status,operational_status,operational_destination,delivery_date,payment_status,payment_method,financial_account_id,total_value,shipping_amount,discount_amount',{count:'exact'}).eq('contact_id',id).eq('internal_order_number',ref).is('deleted_at',null).in('channel',['whatsapp','direto']));
     },
-    receivables:(id,orderId)=>completeRows<PaymentReadback>(db.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id',{count:'exact'}).eq('contact_id',id).eq('order_id',orderId).eq('type','receber').eq('lifecycle_status','active')),
-    movements:entryId=>completeRows<Movement>(db.from('financial_movements').select('entry_id,account_id,value,movement_date',{count:'exact'}).eq('entry_id',entryId)),
+    receivables:(id,orderId)=>completeRows<PaymentReadback>(scopeBusinessQuery(db.from('financial_entries').select('id,type,lifecycle_status,value,value_paid,payment_date,contact_id,order_id',{count:'exact'})).eq('contact_id',id).eq('order_id',orderId).eq('type','receber').eq('lifecycle_status','active')),
+    movements:entryId=>completeRows<Movement>(scopeBusinessQuery(db.from('financial_movements').select('entry_id,account_id,value,movement_date',{count:'exact'})).eq('entry_id',entryId)),
   });
 }
 export function specialConditionGuidance():string{

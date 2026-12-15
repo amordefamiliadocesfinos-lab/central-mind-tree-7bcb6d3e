@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useState} from 'react';
 import {Link} from 'react-router-dom';
 import {supabase} from '@/integrations/supabase/client';
@@ -24,7 +25,7 @@ export function SalesCostCoveragePanel(){
     return {...r,data:r.data as unknown as SalesCostOrder[]|null};
    },controller.signal),
    readFinancialPages<SalesFreight>(async(from,to)=>{
-    const r=await supabase.from('financial_entries').select('id,order_id,value,value_paid,is_conciliated',{count:'exact'}).eq('type','pagar').eq('lifecycle_status','active').ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%').order('id').range(from,to).abortSignal(controller.signal);
+    const r=await scopeBusinessQuery(supabase.from('financial_entries').select('id,order_id,value,value_paid,is_conciliated',{count:'exact'})).eq('type','pagar').eq('lifecycle_status','active').ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%').order('id').range(from,to).abortSignal(controller.signal);
     return {...r,data:r.data as unknown as SalesFreight[]|null};
    },controller.signal),
    readFinancialPages<SalesCostLink>(async(from,to)=>{

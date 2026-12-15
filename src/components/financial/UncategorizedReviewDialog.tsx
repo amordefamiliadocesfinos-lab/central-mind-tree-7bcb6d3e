@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useEffect, useState, useRef } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -24,8 +25,8 @@ export function UncategorizedReviewDialog({ open, onOpenChange, categories, onCh
   const [selected, setSelected] = useState<string[]>([]);
   const load = async () => {
     setLoading(true); setFailed(false); setSelected([]);
-    const { data, error, count } = await supabase.from('financial_entries')
-      .select('id,description,value,due_date,type,import_file_name,import_source,purchase_order_id,order_id,notes,sales_channel,marketplace_account,order:orders!financial_entries_order_id_fkey(channel,channel_account_id,status,operational_status,deleted_at),purchase:purchase_orders!financial_entries_purchase_order_id_fkey(status)', { count: 'exact' })
+    const { data, error, count } = await scopeBusinessQuery(supabase.from('financial_entries')
+      .select('id,description,value,due_date,type,import_file_name,import_source,purchase_order_id,order_id,notes,sales_channel,marketplace_account,order:orders!financial_entries_order_id_fkey(channel,channel_account_id,status,operational_status,deleted_at),purchase:purchase_orders!financial_entries_purchase_order_id_fkey(status)', { count: 'exact' }))
       .eq('lifecycle_status','active').is('category_id', null)
       .order('due_date', { ascending: false }).order('id').limit(300);
     if (error) { setFailed(true); setEntries([]); setTotal(0); toast.error('Erro ao carregar lançamentos sem categoria'); }
@@ -64,9 +65,9 @@ export function UncategorizedReviewDialog({ open, onOpenChange, categories, onCh
     }
     const current=originReview(fresh);
     if(current.state==='review'||current.state!==original.state||current.suggestion?.id!==original.suggestion?.id)return false;
-    const {data:category,error:categoryError}=await supabase.from('financial_categories').select('id,type,is_active').eq('id',categoryId).maybeSingle();
+    const {data:category,error:categoryError}=await scopeBusinessQuery(supabase.from('financial_categories').select('id,type,is_active')).eq('id',categoryId).maybeSingle();
     if(categoryError||!category?.is_active||![entry.type,'ambos'].includes(category.type))return false;
-    let query = supabase.from('financial_entries').update({ category_id: categoryId })
+    let query = scopeBusinessQuery(supabase.from('financial_entries').update({ category_id: categoryId }))
       .eq('id',entry.id).eq('type',entry.type).eq('lifecycle_status','active').is('category_id',null);
     // Compare the observed origin fields; never overwrite a categorized or changed row.
     for (const field of ['purchase_order_id','order_id','notes','sales_channel','marketplace_account'] as const) {

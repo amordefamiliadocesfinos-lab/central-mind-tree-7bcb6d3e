@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -129,9 +130,9 @@ export function DailyPriorities() {
       });
 
       // 3. Cobranças pendentes (a receber vencidas)
-      const { data: receivables } = await supabase
+      const { data: receivables } = await scopeBusinessQuery(supabase
         .from('financial_entries')
-        .select('id, description, due_date, value, value_paid, value_supplier_credit, value_historical_settlement, contact_id')
+        .select('id, description, due_date, value, value_paid, value_supplier_credit, value_historical_settlement, contact_id'))
         .eq('type', 'receber')
         .gte('due_date', OPERATIONAL_START_DATE)
         .lt('due_date', todayStr)

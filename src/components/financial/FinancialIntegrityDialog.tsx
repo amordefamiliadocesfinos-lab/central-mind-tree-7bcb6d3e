@@ -1,3 +1,4 @@
+import { scopeBusinessQuery, businessFinancialRow } from '@/lib/financial/businessContext';
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { MonetaryIntegrityPanel } from './MonetaryIntegrityPanel';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -50,9 +51,9 @@ export function FinancialIntegrityDialog({ open, onOpenChange, onChanged }: Prop
     try{
       const [orderRows,entryRows,linkRows,categoriesRes,contactsRes]=await Promise.all([
         paged(()=>supabase.from('orders').select('id,order_number,customer_name,contact_id,total_value,due_date,financial_due_date,channel,marketplace_account,status,operational_status,deleted_at',{count:'exact'})),
-        paged(()=>supabase.from('financial_entries').select('id,order_id,type,value,value_paid,description,payment_date,sales_channel,marketplace_account,is_conciliated',{count:'exact'}).eq('lifecycle_status','active')),
+        paged(()=>scopeBusinessQuery(supabase.from('financial_entries').select('id,order_id,type,value,value_paid,description,payment_date,sales_channel,marketplace_account,is_conciliated',{count:'exact'})).eq('lifecycle_status','active')),
         paged(()=>(supabase.from as any)('financial_order_links').select('id,order_id,financial_entry_id,allocated_value',{count:'exact'})),
-        supabase.from('financial_categories').select('id,name,type,is_active').ilike('name', '%shopee%'),
+        scopeBusinessQuery(supabase.from('financial_categories').select('id,name,type,is_active')).ilike('name', '%shopee%'),
         supabase.from('contacts').select('id,name,type,is_active').ilike('name', '%shopee%'),
       ]);
       if(categoriesRes.error||contactsRes.error)throw Error('Não foi possível consultar os cadastros.');
@@ -75,7 +76,7 @@ export function FinancialIntegrityDialog({ open, onOpenChange, onChanged }: Prop
     const {data,error}=await supabase.from('orders').select('id,status,operational_status,deleted_at,total_value').eq('id',order.id).maybeSingle();
     if(error||!data||!canRegularizeOrder(data)||Number(data.total_value)!==Number(order.total_value))throw Error('Pedido alterado, cancelado ou indisponível; atualize a conferência.');
     requirePositiveMoney(Number(data.total_value));
-    const [direct,shared]=await Promise.all([supabase.from('financial_entries').select('id').eq('order_id',order.id).eq('type','receber').limit(1),(supabase.from as any)('financial_order_links').select('id').eq('order_id',order.id).limit(1)]);
+    const [direct,shared]=await Promise.all([scopeBusinessQuery(supabase.from('financial_entries').select('id')).eq('order_id',order.id).eq('type','receber').limit(1),(supabase.from as any)('financial_order_links').select('id').eq('order_id',order.id).limit(1)]);
     if(direct.error||shared.error||!direct.data||!shared.data||direct.data.length||shared.data.length)throw Error('Já existe vínculo financeiro ou sua ausência não foi comprovada. Atualize a conferência.');
   };
   const createReceivable = async (order: OrderRow) => {
@@ -83,16 +84,16 @@ export function FinancialIntegrityDialog({ open, onOpenChange, onChanged }: Prop
     busy.current=true;setFixing(order.id);
     try {
       await checkOrder(order);
-      const { data: category,error:categoryError } = await supabase.from('financial_categories').select('id')
+      const { data: category,error:categoryError } = await scopeBusinessQuery(supabase.from('financial_categories').select('id'))
         .eq('is_active', true).in('type', ['receber', 'ambos']).in('name', ['Venda de produtos', 'Vendas']).limit(1).maybeSingle();
       if(categoryError)throw categoryError;
       const due = order.financial_due_date || order.due_date || new Date().toISOString().slice(0, 10);
-      const { error } = await supabase.from('financial_entries').insert({
+      const { error } = await supabase.from('financial_entries').insert(businessFinancialRow({
         type: 'receber', description: `Pedido ${order.order_number || order.id.slice(0, 8)} - ${order.customer_name || 'Cliente'}`,
         value: Number(order.total_value), due_date: due, original_due_date: due,
         order_id: order.id, contact_id: order.contact_id, category_id: category?.id || null,
         notes: 'Regularizado manualmente pela revisão de integração',
-      } as any);
+      } as any));
       if (error) throw error;
       toast.success('Conta a receber vinculada ao pedido.'); await load(); onChanged?.();
     } catch (e: any) { toast.error(e?.message || 'Não foi possível regularizar.'); }

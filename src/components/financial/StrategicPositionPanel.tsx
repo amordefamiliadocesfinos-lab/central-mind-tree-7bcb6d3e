@@ -1,3 +1,4 @@
+import {BUSINESS_FINANCIAL_CONTEXT_ID} from '@/lib/financial/businessContext';
 import {useEffect,useState} from 'react';
 import {PatrimonialStockEvidence} from './PatrimonialStockEvidence';
 import {CashProjectionPanel} from './CashProjectionPanel';
@@ -25,7 +26,7 @@ export function StrategicPositionPanel({refreshToken}:{refreshToken:unknown}){
  useEffect(()=>{
   const controller=new AbortController();setReport(null);setProjectionSource(null);setError('');setLoading(true);setPage(0);setAccountFilter(null);
   function read<T extends {id:string}>(table:string,columns:string,filter:string,value:string):Promise<T[]>{
-   return readFinancialPages<T>((from,to)=>(supabase.from as any)(table).select(columns,{count:'exact'}).eq(filter,value).order('id').range(from,to).abortSignal(controller.signal),controller.signal);
+   return readFinancialPages<T>((from,to)=>(supabase.from as any)(table).select(columns,{count:'exact'}).eq('context_id',BUSINESS_FINANCIAL_CONTEXT_ID).eq(filter,value).order('id').range(from,to).abortSignal(controller.signal),controller.signal);
   }
   Promise.all([read<PositionAccount>('financial_accounts','id,name,type,current_balance:current_balance::text,is_active','is_active','true'),read<ProjectionEntry>('financial_entries','id,type,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date,account_id,description,order_id,purchase_order_id,contact_id,production_origin:production_closing_financial_entries!production_closing_financial_entries_financial_entry_id_fkey(closing_id)','lifecycle_status','active')]).then(([a,e])=>{if(!controller.signal.aborted){const today=format(new Date(),'yyyy-MM-dd');setReport(strategicPosition(a,e,today));setProjectionSource({accounts:a,entries:e,today});setChecked(new Date().toLocaleString('pt-BR'));}}).catch(e=>{if(!controller.signal.aborted)setError(e.message||'Falha na consulta.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();

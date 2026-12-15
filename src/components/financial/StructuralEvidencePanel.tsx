@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useState} from 'react';
 import {format,startOfMonth,endOfMonth} from 'date-fns';
 import {supabase} from '@/integrations/supabase/client';
@@ -17,7 +18,7 @@ export function StructuralEvidencePanel({filters}:{filters:FinancialFilters}){
  const db=supabase as any;
  const all=(q:any)=>readFinancialPages<any>((from,to)=>q.order('id').range(from,to).abortSignal(controller.signal),controller.signal);
  Promise.all([
- all(db.from('financial_entries').select('id,value,value_paid,category:financial_categories(name),order_id,purchase_order_id,notes',{count:'exact'}).eq('type','pagar').eq('lifecycle_status','active').gte('due_date',start).lte('due_date',end)),
+ all(scopeBusinessQuery(db.from('financial_entries').select('id,value,value_paid,category:financial_categories!financial_entries_category_id_fkey(name),order_id,purchase_order_id,notes',{count:'exact'})).eq('type','pagar').eq('lifecycle_status','active').gte('due_date',start).lte('due_date',end)),
  all(db.from('economic_financial_attributions').select('id,financial_entry_id,incident_id',{count:'exact'})),
  all(db.from('production_closing_financial_entries').select('id,financial_entry_id',{count:'exact'})),
  all(db.from('operational_incidents').select('id,status,incident_type,area,title,source_type,source_id,source_item_id,unit,expected_quantity,applied_quantity,pending_quantity,created_at,product:products!operational_incidents_product_id_fkey(name),variant:product_variants!operational_incidents_variant_id_fkey(variant_name)',{count:'exact'}))

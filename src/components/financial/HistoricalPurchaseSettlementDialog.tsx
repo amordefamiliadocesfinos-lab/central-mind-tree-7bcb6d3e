@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useRef,useState} from 'react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
@@ -20,7 +21,7 @@ export function HistoricalPurchaseSettlementDialog({entry,onClose,onApplied}:{en
  useEffect(()=>{if(reverse)return;let live=true;
   (async()=>{try{
    if(!entry.contact_id){if(live)setLoading(false);return;}
-   const {data,error}=await supabase.from('financial_entries').select('id,description,value,payment_date,value_paid').eq('contact_id',entry.contact_id).eq('type','pagar').eq('lifecycle_status','active').is('purchase_order_id',null).is('order_id',null).gte('value',entry.value).lte('value',Math.round((Number(entry.value)+.02)*100)/100).order('due_date',{ascending:false}).limit(100);
+   const {data,error}=await scopeBusinessQuery(supabase.from('financial_entries').select('id,description,value,payment_date,value_paid')).eq('contact_id',entry.contact_id).eq('type','pagar').eq('lifecycle_status','active').is('purchase_order_id',null).is('order_id',null).gte('value',entry.value).lte('value',Math.round((Number(entry.value)+.02)*100)/100).order('due_date',{ascending:false}).limit(100);
    if(error)throw error;if(live)setCandidates((data??[]).filter(e=>Number(e.value_paid)===Number(e.value)));
   }catch{if(live)setError('Não foi possível consultar os pagamentos existentes.');}finally{if(live)setLoading(false);}
   })();return()=>{live=false;};

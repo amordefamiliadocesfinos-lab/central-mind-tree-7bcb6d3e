@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import {
@@ -93,8 +94,8 @@ export function useEconomicB4(
           .select('id,operational_destination,logistics_mode,shipping_amount,operational_destination_details')
           .eq('id', orderId)
           .single(),
-        db.from('financial_entries')
-          .select('id,value,value_paid,payment_date,is_conciliated,conciliated_at,created_at')
+        scopeBusinessQuery(db.from('financial_entries')
+          .select('id,value,value_paid,payment_date,is_conciliated,conciliated_at,created_at'))
           .eq('order_id', orderId)
           .eq('type', 'pagar')
           .ilike('notes', '%' + ORDER_LOGISTICS_EXPENSE_MARKER + '%')
