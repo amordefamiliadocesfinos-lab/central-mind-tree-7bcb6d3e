@@ -77,18 +77,23 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
   };
 
   if (order.crm_order_confirmed) {
-    const orderFact = await executeExternalCrmFact({
-      source: 'frontend',
-      eventType: 'order_confirmed',
-      timestamp: occurredAt,
-      contactId: order.contact_id,
-      conversationId: conversationId??undefined,
-      externalId: result.order_id,
-      metadata: commonMetadata,
-    }, reconcileOrderResultId);
-    if (orderFact.status !== 'applied') {
+    try {
+      const orderFact = await executeExternalCrmFact({
+        source: 'frontend',
+        eventType: 'order_confirmed',
+        timestamp: occurredAt,
+        contactId: order.contact_id,
+        conversationId: conversationId??undefined,
+        externalId: result.order_id,
+        metadata: commonMetadata,
+      }, reconcileOrderResultId);
+      if (orderFact.status !== 'applied') {
+        result.crm_fact_warning = true;
+        console.warn('F6-J: order_confirmed não materializado no CRM', orderFact);
+      }
+    } catch (orderFactError) {
       result.crm_fact_warning = true;
-      console.warn('F6-J: order_confirmed não materializado no CRM', orderFact);
+      console.error('F6-J: falha ao reconciliar/materializar Pedido confirmado; pagamento segue em fluxo próprio.', orderFactError);
     }
   }
 
