@@ -16,7 +16,7 @@ export type CrmDocumentEvidenceChange = (scope: CrmPrivateReviewScope, evidence:
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 const safe = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && s.length <= max && !/[\u0000-\u001f<>]/.test(s);
 const allowed = new Set([
-  'Valor declarado no comprovante','Data/hora declarada','Descrição no comprovante','Recebedor declarado','Pagador declarado',
+  'Valor declarado no comprovante','Total cobrado no cartão','Parcelamento declarado','Data/hora declarada','Descrição no comprovante','Recebedor declarado','Pagador declarado',
   'Valor declarado','Valor unitário','Valor total','Subtotal','Desconto','Frete','Quantidade declarada','Produto',
   'Pedido','Orçamento','Data','Emissão','Vencimento','Condição de pagamento','Fornecedor','Cliente','Empresa','Nome fantasia','Cidade','UF'
 ]);
@@ -78,11 +78,11 @@ const commercialSections=[
  {id:'reference',title:'Identificação documental',labels:['Pedido','Orçamento']},
  {id:'parties',title:'Partes e identificação comercial',labels:['Fornecedor','Cliente','Empresa','Nome fantasia','Cidade','UF','Recebedor declarado','Pagador declarado']},
  {id:'dates',title:'Datas declaradas',labels:['Data','Emissão','Vencimento','Data/hora declarada']},
- {id:'amounts',title:'Valores e condições declarados',labels:['Valor declarado no comprovante','Descrição no comprovante','Valor declarado','Valor total','Subtotal','Desconto','Frete','Condição de pagamento']},
+ {id:'amounts',title:'Valores e condições declarados',labels:['Valor declarado no comprovante','Total cobrado no cartão','Parcelamento declarado','Descrição no comprovante','Valor declarado','Valor total','Subtotal','Desconto','Frete','Condição de pagamento']},
  {id:'unlinked',title:'Campos avulsos de itens',labels:['Produto','Quantidade declarada','Valor unitário']},
  {id:'other',title:'Outros campos conferidos',labels:[]}
 ] as const;
-const singleReferenceLabels=new Set(['Pedido','Orçamento','Valor declarado no comprovante','Data/hora declarada','Valor total','Subtotal','Emissão','Vencimento']);
+const singleReferenceLabels=new Set(['Pedido','Orçamento','Valor declarado no comprovante','Total cobrado no cartão','Parcelamento declarado','Data/hora declarada','Valor total','Subtotal','Emissão','Vencimento']);
 export function structureCrmDocumentFields(e:CrmDocumentAssistantEvidence){
  const buckets=new Map<string,CrmDocumentEvidenceField[]>();
  for(const f of e.fields){
@@ -138,6 +138,7 @@ export function sameCrmDocumentScope(a: CrmPrivateReviewScope | null | undefined
 }
 export function describeCrmDocumentNextStep(e: CrmDocumentAssistantEvidence) {
   if(e.operatorPurpose==='Lista para cotação') return 'Consultar a lista original e conferir descrições e quantidades para preparar a cotação. Não representa orçamento emitido nem pedido confirmado.';
+  if(e.kind==='Comprovante de pagamento'&&e.fields.some(f=>f.label==='Total cobrado no cartão')) return 'Conferir o total cobrado, o valor comercial e a liquidação separadamente. O parcelamento declarado não comprova recebimento na conta.';
   if(e.kind==='Comprovante de pagamento') return 'Conferir valor, recebedor e data com o pedido e a movimentação financeira oficial. O documento não confirma quitação.';
   if(e.kind==='Orçamento') return 'Conferir itens, quantidades, valores e condições com o fornecedor ou cliente antes de decidir.';
   if(e.kind==='Pedido') return 'Conferir itens, quantidades, preços e disponibilidade com o pedido oficial antes de registrar.';
