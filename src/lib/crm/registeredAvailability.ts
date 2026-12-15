@@ -62,7 +62,7 @@ export async function prepareRegisteredAvailability(question:string,reader:Avail
     const mix=parseRegisteredPresentationMixQuestion(question);
     if(mix)return await prepareRegisteredPresentationMix(mix,reader);
     if(/^orcamento com producao programada\b/.test(normalizeSaleSearch(question)))return reason('Informe o orçamento de produtos e os dois nomes exatos das apresentações; nenhuma projeção presumida.');
-    const explicitPresentation=parseRegisteredPresentationProposalQuestion(question)??parseRegisteredPresentationProductionQuestion(question)??parseRegisteredPresentationBudgetQuestion(question)??parseRegisteredPresentationPriceQuestion(question)??parseRegisteredPresentationStockQuestion(question);
+    const explicitPresentation=parseNaturalAlfajorPresentationQuestion(question)??parseRegisteredPresentationProposalQuestion(question)??parseRegisteredPresentationProductionQuestion(question)??parseRegisteredPresentationBudgetQuestion(question)??parseRegisteredPresentationPriceQuestion(question)??parseRegisteredPresentationStockQuestion(question);
     if(explicitPresentation)return await prepareRegisteredPresentationAvailability(explicitPresentation,reader);
     if(/^(?:proposta|preparar proposta)\b/.test(normalizeSaleSearch(question)))return reason('Confira o nome exato da apresentação e a quantidade comercial inteira positiva; nenhum rascunho presumido.');
     if(/^producao programada\b/.test(normalizeSaleSearch(question))&&/\bapresentacao\b/.test(normalizeSaleSearch(question)))return reason('Informe a quantidade comercial inteira positiva e o nome exato da apresentação para consultar a programação. Nenhuma projeção presumida.');
@@ -356,7 +356,21 @@ export async function lookupRegisteredCommercialCatalog(query:string):Promise<Av
 }
 /** B01: explicit identity, not a fuzzy package conversion. A quantity, when
  * present, is a positive integer number of commercial presentations. */
-type PresentationStockRequest={name:string;quantity:number|null;includePrice?:boolean;budgetCents?:number;includeProduction?:boolean;prepareProposal?:boolean};
+type NaturalAlfajorIdentity={label:'bandeja'|'kit';factor:number;variant:'Chocolate Branco'|'Chocolate Meio Amargo'|null};
+type PresentationStockRequest={name:string;quantity:number|null;includePrice?:boolean;budgetCents?:number;includeProduction?:boolean;prepareProposal?:boolean;naturalAlfajor?:NaturalAlfajorIdentity};
+/** C01: narrow whole-message natural grammar; no inferred flavor, size or
+ * additional terms. The official 18-piece tray is the only implicit factor.
+ * Identity is resolved against the live registered product/variant below. */
+export function parseNaturalAlfajorPresentationQuestion(question:string):PresentationStockRequest|null{
+ const text=normalizeSaleSearch(question).replace(/[?!.]+$/,'').trim().replace(/\s+/g,' ');
+ const m=/^(?:(?:oi|ola),?\s+)?(?:(?:voces?|vcs|vc)\s+)?(tem|teria|teriam|quanto fica|quanto custa|qual o valor de|qual o preco de)\s+([1-9]\d{0,5})\s+(bandejas?|kits?)\s+de\s+(?:(36|72|504)\s+)?alfajor(?:es)?(?:\s+60\s*g)?(?:\s+(?:de\s+)?(?:chocolate\s+)?(brancos?|meio amargos?))?$/.exec(text);
+ if(!m)return null;
+ const label=m[3].startsWith('bandeja')?'bandeja':'kit';
+ if(label==='bandeja'&&m[4]||label==='kit'&&!m[4])return null;
+ const factor=label==='bandeja'?18:Number(m[4]);
+ const variant=m[5]?(m[5].startsWith('branco')?'Chocolate Branco':'Chocolate Meio Amargo'):null;
+ return {name:'Alfajor 60g',quantity:Number(m[2]),includePrice:!['tem','teria','teriam'].includes(m[1]),naturalAlfajor:{label,factor,variant}};
+}
 /** B05.1 — explicit current-quantity proposal request; never infer terms. */
 export function parseRegisteredPresentationProposalQuestion(question:string):PresentationStockRequest|null{
  const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
@@ -714,7 +728,25 @@ export async function prepareRegisteredPresentationAvailability(
   const products=(await reader.catalog()).filter(isFinishedAvailabilityProduct);
   const registered=(await reader.presentations()).filter(p=>p.is_active&&products.some(x=>x.id===p.product_id));
   const memoReader=memoPresentationReader(reader);
-  const {matches,options}=await resolvePresentationIdentity(request.name,registered,products,memoReader);
+  let resolved:Awaited<ReturnType<typeof resolvePresentationIdentity>>;
+  if(request.naturalAlfajor){
+   const n=request.naturalAlfajor;
+   const masters=products.filter(p=>p.name==='ALFAJOR ARTESANAL 60G DOCE DE LEITE');
+   if(masters.length!==1)return reason('Produto mestre de alfajor não reconciliado; confira o cadastro.');
+   const master=masters[0];
+   const vs=(await memoReader.variants(master.id)).filter(v=>v.product_id===master.id&&v.is_active===true&&isSaleVariantAllowed(master.id,v.id));
+   if(new Set(vs.map(v=>v.id)).size!==vs.length)return reason('Variantes não reconciliadas; nenhuma disponibilidade presumida.');
+   const choices=registered.filter(p=>p.product_id===master.id&&p.commercial_unit_label===n.label&&Number(p.conversion_factor)===n.factor);
+   if(!n.variant){
+    const labels=(await Promise.all(choices.map(p=>presentationIdentityLabels(p,products,memoReader)))).flat();
+    return reason('Qual cobertura ou composição o cliente prefere? Confira as apresentações cadastradas: '+(labels.join('; ')||'nenhuma opção reconciliada')+'. Nenhum saldo ou preço foi presumido.');
+   }
+   const matchingVariants=vs.filter(v=>normalizeSaleSearch(v.variant_name)===normalizeSaleSearch(n.variant!));
+   if(matchingVariants.length!==1)return reason('Cobertura solicitada não identificada de forma única; confira o cadastro.');
+   const matches=choices.filter(p=>p.composition_mode==='single'&&p.variant_id===matchingVariants[0].id);
+   resolved={matches,options:[]};
+  }else resolved=await resolvePresentationIdentity(request.name,registered,products,memoReader);
+  const {matches,options}=resolved;
   if(matches.length!==1)return reason(matches.length?'Nome da apresentação ambíguo no cadastro. Confira a identidade comercial e a variante; nenhum saldo foi calculado.'+(options.length?' Opções cadastradas: '+options.join('; ')+'.':''):'Apresentação comercial ativa não localizada pelo nome exato; nenhuma conversão presumida.');
   const selected=matches[0];
   const {product,variants,expanded}=await expandRegisteredPresentation(selected,products,memoReader);
