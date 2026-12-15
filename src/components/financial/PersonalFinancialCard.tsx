@@ -3,7 +3,7 @@ import { PersonalCatalogForm } from './PersonalCatalogForm';
 import { UserRound } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { readPersonalContexts, readSelectedContextPosition } from '@/lib/financial/contextPositionSource';
-import type { PersonalContext } from '@/lib/financial/personalContextCatalog';
+import { defaultPersonalContextId, type PersonalContext } from '@/lib/financial/personalContextCatalog';
 
 const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const localDay=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
@@ -28,7 +28,7 @@ export function PersonalFinancialCard(){
  useEffect(()=>{
   const controller=new AbortController();
   setContexts(null);setSelected('');setResult(null);setError('');setLoading(false);
-  readPersonalContexts(controller.signal).then(rows=>{if(!controller.signal.aborted)setContexts(rows);})
+  readPersonalContexts(controller.signal).then(rows=>{if(!controller.signal.aborted){setContexts(rows);setSelected(defaultPersonalContextId(rows));}})
    .catch(()=>{if(!controller.signal.aborted)setError('Não foi possível consultar os contextos pessoais autorizados.');});
   return ()=>controller.abort();
  },[revision]);
