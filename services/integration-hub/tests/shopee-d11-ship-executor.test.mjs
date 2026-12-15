@@ -158,3 +158,14 @@ test('SHO20 ship claim not dispatched stays pending, a lost claim remains uncert
  assert.equal(uncertain.reconciliationRequired,true);assert.equal(uncertain.effects,null);
  assert.deepEqual(g.calls,['reconcile','preflight','claim']);
 });
+
+test('IP2.1 distinguishes unsupported logistics from technical failure before claim',async()=>{
+ for(const modes of [['pickup'],['dropoff'],['dropoff','pickup']]){
+  const f=fixture();Object.assign(f.proof,{modes,simple_dropoff_confirmed:false});
+  assert.equal((await f.run(scope)).code,'d11_simple_dropoff_not_confirmed');
+  assert.deepEqual(f.calls,['reconcile','preflight']);
+ }
+ const g=fixture();g.proof={ok:false,code:'shipping_parameter_rejected'};
+ assert.equal((await g.run(scope)).code,'shipping_parameter_rejected');
+ assert.deepEqual(g.calls,['reconcile','preflight']);
+});

@@ -12,11 +12,11 @@ function fixture({probe}={}){
   if(f.throwEffect)throw Error('fixture');
   return f.response;
  };
- f.run=createD11RecurringRound({enabled:true,intakeCommitEnabled:true,now:()=>N,getEnv:k=>k==='SHOPEE_D11_RECURRING_ENABLED'?f.flag:undefined,
+ f.run=createD11RecurringRound({enabled:true,intakeCommitEnabled:true,now:()=>f.time??N,getEnv:k=>k==='SHOPEE_D11_RECURRING_ENABLED'?f.flag:undefined,
   adapters:{acquirePreflight:async()=>{f.calls.push('acquire');return {status:'acquired',channel_account_id:A,lease_id:L,policy_revision:1,work_budget_ms:48000,expires_at:new Date(N+120000).toISOString(),candidate_order_sn:f.candidate};},
    finishPreflight:async(s,code)=>{f.calls.push(code);assert.equal(s.leaseId,L);return f.loseFinish?null:{status:'finished'};},
    ...(probe?{tryFinishAvailable:async s=>{f.calls.push('probe');assert.equal(s.leaseId,L);assert.equal(s.orderSn,S);assert.ok(s.remainingMs>=5000);return probe();}}:{}),
-   readEffectScope:async s=>{(f.lookups??=[]).push(s.effect);assert.equal(s.observationId,I);return s.effect===f.effect?{status:'effect_scope',effect:s.effect}:null;}},
+   readEffectScope:async s=>{f.time=f.afterLookup;(f.lookups??=[]).push(s.effect);assert.equal(s.observationId,I);return s.effect===f.effect?{status:'effect_scope',effect:s.effect}:null;}},
   refresh:async()=>f.oauth??{ok:true,code:'d11_oauth_current'},
   preflight:async()=>{f.calls.push('preflight');return f.proof;},
   discover:async()=>{f.calls.push('discover');return {ok:true,code:'d11_discovery_checkpointed',ordersWritten:0,effects:0,leaseReleased:true};},
@@ -103,7 +103,7 @@ test('R1.12 keeps fiscal waiting pending and logs exact reason, without payload 
  const f=fixture();f.response={ok:false,code:'fiscal_not_confirmed_by_shopee',effects:0};
  const r=await f.run({accountId:A});
  assert.equal(r.queueOutcome,'pending');assert.equal(r.effects,0);assert.equal(r.code,'fiscal_not_confirmed_by_shopee');
- assert.deepEqual(f.diagnostics,[{event:'d11_effect_diagnostic',stage:'executor',code:'fiscal_not_confirmed_by_shopee',effect:'ship',account_id:A,remaining_ms:48000}]);
+ assert.deepEqual(f.diagnostics,[{event:'d11_effect_diagnostic',stage:'executor',code:'fiscal_not_confirmed_by_shopee',effect:'ship',observation_id:I,account_id:A,remaining_ms:48000}]);
  assert.deepEqual(f.calls,['acquire','preflight','ship','d11_effect_pending']);
  const g=fixture();g.effect=null;await g.run({accountId:A});
  assert.equal(g.diagnostics[0].code,'d11_round_effect_not_eligible');
@@ -193,4 +193,22 @@ test('receipt hints remove incompatible lookups without authorizing a fallback e
   assert.equal(r.effects,0);assert.equal(r.code,'d11_round_effect_not_eligible');
   assert.ok(!f.calls.includes('ship')&&!f.calls.includes('label'));
  }
+});
+
+test('IP2.1 distinguishes the confirmation reserve from scope denial without dispatch',async()=>{
+ for(const effect of ['ship',null]){
+  const f=fixture();f.effect=effect;f.afterLookup=N+43000;f.proof.effectHint='ship';
+  const r=await f.run({accountId:A});
+  assert.equal(r.queueOutcome,'pending');
+  assert.deepEqual(f.calls,['acquire','preflight','d11_effect_pending']);
+  assert.equal(f.diagnostics[0].code,'d11_round_budget_exhausted');
+  assert.equal(f.diagnostics[0].observation_id,I);
+ }
+});
+
+test('IP2.1 rejects mismatched reconciliation without logging foreign identifiers',async()=>{
+ const f=fixture();f.proof.accountId=L;
+ await f.run({accountId:A});
+ assert.deepEqual(f.diagnostics,[{event:'d11_effect_diagnostic',stage:'reconciliation',
+  code:'d11_round_reconciliation_refused',effect:null,account_id:A,remaining_ms:48000}]);
 });

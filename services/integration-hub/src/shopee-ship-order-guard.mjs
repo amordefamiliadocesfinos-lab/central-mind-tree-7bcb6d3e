@@ -191,10 +191,13 @@ export function createGuardedShopeeShipOrder({
         || proof.order_status !== 'READY_TO_SHIP'
         || proof.fiscal !== (fiscalMode === 'pj_shopee_issuer'
           ? 'fiscal_valid' : 'cpf_flow_fiscal_check_passed')
-        || proof.simple_dropoff_confirmed !== true
-        || !Array.isArray(proof.modes) || proof.modes.length !== 1 || proof.modes[0] !== 'dropoff'
         || !/^[A-Za-z0-9_-]{1,100}$/.test(String(proof.package_number ?? ''))) {
       return { ok: false, code: 'preflight_not_eligible' };
+    }
+    if (proof.simple_dropoff_confirmed !== true
+        || !Array.isArray(proof.modes) || proof.modes.length !== 1 || proof.modes[0] !== 'dropoff') {
+      return { ok: false, code: automaticScope?.profileMode === 'd11'
+        ? 'd11_simple_dropoff_not_confirmed' : 'preflight_not_eligible' };
     }
     if (automaticScope?.profileMode==='d11' && (proof.package_number!==automaticScope.packageNumber || proof.split_up!==automaticScope.splitUp)) {
       return {ok:false,code:'d11_package_scope_mismatch'};
