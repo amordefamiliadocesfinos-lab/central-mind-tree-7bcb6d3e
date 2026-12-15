@@ -28,7 +28,7 @@ import { ShopeeReceiptAssistDialog } from '@/components/financial/ShopeeReceiptA
 import { GlobalFinancialSearchDialog } from '@/components/financial/GlobalFinancialSearchDialog';
 import { CreditCardsManagement } from '@/components/financial/CreditCardsManagement';
 import { MobileFinancialView } from '@/components/financial/MobileFinancialView';
-import { useFinancial, EntryStatus } from '@/hooks/useFinancial';
+import { useFinancial, EntryStatus, type FinancialEntry } from '@/hooks/useFinancial';
 import { Users, DollarSign, FileText, Upload } from 'lucide-react';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
