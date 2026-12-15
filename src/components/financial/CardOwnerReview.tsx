@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useRef,useState} from 'react';
 import {supabase} from '@/integrations/supabase/client';
 import {Button} from '@/components/ui/button';
@@ -38,12 +39,12 @@ export function CardOwnerReview({accountId,file,lines,categories,onImported,onUn
    const values=[...new Set(lines.filter(l=>l.type==='saida'&&l.status==='not_found'&&l.amount!==null&&l.amount>0).map(l=>(l.amount!/100).toFixed(2)))];
    const matched:Entry[]=[];const nearby:Entry[]=[];
    for(let i=0;i<exactHashes.length;i+=40){
-    const {data,error,count}=await (supabase as any).from('financial_entries').select(fields,{count:'exact'}).eq('account_id',accountId).in('import_hash',exactHashes.slice(i,i+40));
+    const {data,error,count}=await scopeBusinessQuery((supabase as any).from('financial_entries').select(fields,{count:'exact'})).eq('account_id',accountId).in('import_hash',exactHashes.slice(i,i+40));
     if(error||count!==(data||[]).length)throw Error('Consulta dos lançamentos originais incompleta.');
     matched.push(...(data||[]) as Entry[]);
    }
    for(let i=0;i<values.length;i+=40){
-    const {data,error,count}=await (supabase as any).from('financial_entries').select(fields,{count:'exact'}).eq('type','pagar').eq('lifecycle_status','active').is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null).in('value',values.slice(i,i+40)).or('account_id.eq.'+accountId+',and(account_id.is.null,purchase_order_id.not.is.null)');
+    const {data,error,count}=await scopeBusinessQuery((supabase as any).from('financial_entries').select(fields,{count:'exact'})).eq('type','pagar').eq('lifecycle_status','active').is('import_hash',null).is('import_source',null).eq('value_paid',0).is('payment_date',null).in('value',values.slice(i,i+40)).or('account_id.eq.'+accountId+',and(account_id.is.null,purchase_order_id.not.is.null)');
     if(error||count!==(data||[]).length)throw Error('Consulta das obrigações existentes incompleta.');
     nearby.push(...(data||[]) as Entry[]);
    }

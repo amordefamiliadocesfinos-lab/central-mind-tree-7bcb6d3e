@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -234,7 +235,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   useEffect(() => {
     if (!open) return;
-    supabase.from('financial_accounts').select('id,name,type').eq('is_active', true).order('name')
+    scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active', true).order('name')
       .then(({ data }) => setAccounts(data || []));
     (supabase as any).from('product_variants').select('id,product_id,variant_name,sku,price_override,unit').eq('is_active', true).order('variant_name')
       .then(({ data }: any) => setVariants((data || []).filter((variant: { product_id: string; id: string }) =>

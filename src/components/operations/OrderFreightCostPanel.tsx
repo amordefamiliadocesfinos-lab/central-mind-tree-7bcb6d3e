@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
@@ -32,9 +33,9 @@ export function OrderFreightCostPanel({ order }: { order: Order }) {
     void (async () => {
       try {
         const [costResult, accountResult] = await Promise.all([
-          supabase.from('financial_entries').select('id,value,value_paid,due_date,account_id,is_conciliated,lifecycle_status')
+          scopeBusinessQuery(supabase.from('financial_entries').select('id,value,value_paid,due_date,account_id,is_conciliated,lifecycle_status'))
             .eq('order_id', order.id).eq('type', 'pagar').ilike('notes', '%' + ORDER_LOGISTICS_EXPENSE_MARKER + '%'),
-          supabase.from('financial_accounts').select('id,name,type').eq('is_active', true).order('name'),
+          scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active', true).order('name'),
         ]);
         if (costResult.error) throw costResult.error;
         if (accountResult.error) throw accountResult.error;
