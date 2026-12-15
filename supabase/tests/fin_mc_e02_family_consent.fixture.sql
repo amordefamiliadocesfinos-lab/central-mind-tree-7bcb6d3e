@@ -1,5 +1,5 @@
 -- Candidate E02.2 tests, inside the representative transaction only.
-\ir ../../docs/architecture/proposals/FIN_MC_E02_FAMILY_CONSENT_NAO_APLICAR.sql
+\ir ../../drizzle/migrations/0082_fin_mc_family_consent.sql
 -- Restore synthetic owner modified by preceding catalog negative test.
 UPDATE public.financial_context_members SET access_level='owner' WHERE context_id='10000000-0000-4000-8000-000000000003';
 SET LOCAL ROLE authenticated;
