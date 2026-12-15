@@ -5,8 +5,8 @@ import { expandCommercialOrderItem, getDefaultCommercialUnitPrice, isSaleVariant
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { validatePhysicalIdentity } from '@/lib/products/physicalIdentity';
 import { observeProductionPlan, type ProductionPlanningOrder, type ProductionPlanSnapshot, type ProductionPlanObservation } from '@/lib/operations/programmedProduction';
-import { directCommercialDate } from '@/lib/operations/commercialPricing';
-import { describeRegisteredDirectPrice, readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, type PricePresentation } from './commercialPriceContext';
+import { directCommercialDate, directPricingMultiplier, directPresentationPriceCents, resolveDirectPriceReference } from '@/lib/operations/commercialPricing';
+import { boundedBudgetCandidates, describeRegisteredDirectPrice, readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, type PricePresentation } from './commercialPriceContext';
 import { isCrmProductionQuestion, isCrmShortCatalogAvailabilityQuestion } from './dynamicLiveData';
 
 export type AvailabilityLookupResult = {reply:string|null;reason:string};
@@ -17,6 +17,7 @@ export type AvailabilityReader = {
   production?:(productId:string,variantId:string|null)=>Promise<ProductionPlanSnapshot>;
   presentations?:()=>Promise<BiscuitPresentation[]>;
   components?:(presentationId:string)=>Promise<CatalogComponent[]>;
+  priceRows?:()=>Promise<CrmCommercialPriceRow[]>;
 };
 const normalize=(s:string)=>normalizeSaleSearch(s).replace(/\btrufas\b/g,'trufa').replace(/\balfajores\b/g,'alfajor').replace(/\bartesanais\b/g,'artesanal').replace(/\b(\d+)\s*g\b/g,'$1g');
 const words=(s:string)=>normalize(s).replace(/[^a-z0-9]+/g,' ').trim();
@@ -58,8 +59,13 @@ function requestedPieces(question:string):number|null {
 /** Read fresh sources. Production plan is consultative, not a capacity/ETA promise. No writes. */
 export async function prepareRegisteredAvailability(question:string,reader:AvailabilityReader):Promise<AvailabilityLookupResult|null> {
   try{
-    const explicitPresentation=parseRegisteredPresentationStockQuestion(question);
+    const mix=parseRegisteredPresentationMixQuestion(question);
+    if(mix)return await prepareRegisteredPresentationMix(mix,reader);
+    if(/^orcamento com producao programada\b/.test(normalizeSaleSearch(question)))return reason('Informe o orçamento de produtos e os dois nomes exatos das apresentações; nenhuma projeção presumida.');
+    const explicitPresentation=parseRegisteredPresentationProposalQuestion(question)??parseRegisteredPresentationProductionQuestion(question)??parseRegisteredPresentationBudgetQuestion(question)??parseRegisteredPresentationPriceQuestion(question)??parseRegisteredPresentationStockQuestion(question);
     if(explicitPresentation)return await prepareRegisteredPresentationAvailability(explicitPresentation,reader);
+    if(/^(?:proposta|preparar proposta)\b/.test(normalizeSaleSearch(question)))return reason('Confira o nome exato da apresentação e a quantidade comercial inteira positiva; nenhum rascunho presumido.');
+    if(/^producao programada\b/.test(normalizeSaleSearch(question))&&/\bapresentacao\b/.test(normalizeSaleSearch(question)))return reason('Informe a quantidade comercial inteira positiva e o nome exato da apresentação para consultar a programação. Nenhuma projeção presumida.');
     if(/^(?:estoque|disponibilidade)\b/.test(normalizeSaleSearch(question))&&/\bapresentacao\b/.test(normalizeSaleSearch(question)))return reason('Informe o nome exato da apresentação e, se houver, a quantidade comercial inteira positiva. Nenhuma conversão presumida.');
     const text=words(question);
     if(/\b(?:caixas?|kits?|bandejas?|pacotes?|displays?|sacos?|kg|quilos?|duzias?)\b/.test(text))return reason('A disponibilidade desta apresentação exige conferir a composição comercial oficial; nenhuma conversão presumida.');
@@ -350,7 +356,288 @@ export async function lookupRegisteredCommercialCatalog(query:string):Promise<Av
 }
 /** B01: explicit identity, not a fuzzy package conversion. A quantity, when
  * present, is a positive integer number of commercial presentations. */
-export function parseRegisteredPresentationStockQuestion(question:string):{name:string;quantity:number|null}|null{
+type PresentationStockRequest={name:string;quantity:number|null;includePrice?:boolean;budgetCents?:number;includeProduction?:boolean;prepareProposal?:boolean};
+/** B05.1 — explicit current-quantity proposal request; never infer terms. */
+export function parseRegisteredPresentationProposalQuestion(question:string):PresentationStockRequest|null{
+ const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
+ const m=/^(?:proposta|preparar proposta) de ([1-9]\d{0,5}) da apresentacao\s+(.+)$/.exec(text);
+ if(!m||m[2].length>180||/[?!;\n\r]/.test(m[2])||/\b(?:frete|desconto|parcelamento|pagamento|pix|prazo|entrega|preco|valor|orcamento|amanha|hoje|ate|negociado|combinado|producao)\b/.test(m[2]))return null;
+ return {name:m[2],quantity:Number(m[1]),prepareProposal:true};
+}
+/** B04: explicit planning consultation for a reconciled sale presentation.
+ * No requested delivery date, no implicit calendar or factory capacity. */
+export function parseRegisteredPresentationProductionQuestion(question:string):PresentationStockRequest|null{
+ const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
+ const m=/^producao programada de ([1-9]\d{0,5}) da apresentacao\s+(.+)$/.exec(text);
+ if(!m||m[2].length>180||/[?!;\n\r]/.test(m[2])||/\b(?:frete|desconto|parcelamento|pagamento|pix|prazo|entrega|preco|valor|orcamento|amanha|hoje|ate|negociado|combinado)\b/.test(m[2]))return null;
+ return {name:m[2],quantity:Number(m[1]),includeProduction:true};
+}
+/** Explicit goods budget + exact presentation; no assumed product or mix. */
+export function parseRegisteredPresentationBudgetQuestion(question:string):PresentationStockRequest|null{
+ const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
+ const m=/^orcamento de r\$\s*(\d{1,7})(?:,(\d{1,2}))?\s+para a apresentacao\s+(.+)$/.exec(text);
+ if(!m||m[3].length>180||/[?!\n\r]/.test(m[3])||/\b(?:frete|desconto|parcelamento|pagamento|pix|prazo|entrega|negociado|combinado|orcamento|restante)\b/.test(m[3]))return null;
+ const budgetCents=Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'));
+ if(!Number.isSafeInteger(budgetCents)||budgetCents<=0)return null;
+ return {name:m[3],quantity:null,budgetCents};
+}
+/** B02: complete explicit joint inquiry; do not split unrelated questions. */
+export function parseRegisteredPresentationPriceQuestion(question:string):PresentationStockRequest|null{
+ const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
+ const m=/^(?:estoque e preco|disponibilidade e preco) de ([1-9]\d{0,5}) da apresentacao\s+(.+)$/.exec(text);
+ if(!m||m[2].length>180||/[?\n\r!]/.test(m[2])||/\b(?:frete|desconto|parcelamento|pagamento|pix|prazo|entrega|negociado|combinado|orcamento)\b/.test(m[2]))return null;
+ return {name:m[2],quantity:Number(m[1]),includePrice:true};
+}
+/** Use the same exact commercial-unit contract as the existing sale form.
+ * No implicit factor conversion to a different pricing tier. */
+function presentationPriceBasis(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,componentProductIds:string[]){
+ if(!isFinishedAvailabilityProduct(product)||selected.product_id!==product.id||!selected.is_active||!componentProductIds.length||componentProductIds.some(id=>id!==product.id))return null;
+ const exact=rows.filter(r=>r.is_active&&!r.deleted_at&&r.name===product.name);
+ if(exact.length!==1||exact[0].id!==product.id)return null;
+ const table=exact[0].attributes?.crm_direct_whatsapp_price_table;
+ const factor=Number(selected.conversion_factor);
+ if(!table||!Number.isSafeInteger(factor)||factor<=0||!['unit','bandeja'].includes(table.unit))return null;
+ const multiplier=directPricingMultiplier(product.name,{commercial_unit_label:selected.commercial_unit_label,conversion_factor:factor},table.unit);
+ return multiplier===null?null:{table,multiplier};
+}
+function resolvePresentationPriceReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,quantity:number,componentProductIds:string[],today=directCommercialDate()){
+ const basis=presentationPriceBasis(rows,product,selected,componentProductIds);
+ if(!basis||!Number.isSafeInteger(quantity)||quantity<=0||!Number.isSafeInteger(quantity*basis.multiplier))return null;
+ const {table,multiplier}=basis,unit=table.unit;
+ const ref=resolveDirectPriceReference(rows,product.name,quantity*multiplier,today);
+ if(!ref||ref.unit!==unit)return null;
+ const cents=directPresentationPriceCents(ref.unitPrice,multiplier);
+ if(cents===null||!Number.isSafeInteger(cents*quantity))return null;
+ return {ref,unit,cents,totalCents:cents*quantity,multiplier};
+}
+export function describePresentationPriceReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,quantity:number,componentProductIds:string[],today=directCommercialDate()):string{
+ const priced=resolvePresentationPriceReference(rows,product,selected,quantity,componentProductIds,today);
+ if(!priced)return 'Preço oficial da apresentação não confirmado; não calcular total nem substituir por preço cadastral, histórico ou negociado.';
+ const {ref,unit,cents,multiplier}=priced;
+ const money=(n:number)=>'R$ '+(n/100).toFixed(2).replace('.',',');
+ return 'Tabela WhatsApp direto · faixa '+ref.tier+' · '+(multiplier===1?quantity+' '+(unit==='bandeja'?'bandeja(s)':'unidade(s)')+' a '+money(cents):quantity+' apresentação(ões) a '+money(cents)+' · '+ref.quantity+' '+(unit==='bandeja'?'bandejas equivalentes':'unidades físicas')+' a '+money(Math.round(ref.unitPrice*100))+' por unidade-base')+' · total de referência dos produtos '+money(cents*quantity)+' · vigência desde '+ref.validFrom+(ref.validUntil?' até '+ref.validUntil:'')+'. Não é cotação aprovada para este cliente; preservar condições negociadas. Frete e demais condições não incluídos.';
+}
+/** Same candidate algorithm as the existing budget engine, with a reconciled physical cap. */
+export function describePresentationBudgetReference(rows:CrmCommercialPriceRow[],product:AvailabilityProduct,selected:BiscuitPresentation,budgetCents:number,capacity:number,componentProductIds:string[],today=directCommercialDate()):string{
+ const absent='Não foi possível reconciliar a tabela oficial com esta apresentação e orçamento; nenhuma alternativa calculada.';
+ const basis=presentationPriceBasis(rows,product,selected,componentProductIds);
+ if(!basis||!Number.isSafeInteger(budgetCents)||budgetCents<=0)return absent;
+ const candidates=boundedBudgetCandidates(basis.table,budgetCents,capacity,today,qty=>resolveDirectPriceReference(rows,product.name,qty,today)?.unitPrice??null,basis.multiplier);
+ if(!candidates)return absent;
+ const money=(cents:number)=>'R$ '+(cents/100).toFixed(2).replace('.',',');
+ const caveat=' Subtotais de produtos; frete, desconto e demais condições não incluídos. Referência interna sem reserva ou cotação aprovada; preservar condições negociadas.';
+ if(!candidates.length)return 'Nenhuma apresentação completa cabe simultaneamente no orçamento de '+money(budgetCents)+' e na capacidade registrada de '+capacity+'.'+caveat;
+ const alternatives=candidates.slice(0,2).map(c=>c.qty+' apresentações completas a '+money(c.unitCents)+' · subtotal '+money(c.totalCents)+' · saldo do orçamento '+money(budgetCents-c.totalCents));
+ return 'Orçamento de produtos: '+money(budgetCents)+' · alternativas limitadas pelo estoque e pela tabela vigente, em ordem de maior quantidade: '+alternatives.join(' | ')+'.'+caveat;
+}
+/** Resolve existing presentation names, optionally qualified by the exact
+ * registered variant or product. Do not infer a package or choose a variant.
+ * The same resolver serves stock, pricing, budgets, production and drafts.
+ */
+const presentationIdentityKey=(value:string)=>normalizeSaleSearch(value).replace(/\s+[—–-]\s+/g,' — ').replace(/\s+/g,' ').trim();
+function memoPresentationReader(reader:AvailabilityReader):AvailabilityReader{
+ const cache=new Map<string,Promise<AvailabilityVariant[]>>();
+ return {...reader,variants:id=>{
+  let entry=cache.get(id);if(!entry){entry=reader.variants(id);cache.set(id,entry);}return entry;
+ }};
+}
+async function presentationIdentityLabels(p:BiscuitPresentation,products:AvailabilityProduct[],reader:AvailabilityReader):Promise<string[]>{
+ const product=products.find(x=>x.id===p.product_id);
+ if(!product)return [];
+ if(p.variant_id===null)return [p.name+' — '+product.name];
+ const variants=(await reader.variants(p.product_id)).filter(v=>v.id===p.variant_id&&v.product_id===p.product_id&&v.is_active===true);
+ if(variants.length!==1||!isSaleVariantAllowed(p.product_id,p.variant_id))return [];
+ return [p.name+' — '+variants[0].variant_name,p.name+' — '+product.name+' — '+variants[0].variant_name];
+}
+async function resolvePresentationIdentity(name:string,registered:BiscuitPresentation[],products:AvailabilityProduct[],reader:AvailabilityReader){
+ const requested=presentationIdentityKey(name);
+ const exact=registered.filter(p=>presentationIdentityKey(p.name)===requested);
+ const prefixes=registered.filter(p=>requested.startsWith(presentationIdentityKey(p.name)+' — '));
+ const qualified=(await Promise.all(prefixes.map(async p=>({p,labels:await presentationIdentityLabels(p,products,reader)})))).filter(entry=>entry.labels.some(label=>presentationIdentityKey(label)===requested)).map(entry=>entry.p);
+ const matches=[...new Map([...exact,...qualified].map(p=>[p.id,p])).values()];
+ // Duplicated rows or an ambiguous qualified label never select a record.
+ if(new Set(registered.map(p=>p.id)).size!==registered.length)throw Error('duplicate presentation records');
+ let options:string[]=[];
+ if(matches.length>1){
+  const labels=(await Promise.all(matches.map(p=>presentationIdentityLabels(p,products,reader)))).flat();
+  options=labels.filter(label=>labels.filter(other=>presentationIdentityKey(other)===presentationIdentityKey(label)).length===1).slice(0,8);
+ }
+ return {matches,options};
+}
+type PresentationMixRequest={names:[string,string];budgetCents:number;includeProduction?:boolean;prepareProposal?:boolean};
+/** Two explicit presentation identities, no inferred mix or additional terms. */
+export function parseRegisteredPresentationMixQuestion(question:string):PresentationMixRequest|null{
+ const text=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
+ const includeProduction=text.startsWith('orcamento com producao programada de ');
+ const prepareProposal=text.startsWith('proposta com orcamento de ');
+ const query=includeProduction?text.replace('orcamento com producao programada de ','orcamento de '):prepareProposal?text.replace('proposta com orcamento de ','orcamento de '):text;
+ const m=/^orcamento de r\$\s*(\d{1,7})(?:,(\d{1,2}))?\s+para as apresentacoes\s+([^;]+);\s*([^;]+)$/.exec(query);
+ if(!m)return null;
+ const names=[m[3].trim(),m[4].trim()] as [string,string];
+ if(names[0]===names[1]||names.some(n=>!n||n.length>180||/[?!\n\r]/.test(n)||/\b(?:frete|desconto|parcelamento|pagamento|pix|prazo|entrega|negociado|combinado|orcamento|restante)\b/.test(n)))return null;
+ const budgetCents=Number(m[1])*100+Number((m[2]??'').padEnd(2,'0'));
+ if(prepareProposal&&names.some(n=>/\b(?:producao|programada|amanha|hoje|ate|preco|valor)\b/.test(n)))return null;
+ return Number.isSafeInteger(budgetCents)&&budgetCents>0?{names,budgetCents,...(includeProduction?{includeProduction:true}:{}),...(prepareProposal?{prepareProposal:true}:{})}:null;
+}
+/** Two-presentation exact search. Aggregate physical consumption before
+ * comparing stock; same product tiers apply to the combined commercial qty.
+ * Criterion: greatest count of presentations; ties favor balance, then
+ * investment usage. No claim of profitability or equivalent physical units. */
+export async function prepareRegisteredPresentationMix(request:PresentationMixRequest,reader:AvailabilityReader):Promise<AvailabilityLookupResult>{
+ const fail=()=>reason('Não foi possível reconciliar o mix, componentes e tabela oficial; nenhuma composição calculada.');
+ try{
+  if(!reader.presentations||!reader.priceRows||request.names.length!==2||!Number.isSafeInteger(request.budgetCents)||request.budgetCents<=0||request.prepareProposal&&request.includeProduction)return fail();
+  const products=(await reader.catalog()).filter(isFinishedAvailabilityProduct);
+  const registered=(await reader.presentations()).filter(p=>p.is_active&&products.some(x=>x.id===p.product_id));
+  const memoReader=memoPresentationReader(reader);
+  const identities=await Promise.all(request.names.map(name=>resolvePresentationIdentity(name,registered,products,memoReader)));
+  if(identities.some(i=>i.matches.length!==1)){
+   const options=identities.flatMap(i=>i.options);
+   return reason('Apresentação não localizada de forma única no cadastro; confira os dois nomes exatos. Nenhuma composição calculada.'+(options.length?' Opções cadastradas: '+options.join('; ')+'.':''));
+  }
+  const [a,b]=identities.map(i=>i.matches[0]);
+  if(a.id===b.id)return fail();
+  const [ea,eb]=await Promise.all([expandRegisteredPresentation(a,products,memoReader),expandRegisteredPresentation(b,products,memoReader)]);
+  const all=[...ea.expanded,...eb.expanded];
+  const snapshots=new Map(await Promise.all([...new Set(all.map(r=>r.product_id))].map(async id=>[id,await reader.snapshot(id)] as const)));
+  const identity=(r:{product_id:string;variant_id:string|null})=>JSON.stringify([r.product_id,r.variant_id]);
+  const needsA=new Map(ea.expanded.map(r=>[identity(r),r.quantity]));
+  const needsB=new Map(eb.expanded.map(r=>[identity(r),r.quantity]));
+  const balances=new Map<string,{label:string;saldo:number}>();
+  const signedBalances=new Map<string,{productId:string;variantId:string|null;balance:number}>();
+  for(const row of all){
+   const k=identity(row);if(balances.has(k))continue;
+   const p=products.find(x=>x.id===row.product_id);
+   const v=row.variant_id===null?null:[...ea.variants,...eb.variants].find(x=>x.id===row.variant_id)??null;
+   const snapshot=snapshots.get(row.product_id);
+   if(!p||!snapshot||!isSaleVariantAllowed(p.id,row.variant_id)||row.variant_id!==null&&!v)return fail();
+   const value=projectRegisteredAvailability(p,v,snapshot);
+   if(value.kind==='unknown'||value.openIncidents||!Number.isSafeInteger(value.planningBalance))return reason('Capacidade conjunta não confirmada: confira saldos e ocorrências de todos os componentes em Operações. Nenhuma composição calculada.');
+   balances.set(k,{label:p.name+(v?' — '+v.variant_name:''),saldo:Math.max(0,value.planningBalance)});
+   signedBalances.set(k,{productId:p.id,variantId:row.variant_id,balance:value.planningBalance});
+  }
+  const rows=await reader.priceRows(),today=directCommercialDate();
+  const basisA=presentationPriceBasis(rows,ea.product,a,ea.expanded.map(r=>r.product_id));
+  const basisB=presentationPriceBasis(rows,eb.product,b,eb.expanded.map(r=>r.product_id));
+  if(!basisA||!basisB)return fail();
+  const {table:ta,multiplier:ma}=basisA,{table:tb,multiplier:mb}=basisB;
+  const pa=(qty:number)=>resolveDirectPriceReference(rows,ea.product.name,qty,today)?.unitPrice??null;
+  const pb=(qty:number)=>resolveDirectPriceReference(rows,eb.product.name,qty,today)?.unitPrice??null;
+  const same=ea.product.id===eb.product.id;
+  if(same&&ta.unit!==tb.unit)return fail();
+  // Validate both entire tables even when no physical combination fits.
+  if(!boundedBudgetCandidates(ta,0,0,today,pa)||!boundedBudgetCandidates(tb,0,0,today,pb))return fail();
+  const solve=(balances:Map<string,{label:string;saldo:number}>,prepareProposal=false):AvailabilityLookupResult=>{
+  const capacity=(needs:Map<string,number>,other:Map<string,number>,qty:number)=>Math.min(...[...needs].map(([k,n])=>Math.floor((balances.get(k)!.saldo-(other.get(k)??0)*qty)/n)));
+  const capA=capacity(needsA,needsB,1);
+  const capB=capacity(needsB,needsA,1);
+  const none=()=>reason('Nenhuma composição com pelo menos uma de cada apresentação cabe simultaneamente no orçamento e no estoque compartilhado. Confira preferências; nenhuma substituição automática.');
+  if(capA<1||capB<1)return none();
+  const upper=boundedBudgetCandidates(ta,request.budgetCents,capA,today,pa,ma);
+  // For same-product tiers a lower combined price may enable a larger A
+  // quantity than pricing A alone. Use the minimum tier price as an upper bound.
+  const minCents=Math.min(...ta.prices.map(t=>Math.round(t.price_brl*100)));
+  const maxA=Math.min(capA,Math.floor(request.budgetCents/(minCents*ma)));
+  if(!upper||!Number.isSafeInteger(maxA))return fail();
+  if(maxA>10000)return reason('Mix fora do limite de busca exata desta versão (10.000 unidades da primeira apresentação); confira no formulário de vendas. Nenhuma composição presumida.');
+  type Choice={qa:number;qb:number;ca:number;cb:number;total:number};
+  let best:Choice|null=null;
+  for(let qa=1;qa<=maxA;qa++){
+   const maxB=capacity(needsB,needsA,qa);
+   if(maxB<1)continue;
+   let ca:number,cb:number,qb:number;
+   if(same){
+    const candidates=boundedBudgetCandidates(ta,request.budgetCents,maxB,today,pa,mb,qa*ma);
+    if(!candidates)return fail();
+    const choice=candidates[0];
+    if(!choice)continue;
+    qb=choice.qty;cb=choice.unitCents;ca=cb/mb*ma;
+   }else{
+    const price=pa(qa*ma);if(price===null)return fail();
+    const cents=directPresentationPriceCents(price,ma);if(cents===null)return fail();
+    ca=cents;
+    const remaining=request.budgetCents-qa*ca;
+    if(remaining<0)continue;
+    const candidates=boundedBudgetCandidates(tb,remaining,maxB,today,pb,mb);
+    if(!candidates)return fail();
+    if(!candidates.length)continue;
+    qb=candidates[0].qty;cb=candidates[0].unitCents;
+   }
+   const total=qa*ca+qb*cb;
+   if(!Number.isSafeInteger(total)||total>request.budgetCents||[...balances].some(([k,v])=>(needsA.get(k)??0)*qa+(needsB.get(k)??0)*qb>v.saldo))return fail();
+   const score=qa+qb,balance=Math.min(qa,qb);
+   if(!best||score>best.qa+best.qb||score===best.qa+best.qb&&(balance>Math.min(best.qa,best.qb)||balance===Math.min(best.qa,best.qb)&&total>best.total))best={qa,qb,ca,cb,total};
+  }
+  if(!best)return none();
+  const result=best;
+  const money=(cents:number)=>'R$ '+(cents/100).toFixed(2).replace('.',',');
+  const consumption=[...balances].map(([k,v])=>v.label+': consumo '+((needsA.get(k)??0)*result.qa+(needsB.get(k)??0)*result.qb)+' de '+v.saldo+' un. após demanda').join('; ');
+  if(prepareProposal){
+   // The draft consumes the optimizer's typed result directly, not its prose.
+   const combined=result.qa*ma+result.qb*mb;
+   const ra=resolveDirectPriceReference(rows,ea.product.name,same?combined:result.qa*ma,today);
+   const rb=resolveDirectPriceReference(rows,eb.product.name,same?combined:result.qb*mb,today);
+   if(!ra||!rb||directPresentationPriceCents(ra.unitPrice,ma)!==result.ca||directPresentationPriceCents(rb.unitPrice,mb)!==result.cb)return fail();
+   const line=(product:AvailabilityProduct,p:BiscuitPresentation,qty:number,cents:number,needs:Map<string,number>)=>[
+    'Produto: '+product.name,
+    'Apresentação: '+p.name+' ['+p.commercial_unit_label+']',
+    'Quantidade comercial: '+qty,
+    'Composição física: '+[...needs].map(([k,n])=>balances.get(k)!.label+': '+n*qty+' un.').join('; '),
+    'Preço por apresentação: '+money(cents),
+    'Subtotal da linha: '+money(qty*cents),
+   ].join('\n');
+   const draft=[
+    'RASCUNHO DE PROPOSTA COMPOSTA — REVISÃO DO OPERADOR',
+    'Orçamento de produtos: '+money(request.budgetCents),
+    '',
+    'ITEM 1',
+    line(ea.product,a,result.qa,result.ca,needsA),
+    '',
+    'ITEM 2',
+    line(eb.product,b,result.qb,result.cb,needsB),
+    '',
+    'Subtotal dos produtos: '+money(result.total),
+    'Saldo do orçamento: '+money(request.budgetCents-result.total),
+    'Frete, desconto e pagamento: a definir; total final não calculado.',
+    'Prazo e entrega: a confirmar.',
+   ].join('\n');
+   const pricing='Quantidade equivalente para faixa item 1: '+ra.quantity+'; item 2: '+rb.quantity+'. Faixa item 1: '+ra.tier+' · vigência desde '+ra.validFrom+(ra.validUntil?' até '+ra.validUntil:'')+'; faixa item 2: '+rb.tier+' · vigência desde '+rb.validFrom+(rb.validUntil?' até '+rb.validUntil:'')+'.';
+   const stockRead=[...snapshots.values()].map(v=>v.readAt).join(', ');
+   return reason(draft+'\n\nCONFERÊNCIA INTERNA\nConsumo agregado: '+consumption+'. Leitura de estoque: '+stockRead+'. '+pricing+' '+(same?'Faixa aplicada à quantidade comercial conjunta do mesmo produto. ':'Faixas calculadas separadamente por produto. ')+'Critério: maior número de apresentações, desempate por equilíbrio de quantidade e aproveitamento do investimento; não equivale a maior lucro. Somente saldo atual após demanda; produção futura não utilizada. Revise estoque, embalagem, preferências e condições antes de apresentar. Nenhuma reserva, aprovação, envio ou registro de venda; utilize o fluxo oficial após aceite.');
+  }
+  return reason('Mix consultivo: '+a.name+' — '+result.qa+' a '+money(result.ca)+'; '+b.name+' — '+result.qb+' a '+money(result.cb)+'. Total dos produtos '+money(result.total)+'; saldo do orçamento '+money(request.budgetCents-result.total)+'. '+(same?'Faixa aplicada à quantidade comercial conjunta do mesmo produto. ':'Faixas calculadas separadamente por produto. ')+'Consumo agregado: '+consumption+'. Critério: maior número de apresentações, desempate por equilíbrio de quantidade e aproveitamento do investimento; não equivale a maior lucro. Sem reserva, frete, desconto, garantia de entrega ou cotação aprovada.');
+  };
+  const current=solve(balances,request.prepareProposal===true);
+  if(!request.includeProduction)return current;
+  const caveat=' Cenário futuro hipotético com preços vigentes na leitura de hoje; não é estoque, reserva, cotação aprovada, capacidade de fábrica ou prazo confirmado. Confirme execução, insumos, embalagem e condições com Operações.';
+  const prefix='Cenário atual (apenas saldo após demanda): '+current.reason;
+  if(!reader.production)return reason(prefix+' | Programação oficial indisponível; cenário futuro não calculado.'+caveat);
+  const futureBalances=new Map<string,{label:string;saldo:number}>();
+  const observations=await Promise.all([...signedBalances].map(async([k,c])=>{
+   const item=balances.get(k)!;
+   let plan:ProductionPlanObservation;
+   try{plan=observeProductionPlan(c.productId,c.variantId,await reader.production!(c.productId,c.variantId),today);}
+   catch{plan={kind:'unknown',reason:'Não foi possível consultar a programação oficial.'};}
+   return {k,c,item,plan};
+  }));
+  const productionEvidence:string[]=[];
+  let unknown=false;
+  for(const {k,c,item,plan} of observations){
+   if(plan.kind==='unknown'){unknown=true;productionEvidence.push(item.label+': '+plan.reason);continue;}
+   const projected=c.balance+plan.scheduled;
+   if(!Number.isSafeInteger(projected)){unknown=true;productionEvidence.push(item.label+': saldo projetado inválido');continue;}
+   futureBalances.set(k,{label:item.label,saldo:Math.max(0,projected)});
+   productionEvidence.push(item.label+' · saldo atual após demanda '+c.balance+' un. · produção restante com data vigente '+plan.scheduled+' un. · vencida '+plan.overdue+' un. · sem data '+plan.undated+' un. · saldo projetado '+projected+' un. · datas '+(plan.scheduledDates.join(', ')||'nenhuma')+' · leitura '+plan.readAt);
+  }
+  const evidence=' | Programação por identidade física: '+productionEvidence.join('; ')+'. Ordens vencidas ou sem data excluídas da projeção.';
+  if(unknown||futureBalances.size!==balances.size)return reason(prefix+evidence+' Cenário futuro não calculado: programação não reconciliada integralmente.'+caveat);
+  const future=solve(futureBalances);
+  return reason(prefix+evidence+' | Cenário futuro (produção programada, sem garantia): '+future.reason+caveat);
+
+ }catch{return fail();}
+}
+
+export function parseRegisteredPresentationStockQuestion(question:string):PresentationStockRequest|null{
  const normalized=normalizeSaleSearch(question).trim().replace(/[?!.]+$/,'').trim();
  const match=/^(?:estoque (?:da|de) apresentacao|disponibilidade (?:da|de) apresentacao)\s+(.+)$/.exec(normalized);
  const quantityMatch=/^disponibilidade de ([1-9]\d{0,5}) da apresentacao\s+(.+)$/.exec(normalized);
@@ -358,20 +645,8 @@ export function parseRegisteredPresentationStockQuestion(question:string):{name:
  if(!name||name.length>180||/[?\n\r]/.test(name))return null;
  return {name,quantity:quantityMatch?Number(quantityMatch[1]):null};
 }
-/** Read-only projection, scoped to finished sweets. Expand one exact sale
- * presentation using the canonical order contract, then project every
- * physical identity independently using the existing MRP stock reader. */
-export async function prepareRegisteredPresentationAvailability(
- request:{name:string;quantity:number|null},reader:AvailabilityReader,
-):Promise<AvailabilityLookupResult>{
- try{
-  if(!reader.presentations||request.quantity!==null&&(!Number.isSafeInteger(request.quantity)||request.quantity<=0))return reason('Apresentação ou quantidade comercial não reconciliada.');
-  const products=(await reader.catalog()).filter(isFinishedAvailabilityProduct);
-  const key=(s:string)=>normalizeSaleSearch(s).trim().replace(/\s+/g,' ');
-  const registered=(await reader.presentations()).filter(p=>p.is_active&&products.some(x=>x.id===p.product_id));
-  const matches=registered.filter(p=>key(p.name)===key(request.name));
-  if(matches.length!==1)return reason(matches.length?'Nome da apresentação ambíguo no cadastro. Confira a identidade comercial e a variante; nenhum saldo foi calculado.':'Apresentação comercial ativa não localizada pelo nome exato; nenhuma conversão presumida.');
-  const selected=matches[0];
+/** Shared physical expansion for single and multi-presentation consultations. */
+async function expandRegisteredPresentation(selected:BiscuitPresentation,products:AvailabilityProduct[],reader:AvailabilityReader){
   const product=products.find(p=>p.id===selected.product_id)!;
   if(new Set(products.map(p=>p.id)).size!==products.length||!selected.name.trim()||!selected.commercial_unit_label.trim())throw Error('invalid identity');
   const factor=Number(selected.conversion_factor);
@@ -395,8 +670,57 @@ export async function prepareRegisteredPresentationAvailability(
   },null,{products,variants});
   if(!expanded.length||new Set(expanded.map(r=>r.product_id+':'+r.variant_id)).size!==expanded.length
    ||expanded.some(r=>!Number.isSafeInteger(r.quantity)||r.quantity<=0)||expanded.reduce((n,r)=>n+r.quantity,0)!==factor)throw Error('invalid expansion');
+  return {product,variants,expanded};
+}
+/** The scheduled remainder is separate from stock. Overdue and undated OPs
+ * are evidence only. Negative planning balance is retained before adding
+ * scheduled production so that existing demand is not counted as free supply. */
+async function describePresentationProductionPlan(
+ components:Array<{productId:string;variantId:string|null;label:string;pieces:number;balance:number}>,
+ currentCapacity:number,requested:number,reader:AvailabilityReader,
+):Promise<string>{
+ const caveat=' Programação não é estoque, reserva, capacidade produtiva comprovada ou prazo de entrega; confirme execução, insumos e embalagem com Operações.';
+ if(!reader.production)return 'Programação oficial indisponível; capacidade futura não confirmada.'+caveat;
+ const today=directCommercialDate();
+ const observations=await Promise.all(components.map(async c=>{
+  let plan:ProductionPlanObservation;
+  try{plan=observeProductionPlan(c.productId,c.variantId,await reader.production!(c.productId,c.variantId),today);}
+  catch{plan={kind:'unknown',reason:'Não foi possível consultar a programação oficial.'};}
+  return {c,plan};
+ }));
+ const details:string[]=[],limits:number[]=[];
+ let unknown=false;
+ for(const {c,plan} of observations){
+  if(plan.kind==='unknown'){unknown=true;details.push(c.label+': '+plan.reason);continue;}
+  const projected=c.balance+plan.scheduled;
+  if(!Number.isSafeInteger(projected)){unknown=true;details.push(c.label+': saldo projetado fora do contrato físico');continue;}
+  limits.push(Math.floor(Math.max(0,projected)/c.pieces));
+  details.push(c.label+' · produção restante com data vigente '+plan.scheduled+' un. · vencida '+plan.overdue+' un. · sem data '+plan.undated+' un. · datas de programação '+(plan.scheduledDates.join(', ')||'nenhuma')+' · saldo projetado após demanda '+projected+' un. · leitura '+plan.readAt);
+ }
+ const evidence='Programação consultiva por componente: '+details.join('; ')+'.';
+ if(unknown||limits.length!==components.length||!limits.length)return evidence+' Capacidade futura não confirmada; nenhuma projeção conjunta presumida.'+caveat;
+ const projected=Math.min(...limits);
+ const shortage=Math.max(0,requested-projected);
+ return evidence+' Capacidade atual: '+currentCapacity+' apresentações completas. Capacidade teórica com produção de data vigente: '+projected+' apresentações completas (acréscimo projetado '+Math.max(0,projected-currentCapacity)+'). '+(shortage?'Ainda faltariam '+shortage+' apresentações completas no cenário programado.':'O cenário programado comportaria a solicitação informada.')+' Ordens vencidas ou sem data não entram no cálculo futuro.'+caveat;
+}
+/** Read-only projection, scoped to finished sweets. Expand one exact sale
+ * presentation using the canonical order contract, then project every
+ * physical identity independently using the existing MRP stock reader. */
+export async function prepareRegisteredPresentationAvailability(
+ request:PresentationStockRequest,reader:AvailabilityReader,
+):Promise<AvailabilityLookupResult>{
+ try{
+  if(!reader.presentations||(request.includePrice||request.includeProduction||request.prepareProposal)&&request.quantity===null||request.quantity!==null&&(!Number.isSafeInteger(request.quantity)||request.quantity<=0))return reason('Apresentação ou quantidade comercial não reconciliada.');
+  const products=(await reader.catalog()).filter(isFinishedAvailabilityProduct);
+  const registered=(await reader.presentations()).filter(p=>p.is_active&&products.some(x=>x.id===p.product_id));
+  const memoReader=memoPresentationReader(reader);
+  const {matches,options}=await resolvePresentationIdentity(request.name,registered,products,memoReader);
+  if(matches.length!==1)return reason(matches.length?'Nome da apresentação ambíguo no cadastro. Confira a identidade comercial e a variante; nenhum saldo foi calculado.'+(options.length?' Opções cadastradas: '+options.join('; ')+'.':''):'Apresentação comercial ativa não localizada pelo nome exato; nenhuma conversão presumida.');
+  const selected=matches[0];
+  const {product,variants,expanded}=await expandRegisteredPresentation(selected,products,memoReader);
   const snapshots=new Map(await Promise.all([...new Set(expanded.map(r=>r.product_id))].map(async id=>[id,await reader.snapshot(id)] as const)));
   const detail:string[]=[],limits:number[]=[];
+  const observed:Array<{productId:string;variantId:string|null;label:string;pieces:number;balance:number}>=[];
   let unresolved=false;
   for(const row of expanded){
    const p=products.find(x=>x.id===row.product_id);
@@ -409,13 +733,52 @@ export async function prepareRegisteredPresentationAvailability(
    const capacity=Math.floor(Math.max(0,value.planningBalance)/row.quantity);
    if(value.openIncidents)unresolved=true;
    limits.push(capacity);
+   observed.push({productId:p.id,variantId:row.variant_id,label,pieces:row.quantity,balance:value.planningBalance});
    detail.push(label+' · '+row.quantity+' un. por apresentação · saldo físico '+value.physical+' · demanda pendente '+value.committed+' · saldo após demanda '+value.planningBalance+' · capacidade isolada '+capacity+' · leitura '+value.readAt+' · última atualização '+(value.latestBalanceAt??'não informada')+(value.openIncidents?' · ocorrência aberta de falta':''));
   }
   const evidence=selected.name+' ['+selected.commercial_unit_label+'] · '+detail.join('; ')+'.';
   if(unresolved||limits.length!==expanded.length)return reason(evidence+' Capacidade completa não confirmada; conferir componentes ou ocorrências em Operações.');
   const capacity=Math.min(...limits);
   const quantity=request.quantity===null?'':' Solicitação: '+request.quantity+' apresentações; '+(capacity>=request.quantity?'saldo registrado comporta a quantidade informada.':'saldo registrado insuficiente; faltam '+(request.quantity-capacity)+' apresentações completas.');
-  return reason(evidence+' Capacidade teórica pelo componente limitante: '+capacity+' apresentações completas.'+quantity+' Leitura consultiva de doces acabados, não reserva, contagem física, disponibilidade de embalagem ou promessa de entrega. Não somar capacidades de apresentações que compartilham estoque.');
+  let priceEvidence='';
+  if(request.prepareProposal&&request.quantity!==null){
+   const qty=request.quantity;
+   if(capacity<qty)return reason(evidence+' Capacidade teórica: '+capacity+' apresentações completas. Solicitação: '+qty+'. Saldo registrado insuficiente; nenhum rascunho de proposta preparado.');
+   if(!reader.priceRows)return reason(evidence+' Fonte oficial de preço indisponível; nenhum rascunho de proposta preparado.');
+   let priced:ReturnType<typeof resolvePresentationPriceReference>;
+   try{priced=resolvePresentationPriceReference(await reader.priceRows(),product,selected,qty,expanded.map(r=>r.product_id));}
+   catch{priced=null;}
+   if(!priced)return reason(evidence+' Tabela vigente ou unidade comercial não reconciliada; nenhum rascunho de proposta preparado.');
+   if(observed.some(c=>!Number.isSafeInteger(c.pieces*qty)))return reason('Quantidade física fora do contrato de composição; nenhum rascunho preparado.');
+   const money=(n:number)=>'R$ '+(n/100).toFixed(2).replace('.',',');
+   const composition=observed.map(c=>c.label+': '+c.pieces*qty+' un.').join('; ');
+   const draft=[
+     'RASCUNHO DE PROPOSTA — REVISÃO DO OPERADOR',
+     'Produto: '+product.name,
+     'Apresentação: '+selected.name+' ['+selected.commercial_unit_label+']',
+     'Quantidade comercial: '+qty,
+     'Composição física: '+composition,
+     'Preço por apresentação: '+money(priced.cents),
+     'Subtotal dos produtos: '+money(priced.totalCents),
+     'Frete, desconto e pagamento: a definir; total final não calculado.',
+     'Prazo e entrega: a confirmar.',
+   ].join('\n');
+   return reason(draft+'\n\nCONFERÊNCIA INTERNA\n'+evidence+' Capacidade teórica: '+capacity+' apresentações completas. Faixa '+priced.ref.tier+'; tabela vigente desde '+priced.ref.validFrom+(priced.ref.validUntil?' até '+priced.ref.validUntil:'')+'. Revise estoque, embalagem e condições antes de apresentar. Nenhuma reserva, aprovação, envio ou registro de venda; utilize o fluxo oficial após aceite.');
+  }else if(request.includeProduction&&request.quantity!==null){
+   priceEvidence=' '+await describePresentationProductionPlan(observed,capacity,request.quantity,reader);
+  }else if(request.budgetCents!==undefined){
+   if(reader.priceRows){
+    try{priceEvidence=' '+describePresentationBudgetReference(await reader.priceRows(),product,selected,request.budgetCents,capacity,expanded.map(r=>r.product_id));}
+    catch{priceEvidence=' Fonte oficial de preço indisponível; nenhuma alternativa de orçamento calculada.';}
+   }else priceEvidence=' Fonte oficial de preço indisponível; nenhuma alternativa de orçamento calculada.';
+  }else if(request.includePrice&&request.quantity!==null){
+   if(reader.priceRows){
+    try{priceEvidence=' '+describePresentationPriceReference(await reader.priceRows(),product,selected,request.quantity,expanded.map(r=>r.product_id));}
+    catch{priceEvidence=' Fonte oficial de preço indisponível; nenhum total calculado.';}
+   }else priceEvidence=' Fonte oficial de preço indisponível; nenhum total calculado.';
+   if(capacity<request.quantity)priceEvidence+=' Mesmo que exista referência de preço, o saldo não comporta toda a solicitação; não apresentar como oferta disponível.';
+  }
+  return reason(evidence+' Capacidade teórica pelo componente limitante: '+capacity+' apresentações completas.'+quantity+priceEvidence+' Leitura consultiva de doces acabados, não reserva, contagem física, disponibilidade de embalagem ou promessa de entrega. Não somar capacidades de apresentações que compartilham estoque.');
  }catch{return reason('Não foi possível reconciliar integralmente a apresentação e suas fontes de estoque. Nenhuma capacidade foi presumida.');}
 }
 
@@ -439,7 +802,7 @@ type ProductionFact={id:string;production_order_id:string;product_id:string;vari
 /** Flat, count-checked reads avoid truncated embedded item/fact arrays; all open OPs
  * are considered because an OP may contain a secondary product/variant.
  */
-async function readProductionPlan(productId:string,variantId:string|null):Promise<ProductionPlanSnapshot>{
+async function readOpenProductionOrders():Promise<ProductionPlanningOrder[]>{
   const headers=await allRows<ProductionHeader>(()=>db.from('production_orders').select('id,product_id,variant_id,target_quantity,status,physical_flow_mode,scheduled_date',{count:'exact'}).in('status',['aberto','producao']));
   const items:ProductionItem[]=[];const facts:ProductionFact[]=[];
   for(let offset=0;offset<headers.length;offset+=100){
@@ -450,16 +813,20 @@ async function readProductionPlan(productId:string,variantId:string|null):Promis
     ]);
     items.push(...i);facts.push(...f);
   }
+  return headers.map(h=>({...h,items:items.filter(i=>i.production_order_id===h.id),facts:facts.filter(f=>f.production_order_id===h.id)}));
+}
+async function readProductionPlan(productId:string,variantId:string|null,orders:ProductionPlanningOrder[]):Promise<ProductionPlanSnapshot>{
   const components=await allRows<{id:string}>(()=>{
     const q=db.from('product_components').select('id',{count:'exact'}).eq('product_id',productId);
     return variantId?q.eq('product_variant_id',variantId):q.is('product_variant_id',null);
   });
-  const orders:ProductionPlanningOrder[]=headers.map(h=>({...h,items:items.filter(i=>i.production_order_id===h.id),facts:facts.filter(f=>f.production_order_id===h.id)}));
   return {orders,componentCount:components.length,readAt:new Date().toISOString()};
 }
 export const lookupRegisteredAvailability=async(question:string):Promise<AvailabilityLookupResult|null>=>{
+  let openOrders:Promise<ProductionPlanningOrder[]>|undefined;
   const reader:AvailabilityReader={
-    production:readProductionPlan,
+    production:async(productId,variantId)=>readProductionPlan(productId,variantId,await (openOrders??=readOpenProductionOrders())),
+    priceRows:readOfficialWhatsappPriceRows,
     presentations:()=>allRows<BiscuitPresentation>(()=>db.from('commercial_presentations').select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active',{count:'exact'}).eq('is_active',true)),
     components:id=>allRows<CatalogComponent>(()=>db.from('commercial_presentation_components').select('id,presentation_id,product_id,variant_id,quantity',{count:'exact'}).eq('presentation_id',id)),
     catalog:async()=>{

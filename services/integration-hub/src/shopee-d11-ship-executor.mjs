@@ -1,5 +1,6 @@
 // D11 internal executor; no route, scheduler or production activation.
 // Reuse the existing fiscal/logistics preflight and single-POST guard.
+import {CLAIM_NOT_DISPATCHED} from './shopee-u03-engine-adapter.mjs';
 import {createD11BridgeAdapters} from './shopee-d11-bridge-adapter.mjs';
 import {createD11RecurringPreflight} from './shopee-d11-recurring-preflight.mjs';
 import {createGuardedShopeeShipOrder} from './shopee-ship-order-guard.mjs';
@@ -74,8 +75,11 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
     claim:async m=>{
      if(claimAttempted||m.channel_account_id!==accountId||m.shop_id!==s.shopId||m.order_sn!==s.orderSn
       ||m.package_number!==s.packageNumber||!await same())return {ok:false};
+     const remainingMs=deadline-now()-1500;
+     if(!Number.isFinite(remainingMs)||remainingMs<1)return {ok:false};
      claimAttempted=true;
-     const r=await adapters.claimEffect({...pin,remainingMs:deadline-now()-1500,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:m.request_hash});
+     const r=await adapters.claimEffect({...pin,remainingMs,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:m.request_hash});
+     if(r===CLAIM_NOT_DISPATCHED){claimAttempted=false;return {ok:false};}
      if(r?.status!=='claimed'||r.fresh!==true||!id(r.attempt_id))return {ok:false};
      attemptId=r.attempt_id;return {ok:true,payload:r};
     },

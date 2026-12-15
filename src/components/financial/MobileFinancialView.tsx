@@ -224,6 +224,9 @@ export function MobileFinancialView({
     return [...list].sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
   }, [entries, section, statusFilter, channelFilter, channelAccountFilter, search]);
   const channelAccounts = Array.from(new Set(entries.map(e => e.marketplace_account).filter(Boolean))) as string[];
+  const upcomingEntries = useMemo(() => [...entries].filter(e => getEntryStatus(e) !== 'pago')
+    .sort((a, b) => (a.due_date < b.due_date ? -1 : 1)).slice(0, 8), [entries]);
+
 
   const cash = useRealizedCash(filters, entries);
   // Totals
@@ -324,40 +327,71 @@ export function MobileFinancialView({
         </div>
       </div>
 
-      <div className="px-3 pt-3"><Button variant="outline" className="w-full justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button></div>
+      <div className="px-3 pt-3 space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">Financeiro empresarial atual · outros contextos ainda não habilitados</p>
+        <Button variant="outline" className="w-full min-h-11 justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button>
+      </div>
       {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={onRefreshEntries}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
       {(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
-      {section==='resumo'&&<div className="px-3 pt-3"><CreditCardsManagement/><BankAccountsManagement/></div>}
+
       {/* Section content */}
       {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
       {importerOpen&&<StatementImporter open={importerOpen} onOpenChange={setImporterOpen} accounts={accounts} categories={categories} onImported={onRefreshEntries}/>}
       {categoryReviewOpen&&<UncategorizedReviewDialog open={categoryReviewOpen} onOpenChange={setCategoryReviewOpen} categories={categories} onChanged={onRefreshEntries}/>}
       {integrityOpen&&<FinancialIntegrityDialog open={integrityOpen} onOpenChange={setIntegrityOpen} onChanged={onRefreshEntries}/>}
-      {section==='resumo'&&<div className="px-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>}
+
       {section === 'resumo' && (
         <>
-          <section aria-label="Operações rápidas" className="grid grid-cols-2 gap-2 px-3 pt-3">
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Nova conta a receber</Button>
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Nova conta a pagar</Button>
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => { setQuickTransfer(true); setSubSection('contas'); }}><ArrowRightLeft className="h-4 w-4 text-blue-600" /> Transferir</Button>
-            <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600" /> Preparar repasse</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2 text-xs" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
+          <section aria-label="Operações rápidas" className="space-y-2 px-3 pt-3">
+            <h2 className="text-sm font-semibold">Operações do dia a dia</h2>
+            <div className="grid grid-cols-3 gap-2">
+            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Nova conta a receber</Button>
+            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Nova conta a pagar</Button>
+            <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => { setQuickTransfer(true); setSubSection('contas'); }}><ArrowRightLeft className="h-4 w-4 text-blue-600" /> Transferir</Button>
+
+            </div>
+            <details className="rounded-lg border">
+              <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Marketplace e repasses</summary>
+              <div className="grid gap-2 border-t p-3">
+                <Button variant="outline" className="min-h-11 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600"/> Preparar repasse</Button>
+                <Button variant="outline" className="min-h-11 justify-start gap-2 text-xs" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
+              </div>
+            </details>
           </section>
-          <StrategicPositionPanel refreshToken={entries}/>
-          <StrategicAnalysisPanel cash={cash}/>
+          <div className="px-3 pt-3 space-y-2">
+            <h2 className="text-sm font-semibold">Acessos frequentes</h2>
+            <div className="grid grid-cols-1 gap-2" aria-label="Gestão de cartões e contas bancárias"><CreditCardsManagement/><BankAccountsManagement/></div>
+            <details className="rounded-lg border">
+              <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Fechamento financeiro</summary>
+              <div className="border-t p-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Abrir fechamento financeiro</Button></div>
+            </details>
+          </div>
           {!loading&&!readError&&<ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />}
+          <details className="mx-3 mt-3 rounded-lg border bg-card">
+            <summary className="cursor-pointer p-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Ver posição financeira e análises completas</summary>
+            <div className="space-y-3 border-t p-3">
+              <StrategicPositionPanel refreshToken={entries}/>
+              <StrategicAnalysisPanel cash={cash}/>
+            </div>
+          </details>
         </>
       )}
 
       {section === 'mais' && (
-        <><MaisView onOpen={setSubSection} />
-          <section aria-label="Conferência financeira" className="px-3 space-y-2">
-            <h3 className="text-sm font-semibold">Importação e conferência</h3>
+        <div className="space-y-4 pb-3">
+          <section aria-label="Contas, cartões e cadastros" className="space-y-2">
+            <h2 className="px-3 pt-3 text-sm font-semibold">Contas, cartões e cadastros</h2>
+            <div className="px-3 grid grid-cols-1 gap-2"><CreditCardsManagement/><BankAccountsManagement/></div>
+            <MaisView onOpen={setSubSection} />
+          </section>
+          <section aria-label="Importações e conferência financeira" className="px-3 space-y-2">
+            <h3 className="text-sm font-semibold">Importar e conferir</h3>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setImporterOpen(true)}>Importar extrato / fatura</Button>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setCategoryReviewOpen(true)}>Revisar lançamentos sem categoria</Button>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setIntegrityOpen(true)}>Revisar integridade e integrações</Button>
-          </section></>
+          </section>
+        </div>
       )}
 
       {!loading&&!readError&&(section === 'receber' || section === 'pagar' || section === 'resumo') && (
@@ -418,46 +452,73 @@ export function MobileFinancialView({
             </div>
           )}
 
-          {/* Entries list as cards */}
+          {/* A home mostra somente três compromissos; mais cinco seguem disponíveis. */}
           <div className="px-3 py-3 space-y-2">
-            {(section === 'resumo'
-              ? [...entries].filter(e => getEntryStatus(e) !== 'pago')
-                  .sort((a, b) => (a.due_date < b.due_date ? -1 : 1))
-                  .slice(0, 8)
-              : visibleEntries
-            ).length === 0 ? (
-              <div className="text-center py-10 text-sm text-muted-foreground">
-                Nenhum lançamento.
-              </div>
-            ) : (
-              (section === 'resumo'
-                ? [...entries].filter(e => getEntryStatus(e) !== 'pago')
-                    .sort((a, b) => (a.due_date < b.due_date ? -1 : 1))
-                    .slice(0, 8)
-                : visibleEntries
-              ).map(entry => (
-                <EntryCard
-                  key={entry.id}
-                  entry={entry}
+            {section === 'resumo' ? (
+              <section aria-label="Agenda compacta" className="space-y-2">
+                {upcomingEntries.length === 0 ? <p className="rounded-lg border p-3 text-sm text-muted-foreground">Nenhum compromisso pendente no período consultado.</p> :
+                  upcomingEntries.slice(0, 3).map((entry: FinancialEntry) => (
+                <EntryCard key={entry.id} entry={entry}
                   onEdit={() => openEdit(entry)}
                   onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
                   onPay={() => setPaymentEntry(entry)}
                   onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
                   onHistory={onRefreshEntries?()=>setHistoryEntry(entry):undefined}
                 />
-              ))
-            )}
+              ))}
+                {upcomingEntries.length > 3 && <details className="rounded-lg border bg-card">
+                  <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Ver mais {upcomingEntries.length - 3} compromisso(s)</summary>
+                  <div className="space-y-2 border-t p-3">{upcomingEntries.slice(3).map((entry: FinancialEntry) => (
+                <EntryCard key={entry.id} entry={entry}
+                  onEdit={() => openEdit(entry)}
+                  onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
+                  onPay={() => setPaymentEntry(entry)}
+                  onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
+                  onHistory={onRefreshEntries?()=>setHistoryEntry(entry):undefined}
+                />
+              ))}</div>
+                </details>}
+              </section>
+            ) : visibleEntries.length === 0 ? (
+              <div className="text-center py-10 text-sm text-muted-foreground">Nenhum lançamento.</div>
+            ) : visibleEntries.map((entry: FinancialEntry) => (
+                <EntryCard key={entry.id} entry={entry}
+                  onEdit={() => openEdit(entry)}
+                  onDelete={async()=>{try{await onDeleteEntry(entry.id);toast.success('Obrigação excluída.');}catch(e){toast.error(e instanceof Error?e.message:'Exclusão não confirmada.');}}}
+                  onPay={() => setPaymentEntry(entry)}
+                  onCredit={onRefreshEntries?()=>setCreditEntry(entry):undefined}
+                  onHistory={onRefreshEntries?()=>setHistoryEntry(entry):undefined}
+                />
+              ))}
           </div>
         </>
       )}
 
-      {/* FAB */}
-      {section !== 'mais' && (
-        <button
-          onClick={() => openCreate(section === 'pagar' ? 'pagar' : 'receber')}
+      {/* FIN-UX03: no Resumo, exigir escolha explícita do tipo antes do formulário. */}
+      {section === 'resumo' && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button"
+              className="fixed bottom-20 right-4 z-30 h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 flex items-center justify-center active:scale-95 transition-transform"
+              aria-label="Escolher tipo do novo lançamento">
+              <Plus className="h-6 w-6" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="end" sideOffset={8} className="w-56">
+            <DropdownMenuItem className="min-h-11 gap-2" onSelect={() => openCreate('receber')}>
+              <TrendingUp className="h-4 w-4 text-emerald-600"/> Nova conta a receber
+            </DropdownMenuItem>
+            <DropdownMenuItem className="min-h-11 gap-2" onSelect={() => openCreate('pagar')}>
+              <TrendingDown className="h-4 w-4 text-red-500"/> Nova conta a pagar
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {(section === 'receber' || section === 'pagar') && (
+        <button type="button"
+          onClick={() => openCreate(section)}
           className="fixed bottom-20 right-4 z-30 h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 flex items-center justify-center active:scale-95 transition-transform"
-          aria-label="Novo lançamento"
-        >
+          aria-label={section === 'receber' ? 'Nova conta a receber' : 'Nova conta a pagar'}>
           <Plus className="h-6 w-6" />
         </button>
       )}
@@ -479,7 +540,7 @@ export function MobileFinancialView({
         <SheetContent side="bottom" className="h-[92vh] rounded-t-2xl p-0 flex flex-col">
           <SheetHeader className="px-4 pt-4 pb-2 border-b">
             <SheetTitle className="text-left flex items-center gap-2">
-              {editing ? 'Editar lançamento' : 'Novo lançamento'}
+              {editing ? 'Editar lançamento' : formType === 'receber' ? 'Nova conta a receber' : 'Nova conta a pagar'}
             </SheetTitle>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
@@ -703,7 +764,8 @@ function MaisView({ onOpen }: { onOpen: (s: SubSection) => void }) {
     { id: 'categorias', icon: <Tag className="h-5 w-5" />, label: 'Categorias', hint: 'Plano de contas' },
   ];
   return (
-    <div className="p-3 space-y-2">
+    <div className="px-3 space-y-2">
+      <p className="text-xs text-muted-foreground">Selecione um cadastro ou consulta.</p>
       {items.map(i => (
         <button
           key={i.id}

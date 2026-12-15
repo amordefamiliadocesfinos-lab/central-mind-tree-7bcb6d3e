@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {CLAIM_NOT_DISPATCHED} from '../src/shopee-u03-engine-adapter.mjs';
 import {createD11LabelExecutor} from '../src/shopee-d11-label-executor.mjs';
 const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',L='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',I='cccccccc-cccc-4ccc-8ccc-cccccccccccc',O='dddddddd-dddd-4ddd-8ddd-dddddddddddd',T='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',S='D11SYNTHETIC1',N=Date.parse('2026-11-28T12:00:00Z');
 const scope={accountId:A,leaseId:L,revision:1},iso=n=>new Date(n).toISOString();
@@ -11,7 +12,7 @@ function fixture(){
  adapters:{
   readScope:async()=>({ok:true,...scope,partnerId:2047685,shopId:123,orderSn:S,workBudgetMs:48000,expiresAt:iso(N+120000)}),
   readEffectScope:async()=>{f.scopeReads++;return f.effect;},
-  claimEffect:async p=>{f.calls.push('claim');assert.equal(p.effect,'label');assert.equal(p.observationId,I);f.hash=p.requestHash;if(f.pause)f.effect=null;return f.denyClaim?null:{status:'claimed',fresh:true,attempt_id:T};},
+  claimEffect:async p=>{f.calls.push('claim');assert.equal(p.effect,'label');assert.equal(p.observationId,I);f.hash=p.requestHash;if(f.pause)f.effect=null;return f.notDispatched?CLAIM_NOT_DISPATCHED:f.denyClaim?null:{status:'claimed',fresh:true,attempt_id:T};},
   resolveEffect:async p=>{f.calls.push('resolve:'+p.outcome);assert.equal(p.attemptId,T);assert.equal(p.requestHash,f.hash);return {status:'resolved',state:p.outcome};}
  },
  reconcile:async()=>({ok:true,code:'d11_preflight_verified_existing',accountId:A,orderSn:S,orderId:O,observationId:I,ordersWritten:0,effects:0,effectAuthorized:false}),
@@ -124,4 +125,10 @@ test('SHO-F12 latency crosses old 30s observation boundary but stays inside effe
   const r=await f.run({...scope,deadline:N+43000});assert.equal(r.ok,elapsed===35000);
   assert.equal(f.calls.some(c=>c.endsWith('.commit')),elapsed===35000);assert.equal(r.reconciliationRequired??false,false);
  }
+});
+
+test('SHO20 label claim not dispatched stays pending without creating document',async()=>{
+ const f=fixture();f.status='MISSING';f.notDispatched=true;
+ const r=await f.run(scope);assert.equal(r.ok,false);assert.equal(r.effects,0);
+ assert.equal(r.reconciliationRequired,false);assert.deepEqual(f.calls,['claim']);
 });

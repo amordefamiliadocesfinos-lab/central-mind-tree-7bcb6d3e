@@ -199,7 +199,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   },[products,searchMatches,items]);
   const subtotal = useMemo(() => items.reduce((acc, item) => acc + getOrderItemLineTotal(item), 0), [items]);
   const total = Math.max(0, subtotal - discount + shipping);
-  const getOfficialPriceAdvice = (item: SaleItem, rows=officialPriceRows, today=directCommercialDate()): { amount: number; totalQuantity: number; unitLabel: string } | null => {
+  const getOfficialPriceAdvice = (item: SaleItem, rows=officialPriceRows, today=directCommercialDate()): { amount: number; totalQuantity: number; unitLabel: string; presentationLabel: string; equivalentUnits: number; basePrice: number } | null => {
     if (channel !== 'whatsapp' || !item.product_id) return null;
     const product = products.find(candidate => candidate.id === item.product_id);
     if (!product) return null;
@@ -207,13 +207,28 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
     if ((product.variation_mode === 'variacoes_fisicas' && !item.variant_id
       && item.commercial_presentation?.composition_mode !== 'composite')
       || !Number.isFinite(item.commercial_quantity) || item.commercial_quantity <= 0) return null;
+    // Do not price a composite whose registered physical components do not
+    // reconcile with the master and factor. Never infer a cross-family pack.
+    const validLine=(line:SaleItem)=>{
+      const selected=line.commercial_presentation;
+      if(!selected)return true;
+      if(selected.product_id!==line.product_id||!selected.is_active)return false;
+      if((selected.composition_mode??'single')==='single')return selected.variant_id===line.variant_id;
+      if(selected.composition_mode!=='composite'||line.variant_id!==null&&line.variant_id!==undefined&&line.variant_id!=='')return false;
+      const parts=selected.components??[];
+      return parts.length>0&&parts.every(c=>c.product_id===line.product_id&&Number.isSafeInteger(Number(c.quantity))&&Number(c.quantity)>0)&&parts.reduce((n,c)=>n+Number(c.quantity),0)===Number(selected.conversion_factor);
+    };
+    if(!validLine(item)||items.some(line=>line.product_id===item.product_id&&!validLine(line)))return null;
     const quote = resolveDirectSalePriceAdvice(
       rows, product, item, items, today,
     );
     return quote ? {
-      amount: quote.unitPrice,
+      amount: quote.presentationUnitPrice,
       totalQuantity: quote.quantity,
       unitLabel: quote.unit === 'bandeja' ? 'bandeja' : 'unidade',
+      presentationLabel: item.commercial_presentation?.commercial_unit_label ?? 'unidade',
+      equivalentUnits: quote.equivalentUnitsPerPresentation,
+      basePrice: quote.unitPrice,
     } : null;
   };
 
@@ -297,6 +312,17 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             Number(live.conversion_factor)!==Number(selected.conversion_factor)||live.composition_mode!==selected.composition_mode;
         });
         if(mismatch){toast.info('A apresentação cadastrada mudou. Selecione a apresentação atual antes de aplicar preços.');return;}
+        const compositeIds=[...new Set(draft.items.flatMap(item=>item.commercial_presentation?.composition_mode==='composite'&&item.commercial_presentation.id?[item.commercial_presentation.id]:[]))];
+        if(compositeIds.length){
+          const {data:components,error:componentError}=await (supabase as any).from('commercial_presentation_components')
+            .select('presentation_id,product_id,variant_id,quantity').in('presentation_id',compositeIds);
+          if(componentError||!Array.isArray(components))throw Error('componentes indisponíveis');
+          const key=(parts:Array<{product_id:string;variant_id:string|null;quantity:number}>)=>parts.map(c=>JSON.stringify([c.product_id,c.variant_id,Number(c.quantity)])).sort().join('|');
+          if(draft.items.some(item=>{
+            const p=item.commercial_presentation;
+            return p?.composition_mode==='composite'&&key(p.components??[])!==key(components.filter((c:any)=>c.presentation_id===p.id));
+          })){toast.info('A composição cadastrada mudou. Selecione a apresentação atual antes de aplicar preços.');return;}
+        }
       }
       const current=priceDraftRef.current;
       if(!current.open||current.items!==draft.items||current.channel!==draft.channel||
@@ -695,7 +721,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
                 ) : <p className="text-[11px] text-muted-foreground">Estoque: {formatStockBalance(item)} · quantidade física: {(item.commercial_quantity || 0) * (item.commercial_presentation?.conversion_factor ?? 1)} {isAmendoimAM3(item.commercial_presentation?.id) ? 'saco' : getPhysicalIdentityUnit(products.find(product => product.id === item.product_id), item.variant_id ? variants.find(variant => variant.id === item.variant_id) : null)}</p>}
                 {getOfficialPriceAdvice(item) && (
                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="text-muted-foreground">Tabela WhatsApp: {formatCurrency(getOfficialPriceAdvice(item)!.amount)} por {getOfficialPriceAdvice(item)!.unitLabel} · {getOfficialPriceAdvice(item)!.totalQuantity} {getOfficialPriceAdvice(item)!.unitLabel === 'bandeja' ? 'bandejas' : 'unidades'} desta família</span>
+                    <span className="text-muted-foreground">Tabela WhatsApp: {formatCurrency(getOfficialPriceAdvice(item)!.amount)} por {getOfficialPriceAdvice(item)!.presentationLabel} · {getOfficialPriceAdvice(item)!.equivalentUnits > 1 && <>{formatCurrency(getOfficialPriceAdvice(item)!.basePrice)} por {getOfficialPriceAdvice(item)!.unitLabel} de referência · </>}{getOfficialPriceAdvice(item)!.totalQuantity} {getOfficialPriceAdvice(item)!.unitLabel === 'bandeja' ? 'bandejas' : 'unidades'} desta família</span>
                     {Math.abs(Number(item.unit_price) - getOfficialPriceAdvice(item)!.amount) > 0.005 && (
                       <>
                         <span className="font-medium text-amber-700 dark:text-amber-300">Preço diferente da tabela: confirme condição negociada.</span>

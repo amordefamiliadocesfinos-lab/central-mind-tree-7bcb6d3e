@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationProductionQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, parseRegisteredPresentationProposalQuestion, prepareRegisteredPresentationMix, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -216,6 +216,325 @@ async function run(){
  assert(readFailure?.reason.includes('Nenhuma capacidade foi presumida'),'failed source does not return capacity');
  assert(parseRegisteredPresentationStockQuestion('Disponibilidade de 0 da apresentação Bandeja mista')===null,'invalid quantity not inferred');
  assert((await suggestCrmReplyFromContext(context(b01Query+'? Qual o preço?'),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,b01Reader)})).reply===null&&stockReads===previousReads,'mixed live-data request not simplified');
+ // B02: exact sale unit, official tier and stock evidence remain independent.
+ const tiers=[{min_qty:1,max_qty:1,price_brl:35},{min_qty:2,max_qty:10,price_brl:32},{min_qty:11,max_qty:25,price_brl:31},{min_qty:26,max_qty:50,price_brl:30},{min_qty:51,max_qty:100,price_brl:29},{min_qty:101,max_qty:null,price_brl:27.5}].map((t,i)=>({...t,level:i?'atacado_'+i:'varejo'}));
+ const approvedTable={version:1,channel:'whatsapp_direto',approved_on:'2026-11-04',valid_from:'2026-11-04',valid_until:null,unit:'bandeja' as const,prices:tiers};
+ const approvedRow={id:alfajor.id,name:alfajor.name,is_active:true,deleted_at:null,attributes:{crm_direct_whatsapp_price_table:approvedTable}};
+ let pricingReads=0;
+ const b02Reader:AvailabilityReader={...b01Reader,priceRows:async()=>{pricingReads++;return [approvedRow];}};
+ const combinedQuestion='Estoque e preço de 11 da apresentação Bandeja mista';
+ const b02Options={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,b02Reader)};
+ const combined=await suggestCrmReplyFromContext(context(combinedQuestion),b02Options);
+ assert(combined.reply===null&&combined.reason.includes('70 apresentações completas')&&combined.reason.includes('11 bandeja(s) a R$ 31,00')&&combined.reason.includes('R$ 341,00')&&combined.reason.includes('Frete e demais condições não incluídos')&&pricingReads===1,'stock and exact approved tier combined in internal evidence');
+ const insufficientPrice=await prepareRegisteredAvailability('Disponibilidade e preço de 80 da apresentação Bandeja mista',b02Reader);
+ assert(insufficientPrice?.reply===null&&insufficientPrice.reason.includes('faltam 10 apresentações completas')&&insufficientPrice.reason.includes('R$ 2320,00')&&insufficientPrice.reason.includes('não apresentar como oferta disponível'),'insufficient stock is explicit, price not a feasible offer');
+ const wrongUnit=describePresentationPriceReference([approvedRow],alfajor,{...mix,commercial_unit_label:'caixa'},11,[alfajor.id],'2026-12-14');
+ assert(!wrongUnit.includes('R$'),'same factor but different unit is not a price equivalence');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,{...mix,conversion_factor:36},11,[alfajor.id],'2026-12-14').includes('R$'),'different factor never converted');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,mix,11,[alfajor.id,other.id],'2026-12-14').includes('R$'),'cross-product composition not priced by master table');
+ assert(!describePresentationPriceReference([approvedRow,approvedRow],alfajor,mix,11,[alfajor.id],'2026-12-14').includes('R$'),'duplicate price source blocked');
+ assert(!describePresentationPriceReference([{...approvedRow,id:'different'}],alfajor,mix,11,[alfajor.id],'2026-12-14').includes('R$'),'wrong price identity blocked');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,mix,11,[alfajor.id],'2026-11-03').includes('R$'),'future table excluded');
+ const expired={...approvedRow,attributes:{crm_direct_whatsapp_price_table:{...approvedTable,valid_until:'2026-11-30'}}};
+ assert(!describePresentationPriceReference([expired],alfajor,mix,11,[alfajor.id],'2026-12-14').includes('R$'),'expired table excluded');
+ const unavailablePrice=await prepareRegisteredAvailability(combinedQuestion,{...b02Reader,priceRows:async()=>{throw Error('offline')}});
+ assert(unavailablePrice?.reason.includes('70 apresentações completas')&&unavailablePrice.reason.includes('nenhum total calculado'),'stock evidence retained if price read fails');
+ const beforePricing=pricingReads;
+ const missingStock=await prepareRegisteredAvailability(combinedQuestion,{...b02Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(missingStock?.reason.includes('Capacidade completa não confirmada')&&pricingReads===beforePricing,'unresolved stock does not generate a joint calculation');
+ for(const q of ['Estoque e preço de 0 da apresentação Bandeja mista','Estoque e preço de 2,5 da apresentação Bandeja mista','Estoque e preço de 11 da apresentação Bandeja mista com frete','Estoque e preço de 11 da apresentação Bandeja mista? Qual o desconto?'])assert(parseRegisteredPresentationPriceQuestion(q)===null,'mixed or invalid joint inquiry rejected');
+ const priorContext=context(combinedQuestion);
+ const negotiatedContext={...priorContext,messages:[{...priorContext.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...priorContext.messages]};
+ const negotiatedProjection=await suggestCrmReplyFromContext(negotiatedContext,b02Options);
+ assert(negotiatedProjection.reply===null&&negotiatedProjection.reason.includes('referência comercial anterior')&&pricingReads===beforePricing,'previous commercial terms protected');
+ const deniedProjection=await suggestCrmReplyFromContext(context(combinedQuestion),{...b02Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedProjection.reply===null&&pricingReads===beforePricing,'operator decision respected');
+ // B03: reuse the tier optimizer without exceeding the physical capacity.
+ const budgetQuestion='Orçamento de R$ 500 para a apresentação Bandeja mista';
+ const budgetReadsBefore=pricingReads;
+ const budgetProjection=await suggestCrmReplyFromContext(context(budgetQuestion),b02Options);
+ assert(budgetProjection.reply===null&&budgetProjection.reason.includes('16 apresentações completas a R$ 31,00')&&budgetProjection.reason.includes('subtotal R$ 496,00')&&budgetProjection.reason.includes('saldo do orçamento R$ 4,00')&&budgetProjection.reason.includes('70 apresentações completas')&&pricingReads===budgetReadsBefore+1,'budget and physical stock intersect, operator-only evidence');
+ const stockLimited=await prepareRegisteredAvailability('Orçamento de R$ 3000 para a apresentação Bandeja mista',b02Reader);
+ assert(stockLimited?.reason.includes('70 apresentações completas a R$ 29,00')&&stockLimited.reason.includes('subtotal R$ 2030,00')&&stockLimited.reason.includes('saldo do orçamento R$ 970,00'),'quantity bounded by the limiting component, applicable tier repriced');
+ const smallBudget=await prepareRegisteredAvailability('Orçamento de R$ 34,99 para a apresentação Bandeja mista',b02Reader);
+ assert(smallBudget?.reason.includes('Nenhuma apresentação completa cabe simultaneamente'),'insufficient budget does not become an offer');
+ const zeroBudgetStock=await prepareRegisteredAvailability(budgetQuestion,{...b02Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0],{...b01Snapshot.balances[1],quantity:0}]})});
+ assert(zeroBudgetStock?.reason.includes('Nenhuma apresentação completa cabe simultaneamente')&&zeroBudgetStock.reason.includes('0 apresentações completas'),'confirmed zero stock distinct from missing stock');
+ const budgetBeforeMissing=pricingReads;
+ const unknownBudgetStock=await prepareRegisteredAvailability(budgetQuestion,{...b02Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(unknownBudgetStock?.reason.includes('Capacidade completa não confirmada')&&pricingReads===budgetBeforeMissing,'missing component never produces budget alternatives');
+ const offlineBudgetPrice=await prepareRegisteredAvailability(budgetQuestion,{...b02Reader,priceRows:async()=>{throw Error('offline')}});
+ assert(offlineBudgetPrice?.reason.includes('70 apresentações completas')&&offlineBudgetPrice.reason.includes('nenhuma alternativa de orçamento calculada'),'price read failure preserves verified stock evidence');
+ assert(describePresentationBudgetReference([approvedRow],alfajor,{...mix,commercial_unit_label:'caixa'},50000,70,[alfajor.id],'2026-12-14').includes('nenhuma alternativa calculada'),'same factor does not authorize another commercial unit');
+ assert(describePresentationBudgetReference([expired],alfajor,mix,50000,70,[alfajor.id],'2026-12-14').includes('nenhuma alternativa calculada'),'expired table not used for budget');
+ assert(describePresentationBudgetReference([approvedRow,approvedRow],alfajor,mix,50000,70,[alfajor.id],'2026-12-14').includes('nenhuma alternativa calculada'),'duplicate source not used');
+ assert(describePresentationBudgetReference([approvedRow],alfajor,mix,50000,70,[alfajor.id,other.id],'2026-12-14').includes('nenhuma alternativa calculada'),'cross-product composition not priced as master');
+ assert(parseRegisteredPresentationBudgetQuestion('Orçamento de R$ 500,50 para a apresentação Bandeja mista')?.budgetCents===50050,'exact cents parsed');
+ for(const q of ['Orçamento de R$ 0 para a apresentação Bandeja mista','Orçamento de R$ 1.000 para a apresentação Bandeja mista','Orçamento de R$ 500 para a apresentação Bandeja mista com frete','Orçamento de R$ 500 para a apresentação Bandeja mista? E o desconto?'])assert(parseRegisteredPresentationBudgetQuestion(q)===null,'unsupported or mixed budget not simplified');
+ const priorBudget=context(budgetQuestion);
+ const budgetWithTerms={...priorBudget,messages:[{...priorBudget.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...priorBudget.messages]};
+ const negotiatedBudget=await suggestCrmReplyFromContext(budgetWithTerms,b02Options);
+ assert(negotiatedBudget.reply===null&&negotiatedBudget.reason.includes('referência comercial anterior')&&pricingReads===budgetBeforeMissing,'negotiated reference preserved without another price read');
+ const deniedBudget=await suggestCrmReplyFromContext(context(budgetQuestion),{...b02Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedBudget.reply===null&&pricingReads===budgetBeforeMissing,'no-action decision preserved');
+ // B03.2: two explicit presentations consume the same physical stock once.
+ const mixQuestion='Orçamento de R$ 3000 para as apresentações Bandeja mista; Bandeja branca 18';
+ let sharedStockReads=0,sharedVariantReads=0;
+ const sharedReader:AvailabilityReader={...b02Reader,snapshot:async()=>{sharedStockReads++;return b01Snapshot;},variants:async()=>{sharedVariantReads++;return [white,dark];}};
+ const sharedOptions={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,sharedReader)};
+ const shared=await suggestCrmReplyFromContext(context(mixQuestion),sharedOptions);
+ assert(shared.reply===null&&shared.reason.includes('Bandeja mista — 70 a R$ 29,00')&&shared.reason.includes('Bandeja branca 18 — 15 a R$ 29,00')&&shared.reason.includes('Total dos produtos R$ 2465,00')&&shared.reason.includes('saldo do orçamento R$ 535,00')&&shared.reason.includes('consumo 900 de 900')&&shared.reason.includes('consumo 630 de 630')&&shared.reason.includes('quantidade comercial conjunta')&&sharedStockReads===1&&sharedVariantReads===1,'shared physical inventory and combined family tier, no duplicate reads');
+ const balanced=await prepareRegisteredAvailability('Orçamento de R$ 500 para as apresentações Bandeja mista; Bandeja branca 18',sharedReader);
+ assert(balanced?.reason.includes('Bandeja mista — 8 a R$ 31,00')&&balanced.reason.includes('Bandeja branca 18 — 8 a R$ 31,00')&&balanced.reason.includes('Total dos produtos R$ 496,00')&&balanced.reason.includes('consumo 216 de 900'),'balanced tie, same-product aggregated tier');
+ const unitPresentation={...simple,id:'trufa-un',product_id:product.id,variant_id:variant.id,name:'Trufa brigadeiro avulsa',commercial_unit_label:'un',conversion_factor:1};
+ const unitPrices=[140,130,125,120,115,110];
+ const qtyTiers=[[1,20],[21,200],[201,500],[501,1000],[1001,2000],[2001,null]] as const;
+ const trufaTable={...approvedTable,unit:'unit' as const,prices:qtyTiers.map(([min_qty,max_qty],i)=>({min_qty,max_qty,price_brl:unitPrices[i]/100,level:i?'atacado_'+i:'varejo'}))};
+ const trufaRow={...approvedRow,id:product.id,name:product.name,attributes:{crm_direct_whatsapp_price_table:trufaTable}};
+ const trufaStock:AvailabilitySnapshot={balances:[{id:'trufabal',product_id:product.id,variant_id:variant.id,quantity:150,updated_at:'2026-12-11T10:00:00Z'}],demand:[],incidents:[],readAt:'2026-12-11T12:00:00Z'};
+ const distinctReader:AvailabilityReader={...sharedReader,catalog:async()=>[alfajor,product],variants:async id=>id===alfajor.id?[white,dark]:[variant],presentations:async()=>[simple,unitPresentation],snapshot:async id=>id===alfajor.id?b01Snapshot:trufaStock,priceRows:async()=>[approvedRow,trufaRow]};
+ const distinct=await prepareRegisteredAvailability('Orçamento de R$ 100 para as apresentações Bandeja branca 18; Trufa brigadeiro avulsa',distinctReader);
+ assert(distinct?.reason.includes('Bandeja branca 18 — 1 a R$ 35,00')&&distinct.reason.includes('Trufa brigadeiro avulsa — 50 a R$ 1,30')&&distinct.reason.includes('Total dos produtos R$ 100,00')&&distinct.reason.includes('Faixas calculadas separadamente'),'distinct product tables respected');
+ const noMix=await prepareRegisteredAvailability('Orçamento de R$ 30 para as apresentações Bandeja mista; Bandeja branca 18',sharedReader);
+ assert(noMix?.reason.includes('Nenhuma composição com pelo menos uma de cada'),'cannot drop an explicitly requested presentation');
+ const missingShared=await prepareRegisteredAvailability(mixQuestion,{...sharedReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(missingShared?.reason.includes('Capacidade conjunta não confirmada'),'unknown component prevents shared projection');
+ const incidentShared=await prepareRegisteredAvailability(mixQuestion,{...sharedReader,snapshot:async()=>({...b01Snapshot,incidents:[{id:'mix-inc',product_id:alfajor.id,variant_id:dark.id}]})});
+ assert(incidentShared?.reason.includes('Capacidade conjunta não confirmada'),'incident prevents projection');
+ const expiredMix=await prepareRegisteredAvailability(mixQuestion,{...sharedReader,priceRows:async()=>[expired]});
+ assert(expiredMix?.reason.includes('nenhuma composição calculada'),'expired table excluded');
+ const ambiguousMix=await prepareRegisteredAvailability(mixQuestion,{...sharedReader,presentations:async()=>[mix,simple,{...simple,id:'duplicate'}]});
+ assert(ambiguousMix?.reason.includes('não localizada de forma única'),'duplicate presentation name not chosen');
+ const zeroMix=await prepareRegisteredAvailability(mixQuestion,{...sharedReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0],{...b01Snapshot.balances[1],quantity:0}]})});
+ assert(zeroMix?.reason.includes('Nenhuma composição com pelo menos uma de cada'),'confirmed zero differs from unknown');
+ const budgetMixInput=parseRegisteredPresentationMixQuestion('Orçamento de R$ 500,50 para as apresentações Bandeja mista; Bandeja branca 18');
+ assert(budgetMixInput?.budgetCents===50050&&budgetMixInput.names.length===2,'explicit exact mix parsed');
+ for(const q of ['Orçamento de R$ 0 para as apresentações Bandeja mista; Bandeja branca 18','Orçamento de R$ 500 para as apresentações Bandeja mista; Bandeja mista','Orçamento de R$ 500 para as apresentações Bandeja mista; Bandeja branca 18; Outra','Orçamento de R$ 500 para as apresentações Bandeja mista; Bandeja branca 18 com frete'])assert(parseRegisteredPresentationMixQuestion(q)===null,'invalid, ambiguous or mixed request not simplified');
+ const beforeMixNegotiated=sharedStockReads;
+ const mixContext=context(mixQuestion);
+ const negotiatedMix=await suggestCrmReplyFromContext({...mixContext,messages:[{...mixContext.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...mixContext.messages]},sharedOptions);
+ assert(negotiatedMix.reply===null&&negotiatedMix.reason.includes('referência comercial anterior')&&sharedStockReads===beforeMixNegotiated,'previous negotiated terms preserved');
+ const deniedMix=await suggestCrmReplyFromContext(mixContext,{...sharedOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedMix.reply===null&&sharedStockReads===beforeMixNegotiated,'operator decision preserved');
+ assert((await prepareRegisteredPresentationMix({names:['Bandeja mista','Bandeja mista'],budgetCents:50000},sharedReader)).reason.includes('nenhuma composição calculada'),'duplicate direct request rejected');
+ // B04: existing OP schedule is not current stock or a delivery promise.
+ const plannedItem=(variant_id:string,planned_quantity:number)=>({product_id:alfajor.id,variant_id,planned_quantity});
+ const b04Orders=[
+   {id:'scheduled-op',product_id:alfajor.id,variant_id:white.id,target_quantity:380,status:'producao',physical_flow_mode:'production_facts',scheduled_date:'2099-12-31',items:[plannedItem(white.id,200),plannedItem(dark.id,180)],facts:[{product_id:alfajor.id,variant_id:white.id,quantity:20,status:'confirmed'},{product_id:alfajor.id,variant_id:dark.id,quantity:10,status:'reversed'}]},
+   {id:'overdue-op',product_id:alfajor.id,variant_id:dark.id,target_quantity:900,status:'aberto',physical_flow_mode:'production_facts',scheduled_date:'2000-01-01',items:[plannedItem(dark.id,900)],facts:[]},
+   {id:'undated-op',product_id:alfajor.id,variant_id:dark.id,target_quantity:450,status:'aberto',physical_flow_mode:'production_facts',scheduled_date:null,items:[plannedItem(dark.id,450)],facts:[]}
+ ];
+ const b04Plan={orders:b04Orders,componentCount:2,readAt:'2026-12-11T12:00:00Z'};
+ let b04ProductionReads=0;
+ const b04Reader:AvailabilityReader={...b01Reader,production:async()=>{b04ProductionReads++;return b04Plan;}};
+ const b04Question='Produção programada de 100 da apresentação Bandeja mista';
+ const b04Options={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,b04Reader)};
+ const planned=await suggestCrmReplyFromContext(context(b04Question),b04Options);
+ assert(planned.reply===null&&planned.reason.includes('Capacidade atual: 70 apresentações completas')&&planned.reason.includes('Capacidade teórica com produção de data vigente: 90 apresentações completas')&&planned.reason.includes('Ainda faltariam 10 apresentações completas')&&planned.reason.includes('vencida 900 un.')&&planned.reason.includes('sem data 450 un.')&&planned.reason.includes('produção restante com data vigente 180 un.')&&planned.reason.includes('Programação não é estoque')&&b04ProductionReads===2,'canonical remainder only, limiting component, current vs projected stock, no outbound draft');
+ const covered=await prepareRegisteredAvailability('Produção programada de 90 da apresentação Bandeja mista',b04Reader);
+ assert(covered?.reason.includes('O cenário programado comportaria a solicitação')&&covered.reason.includes('prazo de entrega'),'projection remains hypothetical at exact boundary');
+ const noScheduled=await prepareRegisteredAvailability(b04Question,{...b04Reader,production:async()=>({...b04Plan,orders:[]})});
+ assert(noScheduled?.reason.includes('Capacidade teórica com produção de data vigente: 70 apresentações completas')&&noScheduled.reason.includes('Ainda faltariam 30'),'observed empty plan distinct from unavailable plan');
+ const negativeStock=await prepareRegisteredAvailability(b04Question,{...b04Reader,snapshot:async()=>({...b01Snapshot,balances:[{...b01Snapshot.balances[0],quantity:0},b01Snapshot.balances[1]]})});
+ assert(negativeStock?.reason.includes('saldo projetado após demanda 160 un.')&&negativeStock.reason.includes('Capacidade teórica com produção de data vigente: 17 apresentações completas'),'negative planning balance must be offset before future supply');
+ const unknownPlan=await prepareRegisteredAvailability(b04Question,{...b04Reader,production:async(_p,v)=>v===dark.id?{...b04Plan,orders:[{...b04Orders[0],physical_flow_mode:'legacy'}]}:b04Plan});
+ assert(unknownPlan?.reason.includes('Capacidade futura não confirmada')&&!unknownPlan.reason.includes('Capacidade teórica com produção de data vigente:'),'unreconciled relevant OP blocks joint projection');
+ const failedPlan=await prepareRegisteredAvailability(b04Question,{...b04Reader,production:async()=>{throw Error('offline')}});
+ assert(failedPlan?.reason.includes('Capacidade futura não confirmada')&&failedPlan.reason.includes('70 apresentações completas'),'stock evidence survives production reader failure');
+ const absentPlan=await prepareRegisteredAvailability(b04Question,b01Reader);
+ assert(absentPlan?.reason.includes('Programação oficial indisponível'),'missing plan reader is not zero production');
+ const beforeB04Unknown=b04ProductionReads;
+ const unknownB04Stock=await prepareRegisteredAvailability(b04Question,{...b04Reader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(unknownB04Stock?.reason.includes('Capacidade completa não confirmada')&&b04ProductionReads===beforeB04Unknown,'unknown stock prevents future projection');
+ const incidentB04=await prepareRegisteredAvailability(b04Question,{...b04Reader,snapshot:async()=>({...b01Snapshot,incidents:[{id:'b04-incident',product_id:alfajor.id,variant_id:dark.id}]})});
+ assert(incidentB04?.reason.includes('Capacidade completa não confirmada')&&b04ProductionReads===beforeB04Unknown,'open shortage incident prevents future projection');
+ assert(parseRegisteredPresentationProductionQuestion(b04Question)?.quantity===100,'explicit presentation and integer quantity parsed');
+ for(const q of ['Produção programada de 0 da apresentação Bandeja mista','Produção programada de 2,5 da apresentação Bandeja mista','Produção programada de 100 da apresentação Bandeja mista até amanhã','Produção programada de 100 da apresentação Bandeja mista? Qual o preço?'])assert(parseRegisteredPresentationProductionQuestion(q)===null,'mixed or invalid request not simplified');
+ const invalidB04=await prepareRegisteredAvailability('Produção programada de 0 da apresentação Bandeja mista',b04Reader);
+ assert(invalidB04?.reason.includes('Nenhuma projeção presumida')&&b04ProductionReads===beforeB04Unknown,'invalid presentation quantity no unit fallback');
+ const deniedB04=await suggestCrmReplyFromContext(context(b04Question),{...b04Options,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedB04.reply===null&&b04ProductionReads===beforeB04Unknown,'decision not to reply remains sovereign');
+ // B04.2: same optimizer, two independent scenarios, one production read per physical identity.
+ const futureMixQuestion='Orçamento com produção programada de R$ 3000 para as apresentações Bandeja mista; Bandeja branca 18';
+ let futureMixReads=0;
+ const futureMixReader:AvailabilityReader={...sharedReader,production:async()=>{futureMixReads++;return b04Plan;}};
+ const futureMixOptions={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,futureMixReader)};
+ const projectedMix=await suggestCrmReplyFromContext(context(futureMixQuestion),futureMixOptions);
+ const [actualMix,programmedMix]=projectedMix.reason.split(' | Cenário futuro (produção programada, sem garantia): ');
+ assert(projectedMix.reply===null&&actualMix.includes('Cenário atual')&&actualMix.includes('Total dos produtos R$ 2465,00')&&programmedMix?.includes('Bandeja mista — 90 a R$ 27,50')&&programmedMix.includes('Bandeja branca 18 — 15 a R$ 27,50')&&programmedMix.includes('Total dos produtos R$ 2887,50')&&programmedMix.includes('saldo do orçamento R$ 112,50')&&programmedMix.includes('consumo 1080 de 1080')&&programmedMix.includes('consumo 810 de 810')&&futureMixReads===2,'current and projected scenarios, shared production counted once and combined tier recalculated');
+ assert(actualMix.includes('vencida 900 un.')&&actualMix.includes('sem data 450 un.')&&programmedMix.includes('preços vigentes na leitura de hoje'),'overdue and undated separated; no future price guarantee');
+ const emptyFuture=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,production:async()=>({...b04Plan,orders:[]})});
+ assert(emptyFuture?.reason.split('Total dos produtos R$ 2465,00').length===3,'empty observed plan preserves current composition');
+ const noFuture=await prepareRegisteredAvailability(futureMixQuestion,sharedReader);
+ assert(noFuture?.reason.includes('Total dos produtos R$ 2465,00')&&noFuture.reason.includes('Programação oficial indisponível')&&!noFuture.reason.includes('Cenário futuro (produção programada, sem garantia):'),'unavailable plan distinct from observed empty plan');
+ const unknownFuture=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,production:async(_p,v)=>{if(v===dark.id)throw Error('offline');return b04Plan;}});
+ assert(unknownFuture?.reason.includes('Total dos produtos R$ 2465,00')&&unknownFuture.reason.includes('Cenário futuro não calculado')&&!unknownFuture.reason.includes('R$ 2887,50'),'partial production read preserves current scenario without future projection');
+ const deficitFuture=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,snapshot:async()=>({...b01Snapshot,balances:[{...b01Snapshot.balances[0],quantity:0},b01Snapshot.balances[1]]})});
+ assert(deficitFuture?.reason.includes('Nenhuma composição com pelo menos uma de cada')&&deficitFuture.reason.includes('saldo projetado 160 un.')&&deficitFuture.reason.includes('Bandeja mista — 15 a R$ 31,00')&&deficitFuture.reason.includes('Bandeja branca 18 — 1 a R$ 31,00'),'future supply first covers existing negative balance');
+ const beforeFutureGuard=futureMixReads;
+ const unknownFutureStock=await prepareRegisteredAvailability(futureMixQuestion,{...futureMixReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(unknownFutureStock?.reason.includes('Capacidade conjunta não confirmada')&&futureMixReads===beforeFutureGuard,'unknown current stock blocks both scenarios');
+ const invalidFutureMix=await prepareRegisteredAvailability('Orçamento com produção programada de R$ 0 para as apresentações Bandeja mista; Bandeja branca 18',futureMixReader);
+ assert(invalidFutureMix?.reason.includes('nenhuma projeção presumida')&&futureMixReads===beforeFutureGuard,'invalid explicit mix never falls back to unit availability');
+ assert(parseRegisteredPresentationMixQuestion(futureMixQuestion)?.includeProduction===true&&!parseRegisteredPresentationMixQuestion(mixQuestion)?.includeProduction,'production must be explicitly requested');
+ for(const q of [futureMixQuestion+' com frete',futureMixQuestion+'; Outra','Orçamento com produção programada de R$ 3000 para as apresentações Bandeja mista; Bandeja mista'])assert(parseRegisteredPresentationMixQuestion(q)===null,'mixed or invalid request not simplified');
+ const futureMixContext=context(futureMixQuestion);
+ const priorFutureMix=await suggestCrmReplyFromContext({...futureMixContext,messages:[{...futureMixContext.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...futureMixContext.messages]},futureMixOptions);
+ assert(priorFutureMix.reply===null&&priorFutureMix.reason.includes('referência comercial anterior')&&futureMixReads===beforeFutureGuard,'previous negotiated terms preserved');
+ const deniedFutureMix=await suggestCrmReplyFromContext(futureMixContext,{...futureMixOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedFutureMix.reply===null&&futureMixReads===beforeFutureGuard,'operator decision preserved');
+ const distinctFuture=await prepareRegisteredAvailability('Orçamento com produção programada de R$ 100 para as apresentações Bandeja branca 18; Trufa brigadeiro avulsa',{
+   ...distinctReader,
+   snapshot:async id=>id===alfajor.id?b01Snapshot:{...trufaStock,balances:[{...trufaStock.balances[0],quantity:20}]},
+   production:async id=>id===alfajor.id?{...b04Plan,orders:[]}:{...b04Plan,orders:[{id:'trufa-future',product_id:product.id,variant_id:variant.id,target_quantity:30,status:'aberto',physical_flow_mode:'production_facts',scheduled_date:'2099-12-31',items:[{product_id:product.id,variant_id:variant.id,planned_quantity:30}],facts:[]}]}
+ });
+ const distinctFutureText=distinctFuture?.reason.split(' | Cenário futuro (produção programada, sem garantia): ')[1];
+ assert(distinctFutureText?.includes('Bandeja branca 18 — 1 a R$ 35,00')&&distinctFutureText.includes('Trufa brigadeiro avulsa — 50 a R$ 1,30')&&distinctFutureText.includes('Total dos produtos R$ 100,00')&&distinctFutureText.includes('Faixas calculadas separadamente'),'future mix of distinct families retains independent pricing tables');
+ const ordinaryMix=await prepareRegisteredAvailability(mixQuestion,futureMixReader);
+ assert(ordinaryMix?.reason.includes('Total dos produtos R$ 2465,00')&&!ordinaryMix.reason.includes('Cenário futuro')&&futureMixReads===beforeFutureGuard,'ordinary budget does not read production');
+ // B05.1: organized internal draft only when current stock and official unit price reconcile.
+ const draftQuestion='Proposta de 11 da apresentação Bandeja mista';
+ let proposalPriceReads=0,proposalProductionReads=0;
+ const proposalReader:AvailabilityReader={...b02Reader,priceRows:async()=>{proposalPriceReads++;return [approvedRow];},production:async()=>{proposalProductionReads++;return b04Plan;}};
+ const proposalOptions={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,proposalReader)};
+ const draft=await suggestCrmReplyFromContext(context(draftQuestion),proposalOptions);
+ assert(draft.reply===null&&draft.reason.startsWith('RASCUNHO DE PROPOSTA — REVISÃO DO OPERADOR')&&draft.reason.includes('Quantidade comercial: 11')&&draft.reason.includes('Preço por apresentação: R$ 31,00')&&draft.reason.includes('Subtotal dos produtos: R$ 341,00')&&draft.reason.includes('Chocolate Branco: 99 un.')&&draft.reason.includes('Chocolate Meio Amargo: 99 un.')&&draft.reason.includes('total final não calculado')&&draft.reason.includes('CONFERÊNCIA INTERNA')&&proposalPriceReads===1&&proposalProductionReads===0,'draft from current reconciled evidence, no send or future stock');
+ const insufficientDraft=await prepareRegisteredAvailability('Proposta de 80 da apresentação Bandeja mista',proposalReader);
+ assert(insufficientDraft?.reason.includes('Saldo registrado insuficiente')&&!insufficientDraft.reason.includes('RASCUNHO DE PROPOSTA')&&proposalPriceReads===1,'stock insufficiency blocks proposal');
+ const missingDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(missingDraft?.reason.includes('Capacidade completa não confirmada')&&!missingDraft.reason.includes('RASCUNHO DE PROPOSTA')&&proposalPriceReads===1,'unknown component blocks draft');
+ const expiredDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,priceRows:async()=>[expired]});
+ assert(expiredDraft?.reason.includes('Tabela vigente ou unidade comercial não reconciliada')&&!expiredDraft.reason.includes('RASCUNHO DE PROPOSTA'),'expired price blocks draft');
+ const offlineDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,priceRows:async()=>{throw Error('offline')}});
+ assert(offlineDraft?.reason.includes('nenhum rascunho de proposta preparado')&&!offlineDraft.reason.includes('RASCUNHO DE PROPOSTA'),'failed price blocks draft');
+ const ambiguousDraft=await prepareRegisteredAvailability(draftQuestion,{...proposalReader,presentations:async()=>[mix,{...mix,id:'duplicate'}]});
+ assert(ambiguousDraft?.reason.includes('ambíguo')&&proposalPriceReads===1,'ambiguous presentation blocks draft');
+ const previousDraft=context(draftQuestion);
+ const negotiatedDraft=await suggestCrmReplyFromContext({...previousDraft,messages:[{...previousDraft.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...previousDraft.messages]},proposalOptions);
+ assert(negotiatedDraft.reply===null&&negotiatedDraft.reason.includes('referência comercial anterior')&&proposalPriceReads===1,'previous negotiated terms preserved');
+ const deniedDraft=await suggestCrmReplyFromContext(context(draftQuestion),{...proposalOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedDraft.reply===null&&proposalPriceReads===1,'decision preserved');
+ assert(parseRegisteredPresentationProposalQuestion(draftQuestion)?.quantity===11,'explicit quantity and presentation');
+ for(const q of ['Proposta de 0 da apresentação Bandeja mista','Proposta de 2,5 da apresentação Bandeja mista',draftQuestion+' com frete',draftQuestion+' para entrega amanhã'])assert(parseRegisteredPresentationProposalQuestion(q)===null,'invalid or mixed proposal request rejected');
+ // B05.2: proposal uses current-stock optimized quantities, never future production.
+ const composedDraftQuestion='Proposta com orçamento de R$ 3000 para as apresentações Bandeja mista; Bandeja branca 18';
+ let composedDraftStockReads=0,composedDraftProductionReads=0;
+ const composedDraftReader:AvailabilityReader={...sharedReader,snapshot:async()=>{composedDraftStockReads++;return b01Snapshot;},production:async()=>{composedDraftProductionReads++;return b04Plan;}};
+ const composedDraftOptions={...options,localOnly:true,availabilityLookup:(q:string)=>prepareRegisteredAvailability(q,composedDraftReader)};
+ const composedDraft=await suggestCrmReplyFromContext(context(composedDraftQuestion),composedDraftOptions);
+ assert(composedDraft.reply===null&&composedDraft.reason.startsWith('RASCUNHO DE PROPOSTA COMPOSTA — REVISÃO DO OPERADOR')&&composedDraft.reason.includes('Quantidade comercial: 70')&&composedDraft.reason.includes('Quantidade comercial: 15')&&composedDraft.reason.includes('Subtotal da linha: R$ 2030,00')&&composedDraft.reason.includes('Subtotal da linha: R$ 435,00')&&composedDraft.reason.includes('Subtotal dos produtos: R$ 2465,00')&&composedDraft.reason.includes('Saldo do orçamento: R$ 535,00')&&composedDraft.reason.includes('consumo 900 de 900')&&composedDraft.reason.includes('consumo 630 de 630')&&composedDraft.reason.includes('total final não calculado')&&composedDraftStockReads===1&&composedDraftProductionReads===0,'internal draft retains exact optimization, shared stock, no production or send');
+ const composedDistinct=await prepareRegisteredAvailability('Proposta com orçamento de R$ 100 para as apresentações Bandeja branca 18; Trufa brigadeiro avulsa',distinctReader);
+ assert(composedDistinct?.reason.includes('RASCUNHO DE PROPOSTA COMPOSTA')&&composedDistinct.reason.includes('Subtotal da linha: R$ 35,00')&&composedDistinct.reason.includes('Subtotal da linha: R$ 65,00')&&composedDistinct.reason.includes('Subtotal dos produtos: R$ 100,00')&&composedDistinct.reason.includes('Faixas calculadas separadamente'),'distinct products preserve own official prices');
+ const composedTooSmall=await prepareRegisteredAvailability('Proposta com orçamento de R$ 30 para as apresentações Bandeja mista; Bandeja branca 18',composedDraftReader);
+ assert(composedTooSmall?.reason.includes('Nenhuma composição')&&!composedTooSmall.reason.includes('RASCUNHO DE PROPOSTA'),'cannot omit one requested item');
+ const composedMissing=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0]]})});
+ assert(composedMissing?.reason.includes('Capacidade conjunta não confirmada')&&!composedMissing.reason.includes('RASCUNHO DE PROPOSTA'),'unknown stock blocks draft');
+ const composedExpired=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,priceRows:async()=>[expired]});
+ assert(composedExpired?.reason.includes('nenhuma composição calculada')&&!composedExpired.reason.includes('RASCUNHO DE PROPOSTA'),'expired table blocks proposal');
+ const composedOffline=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,priceRows:async()=>{throw Error('offline')}});
+ assert(composedOffline?.reason.includes('nenhuma composição calculada')&&!composedOffline.reason.includes('RASCUNHO DE PROPOSTA'),'failed source blocks proposal');
+ const composedAmbiguous=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,presentations:async()=>[mix,simple,{...simple,id:'duplicate'}]});
+ assert(composedAmbiguous?.reason.includes('não localizada de forma única'),'ambiguous identity blocks proposal');
+ const composedNoFuture=await prepareRegisteredAvailability(composedDraftQuestion,{...composedDraftReader,snapshot:async()=>({...b01Snapshot,balances:[b01Snapshot.balances[0],{...b01Snapshot.balances[1],quantity:0}]})});
+ assert(composedNoFuture?.reason.includes('Nenhuma composição')&&!composedNoFuture.reason.includes('RASCUNHO DE PROPOSTA')&&composedDraftProductionReads===0,'future production cannot rescue a current draft');
+ const beforeComposedGuard=composedDraftStockReads;
+ const composedContext=context(composedDraftQuestion);
+ const composedNegotiated=await suggestCrmReplyFromContext({...composedContext,messages:[{...composedContext.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...composedContext.messages]},composedDraftOptions);
+ assert(composedNegotiated.reply===null&&composedNegotiated.reason.includes('referência comercial anterior')&&composedDraftStockReads===beforeComposedGuard,'negotiated terms not overwritten');
+ const composedDenied=await suggestCrmReplyFromContext(composedContext,{...composedDraftOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(composedDenied.reply===null&&composedDraftStockReads===beforeComposedGuard,'operator decision preserved');
+ assert(parseRegisteredPresentationMixQuestion(composedDraftQuestion)?.prepareProposal===true&&!parseRegisteredPresentationMixQuestion(mixQuestion)?.prepareProposal,'draft explicitly requested');
+ for(const q of [composedDraftQuestion+' com frete',composedDraftQuestion+' com produção programada',composedDraftQuestion+'; Outra','Proposta com orçamento de R$ 0 para as apresentações Bandeja mista; Bandeja branca 18'])assert(parseRegisteredPresentationMixQuestion(q)===null,'invalid or mixed request not simplified');
+ assert(!(await prepareRegisteredPresentationMix({names:['Bandeja mista','Bandeja branca 18'],budgetCents:300000,prepareProposal:true,includeProduction:true},composedDraftReader)).reason.includes('RASCUNHO DE PROPOSTA'),'mutually exclusive future and draft modes');
+ // B06: independent exhaustive oracle for the same-product mix and its draft.
+ // No use of the production optimizer or its candidate helper to compute expectations.
+ const oraclePrice=(n:number)=>n===1?3500:n<=10?3200:n<=25?3100:n<=50?3000:n<=100?2900:2750;
+ const oracleMoney=(c:number)=>'R$ '+(c/100).toFixed(2).replace('.',',');
+ const scenarios=[
+   [0,630,300000],[900,0,300000],[27,9,6399],[27,9,6400],
+   [36,18,9600],[90,45,15999],[90,45,16000],[180,180,31999],
+   [270,180,34100],[450,270,50000],[900,630,246499],[900,630,246500],
+   [900,630,300000],[1080,810,288750],[1800,1800,277750],
+ ] as const;
+ for(const [w,d,budget] of scenarios){
+   let oracle:{a:number;b:number;p:number;total:number}|null=null;
+   for(let a=1;a<=Math.floor(Math.min(w,d)/9);a++){
+     for(let b=1;b<=Math.floor(w/18);b++){
+       if(a*9+b*18>w||a*9>d)continue;
+       const p=oraclePrice(a+b),total=(a+b)*p;
+       if(total>budget)continue;
+       if(!oracle||a+b>oracle.a+oracle.b||a+b===oracle.a+oracle.b&&(Math.min(a,b)>Math.min(oracle.a,oracle.b)||Math.min(a,b)===Math.min(oracle.a,oracle.b)&&total>oracle.total))oracle={a,b,p,total};
+     }
+   }
+   let stockReadsB06=0,productionReadsB06=0;
+   const r:AvailabilityReader={...sharedReader,
+     snapshot:async()=>{stockReadsB06++;return {...b01Snapshot,balances:[{...b01Snapshot.balances[0],quantity:w+20},{...b01Snapshot.balances[1],quantity:d+20}]};},
+     production:async()=>{productionReadsB06++;throw Error('not allowed in current scenario');}
+   };
+   const request={names:['Bandeja mista','Bandeja branca 18'] as [string,string],budgetCents:budget};
+   const calculation=await prepareRegisteredPresentationMix(request,r);
+   const draftCheck=await prepareRegisteredPresentationMix({...request,prepareProposal:true},r);
+   const label='B06 independent oracle '+w+'/'+d+'/'+budget;
+   assert(calculation.reply===null&&draftCheck.reply===null&&stockReadsB06===2&&productionReadsB06===0,label+' internal-only, one snapshot per consultation, no future supply');
+   if(!oracle){
+     assert(calculation.reason.includes('Nenhuma composição')&&draftCheck.reason.includes('Nenhuma composição')&&!draftCheck.reason.includes('RASCUNHO DE PROPOSTA'),label+' no feasible mix');
+     continue;
+   }
+   assert(calculation.reason.includes('Bandeja mista — '+oracle.a+' a '+oracleMoney(oracle.p))&&calculation.reason.includes('Bandeja branca 18 — '+oracle.b+' a '+oracleMoney(oracle.p))&&calculation.reason.includes('Total dos produtos '+oracleMoney(oracle.total)),label+' exact maximum with independent enumeration and tie criterion');
+   assert(draftCheck.reason.startsWith('RASCUNHO DE PROPOSTA COMPOSTA')&&draftCheck.reason.includes('Quantidade comercial: '+oracle.a+'\n')&&draftCheck.reason.includes('Quantidade comercial: '+oracle.b+'\n')&&draftCheck.reason.includes('Subtotal dos produtos: '+oracleMoney(oracle.total))&&draftCheck.reason.includes('Saldo do orçamento: '+oracleMoney(budget-oracle.total))&&draftCheck.reason.includes('consumo '+(oracle.a*9+oracle.b*18)+' de '+w)&&draftCheck.reason.includes('consumo '+oracle.a*9+' de '+d),label+' proposal agrees with independent total and physical consumption');
+ }
+ // B06 coverage: actual catalogue duplicate-name shape, resolved by exact variant.
+ const namedWhite={...simple,id:'named-w',name:'Bandeja com 18'};
+ const namedDark={...simple,id:'named-d',name:'Bandeja com 18',variant_id:dark.id};
+ let identityReads=0;
+ const namedReader:AvailabilityReader={...b02Reader,presentations:async()=>[namedWhite,namedDark,mix],snapshot:async()=>{identityReads++;return b01Snapshot;}};
+ const ambiguousName=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18',namedReader);
+ assert(ambiguousName?.reason.includes('ambíguo')&&ambiguousName.reason.includes('Bandeja com 18 — Chocolate Branco')&&ambiguousName.reason.includes('Bandeja com 18 — Chocolate Meio Amargo')&&identityReads===0,'show exact registered choices without guessing stock');
+ const namedQuery='Estoque e preço de 11 da apresentação Bandeja com 18 — Chocolate Branco';
+ const namedResult=await suggestCrmReplyFromContext(context(namedQuery),{...options,localOnly:true,availabilityLookup:q=>prepareRegisteredAvailability(q,namedReader)});
+ assert(namedResult.reply===null&&namedResult.reason.includes('50 apresentações completas')&&namedResult.reason.includes('R$ 341,00')&&identityReads===1,'qualified actual catalogue shape reaches official table');
+ const namedDarkResult=await prepareRegisteredAvailability('Proposta de 11 da apresentação Bandeja com 18 - Chocolate Meio Amargo',namedReader);
+ assert(namedDarkResult?.reason.startsWith('RASCUNHO DE PROPOSTA')&&namedDarkResult.reason.includes('Subtotal dos produtos: R$ 341,00')&&namedDarkResult.reason.includes('Chocolate Meio Amargo: 198 un.')&&identityReads===2,'dark variant has independent physical quantity and official price');
+ const namedMix=await prepareRegisteredAvailability('Proposta com orçamento de R$ 500 para as apresentações Bandeja com 18 — Chocolate Branco; Bandeja com 18 — Chocolate Meio Amargo',namedReader);
+ assert(namedMix?.reason.startsWith('RASCUNHO DE PROPOSTA COMPOSTA')&&namedMix.reason.includes('Subtotal dos produtos: R$ 496,00')&&namedMix.reason.includes('consumo 144 de 900')&&namedMix.reason.includes('consumo 144 de 630')&&identityReads===3,'qualified names also resolve in shared-stock proposal');
+ const namedUnknown=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18 — Chocolate Rosado',namedReader);
+ assert(namedUnknown?.reason.includes('não localizada')&&identityReads===3,'unknown qualifier never silently selects');
+ const namedInactive=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18 — Chocolate Meio Amargo',{...namedReader,variants:async()=>[white,{...dark,is_active:false}]});
+ assert(namedInactive?.reason.includes('não localizada')&&identityReads===3,'inactive qualifier not offered');
+ const namedCollision=await prepareRegisteredAvailability('Estoque da apresentação Bandeja com 18 — Chocolate Branco',{...namedReader,presentations:async()=>[namedWhite,namedDark,{...namedWhite,id:'collision',name:'Bandeja com 18 — Chocolate Branco'}]});
+ assert(namedCollision?.reason.includes('ambíguo')&&identityReads===3,'literal name and qualified alias collision remain ambiguous');
+ const namedSameId=await prepareRegisteredPresentationMix({names:['Bandeja com 18 — Chocolate Branco','Bandeja com 18 — '+alfajor.name+' — Chocolate Branco'],budgetCents:50000},namedReader);
+ assert(namedSameId.reason.includes('nenhuma composição calculada')&&identityReads===3,'two labels for the same presentation cannot form a mix');
+ const displayA={...simple,id:'display-a',name:'Display com 20',variant_id:null,commercial_unit_label:'display',conversion_factor:20};
+ const displayProduct={...alfajor,id:'display-product',name:'Pé de Moça Artesanal 35g',variation_mode:'sem_variacao' as const};
+ const displayB={...displayA,id:'display-b',product_id:displayProduct.id};
+ const displayStock:AvailabilitySnapshot={balances:[{id:'display-stock',product_id:displayProduct.id,variant_id:null,quantity:100,updated_at:'2026-12-11T10:00:00Z'}],demand:[],incidents:[],readAt:'2026-12-11T12:00:00Z'};
+ const displayReader:AvailabilityReader={...namedReader,catalog:async()=>[alfajor,displayProduct],variants:async id=>id===alfajor.id?[white,dark]:[],presentations:async()=>[displayA,displayB],snapshot:async id=>{assert(id===displayProduct.id,'qualified product selected');return displayStock;}};
+ const namedDisplay=await prepareRegisteredAvailability('Estoque da apresentação Display com 20 — Pé de Moça Artesanal 35g',displayReader);
+ assert(namedDisplay?.reason.includes('5 apresentações completas'),'duplicate presentation name can be qualified by exact product without price conversion');
+ // Authorized commercial equivalents: preserve whole packs and base-tier counts.
+ const kit36={...simple,id:'authorized-kit36',name:'Alfajor 60g — Branco 36',commercial_unit_label:'kit',conversion_factor:36};
+ const equivalentReader:AvailabilityReader={...b02Reader,presentations:async()=>[kit36,mix]};
+ const kitPrice=await prepareRegisteredAvailability('Estoque e preço de 6 da apresentação Alfajor 60g — Branco 36',equivalentReader);
+ assert(kitPrice?.reason.includes('6 apresentação(ões) a R$ 62,00')&&kitPrice.reason.includes('12 bandejas equivalentes')&&kitPrice.reason.includes('R$ 372,00'),'kit price uses the 12-tray tier, not six packs');
+ const kitBudget=await prepareRegisteredAvailability('Orçamento de R$ 372 para a apresentação Alfajor 60g — Branco 36',equivalentReader);
+ assert(kitBudget?.reason.includes('6 apresentações completas a R$ 62,00')&&kitBudget.reason.includes('subtotal R$ 372,00'),'whole packs with base tier');
+ const kitDraft=await prepareRegisteredAvailability('Proposta de 6 da apresentação Alfajor 60g — Branco 36',equivalentReader);
+ assert(kitDraft?.reason.includes('Preço por apresentação: R$ 62,00')&&kitDraft.reason.includes('Subtotal dos produtos: R$ 372,00')&&kitDraft.reason.includes('Chocolate Branco: 216 un.'),'draft preserves physical and commercial quantity');
+ const weightedMixQuestion='Proposta com orçamento de R$ 341 para as apresentações Alfajor 60g — Branco 36; Bandeja mista';
+ const weightedMix=await prepareRegisteredAvailability(weightedMixQuestion,equivalentReader);
+ assert(weightedMix?.reason.includes('Quantidade comercial: 1\n')&&weightedMix.reason.includes('Quantidade comercial: 9\n')&&weightedMix.reason.includes('Subtotal da linha: R$ 62,00')&&weightedMix.reason.includes('Subtotal da linha: R$ 279,00')&&weightedMix.reason.includes('Subtotal dos produtos: R$ 341,00')&&weightedMix.reason.includes('Quantidade equivalente para faixa item 1: 11; item 2: 11'),'same master mixed packs share weighted tier');
+ const weightedBoundary=await prepareRegisteredAvailability(weightedMixQuestion.replace('341','340,99'),equivalentReader);
+ assert(weightedBoundary?.reason.includes('Subtotal dos produtos: R$ 320,00')&&weightedBoundary.reason.includes('Quantidade comercial: 8\n'),'one cent below tier boundary');
+ const kit30={...unitPresentation,id:'authorized-kit30',name:'Trufa brigadeiro kit 30',commercial_unit_label:'kit',conversion_factor:30};
+ const equivalentTrufaReader:AvailabilityReader={...distinctReader,presentations:async()=>[kit36,kit30,unitPresentation]};
+ const trufaKit=await prepareRegisteredAvailability('Proposta de 2 da apresentação Trufa brigadeiro kit 30',equivalentTrufaReader);
+ assert(trufaKit?.reason.includes('Preço por apresentação: R$ 39,00')&&trufaKit.reason.includes('Subtotal dos produtos: R$ 78,00'),'unit table correctly applies to whole kit');
+ const differentPackMix=await prepareRegisteredAvailability('Proposta com orçamento de R$ 150 para as apresentações Alfajor 60g — Branco 36; Trufa brigadeiro kit 30',equivalentTrufaReader);
+ assert(differentPackMix?.reason.includes('Subtotal da linha: R$ 64,00')&&differentPackMix.reason.includes('Subtotal da linha: R$ 78,00')&&differentPackMix.reason.includes('Subtotal dos produtos: R$ 142,00'),'distinct families use independent weighted tiers');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,{...kit36,conversion_factor:6},1,[alfajor.id],'2026-12-14').includes('R$'),'non-equivalent tasting pack remains unpriced');
+ assert(!describePresentationPriceReference([approvedRow],alfajor,kit36,1,[other.id],'2026-12-14').includes('R$'),'unapproved cross-master composition not priced');
+ assert(!describePresentationPriceReference([expired],alfajor,kit36,1,[alfajor.id],'2026-12-14').includes('R$'),'expired table not revived by equivalence');
  console.log('registeredAvailability.test: OK');
 }
 run();

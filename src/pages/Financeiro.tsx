@@ -37,7 +37,6 @@ import { MarketplaceSettlementDialog } from '@/components/financial/MarketplaceS
 import { useIsMobile } from '@/hooks/use-mobile';
 export default function Financeiro() {
   const [params] = useSearchParams();
-  // Candidate preview only. Never interpret a query parameter as a data permission.
   return params.get('central') === '1' ? <FinancialContextCentral /> : <BusinessFinanceiro />;
 }
 
@@ -126,22 +125,40 @@ function BusinessFinanceiro() {
       <MobileHeader title="Financeiro" showBack />
 
       <div className="container mx-auto p-4 space-y-4">
-        <Button variant="outline" className="w-full justify-start" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
+        <header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 md:p-4" aria-label="Início do Financeiro">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold">Financeiro — visão executiva</h1>
+            <p className="text-sm text-muted-foreground">Operações, compromissos e análise financeira com fontes distintas.</p>
+            <p className="mt-1 text-xs font-medium text-muted-foreground">Financeiro empresarial atual · outros contextos ainda não habilitados</p>
+          </div>
+          <Button variant="outline" className="min-h-11" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
+        </header>
         {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={() => {fetchEntries();fetchAccounts();}}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
-        <CreditCardsManagement/>
-        <BankAccountsManagement/>
-        <Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
+
         {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
-        <section aria-label="Operações rápidas" className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('receber')}><TrendingUp className="h-5 w-5 text-emerald-600" /> Nova conta a receber</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('pagar')}><TrendingDown className="h-5 w-5 text-red-500" /> Nova conta a pagar</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => openQuickAction('contas')}><ArrowRightLeft className="h-5 w-5 text-blue-600" /> Transferir</Button>
+        <section aria-label="Operações rápidas" className="space-y-2">
+          <h2 className="text-sm font-semibold">Operações do dia a dia</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('receber')}><TrendingUp className="h-5 w-5 text-emerald-600" /> Receber · nova conta</Button>
+            <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('pagar')}><TrendingDown className="h-5 w-5 text-red-500" /> Pagar · nova conta</Button>
+            <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('contas')}><ArrowRightLeft className="h-5 w-5 text-blue-600" /> Transferir entre contas</Button>
+          </div>
+          <details className="rounded-lg border bg-card">
+            <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Operações de marketplace e repasses</summary>
+            <div className="grid gap-2 border-t p-3 sm:grid-cols-2">
+
+
+
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-5 w-5 text-orange-600" /> Preparar repasse</Button>
           <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
+            </div>
+          </details>
         </section>
-        {/* Period selector */}
+        {/* Filtro temporal sempre visível; filtros operacionais avançados sob demanda. */}
+        <section aria-label="Período e filtros financeiros" className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">Período</span>
           <Popover>
             <PopoverTrigger asChild>
               <Button variant="outline" className="justify-start text-left font-normal">
@@ -182,6 +199,10 @@ function BusinessFinanceiro() {
           >
             Este mês
           </Button>
+        </div>
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Mais filtros, importação e conferência</summary>
+          <div className="flex flex-wrap items-center gap-2 border-t p-3">
           <Select value={filters.dateBasis || 'due_date'} onValueChange={v => applyGlobalFilter({ dateBasis: v as any })}><SelectTrigger className="w-[190px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="due_date">Por vencimento</SelectItem><SelectItem value="competence_date">Por competência</SelectItem><SelectItem value="payment_date">Por data de quitação</SelectItem></SelectContent></Select>
           <Select value={filters.salesChannel || 'all'} onValueChange={v => applyGlobalFilter({ salesChannel: v === 'all' ? undefined : v, marketplaceAccount: undefined })}><SelectTrigger className="w-[190px]"><SelectValue placeholder="Todos os canais" /></SelectTrigger><SelectContent><SelectItem value="all">Todos os canais</SelectItem>{SALES_CHANNELS.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent></Select>
           <Select value={filters.marketplaceAccount || 'all'} onValueChange={v => applyGlobalFilter({ marketplaceAccount: v === 'all' ? undefined : v })}><SelectTrigger className="w-[190px]"><SelectValue placeholder="Todas as lojas" /></SelectTrigger><SelectContent><SelectItem value="all">Todas as contas do canal</SelectItem>{channelAccounts.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent></Select>
@@ -191,7 +212,18 @@ function BusinessFinanceiro() {
           <Button variant="outline" size="sm" onClick={() => setImporterOpen(true)} className="gap-2">
             <Upload className="h-4 w-4" /> Importar Extrato
           </Button>
+          </div>
+        </details>
+        <div className="grid gap-2 sm:grid-cols-3" aria-label="Acessos frequentes">
+          <CreditCardsManagement/>
+          <BankAccountsManagement/>
+          <Button variant="outline" onClick={()=>setImporterOpen(true)} className="min-h-11 gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
         </div>
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Fechamento e ferramentas adicionais</summary>
+          <div className="border-t p-3"><Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>
+        </details>
+        </section>
 
         <StatementImporter
           open={importerOpen}
@@ -205,8 +237,23 @@ function BusinessFinanceiro() {
         <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => {fetchEntries();fetchAccounts();}} onOpenAccounts={()=>{setSettlementOpen(false);setActiveTab('contas');}} onInspectReceipt={initial=>{setReceiptInitial(initial);setSettlementOpen(false);setReceiptAssistOpen(true);}} />
 
         {readError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{readError} <Button variant="outline" size="sm" onClick={()=>fetchEntries()}>Consultar novamente</Button></div>}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-          <TabsList className={cn("grid w-full", isMobile ? "grid-cols-3" : "grid-cols-9")}>
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-3">
+          <nav aria-label="Navegar no Financeiro por finalidade" className="rounded-xl border bg-card p-3 space-y-2">
+            <h2 className="text-sm font-semibold">O que você precisa fazer?</h2>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <Button type="button" variant={activeTab === "dashboard" ? "default" : "outline"} aria-pressed={activeTab === "dashboard"} onClick={() => setActiveTab("dashboard")} className="min-h-11 justify-start gap-2"><LayoutDashboard className="h-4 w-4"/> Visão geral</Button>
+              <Button type="button" variant={activeTab === "receber" ? "default" : "outline"} aria-pressed={activeTab === "receber"} onClick={() => setActiveTab("receber")} className="min-h-11 justify-start gap-2"><TrendingUp className="h-4 w-4"/> Lançamentos a receber</Button>
+              <Button type="button" variant={activeTab === "pagar" ? "default" : "outline"} aria-pressed={activeTab === "pagar"} onClick={() => setActiveTab("pagar")} className="min-h-11 justify-start gap-2"><TrendingDown className="h-4 w-4"/> Lançamentos a pagar</Button>
+              <Button type="button" variant={activeTab === "contas" ? "default" : "outline"} aria-pressed={activeTab === "contas"} onClick={() => setActiveTab("contas")} className="min-h-11 justify-start gap-2"><Wallet className="h-4 w-4"/> Caixas e bancos</Button>
+              <Button type="button" variant="outline" onClick={() => setImporterOpen(true)} className="min-h-11 justify-start gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
+              <Button type="button" variant="outline" onClick={() => setIntegrityOpen(true)} className="min-h-11 justify-start gap-2"><FileText className="h-4 w-4"/> Conferir integridade e integrações</Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Cartões de crédito e contas bancárias: acessos frequentes acima. Importação e conferência mantêm suas validações existentes.</p>
+          </nav>
+          <details className="rounded-lg border bg-card">
+            <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Todas as áreas: notas fiscais, cadastros, valores e Motor Shopee</summary>
+          <div className="border-t p-2">
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
             <TabsTrigger value="dashboard" className="gap-2">
               <LayoutDashboard className="h-4 w-4" />
               {!isMobile && "Dashboard"}
@@ -248,6 +295,8 @@ function BusinessFinanceiro() {
               </>
             )}
           </TabsList>
+          </div>
+          </details>
 
           {isMobile && (
             <TabsList className="grid w-full grid-cols-4">

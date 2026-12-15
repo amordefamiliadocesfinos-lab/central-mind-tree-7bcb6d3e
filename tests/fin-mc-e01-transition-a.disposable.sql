@@ -50,7 +50,7 @@ CREATE TEMP TABLE baseline_rows AS
  SELECT 'movements',to_jsonb(x) FROM public.financial_movements x;
 CREATE TEMP TABLE baseline_policies AS SELECT * FROM pg_policies WHERE schemaname='public' AND tablename IN ('financial_accounts','financial_categories','financial_entries','financial_movements');
 CREATE TEMP TABLE baseline_triggers AS SELECT tgrelid,tgname,pg_get_triggerdef(oid) definition FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ('public.financial_accounts'::regclass,'public.financial_categories'::regclass,'public.financial_entries'::regclass,'public.financial_movements'::regclass);
-\ir ../docs/architecture/proposals/FIN_MC_E01_TRANSITION_A_NAO_APLICAR.sql
+\ir ../drizzle/migrations/0074_fin_mc_transition_a.sql
 CREATE TEMP TABLE after_rows AS
  SELECT 'accounts' t,to_jsonb(x)-'context_id' j FROM public.financial_accounts x UNION ALL
  SELECT 'categories',to_jsonb(x)-'context_id' FROM public.financial_categories x UNION ALL
