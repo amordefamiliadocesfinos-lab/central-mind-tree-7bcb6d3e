@@ -533,6 +533,13 @@
       "when": 1797029241506,
       "tag": "0075_sho_f12_espera_externa_justa",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797029241507,
+      "tag": "0076_sho_f12_progressao_inteligente",
+      "breakpoints": true
     }
   ]
 }
