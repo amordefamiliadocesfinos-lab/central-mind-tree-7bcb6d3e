@@ -62,9 +62,10 @@ export interface UnifiedSaleResult {
   financial_entry_id: string;
   total_value: number;
   already_registered?: boolean;
+  crm_fact_warning?: boolean;
 }
 
-async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult, receipt:ReturnType<typeof confirmedUnifiedReceipt>, conversationId?:string|null) {
+async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResult, receipt:ReturnType<typeof confirmedUnifiedReceipt>, conversationId?:string|null, reconcileOrderResultId?: string | null) {
   if (!order.contact_id || result.already_registered) return;
 
   const occurredAt = new Date().toISOString();
@@ -76,17 +77,23 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
   };
 
   if (order.crm_order_confirmed) {
-    const orderFact = await executeExternalCrmFact({
-      source: 'frontend',
-      eventType: 'order_confirmed',
-      timestamp: occurredAt,
-      contactId: order.contact_id,
-      conversationId: conversationId??undefined,
-      externalId: result.order_id,
-      metadata: commonMetadata,
-    });
-    if (orderFact.status !== 'applied') {
-      console.warn('F6-J: order_confirmed não materializado no CRM', orderFact);
+    try {
+      const orderFact = await executeExternalCrmFact({
+        source: 'frontend',
+        eventType: 'order_confirmed',
+        timestamp: occurredAt,
+        contactId: order.contact_id,
+        conversationId: conversationId??undefined,
+        externalId: result.order_id,
+        metadata: commonMetadata,
+      }, reconcileOrderResultId);
+      if (orderFact.status !== 'applied') {
+        result.crm_fact_warning = true;
+        console.warn('F6-J: order_confirmed não materializado no CRM', orderFact);
+      }
+    } catch (orderFactError) {
+      result.crm_fact_warning = true;
+      console.error('F6-J: falha ao reconciliar/materializar Pedido confirmado; pagamento segue em fluxo próprio.', orderFactError);
     }
   }
 
@@ -97,12 +104,13 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
       metadata:{...commonMetadata,...receipt.metadata},
     });
     if (paymentFact.status !== 'applied') {
+      result.crm_fact_warning = true;
       console.warn('F6-I: payment_confirmed da venda unificada não materializado no CRM',paymentFact);
     }
   }
 }
 
-export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[], conversationId?:string|null) {
+export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[], conversationId?:string|null, reconcileOrderResultId?: string | null) {
   const validItems = items.filter(item => item.product_id && item.quantity > 0);
   if (!validItems.length) throw new Error('Adicione ao menos um produto à venda.');
   await Promise.all(validItems.map(item => resolvePhysicalIdentity(item.product_id, item.variant_id)));
@@ -131,10 +139,11 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
     }catch(e){console.warn('F6-I: leitura financeira da venda indisponível',e);}
   }
   try {
-    await emitCrmSaleFacts(order, result, receipt, conversationId);
+    await emitCrmSaleFacts(order, result, receipt, conversationId, reconcileOrderResultId);
   } catch (factError) {
     // A venda já foi confirmada transacionalmente. Não fabricar rollback lógico.
     // O erro fica explícito para observação/reprocessamento sem reintroduzir writer paralelo no banco.
+    result.crm_fact_warning = true;
     console.error('Não foi possível materializar fato CRM da venda unificada', factError);
   }
 

@@ -74,7 +74,7 @@ function passthroughIngestionFailure(
  * Não existe produtor conectado nesta frente. Nenhuma persistência acontece
  * antes de o fato ser aceito e resolvido.
  */
-export async function executeExternalCrmFact(input: CrmNewFact): Promise<ExternalFactExecutionResult> {
+export async function executeExternalCrmFact(input: CrmNewFact, reconcileOrderResultId?: string | null): Promise<ExternalFactExecutionResult> {
   const ingestion = ingestExternalCrmFact(input);
   if (ingestion.status !== 'accepted') return passthroughIngestionFailure(ingestion);
 
@@ -116,6 +116,7 @@ export async function executeExternalCrmFact(input: CrmNewFact): Promise<Externa
     scheduledFor: plan.scheduledFor,
     // Only a fact explicitly scoped to this conversation may carry an order
     // link; the canonical writer verifies the actual order before storing it.
+    reconcileOrderResultId: fact.eventType === 'order_confirmed' ? reconcileOrderResultId : null,
     referencedOrderId: fact.conversationId===conversation.id
       && ['order_confirmed','payment_confirmed'].includes(fact.eventType)
       && typeof fact.metadata?.orderId==='string' ? fact.metadata.orderId : null,

@@ -1,4 +1,5 @@
 import { supabase } from '@/integrations/supabase/client';
+import { canReconcileManualOrderResult } from './saleIntegrity';
 import { resolveCrmCanonicalReplyState } from './pendingReply';
 import { clearCrmNextAction, setCrmNextAction, syncCrmNextActionTask } from '@/lib/crm/nextAction';
 import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
@@ -79,6 +80,7 @@ export async function applyCanonicalAttendanceResult(input: {
   scheduledFor?: string | null;
   selectionOrigin?: CrmResultSelectionOrigin;
   referencedOrderId?: string | null;
+  reconcileOrderResultId?: string | null;
 }) {
   const now = new Date().toISOString();
   const canonicalResult = getCanonicalResult(input.resultCode);
@@ -160,6 +162,40 @@ export async function applyCanonicalAttendanceResult(input: {
 
   if (decision.temporal.required && !scheduledAt) {
     throw new Error('Este resultado exige uma data de retorno combinada');
+  }
+
+  // Explicitly selected manual fact: link the existing event, never infer
+  // equivalence from timing/contact alone or replay its commercial transition.
+  if (input.reconcileOrderResultId) {
+    if (input.resultCode !== 'CRM-RES-021' || !verifiedOrderId) throw new Error('Pedido não verificado para conciliar o Resultado anterior.');
+    const { data: previous, error: readError } = await supabase.from('contact_history')
+      .select('id, event_metadata, interaction_date, created_at')
+      .eq('id', input.reconcileOrderResultId).eq('contact_id', input.contactId)
+      .eq('event_type', 'contact').eq('event_code', CRM_EVENT_CODES.CONTACT_ATTEMPTED).maybeSingle();
+    if (readError || !previous) throw readError || new Error('Resultado anterior não encontrado.');
+    const metadata = previous.event_metadata as Record<string, unknown> | null;
+    if (!metadata || !canReconcileManualOrderResult(metadata, input.conversationId, verifiedOrderId)) {
+      throw new Error('Resultado anterior não é elegível para este pedido.');
+    }
+    if (metadata.order_id !== verifiedOrderId) {
+      const { data: linked, error: linkError } = await supabase.from('contact_history')
+        .update({ event_metadata: { ...metadata, order_id: verifiedOrderId, order_link_reconciled_at: now } as any })
+        .eq('id', previous.id).eq('contact_id', input.contactId)
+        .eq('event_type', 'contact').eq('event_code', CRM_EVENT_CODES.CONTACT_ATTEMPTED)
+        .eq('event_metadata->>source', 'inbox_canonical_result')
+        .eq('event_metadata->>conversation_id', input.conversationId)
+        .eq('event_metadata->>result_code', 'CRM-RES-021')
+        .eq('event_metadata->>selection_origin', 'manual')
+        .is('event_metadata->>order_id', null).select('id').maybeSingle();
+      if (linkError || !linked) throw linkError || new Error('Resultado anterior mudou; confira o vínculo antes de repetir.');
+    }
+    return {
+      label: canonicalResult.label, recordedAt: previous.interaction_date || previous.created_at || now,
+      decision, stage: { action: 'KEEP' as const, previousStage: normalizeCrmStage(contact.funnel_status), nextStage: normalizeCrmStage(contact.funnel_status), reason: 'Resultado existente vinculado; transição não repetida.' },
+      nextActionLabel: contact.next_action_text, nextActionDate: contact.next_action_date,
+      returnAt: conversation.return_at, handoffPending: decision.handoff.required,
+      conversationResolved: conversation.status === 'resolved',
+    };
   }
 
   const nextAction = getCanonicalNextAction(decision.nextAction.value);

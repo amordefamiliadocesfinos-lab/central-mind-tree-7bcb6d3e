@@ -2747,6 +2747,7 @@ export default function ContatosInbox() {
 
       {selected && (
         <InboxSaleDialog
+          key={JSON.stringify([selected.id, selected.conversation_id ?? null])}
           open={saleOpen}
           onOpenChange={setSaleOpen}
           contactId={selected.id}

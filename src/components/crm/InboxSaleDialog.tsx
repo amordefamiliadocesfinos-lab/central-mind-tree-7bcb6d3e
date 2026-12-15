@@ -35,6 +35,7 @@ import { recordInboxCampaignSaleTrace } from '@/lib/crm/campaignSalesIO';
 import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, getAcceptedCrmProposalReference, acceptedProposalSalePatch, prepareAcceptedProposalItems, buildAcceptedProposalDraftPatch, reviewAcceptedProposalDraft, type AcceptedCrmProposalReference } from '@/lib/crm/commercialPriceContext';
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
+import { getSaleDiscountBasis, discountForNegotiatedTotal, isSaleDiscountReviewRequired } from '@/lib/crm/saleIntegrity';
 import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity } from '@/lib/crm/saleProductSearch';
 import { resolveDirectSalePriceAdvice, directCommercialDate } from '@/lib/operations/commercialPricing';
 
@@ -93,6 +94,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const [logisticsCostAccountId, setLogisticsCostAccountId] = useState('');
   const [logisticsCostDate, setLogisticsCostDate] = useState(new Date().toISOString().slice(0, 10));
   const [negotiatedTotal, setNegotiatedTotal] = useState('');
+  const [discountBasis, setDiscountBasis] = useState<string | null>(null);
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [marketplaceAccount, setMarketplaceAccount] = useState('');
   const [accounts, setAccounts] = useState<CommercialAccount[]>([]);
@@ -112,6 +114,32 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const [savePhase, setSavePhase] = useState<'idle' | 'order' | 'extras'>('idle');
   const saveInFlightRef = useRef(false);
   const saleRequestKeyRef = useRef<string | null>(null);
+
+  const [previousOrderResults, setPreviousOrderResults] = useState<Array<{id: string; created_at: string}>>([]);
+  const [previousResultChoice, setPreviousResultChoice] = useState('');
+  const [previousResultsState, setPreviousResultsState] = useState<'loading' | 'ready' | 'error'>('loading');
+  useEffect(() => {
+    let active = true;
+    setPreviousOrderResults([]); setPreviousResultChoice(''); setPreviousResultsState('loading');
+    if (!open) return () => { active = false; };
+    if (!conversationId) { setPreviousResultsState('ready'); return () => { active = false; }; }
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from('contact_history').select('id,created_at')
+          .eq('contact_id', contactId).eq('event_type', 'contact')
+          .eq('event_metadata->>source', 'inbox_canonical_result')
+          .eq('event_metadata->>conversation_id', conversationId)
+          .eq('event_metadata->>result_code', 'CRM-RES-021')
+          .eq('event_metadata->>selection_origin', 'manual')
+          .is('event_metadata->>order_id', null)
+          .order('created_at', { ascending: false }).limit(10);
+        if (!active) return;
+        if (error) throw error;
+        setPreviousOrderResults(data ?? []); setPreviousResultsState('ready');
+      } catch { if (active) setPreviousResultsState('error'); }
+    })();
+    return () => { active = false; };
+  }, [open, contactId, conversationId]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && matchesSaleProduct(product,variants,productSearch)),[products,variants,productSearch,onlyFinishedProducts]);
@@ -163,10 +191,17 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const applyIntegratedProposal=()=>{
     if(!proposalReference||!integratedProposal?.ok||saving||proposalReading)return;
     setItems(integratedProposal.items);
-    if(integratedProposal.discount!==undefined)setDiscount(integratedProposal.discount);
+    if(integratedProposal.discount!==undefined){
+      setDiscount(integratedProposal.discount);
+      setDiscountBasis(getSaleDiscountBasis(integratedProposal.items, integratedProposal.shipping ?? shipping));
+      if(integratedProposal.negotiatedTotal===undefined)setNegotiatedTotal('');
+    }
     if(integratedProposal.shipping!==undefined)setShipping(integratedProposal.shipping);
     if(integratedProposal.paymentMethod!==undefined)setPaymentMethod(integratedProposal.paymentMethod);
-    if(integratedProposal.negotiatedTotal!==undefined)setNegotiatedTotal(integratedProposal.negotiatedTotal);
+    if(integratedProposal.negotiatedTotal!==undefined){
+      setNegotiatedTotal(integratedProposal.negotiatedTotal);
+      setDiscountBasis(getSaleDiscountBasis(integratedProposal.items, integratedProposal.shipping ?? shipping));
+    }
     const used=proposalReference.lines.map((_,i)=>i);
     proposalUsedRef.current={scope:proposalScope,proposalId:proposalReference.proposalId,lines:used};
     setProposalUsed(used);setProposalSelection(null);setQuoteSelection(null);
@@ -198,7 +233,11 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const visibleProducts = useMemo(() => {
     return products.filter(product => searchMatches.some(match=>match.id===product.id)||items.some(item=>item.product_id===product.id));
   },[products,searchMatches,items]);
+  // A condição derivada pertence à composição e ao frete que o operador conferiu.
+  const currentDiscountBasis = getSaleDiscountBasis(items, shipping);
   const subtotal = useMemo(() => items.reduce((acc, item) => acc + getOrderItemLineTotal(item), 0), [items]);
+  const recalculatedDiscount = discountForNegotiatedTotal(subtotal, shipping, negotiatedTotal);
+  const discountNeedsReview = isSaleDiscountReviewRequired(discountBasis, currentDiscountBasis, subtotal, shipping, negotiatedTotal, discount);
   const total = Math.max(0, subtotal - discount + shipping);
   const getOfficialPriceAdvice = (item: SaleItem, rows=officialPriceRows, today=directCommercialDate()): { amount: number; totalQuantity: number; unitLabel: string; presentationLabel: string; equivalentUnits: number; basePrice: number } | null => {
     if (channel !== 'whatsapp' || !item.product_id) return null;
@@ -235,6 +274,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   useEffect(() => {
     if (!open) return;
+    setProductSearch(''); setOnlyFinishedProducts(true);
     scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active', true).order('name')
       .then(({ data }) => setAccounts(data || []));
     (supabase as any).from('product_variants').select('id,product_id,variant_name,sku,price_override,unit').eq('is_active', true).order('variant_name')
@@ -413,6 +453,9 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   const handleSave = async () => {
     if (saveInFlightRef.current) return;
+    if (previousResultsState === 'loading') return toast.info('Aguarde a consulta do histórico comercial.');
+    if ((previousOrderResults.length > 0 || previousResultsState === 'error') && !previousResultChoice) return toast.error('Confirme se esta venda corresponde a um Resultado anterior ou a um novo fato.');
+    if (discountNeedsReview) return toast.error('Confira o desconto e o total negociado após alterar a composição ou o frete.');
     const validItems = items.filter(item => item.product_id && item.quantity > 0);
     if (!validItems.length) return toast.error('Adicione ao menos um produto para registrar a venda.');
     const missingVariant = validItems.map(item => ({ item, product: products.find(product => product.id === item.product_id) }))
@@ -447,8 +490,9 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
         const variant = item.variant_id ? variants.find(candidate => candidate.id === item.variant_id) : null;
         if (!product) throw new Error('Produto não encontrado.');
         return expandCommercialOrderItem(product, variant, item.commercial_quantity || 0, price!.number, item.commercial_presentation, undefined, { products, variants });
-      }),conversationId);
+      }),conversationId, previousResultChoice && previousResultChoice !== 'new' ? previousResultChoice : null);
       setSavePhase('extras');
+      if (result.crm_fact_warning) toast.warning('Venda registrada; houve falha na materialização do Resultado CRM. Confira o histórico antes de repetir.');
       // F5-C: aproveita o ato REAL de registrar Venda na Inbox.
       // A consulta valida envio + resposta na mesma conversa + Pedido real.
       // Um erro no vínculo jamais causa novo createUnifiedSale ou falso rollback.
@@ -501,7 +545,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
       setItems([]); setNotes(''); setDueDate('');
       setFinancialDueDate(new Date().toISOString().slice(0, 10));
       setPaymentStatus('pendente'); setPaymentMethod(''); setAccountId('');
-      setDiscount(0); setShipping(0); setMarketplaceAccount('');
+      setDiscount(0); setDiscountBasis(null); setShipping(0); setMarketplaceAccount('');
+      setProductSearch(''); setOnlyFinishedProducts(true);
       setRegisterLogisticsCost(false); setLogisticsCost(0); setLogisticsCostStatus('pago');
       setLogisticsCostAccountId(''); setLogisticsCostDate(new Date().toISOString().slice(0, 10));
       setNegotiatedTotal(''); setPaymentDate(new Date().toISOString().slice(0, 10));
@@ -636,11 +681,12 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             <Input type="number" min="0" step="0.01" className="h-9" value={negotiatedTotal} placeholder="Opcional — calcula o desconto" onChange={e => {
               const value = e.target.value;
               setNegotiatedTotal(value);
-              if (value === '') return;
-              const target = Number(value);
-              if (Number.isFinite(target)) setDiscount(Math.max(0, subtotal + shipping - target));
+              if (value === '') { setDiscount(0); setDiscountBasis(null); return; }
+              const nextDiscount = discountForNegotiatedTotal(subtotal, shipping, value);
+              if (nextDiscount !== null) { setDiscount(nextDiscount); setDiscountBasis(currentDiscountBasis); }
             }} />
             <p className="text-[10px] text-muted-foreground">Mantém o preço unitário base e calcula o desconto para atingir o total combinado.</p>
+            {discountNeedsReview && <div role="alert" className="rounded border border-amber-400 p-2 text-xs space-y-1"><p>A composição ou o frete mudou. Confira o desconto antes de registrar.</p><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={recalculatedDiscount===null} onClick={() => { if (recalculatedDiscount !== null) { setDiscount(recalculatedDiscount); setDiscountBasis(currentDiscountBasis); } }}>Recalcular pelo total negociado</Button><Button type="button" size="sm" variant="outline" onClick={() => { setDiscountBasis(discount===0?null:currentDiscountBasis); setNegotiatedTotal(''); }}>Manter desconto atual</Button><Button type="button" size="sm" variant="ghost" onClick={() => { setDiscount(0); setDiscountBasis(null); setNegotiatedTotal(''); }}>Remover desconto</Button></div></div>}
           </div>
 
           <div className="space-y-2">
@@ -755,7 +801,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label className="text-[11px] text-muted-foreground">Desconto</Label>
-              <Input type="number" min="0" step="0.01" className="h-9" value={discount} onChange={e => setDiscount(Number(e.target.value))} />
+              <Input type="number" min="0" step="0.01" className="h-9" value={discount} onChange={e => { setDiscount(Number(e.target.value)); setDiscountBasis(Number(e.target.value)===0?null:currentDiscountBasis); setNegotiatedTotal(''); }} />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] text-muted-foreground">Frete cobrado</Label>
@@ -852,6 +898,14 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           </div>}
           </section>
 
+          {(previousOrderResults.length > 0 || previousResultsState === 'error') && <section className="space-y-2 rounded-xl border p-3 sm:p-4">
+            <h3 className="text-sm font-semibold">Resultado comercial anterior</h3>
+            <p className="text-xs text-muted-foreground">{previousResultsState === 'error' ? 'Não foi possível consultar os Resultados anteriores. Confira o histórico antes de confirmar um novo fato.' : 'Se esta venda corresponde ao mesmo Pedido confirmado já registrado, vincule o Resultado existente. Para outra compra, escolha Novo fato comercial.'}</p>
+            <Select value={previousResultChoice} onValueChange={setPreviousResultChoice}>
+              <SelectTrigger className="h-9"><SelectValue placeholder="Identifique o fato comercial" /></SelectTrigger>
+              <SelectContent><SelectItem value="new">Novo fato comercial</SelectItem>{previousOrderResults.map(row => <SelectItem key={row.id} value={row.id}>Pedido confirmado · {new Date(row.created_at).toLocaleString('pt-BR')}</SelectItem>)}</SelectContent>
+            </Select>
+          </section>}
           <section className="space-y-3 rounded-xl border p-3 sm:p-4"><h3 className="text-sm font-semibold">Documentos</h3>
           <PendingOrderDocumentsFields value={pendingDocuments} onChange={setPendingDocuments} />
           </section>
