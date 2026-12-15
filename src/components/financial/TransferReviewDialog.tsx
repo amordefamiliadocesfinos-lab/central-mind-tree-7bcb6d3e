@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useState} from 'react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';
@@ -40,8 +41,8 @@ export function TransferReviewDialog({onClose,initialReference=''}:{onClose:()=>
   const db=supabase as any;
   const all=<T extends {id:string}>(q:any)=>readFinancialPages<T>((from,to)=>q.order('id').range(from,to).abortSignal(c.signal),c.signal);
   Promise.all([
-   all<Entry>(db.from('financial_entries').select('id,type,account_id,value:value::text,value_paid:value_paid::text,due_date,lifecycle_status,notes,account:financial_accounts(name,type)',{count:'exact'}).ilike('notes','FIN-E3:transfer:%')),
-   all<Movement>(db.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes',{count:'exact'}).ilike('notes','FIN-E3:transfer:%'))
+   all<Entry>(scopeBusinessQuery(db.from('financial_entries').select('id,type,account_id,value:value::text,value_paid:value_paid::text,due_date,lifecycle_status,notes,account:financial_accounts!financial_entries_account_id_fkey(name,type)',{count:'exact'})).ilike('notes','FIN-E3:transfer:%')),
+   all<Movement>(scopeBusinessQuery(db.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,notes',{count:'exact'})).ilike('notes','FIN-E3:transfer:%'))
   ]).then(([entries,moves])=>{if(!c.signal.aborted)setGroups(review(entries,moves));}).catch(()=>{if(!c.signal.aborted)setError('Conferência indisponível ou leitura incompleta. Consulte novamente.');});
   return()=>c.abort();
  },[revision]);

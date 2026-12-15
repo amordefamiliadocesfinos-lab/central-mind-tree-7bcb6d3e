@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '../../financial/businessContext';
 import { createClient } from "@supabase/supabase-js";
 import { defineTool, type ToolContext } from "@lovable.dev/mcp-js";
 import { z } from "zod";
@@ -32,8 +33,8 @@ export default defineTool({
         .select("is_active,access_model,role").eq("auth_user_id",authData.user.id).eq("is_active",true).maybeSingle();
       if(profileError||!canReadFinancialSummary(profile))return denied();
       const rows=await readFinancialPages<DueSummaryRow>(async(from,to)=>{
-        const response=await client.from("financial_entries")
-          .select("id,type,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date",{count:"exact"})
+        const response=await scopeBusinessQuery(client.from("financial_entries")
+          .select("id,type,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date",{count:"exact"}))
           .eq("lifecycle_status","active").gte("due_date",from_date).lte("due_date",to_date).order("id").range(from,to);
         return {...response,data:response.data as unknown as DueSummaryRow[]|null};
       });
