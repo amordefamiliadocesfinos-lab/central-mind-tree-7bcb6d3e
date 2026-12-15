@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {remainingPrincipal} from '@/lib/financial/supplierCredit';
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -258,11 +259,11 @@ export default function Dashboard() {
       // Variations scheduled
       supabase.from('digital_variations').select('id, status, scheduled_date'),
       // Financial entries
-      supabase.from('financial_entries').select('id, type, value, value_paid, value_supplier_credit, value_historical_settlement, due_date, payment_date').gte('due_date', OPERATIONAL_START_DATE),
+      scopeBusinessQuery(supabase.from('financial_entries').select('id, type, value, value_paid, value_supplier_credit, value_historical_settlement, due_date, payment_date')).gte('due_date', OPERATIONAL_START_DATE),
       // Receita realizada no mês: somente movimentações financeiras efetivamente recebidas.
-      supabase.from('financial_movements').select('value, financial_entries!inner(type)').eq('financial_entries.type', 'receber').gte('movement_date', monthStart).lte('movement_date', monthEnd),
+      scopeBusinessQuery(supabase.from('financial_movements').select('value, financial_entries!financial_movements_entry_id_fkey!inner(type)')).eq('financial_entries.type', 'receber').gte('movement_date', monthStart).lte('movement_date', monthEnd),
       // Accounts
-      supabase.from('financial_accounts').select('id, current_balance').eq('is_active', true),
+      scopeBusinessQuery(supabase.from('financial_accounts').select('id, current_balance')).eq('is_active', true),
       // Reuse the Inbox priority rule instead of creating a Dashboard-specific CRM score.
       supabase.from('service_conversations').select('contact_id, status, needs_reply, return_at, last_inbound_at, last_message_at, attendance_state').not('contact_id', 'is', null),
     ]);

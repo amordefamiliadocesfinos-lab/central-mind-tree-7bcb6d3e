@@ -1,3 +1,4 @@
+import { scopeBusinessQuery, businessFinancialRow } from './businessContext';
 import { supabase } from '@/integrations/supabase/client';
 
 const LOGISTICS_MARKER = 'FIN-F17:order-logistics';
@@ -17,9 +18,9 @@ export interface OrderLogisticsExpenseInput {
 }
 
 async function ensureLogisticsCategory() {
-  const { data: existing, error } = await supabase
+  const { data: existing, error } = await scopeBusinessQuery(supabase
     .from('financial_categories')
-    .select('id,name,type')
+    .select('id,name,type'))
     .eq('is_active', true)
     .in('type', ['pagar', 'ambos'])
     .order('name');
@@ -42,12 +43,12 @@ async function ensureLogisticsCategory() {
 
   const { data: created, error: createError } = await supabase
     .from('financial_categories')
-    .insert({
+    .insert(businessFinancialRow({
       name: CANONICAL_CATEGORY,
       type: 'pagar',
       is_active: true,
       color: '#f97316',
-    })
+    }))
     .select('id')
     .single();
 
@@ -66,7 +67,7 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
 
   if (Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) throw new Error('Informe o custo logístico em centavos.');
   if (input.status === 'pago') {
-    const {data: account,error} = await supabase.from('financial_accounts').select('id').eq('id',input.accountId!).eq('is_active',true).in('type',['banco','caixa']).maybeSingle();
+    const {data: account,error} = await scopeBusinessQuery(supabase.from('financial_accounts').select('id')).eq('id',input.accountId!).eq('is_active',true).in('type',['banco','caixa']).maybeSingle();
     if(error || !account) throw new Error('Selecione uma conta bancária ou caixa ativo. Compra de frete no cartão deve ser registrada como despesa de cartão, sem baixa de caixa.');
   }
   const categoryId = await ensureLogisticsCategory();
@@ -78,9 +79,9 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
   const description = `Frete Pedido ${input.orderNumber || input.orderId.slice(0, 8)}${provider ? ` — ${provider}` : ''}`;
   const notes = `${LOGISTICS_MARKER} · custo logístico real vinculado ao Pedido`;
 
-  const { data: existing, error: existingError } = await supabase
+  const { data: existing, error: existingError } = await scopeBusinessQuery(supabase
     .from('financial_entries')
-    .select('id,value,value_paid,account_id,payment_date,lifecycle_status,is_conciliated')
+    .select('id,value,value_paid,account_id,payment_date,lifecycle_status,is_conciliated'))
     .eq('order_id', input.orderId)
     .eq('type', 'pagar')
     .ilike('notes', `%${LOGISTICS_MARKER}%`)
@@ -100,7 +101,7 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
     }
 
     if (Number(existing.value_paid || 0) === 0) {
-      const { error: updateError } = await supabase
+      const { error: updateError } = await scopeBusinessQuery(supabase
         .from('financial_entries')
         .update({
           description,
@@ -112,14 +113,14 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
           account_id: input.status === 'pago' ? input.accountId : null,
           notes,
           updated_at: new Date().toISOString(),
-        } as any)
+        } as any))
         .eq('id', existing.id).eq('value_paid',0).eq('lifecycle_status','active').eq('is_conciliated',false).select('id').single();
       if (updateError) throw updateError;
     }
   } else {
     const { data: created, error: createError } = await supabase
       .from('financial_entries')
-      .insert({
+      .insert(businessFinancialRow({
         type: 'pagar',
         description,
         value: amount,
@@ -130,7 +131,7 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
         category_id: categoryId,
         account_id: input.status === 'pago' ? input.accountId : null,
         notes,
-      } as any)
+      } as any))
       .select('id')
       .single();
 
@@ -142,9 +143,9 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
     return { entryId, movementCreated: false };
   }
 
-  const { data: movement, error: movementLookupError } = await supabase
+  const { data: movement, error: movementLookupError } = await scopeBusinessQuery(supabase
     .from('financial_movements')
-    .select('id,value,account_id,movement_date')
+    .select('id,value,account_id,movement_date'))
     .eq('entry_id', entryId)
     .limit(1)
     .maybeSingle();
@@ -158,13 +159,13 @@ export async function upsertOrderLogisticsExpense(input: OrderLogisticsExpenseIn
 
   const { error: movementError } = await supabase
     .from('financial_movements')
-    .insert({
+    .insert(businessFinancialRow({
       entry_id: entryId,
       account_id: input.accountId,
       value: amount,
       movement_date: input.paymentDate || today,
       notes: `${LOGISTICS_MARKER} · pagamento do custo logístico`,
-    });
+    }));
   if (movementError) throw movementError;
 
   return { entryId, movementCreated: true };

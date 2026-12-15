@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Plus, Trash2 } from 'lucide-react';
@@ -88,8 +89,8 @@ export function PurchaseFinancialConditionDialog({
     void (async()=>{
       try {
         const [cards,linked]=await Promise.all([
-          supabase.from('financial_accounts').select('id,name').eq('type','cartao').eq('is_active',true),
-          (supabase as any).from('financial_entries').select('id,type,lifecycle_status,purchase_installment_number,account_id,payment_method,value:value::text,due_date,order_id',{count:'exact'}).eq('purchase_order_id',purchaseId).order('purchase_installment_number'),
+          scopeBusinessQuery(supabase.from('financial_accounts').select('id,name')).eq('type','cartao').eq('is_active',true),
+          scopeBusinessQuery((supabase as any).from('financial_entries').select('id,type,lifecycle_status,purchase_installment_number,account_id,payment_method,value:value::text,due_date,order_id',{count:'exact'})).eq('purchase_order_id',purchaseId).order('purchase_installment_number'),
         ]);
         if(cards.error||linked.error||linked.count!==(linked.data||[]).length)throw new Error('Não foi possível conferir as obrigações já vinculadas.');
         if(!live)return;
@@ -146,8 +147,8 @@ export function PurchaseFinancialConditionDialog({
         const values = [...new Set(rows.filter(row=>!row.linkedEntryId).map(row => parseMoney(row.value)))];
         const facts: ImportedCardPurchase[] = [];
         for(let i=0;i<values.length;i+=40) {
-          const {data,error,count} = await (supabase as any).from('financial_entries')
-            .select('id,description,account_id,value:value::text,due_date,import_transaction_date,import_hash,import_source,purchase_order_id,order_id,value_paid:value_paid::text,payment_date,is_conciliated,type,lifecycle_status',{count:'exact'})
+          const {data,error,count} = await scopeBusinessQuery((supabase as any).from('financial_entries')
+            .select('id,description,account_id,value:value::text,due_date,import_transaction_date,import_hash,import_source,purchase_order_id,order_id,value_paid:value_paid::text,payment_date,is_conciliated,type,lifecycle_status',{count:'exact'}))
             .eq('account_id',cardAccountId).eq('type','pagar').eq('lifecycle_status','active')
             .eq('import_source','extrato_cartao').not('import_hash','is',null)
             .is('purchase_order_id',null).is('order_id',null).in('value',values.slice(i,i+40));

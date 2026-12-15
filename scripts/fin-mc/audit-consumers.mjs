@@ -11,7 +11,7 @@ for(const path of files){
   if(ts.isCallExpression(n)&&ts.isPropertyAccessExpression(n.expression)&&n.expression.name.text==="from"&&n.arguments.length&&ts.isStringLiteral(n.arguments[0])&&tables.has(n.arguments[0].text)){
    let top=n;while(top.parent&&(ts.isPropertyAccessExpression(top.parent)||ts.isCallExpression(top.parent))){const parent=top.parent;if(ts.isPropertyAccessExpression(parent)&&parent.expression!==top)break;if(ts.isCallExpression(parent)&&parent.expression!==top){if(ts.isIdentifier(parent.expression)&&["scopeBusinessQuery","applySignal"].includes(parent.expression.text)&&parent.arguments[0]===top){top=parent;continue;}break;}top=parent;}
    const chain=top.getText(sf),operation=chain.match(/\.(select|insert|update|delete|upsert)\s*\(/)?.[1]??"unknown";
-   const scoped=/scopeBusinessQuery\s*\(|businessFinancialRow\s*\(|\.eq\(\s*['"]context_id['"]|context_id\s*:/.test(chain);
+   const scoped=/scopeBusinessQuery\s*\(|businessFinancialRow\s*\(|\.map\(businessFinancialRow\)|\.eq\(\s*['"]context_id['"]|context_id\s*:/.test(chain);
    rows.push({path,line:sf.getLineAndCharacterOfPosition(n.getStart(sf)).line+1,table:n.arguments[0].text,operation,status:scoped?"explicit_scope_candidate":"review_required"});
   }
   ts.forEachChild(n,visit);
