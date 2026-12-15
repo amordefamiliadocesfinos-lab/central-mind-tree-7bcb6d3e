@@ -257,13 +257,6 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     return()=>movementRequest.current?.abort();
   }, [startDate, endDate]);
 
-  // Keep temp period in sync with the global period (when picker is closed)
-  useEffect(() => {
-    if (periodPickerOpen) return;
-    setTempPeriodStart(startDate ?? startOfMonth(new Date()));
-    setTempPeriodEnd(endDate ?? endOfMonth(new Date()));
-  }, [startDate, endDate, periodPickerOpen]);
-
   // Filtered movements
   const filteredMovements = useMemo(() => {
     let filtered = [...movements];
