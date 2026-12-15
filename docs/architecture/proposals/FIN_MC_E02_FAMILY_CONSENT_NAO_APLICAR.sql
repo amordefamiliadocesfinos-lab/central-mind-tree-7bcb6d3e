@@ -57,6 +57,7 @@ CREATE FUNCTION public.fin_mc_family_invite_v1(p_family uuid,p_recipient uuid)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=fin_mc_private.family_human();
 BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('fin_mc_family:'||p_family::text,0));
  IF p_recipient IS NULL OR p_recipient=actor OR NOT EXISTS(SELECT 1 FROM auth.users WHERE id=p_recipient AND is_anonymous IS FALSE)
  OR NOT EXISTS(SELECT 1 FROM public.financial_contexts c JOIN public.financial_context_members m ON c.id=m.context_id
   WHERE c.id=p_family AND c.model='family' AND c.policy='standard' AND c.active AND m.auth_user_id=actor AND m.active AND m.access_level='owner')
@@ -80,6 +81,7 @@ CREATE FUNCTION public.fin_mc_family_accept_v1(p_family uuid)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=fin_mc_private.family_human();
 BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('fin_mc_family:'||p_family::text,0));
  DELETE FROM fin_mc_private.family_invitations i USING public.financial_contexts c,public.financial_context_members m
  WHERE i.family_id=p_family AND i.recipient=actor AND i.expires_at>now() AND c.id=i.family_id
  AND c.active AND c.model='family' AND c.policy='standard' AND m.context_id=c.id AND m.auth_user_id=i.invited_by AND m.active AND m.access_level='owner';
@@ -92,6 +94,7 @@ CREATE FUNCTION public.fin_mc_family_share_cash_v1(p_family uuid,p_personal uuid
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor uuid:=fin_mc_private.family_human();
 BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('fin_mc_family:'||p_family::text,0));
  IF p_enable IS NULL OR NOT EXISTS(SELECT 1 FROM public.financial_contexts c JOIN public.financial_context_members m ON c.id=m.context_id
   WHERE c.id=p_personal AND c.active AND c.model='personal' AND c.policy='standard' AND m.auth_user_id=actor AND m.active AND m.access_level='owner')
  THEN RAISE EXCEPTION 'Compartilhamento não autorizado' USING ERRCODE='42501'; END IF;
@@ -129,3 +132,34 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.fin_mc_create_private_context_v1(uuid,text,text),public.fin_mc_family_invite_v1(uuid,uuid),public.fin_mc_family_pending_invites_v1(),public.fin_mc_family_accept_v1(uuid),public.fin_mc_family_share_cash_v1(uuid,uuid,boolean),public.fin_mc_family_cash_position_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.fin_mc_create_private_context_v1(uuid,text,text),public.fin_mc_family_invite_v1(uuid,uuid),public.fin_mc_family_pending_invites_v1(),public.fin_mc_family_accept_v1(uuid),public.fin_mc_family_share_cash_v1(uuid,uuid,boolean),public.fin_mc_family_cash_position_v1(uuid) TO authenticated;
+
+-- Remove a pending invite or revoke another member; an invited member may leave.
+-- Shared cash is immediately excluded and consent is not revived by rejoining.
+CREATE FUNCTION public.fin_mc_family_remove_v1(p_family uuid,p_member uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE actor uuid:=fin_mc_private.family_human();
+BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('fin_mc_family:'||p_family::text,0));
+ IF p_member IS NULL OR NOT EXISTS(SELECT 1 FROM public.financial_contexts c JOIN public.financial_context_members m ON c.id=m.context_id
+ WHERE c.id=p_family AND c.active AND c.model='family' AND c.policy='standard' AND m.auth_user_id=actor AND m.active
+ AND (m.access_level='owner' OR p_member=actor))
+ OR EXISTS(SELECT 1 FROM public.financial_context_members m WHERE m.context_id=p_family AND m.auth_user_id=p_member AND m.access_level='owner')
+ THEN RAISE EXCEPTION 'Remoção não autorizada' USING ERRCODE='42501'; END IF;
+ DELETE FROM fin_mc_private.family_invitations WHERE family_id=p_family AND recipient=p_member;
+ DELETE FROM fin_mc_private.family_cash_shares WHERE family_id=p_family AND granted_by=p_member;
+ UPDATE public.financial_context_members SET active=false WHERE context_id=p_family AND auth_user_id=p_member AND access_level<>'owner';
+END $$;
+CREATE FUNCTION public.fin_mc_family_members_v1(p_family uuid)
+RETURNS TABLE(member_id uuid,access_level text,member_state text)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE actor uuid:=fin_mc_private.family_human();
+BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.financial_contexts c JOIN public.financial_context_members m ON c.id=m.context_id
+ WHERE c.id=p_family AND c.active AND c.model='family' AND c.policy='standard' AND m.auth_user_id=actor AND m.active AND m.access_level='owner')
+ THEN RAISE EXCEPTION 'Consulta não autorizada' USING ERRCODE='42501'; END IF;
+ RETURN QUERY SELECT m.auth_user_id,m.access_level,'active'::text FROM public.financial_context_members m WHERE m.context_id=p_family AND m.active
+ UNION ALL SELECT i.recipient,'viewer'::text,'invited'::text FROM fin_mc_private.family_invitations i WHERE i.family_id=p_family AND i.expires_at>now()
+ AND NOT EXISTS(SELECT 1 FROM public.financial_context_members m WHERE m.context_id=p_family AND m.auth_user_id=i.recipient AND m.active);
+END $$;
+REVOKE ALL ON FUNCTION public.fin_mc_family_remove_v1(uuid,uuid),public.fin_mc_family_members_v1(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_family_remove_v1(uuid,uuid),public.fin_mc_family_members_v1(uuid) TO authenticated;
