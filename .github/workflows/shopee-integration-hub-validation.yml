@@ -172,6 +172,18 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f services/integration-hub/tests/sql/d11-intake-composition-fixture.sql
           node services/integration-hub/tests/sql/check-d11-intake-concurrency.mjs
 
+      - name: R01 independent-session inspection boundary proof (disposable)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGSERVICE PGSERVICEFILE PGHOSTADDR
+          export PGHOST=127.0.0.1
+          createdb r01_inspection_disposable
+          trap 'dropdb --if-exists r01_inspection_disposable' EXIT
+          export PGDATABASE=r01_inspection_disposable
+          sed '/^CREATE ROLE /d' supabase/tests/p4_shopee_writer_fixture_disposable.sql | psql -X -v ON_ERROR_STOP=1
+          node services/integration-hub/tests/sql/check-r01-inspection-concurrency.mjs
+
       - name: D11 authenticated policy authoring and concurrent pause versus claim (disposable)
         run: |
           createdb d11_policy_test
