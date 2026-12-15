@@ -31,6 +31,9 @@ DO $$ BEGIN
  SELECT 'category',to_jsonb(c)-'context_id' FROM public.financial_categories c))
  THEN RAISE EXCEPTION 'A changed original facts'; END IF;
 END $$;
+\if :{?FIN_MC_B_SQL}
+\i :FIN_MC_B_SQL
+\else
 \ir ../../docs/architecture/proposals/FIN_MC_E01_CONTEXT_FOUNDATION_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_IMPORT_SCOPE_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql
@@ -49,6 +52,7 @@ END $$;
 \ir ../../docs/architecture/proposals/FIN_MC_E01_IMPORT_NEW_FACTS_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_RECONCILIATION_NAO_APLICAR.sql
 \ir ../../docs/architecture/proposals/FIN_MC_E01_OAUTH_CHANNEL_NAO_APLICAR.sql
+\endif
 \echo FIN-MC all candidate definitions installed on representative schema
 INSERT INTO public.financial_contexts(id,name,model,policy) VALUES ('10000000-0000-4000-8000-000000000002','Family fixture','family','standard');
 INSERT INTO public.financial_context_members(context_id,auth_user_id,access_level) VALUES
