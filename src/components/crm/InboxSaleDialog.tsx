@@ -93,6 +93,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const [logisticsCostAccountId, setLogisticsCostAccountId] = useState('');
   const [logisticsCostDate, setLogisticsCostDate] = useState(new Date().toISOString().slice(0, 10));
   const [negotiatedTotal, setNegotiatedTotal] = useState('');
+  const [discountBasis, setDiscountBasis] = useState<string | null>(null);
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
   const [marketplaceAccount, setMarketplaceAccount] = useState('');
   const [accounts, setAccounts] = useState<CommercialAccount[]>([]);
@@ -163,7 +164,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const applyIntegratedProposal=()=>{
     if(!proposalReference||!integratedProposal?.ok||saving||proposalReading)return;
     setItems(integratedProposal.items);
-    if(integratedProposal.discount!==undefined)setDiscount(integratedProposal.discount);
+    if(integratedProposal.discount!==undefined){
+      setDiscount(integratedProposal.discount);
+      setDiscountBasis(discountSignature(integratedProposal.items, integratedProposal.shipping ?? shipping));
+    }
     if(integratedProposal.shipping!==undefined)setShipping(integratedProposal.shipping);
     if(integratedProposal.paymentMethod!==undefined)setPaymentMethod(integratedProposal.paymentMethod);
     if(integratedProposal.negotiatedTotal!==undefined)setNegotiatedTotal(integratedProposal.negotiatedTotal);
@@ -198,6 +202,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
   const visibleProducts = useMemo(() => {
     return products.filter(product => searchMatches.some(match=>match.id===product.id)||items.some(item=>item.product_id===product.id));
   },[products,searchMatches,items]);
+  // A condição derivada pertence à composição e ao frete que o operador conferiu.
+  const discountSignature = (lines: SaleItem[], freight: number) => JSON.stringify([freight, lines.map(line => [line.product_id, line.variant_id ?? null, line.commercial_presentation?.id ?? null, line.commercial_quantity, line.quantity, line.unit_price, line._unit_price_text ?? null])]);
+  const currentDiscountBasis = discountSignature(items, shipping);
+  const discountNeedsReview = discountBasis !== null && discountBasis !== currentDiscountBasis;
   const subtotal = useMemo(() => items.reduce((acc, item) => acc + getOrderItemLineTotal(item), 0), [items]);
   const total = Math.max(0, subtotal - discount + shipping);
   const getOfficialPriceAdvice = (item: SaleItem, rows=officialPriceRows, today=directCommercialDate()): { amount: number; totalQuantity: number; unitLabel: string; presentationLabel: string; equivalentUnits: number; basePrice: number } | null => {
@@ -235,6 +243,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   useEffect(() => {
     if (!open) return;
+    setProductSearch(''); setOnlyFinishedProducts(true);
     scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,type')).eq('is_active', true).order('name')
       .then(({ data }) => setAccounts(data || []));
     (supabase as any).from('product_variants').select('id,product_id,variant_name,sku,price_override,unit').eq('is_active', true).order('variant_name')
@@ -413,6 +422,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   const handleSave = async () => {
     if (saveInFlightRef.current) return;
+    if (discountNeedsReview) return toast.error('Confira o desconto e o total negociado após alterar a composição ou o frete.');
     const validItems = items.filter(item => item.product_id && item.quantity > 0);
     if (!validItems.length) return toast.error('Adicione ao menos um produto para registrar a venda.');
     const missingVariant = validItems.map(item => ({ item, product: products.find(product => product.id === item.product_id) }))
@@ -501,7 +511,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
       setItems([]); setNotes(''); setDueDate('');
       setFinancialDueDate(new Date().toISOString().slice(0, 10));
       setPaymentStatus('pendente'); setPaymentMethod(''); setAccountId('');
-      setDiscount(0); setShipping(0); setMarketplaceAccount('');
+      setDiscount(0); setDiscountBasis(null); setShipping(0); setMarketplaceAccount('');
+      setProductSearch(''); setOnlyFinishedProducts(true);
       setRegisterLogisticsCost(false); setLogisticsCost(0); setLogisticsCostStatus('pago');
       setLogisticsCostAccountId(''); setLogisticsCostDate(new Date().toISOString().slice(0, 10));
       setNegotiatedTotal(''); setPaymentDate(new Date().toISOString().slice(0, 10));
@@ -636,11 +647,12 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             <Input type="number" min="0" step="0.01" className="h-9" value={negotiatedTotal} placeholder="Opcional — calcula o desconto" onChange={e => {
               const value = e.target.value;
               setNegotiatedTotal(value);
-              if (value === '') return;
+              if (value === '') { setDiscount(0); setDiscountBasis(null); return; }
               const target = Number(value);
-              if (Number.isFinite(target)) setDiscount(Math.max(0, subtotal + shipping - target));
+              if (Number.isFinite(target)) { setDiscount(Math.max(0, subtotal + shipping - target)); setDiscountBasis(currentDiscountBasis); }
             }} />
             <p className="text-[10px] text-muted-foreground">Mantém o preço unitário base e calcula o desconto para atingir o total combinado.</p>
+            {discountNeedsReview && <div role="alert" className="rounded border border-amber-400 p-2 text-xs space-y-1"><p>A composição ou o frete mudou. Confira o desconto antes de registrar.</p><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" onClick={() => { const target = Number(negotiatedTotal); if (negotiatedTotal !== '' && Number.isFinite(target)) { setDiscount(Math.max(0, subtotal + shipping - target)); setDiscountBasis(currentDiscountBasis); } }}>Recalcular pelo total negociado</Button><Button type="button" size="sm" variant="outline" onClick={() => { setDiscountBasis(null); setNegotiatedTotal(''); }}>Manter desconto atual</Button><Button type="button" size="sm" variant="ghost" onClick={() => { setDiscount(0); setDiscountBasis(null); setNegotiatedTotal(''); }}>Remover desconto</Button></div></div>}
           </div>
 
           <div className="space-y-2">
@@ -755,7 +767,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label className="text-[11px] text-muted-foreground">Desconto</Label>
-              <Input type="number" min="0" step="0.01" className="h-9" value={discount} onChange={e => setDiscount(Number(e.target.value))} />
+              <Input type="number" min="0" step="0.01" className="h-9" value={discount} onChange={e => { setDiscount(Number(e.target.value)); setDiscountBasis(null); setNegotiatedTotal(''); }} />
             </div>
             <div className="space-y-1">
               <Label className="text-[11px] text-muted-foreground">Frete cobrado</Label>
