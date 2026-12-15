@@ -74,6 +74,7 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: node scripts/fin-mc/audit-consumers.mjs
       - run: node --test tests/performance/deferred-routes.test.mjs
       - run: node --experimental-strip-types --test src/lib/financial/contextPosition.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts
       - run: npm run build
@@ -105,6 +106,10 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
-      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d fin_mc_representative -f supabase/tests/fin_mc_e01_representative.disposable.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/fin-mc/build-transition-b.mjs /tmp/fin-mc-b-candidate.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -v FIN_MC_B_SQL=/tmp/fin-mc-b-candidate.sql -h 127.0.0.1 -U postgres -d fin_mc_representative -f supabase/tests/fin_mc_e01_representative.disposable.sql
         env:
           PGPASSWORD: disposable
