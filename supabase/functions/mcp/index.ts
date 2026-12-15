@@ -167,7 +167,7 @@ var create_task_default = defineTool5({
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   handler: async (input, ctx) => {
     if (!ctx.isAuthenticated()) return { content: [{ type: "text", text: "N\xE3o autenticado" }], isError: true };
-    const row = {
+    const row2 = {
       title: input.title,
       status: "pendente",
       node_id: input.node_id ?? ROOT_NODE,
@@ -177,11 +177,17 @@ var create_task_default = defineTool5({
       due_date: input.due_date ?? null,
       assigned_to: input.assigned_to ?? null
     };
-    const { data, error } = await sb5(ctx).from("tasks").insert(row).select().maybeSingle();
+    const { data, error } = await sb5(ctx).from("tasks").insert(row2).select().maybeSingle();
     if (error) return { content: [{ type: "text", text: error.message }], isError: true };
     return { content: [{ type: "text", text: `Tarefa criada: ${data?.id}` }], structuredContent: { task: data } };
   }
 });
+
+// src/lib/financial/businessContext.ts
+var BUSINESS_FINANCIAL_CONTEXT_ID = "10000000-0000-4000-8000-000000000001";
+function scopeBusinessQuery(query) {
+  return query.eq("context_id", BUSINESS_FINANCIAL_CONTEXT_ID);
+}
 
 // src/lib/mcp/tools/financial-summary.ts
 import { createClient as createClient6 } from "npm:@supabase/supabase-js@^2.86.0";
@@ -230,9 +236,9 @@ function summarizeDuePeriod(rows, from, to) {
     if (p > v) overpaid++;
   }
   const n = (v) => {
-    const amount = Number(v) / Number(factor);
-    if (!Number.isFinite(amount)) throw Error("Total financeiro fora da precis\xE3o suportada.");
-    return amount;
+    const amount2 = Number(v) / Number(factor);
+    if (!Number.isFinite(amount2)) throw Error("Total financeiro fora da precis\xE3o suportada.");
+    return amount2;
   };
   return { receber_total: n(sums.receber_total), receber_pago: n(sums.receber_pago), pagar_total: n(sums.pagar_total), pagar_pago: n(sums.pagar_pago), pagar_credito_fornecedor: n(supplierCredits), pagar_quitacao_historica: n(historicalSettlements), count: seen.size, receber_aberto: n(sums.receber_aberto), pagar_aberto: n(sums.pagar_aberto), obrigacoes_pagamento_excedente: overpaid, base_temporal: "due_date", data_inicial: from, data_final: to, fonte: "financial_entries ativas vis\xEDveis \xE0 sess\xE3o", ressalva: "Pago/recebido acumulado das obriga\xE7\xF5es com vencimento no recorte; n\xE3o \xE9 caixa realizado no per\xEDodo nem lucro. Leitura paginada n\xE3o transacional." };
 }
@@ -247,10 +253,10 @@ async function readFinancialPages(load, signal) {
     if (signal?.aborted) throw Error("Consulta cancelada.");
     if (error || !Array.isArray(data) || count === null || !Number.isSafeInteger(count) || count < 0 || expected !== null && expected !== count) throw Error("Leitura financeira incompleta ou alterada. Consulte novamente.");
     expected = count;
-    for (const row of data) {
-      if (!row.id || seen.has(row.id)) throw Error("Registros duplicados ou inconsistentes durante a leitura. Consulte novamente.");
-      seen.add(row.id);
-      rows.push(row);
+    for (const row2 of data) {
+      if (!row2.id || seen.has(row2.id)) throw Error("Registros duplicados ou inconsistentes durante a leitura. Consulte novamente.");
+      seen.add(row2.id);
+      rows.push(row2);
     }
     if (rows.length === expected) return rows;
     if (data.length !== size || rows.length > expected) throw Error("Leitura financeira incompleta. Consulte novamente.");
@@ -284,7 +290,7 @@ var financial_summary_default = defineTool6({
       const { data: profile, error: profileError } = await client.from("app_users").select("is_active,access_model,role").eq("auth_user_id", authData.user.id).eq("is_active", true).maybeSingle();
       if (profileError || !canReadFinancialSummary(profile)) return denied();
       const rows = await readFinancialPages(async (from, to) => {
-        const response = await client.from("financial_entries").select("id,type,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date", { count: "exact" }).eq("lifecycle_status", "active").gte("due_date", from_date).lte("due_date", to_date).order("id").range(from, to);
+        const response = await scopeBusinessQuery(client.from("financial_entries").select("id,type,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date", { count: "exact" })).eq("lifecycle_status", "active").gte("due_date", from_date).lte("due_date", to_date).order("id").range(from, to);
         return { ...response, data: response.data };
       });
       const totals = summarizeDuePeriod(rows, from_date, to_date);
@@ -293,6 +299,89 @@ var financial_summary_default = defineTool6({
       return { content: [{ type: "text", text: e instanceof Error ? e.message : "Resumo financeiro indispon\xEDvel." }], isError: true };
     }
   }
+});
+
+// src/lib/mcp/tools/financial-context-tools.ts
+import { createClient as createClient7 } from "npm:@supabase/supabase-js@^2.86.0";
+import { defineTool as defineTool7 } from "npm:@lovable.dev/mcp-js@0.20.0";
+import { z as z7 } from "npm:zod@^3.25.76";
+var uuid = z7.string().uuid();
+var day = z7.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => {
+  const d = /* @__PURE__ */ new Date(s + "T00:00:00Z");
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s && s >= "0001-01-01";
+});
+var amount = z7.string().regex(/^(0|[1-9]\d{0,8})\.\d{2}$/).refine((s) => Number(s) > 0);
+var externalId = z7.string().min(1).max(512).refine((s) => s === s.trim());
+var kind = z7.enum(["bank", "card"]);
+var file = {
+  file_name: z7.string().trim().min(1).max(255),
+  file_type: z7.enum(["ofx", "csv"]),
+  file_digest: z7.string().regex(/^[a-f0-9]{64}$/).describe("SHA-256 do arquivo original, calculado a partir dos bytes reais.")
+};
+var row = z7.object({
+  external_id: externalId,
+  type: z7.enum(["pagar", "receber"]),
+  description: z7.string().min(1).max(1e3),
+  value: amount,
+  movement_date: day,
+  due_date: day,
+  category_id: uuid.optional()
+}).strict();
+var scope = { context_id: uuid, account_id: uuid, kind };
+var fail = (message) => ({ content: [{ type: "text", text: message }], isError: true });
+async function invoke(ctx, name, args = {}) {
+  if (!ctx.isAuthenticated()) return fail("Acesso financeiro n\xE3o autenticado.");
+  try {
+    const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_PUBLISHABLE_KEY;
+    if (!url || !key) return fail("Canal financeiro indispon\xEDvel.");
+    const token = ctx.getToken();
+    const client = createClient7(url, key, { global: { headers: { Authorization: "Bearer " + token } }, auth: { persistSession: false, autoRefreshToken: false } });
+    const { data: identity, error: authError } = await client.auth.getUser(token);
+    if (authError || !identity.user || identity.user.is_anonymous) return fail("Identidade financeira n\xE3o autorizada.");
+    const { data, error } = await client.rpc(name, args);
+    if (error) {
+      if (error.code === "42501") return fail("Contexto, conta ou autoriza\xE7\xE3o do conector indispon\xEDvel.");
+      if (error.code === "23505") return fail("Identidade repetida ou fato semelhante. Revise o registro existente antes de continuar.");
+      if (["55P03", "40001", "40P01"].includes(error.code)) return fail("Opera\xE7\xE3o concorrente. Confira o resultado antes de repetir com os mesmos identificadores.");
+      return fail("Opera\xE7\xE3o financeira n\xE3o confirmada. Consulte o contexto antes de repetir.");
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return fail("Resposta financeira n\xE3o confirmada.");
+    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data };
+  } catch {
+    return fail("Canal financeiro indispon\xEDvel. Nenhuma conclus\xE3o de registro pode ser assumida.");
+  }
+}
+var financialContextReferences = defineTool7({
+  name: "financial_context_references",
+  title: "Contas autorizadas do Financeiro Multicontexto",
+  description: "Consulta somente contextos, contas e categorias delegados ao conector OAuth. N\xE3o inclui a opera\xE7\xE3o empresarial G3.",
+  inputSchema: {},
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  handler: async (_input, ctx) => invoke(ctx, "fin_mc_oauth_references_v1")
+});
+var financialContextAccountState = defineTool7({
+  name: "financial_context_account_state",
+  title: "Consultar conta financeira autorizada",
+  description: "Consulta saldo registrado, obriga\xE7\xF5es por vencimento e movimentos por data na conta autorizada. N\xE3o representa saldo banc\xE1rio verificado. Pagina\xE7\xE3o independente dos dois grupos.",
+  inputSchema: { ...scope, from_date: day, to_date: day, limit: z7.number().int().min(1).max(300).optional(), offset: z7.number().int().min(0).max(1e6).optional() },
+  annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_account_state_v1", { p_context: i.context_id, p_account: i.account_id, p_kind: i.kind, p_from: i.from_date, p_to: i.to_date, p_limit: i.limit ?? 100, p_offset: i.offset ?? 0 })
+});
+var financialContextImport = defineTool7({
+  name: "financial_context_import_new",
+  title: "Registrar fatos novos de extrato",
+  description: "Registra fatos novos comprovados ap\xF3s revis\xE3o do extrato original. OFX/CSV banc\xE1rio com identificadores est\xE1veis; OFX de compras no cart\xE3o com vencimento de fatura. N\xE3o invente identidade, digest, valores ou datas. N\xE3o executa pagamentos externos. Repetir a mesma identidade n\xE3o duplica fatos.",
+  inputSchema: { ...scope, ...file, rows: z7.array(row).min(1).max(300) },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_import_new_v1", { p_context: i.context_id, p_account: i.account_id, p_kind: i.kind, p_file_name: i.file_name, p_file_type: i.file_type, p_file_digest: i.file_digest, p_rows: i.rows })
+});
+var financialContextReconcile = defineTool7({
+  name: "financial_context_reconcile_bank",
+  title: "Conciliar fato banc\xE1rio com registro existente",
+  description: "Ap\xF3s conferir evid\xEAncia original e identificar exatamente uma obriga\xE7\xE3o (entry) ou movimento existente (movement), registra a baixa ou vincula evid\xEAncia sem repetir o caixa. N\xE3o paga externamente, n\xE3o liquida faturas ou estornos.",
+  inputSchema: { context_id: uuid, account_id: uuid, ...file, mode: z7.enum(["entry", "movement"]), target_id: uuid, external_id: externalId, type: z7.enum(["pagar", "receber"]), description: z7.string().min(1).max(1e3), value: amount, movement_date: day },
+  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  handler: async (i, ctx) => invoke(ctx, "fin_mc_oauth_reconcile_v1", { p_context: i.context_id, p_account: i.account_id, p_mode: i.mode, p_target: i.target_id, p_file_name: i.file_name, p_file_type: i.file_type, p_file_digest: i.file_digest, p_external: i.external_id, p_type: i.type, p_description: i.description, p_value: i.value, p_date: i.movement_date })
 });
 
 // src/lib/mcp/index.ts
@@ -312,7 +401,11 @@ var mcp_default = defineMcp({
     list_orders_default,
     list_tasks_default,
     create_task_default,
-    financial_summary_default
+    financial_summary_default,
+    financialContextReferences,
+    financialContextAccountState,
+    financialContextImport,
+    financialContextReconcile
   ]
 });
 

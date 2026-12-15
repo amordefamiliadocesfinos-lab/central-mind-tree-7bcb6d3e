@@ -1,0 +1,858 @@
+{
+  "captured_on": "2026-12-14",
+  "purpose": "FIN-MC E01 direct dependency baseline, read-only. Function source search is not exhaustive call graph. No customer/financial rows.",
+  "queries": {
+    "functions": "select n.nspname schema,p.proname name,pg_get_function_identity_arguments(p.oid) args,md5(pg_get_functiondef(p.oid)) definition_md5,p.prosecdef security_definer,has_function_privilege('authenticated',p.oid,'EXECUTE') authenticated_execute,has_function_privilege('service_role',p.oid,'EXECUTE') service_execute from pg_proc p join pg_namespace n on n.oid=p.pronamespace where p.prokind='f' and n.nspname not in ('pg_catalog','information_schema') and p.prosrc ~* 'financial_(accounts|entries|movements|categories)' order by 1,2,3",
+    "foreign_keys": "select n.nspname schema,c.relname relation,con.conname name,pg_get_constraintdef(con.oid) definition from pg_constraint con join pg_class c on c.oid=con.conrelid join pg_namespace n on n.oid=c.relnamespace where con.contype='f' and con.confrelid in ('public.financial_accounts'::regclass,'public.financial_categories'::regclass,'public.financial_entries'::regclass,'public.financial_movements'::regclass) order by 1,2,3",
+    "policies": "select tablename,policyname,permissive,roles::text roles,cmd,qual,with_check from pg_policies where schemaname='public' and tablename in ('financial_accounts','financial_categories','financial_entries','financial_movements') order by 1,2",
+    "triggers": "select c.relname relation,t.tgname name,pg_get_triggerdef(t.oid) definition from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace where not t.tgisinternal and n.nspname='public' and c.relname in ('financial_accounts','financial_categories','financial_entries','financial_movements') order by 1,2"
+  },
+  "functions": [
+    {
+      "args": "p_actor uuid, p_id uuid",
+      "authenticated_execute": false,
+      "definition_md5": "cb729920eb29cf256f176c01d5e74a1c",
+      "name": "agent_apply_reviewed_residual",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_actor uuid, p_id uuid, p_account uuid, p_file_name text, p_file_digest text, p_payload jsonb",
+      "authenticated_execute": false,
+      "definition_md5": "c49281c52f1047923785bc3542527813",
+      "name": "agent_prepare_owner_residual",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_id uuid",
+      "authenticated_execute": true,
+      "definition_md5": "74a3c89864ffa1aa7a928cb7f1054aee",
+      "name": "apply_reviewed_residual",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_request uuid, p_expected_actor uuid, p_expected_account uuid, p_decision text",
+      "authenticated_execute": false,
+      "definition_md5": "a9ac8e0787403d4714b519e1b073f3a8",
+      "name": "approve_authorization_request",
+      "schema": "fin_e3_card_private",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_entry uuid, p_account uuid, p_external text, p_file_type text, p_date date",
+      "authenticated_execute": false,
+      "definition_md5": "c98b46046253e3f28c3f145033260929",
+      "name": "bank_distinct_statement_entry",
+      "schema": "fin_e3_card_private",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid, p_file_name text, p_rows jsonb",
+      "authenticated_execute": true,
+      "definition_md5": "c1134aadd1f510d7d5125e3da0e36bc9",
+      "name": "import_purchases",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid, p_payload jsonb",
+      "authenticated_execute": false,
+      "definition_md5": "ceca376007f47dc60f8f3fe7da91e8ec",
+      "name": "owner_residual_snapshot",
+      "schema": "fin_e3_card_private",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_id uuid, p_account uuid, p_file_name text, p_file_digest text, p_payload jsonb",
+      "authenticated_execute": true,
+      "definition_md5": "aeb5a5f66778409af3180cedeb78bfb3",
+      "name": "prepare_owner_residual",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_id uuid, p_authorization uuid, p_file_name text, p_file_digest text, p_payload jsonb, p_expected_snapshot_hash text, p_decision text",
+      "authenticated_execute": false,
+      "definition_md5": "6e04482e3b834786a1cc6b1716685207",
+      "name": "prepare_reviewed_residual",
+      "schema": "fin_e3_card_private",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid",
+      "authenticated_execute": true,
+      "definition_md5": "9217ef6eac584c4fa8124b0854525e6a",
+      "name": "request_authorization",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid, p_payload jsonb",
+      "authenticated_execute": false,
+      "definition_md5": "4e15376786a047397f4cc8206c10f563",
+      "name": "residual_snapshot",
+      "schema": "fin_e3_card_private",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_id uuid",
+      "authenticated_execute": true,
+      "definition_md5": "51b285d0ff6a81871de4354e60d6c179",
+      "name": "reviewed_residual_preview",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid",
+      "authenticated_execute": true,
+      "definition_md5": "d0c6f3293dda2a8e6ba9b14222ca3b16",
+      "name": "writer_status",
+      "schema": "fin_e3_card_private",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_id uuid, p_target uuid, p_source uuid, p_amount numeric, p_reason text",
+      "authenticated_execute": true,
+      "definition_md5": "5b892e2031be33fa9dedff6af934e1cf",
+      "name": "apply_salary_card_allocation",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "9ad705428aba28a9738843f28b2179f1",
+      "name": "assert_economic_financial_attribution",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": true
+    },
+    {
+      "args": "p_duplicate_id uuid, p_canonical_id uuid, p_reason text",
+      "authenticated_execute": false,
+      "definition_md5": "9cdc569eca6f8c2de7177dea777a7882",
+      "name": "cancel_duplicate_received_purchase",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_purchase_order_id uuid, p_reason text",
+      "authenticated_execute": true,
+      "definition_md5": "1ecc2b66a79a66fa9dc0254306c24f33",
+      "name": "cancel_purchase_with_financial_entries",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_closing_id uuid, p_due_date date, p_request_id uuid, p_expected jsonb",
+      "authenticated_execute": true,
+      "definition_md5": "f3b9fb9cf89f3d84fa730124e899e4c6",
+      "name": "complement_salary_only_closing",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_closing_id uuid, p_due_date date",
+      "authenticated_execute": true,
+      "definition_md5": "83c597fa8a7a19e2f5eb9adadeb608ea",
+      "name": "confirm_production_closing",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_purchase_order_id uuid, p_installments jsonb",
+      "authenticated_execute": false,
+      "definition_md5": "4b47c2bac78ce5d40be809fd7640c9e0",
+      "name": "confirm_purchase_with_financial_entries",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": true
+    },
+    {
+      "args": "p_prediction_snapshot_id uuid, p_status text, p_order_id uuid, p_marketplace_settlement_id uuid, p_financial_entry_id uuid, p_observed_snapshot jsonb, p_financial_snapshot jsonb, p_comparison_snapshot jsonb, p_pending_snapshot jsonb, p_notes text",
+      "authenticated_execute": true,
+      "definition_md5": "85c0da9df43d771d9699cfd1b95e5d7f",
+      "name": "create_economic_prediction_reconciliation",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_order jsonb, p_items jsonb",
+      "authenticated_execute": false,
+      "definition_md5": "062c28d51539641e2b86b943603556af",
+      "name": "create_unified_sale_unguarded_01b",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_closing_id uuid",
+      "authenticated_execute": true,
+      "definition_md5": "c5d47b31b50b6e7aa4b00357fcad674c",
+      "name": "delete_production_closing",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_account uuid, p_file_name text, p_file_type text, p_groups jsonb",
+      "authenticated_execute": true,
+      "definition_md5": "15f4fd70912cb109d6a6499703e16f01",
+      "name": "fin_e3_associate_statement_evidence_v1",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid, p_file_name text, p_file_type text, p_rows jsonb",
+      "authenticated_execute": false,
+      "definition_md5": "5f38b96825cd3563d0b67e16468a514f",
+      "name": "fin_e3_bank_statement_batch_internal",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid, p_type text, p_value numeric, p_date date, p_hash text, p_description text, p_category uuid, p_contact uuid, p_external text, p_file_name text, p_file_type text",
+      "authenticated_execute": false,
+      "definition_md5": "9d3b112ae14cc28b9bb264b0fb763a1e",
+      "name": "fin_e3_import_new_candidate",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid, p_file_name text, p_file_type text, p_rows jsonb",
+      "authenticated_execute": false,
+      "definition_md5": "8fc56ee27e7ba267a738129d1dc64423",
+      "name": "fin_e3_import_statement_batch_legacy_v1",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_account uuid, p_file_name text, p_file_type text, p_rows jsonb",
+      "authenticated_execute": true,
+      "definition_md5": "06fad455d37ee098be24ce661fb5e900",
+      "name": "fin_e3_import_statement_batch_v1",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_mode text, p_entry uuid, p_movement uuid, p_account uuid, p_type text, p_value numeric, p_date date, p_hash text, p_external text, p_file_name text, p_file_type text",
+      "authenticated_execute": false,
+      "definition_md5": "722a5e563192df46fad9f843e7b743ac",
+      "name": "fin_e3_reconcile_candidate",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": false
+    },
+    {
+      "args": "p_id uuid, p_reason text",
+      "authenticated_execute": true,
+      "definition_md5": "c1890a1d72db9136074aad654ffece58",
+      "name": "finalize_partial_purchase",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_actor uuid, p_action text, p_payload jsonb, p_idempotency_key text",
+      "authenticated_execute": false,
+      "definition_md5": "0326ab254b2be4cdafe101079c085fc8",
+      "name": "finance_agent_dispatch_v1",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "ebc09622f95d9f2ce6714716a68a8cce",
+      "name": "guard_cancelled_financial_payment",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "0e3c3635e3da6f76fe899d795749975a",
+      "name": "guard_commercial_cash_account_v1",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": false,
+      "definition_md5": "d900d02df46bfa554a15386af8804c55",
+      "name": "guard_historical_purchase_movement",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "d60025e3fdd18898b43461a3dd7716b3",
+      "name": "guard_purchase_financial_entry",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "c77c1646871644294d096011cf624693",
+      "name": "guard_purchase_status_transition",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": false,
+      "definition_md5": "cea173d97322d8820051d4aeecc9350b",
+      "name": "guard_salary_advance_movement",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": false,
+      "definition_md5": "c6c1360760139f7083a55a750fe564fc",
+      "name": "guard_salary_attributed_entry",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": false,
+      "definition_md5": "1706196e1e203a6e94a9a056b47010c9",
+      "name": "guard_supplier_credit_movement",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_closing_id uuid, p_due_date date, p_first jsonb, p_prior uuid[], p_expected jsonb",
+      "authenticated_execute": true,
+      "definition_md5": "67949429de404f50a06bb5475bbaf234",
+      "name": "integrated_salary_closing",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_order_id uuid, p_entry_id uuid, p_allocated_value numeric, p_sales_channel text, p_marketplace_account text",
+      "authenticated_execute": false,
+      "definition_md5": "8e5f74625f150d9c69590c97ed7593ac",
+      "name": "link_order_to_existing_financial_entry_unguarded_01b",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "49171e3f248eb02844b588061acfc86f",
+      "name": "list_fin_bank_account_management",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "162458b0eec71c20f4baa2451d2e4853",
+      "name": "list_fin_credit_card_management",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_target uuid",
+      "authenticated_execute": true,
+      "definition_md5": "c8dbb038ea46435f2ca5147d64a024bd",
+      "name": "list_salary_card_allocations",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_start date, p_end date",
+      "authenticated_execute": true,
+      "definition_md5": "7f9bb97b3fa0977125582307124d9bc7",
+      "name": "list_salary_closing_candidates",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "_primary_id uuid, _duplicate_id uuid",
+      "authenticated_execute": true,
+      "definition_md5": "e7781cd933ef2d3462296a15b40b1152",
+      "name": "merge_contacts",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "77b9f0b0996822b9d748b28702116735",
+      "name": "prevent_financialized_production_closing_delete",
+      "schema": "public",
+      "security_definer": false,
+      "service_execute": true
+    },
+    {
+      "args": "p_contact_id uuid",
+      "authenticated_execute": true,
+      "definition_md5": "b8f082f2986f6ff9a4d861ca1015bf6e",
+      "name": "recalculate_contact_payment_metrics",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_payload jsonb, p_entry_ids uuid[]",
+      "authenticated_execute": true,
+      "definition_md5": "8a2bc7dcddd39bddb806bfc90eb4c42e",
+      "name": "reconcile_marketplace_settlement",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_account_id uuid, p_observed_on date, p_source text, p_observed_balance numeric, p_cutoff_kind text",
+      "authenticated_execute": true,
+      "definition_md5": "ddb523ca08926422357acbc5ad486568",
+      "name": "record_fin_bank_account_observation",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_account_id uuid, p_observed_on date, p_source text, p_total_limit numeric, p_available_limit numeric, p_observed_invoice_amount numeric, p_invoice_state text, p_closing_date date, p_due_date date",
+      "authenticated_execute": true,
+      "definition_md5": "6bade615f723bb10a2fb7fc028082416",
+      "name": "record_fin_credit_card_observation",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_closing_id uuid",
+      "authenticated_execute": false,
+      "definition_md5": "6a5edd6528af167e7432d989e633b6b0",
+      "name": "refresh_production_closing_financial_status",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_entry_id uuid, p_source_entry_id uuid, p_reason text",
+      "authenticated_execute": true,
+      "definition_md5": "2da70d984893131031fb881c72bced3f",
+      "name": "register_historical_purchase_settlement",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_purchase_order_id uuid, p_installments jsonb",
+      "authenticated_execute": true,
+      "definition_md5": "b38e3b042c07335a1fc85c01b598bea5",
+      "name": "register_purchase_billing",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_entry_id uuid, p_source_event_id uuid, p_value numeric, p_effective_date date, p_evidence text",
+      "authenticated_execute": true,
+      "definition_md5": "0fd5342fd3c7d3a8af306c20fffa2e75",
+      "name": "register_supplier_credit",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_purchase_order_id uuid, p_item_prices jsonb, p_installments jsonb, p_invoice_date date, p_invoice_number text, p_invoice_series text, p_access_key text, p_reason text",
+      "authenticated_execute": true,
+      "definition_md5": "281f6e558bb00f41ddfabef344465855",
+      "name": "regularize_purchase_invoice_values",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_entry_id uuid, p_reason text",
+      "authenticated_execute": true,
+      "definition_md5": "543f6b16b3cf18696c2e4e2656396c7c",
+      "name": "reverse_historical_purchase_settlement",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": false
+    },
+    {
+      "args": "p_id uuid, p_reason text",
+      "authenticated_execute": true,
+      "definition_md5": "5a5defd4da52f171abc830b0311a7a11",
+      "name": "reverse_salary_card_allocation",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_id uuid",
+      "authenticated_execute": false,
+      "definition_md5": "fdb02ee0b67e04ba85fd74b79def2165",
+      "name": "salary_allocation_source_evidence",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "p_entry uuid, p_start date, p_end date",
+      "authenticated_execute": false,
+      "definition_md5": "53b2459c5c1d9fe5c23a28c5451b0dc6",
+      "name": "salary_closing_prior_eligibility",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "cb97b4f04f8a5517a4cc3899cabb8ca0",
+      "name": "sync_contact_on_payment",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "03396b1c6e5a06ff5f6f468e29b2f184",
+      "name": "trg_refresh_production_closing_from_financial",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "56cfe87e60398bbbcf16dcf532b609b3",
+      "name": "update_account_balance",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    },
+    {
+      "args": "",
+      "authenticated_execute": true,
+      "definition_md5": "b7ed983c74621123bd16b841434b86c5",
+      "name": "update_entry_value_paid",
+      "schema": "public",
+      "security_definer": true,
+      "service_execute": true
+    }
+  ],
+  "foreign_keys": [
+    {
+      "definition": "FOREIGN KEY (account_id) REFERENCES financial_accounts(id)",
+      "name": "authorizations_account_id_fkey",
+      "relation": "authorizations",
+      "schema": "fin_e3_card_private"
+    },
+    {
+      "definition": "FOREIGN KEY (account_id) REFERENCES financial_accounts(id)",
+      "name": "reviewed_residuals_account_id_fkey",
+      "relation": "reviewed_residuals",
+      "schema": "fin_e3_card_private"
+    },
+    {
+      "definition": "FOREIGN KEY (entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "historical_purchase_settlements_entry_id_fkey",
+      "relation": "historical_purchase_settlements",
+      "schema": "fin_settlement_private"
+    },
+    {
+      "definition": "FOREIGN KEY (source_entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "historical_purchase_settlements_source_entry_id_fkey",
+      "relation": "historical_purchase_settlements",
+      "schema": "fin_settlement_private"
+    },
+    {
+      "definition": "FOREIGN KEY (entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "supplier_credits_entry_id_fkey",
+      "relation": "supplier_credits",
+      "schema": "fin_settlement_private"
+    },
+    {
+      "definition": "FOREIGN KEY (financial_entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "economic_financial_attributions_financial_entry_id_fkey",
+      "relation": "economic_financial_attributions",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (financial_entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "economic_prediction_reconciliations_financial_entry_id_fkey",
+      "relation": "economic_prediction_reconciliations",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT",
+      "name": "fin_bank_account_observations_account_id_fkey",
+      "relation": "fin_bank_account_observations",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (account_id) REFERENCES financial_accounts(id)",
+      "name": "fin_bank_statement_evidence_groups_account_id_fkey",
+      "relation": "fin_bank_statement_evidence_groups",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (account_id) REFERENCES financial_accounts(id) ON DELETE RESTRICT",
+      "name": "fin_credit_card_observations_account_id_fkey",
+      "relation": "fin_credit_card_observations",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (account_id) REFERENCES financial_accounts(id)",
+      "name": "financial_entries_account_id_fkey",
+      "relation": "financial_entries",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (category_id) REFERENCES financial_categories(id)",
+      "name": "financial_entries_category_id_fkey",
+      "relation": "financial_entries",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (parent_entry_id) REFERENCES financial_entries(id) ON DELETE SET NULL",
+      "name": "financial_entries_parent_entry_id_fkey",
+      "relation": "financial_entries",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (account_id) REFERENCES financial_accounts(id)",
+      "name": "financial_movements_account_id_fkey",
+      "relation": "financial_movements",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (entry_id) REFERENCES financial_entries(id) ON DELETE CASCADE",
+      "name": "financial_movements_entry_id_fkey",
+      "relation": "financial_movements",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (financial_entry_id) REFERENCES financial_entries(id) ON DELETE CASCADE",
+      "name": "financial_order_links_financial_entry_id_fkey",
+      "relation": "financial_order_links",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (financial_account_id) REFERENCES financial_accounts(id) ON DELETE SET NULL",
+      "name": "marketplace_settlements_financial_account_id_fkey",
+      "relation": "marketplace_settlements",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (financial_account_id) REFERENCES financial_accounts(id) ON DELETE SET NULL",
+      "name": "orders_financial_account_id_fkey",
+      "relation": "orders",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (financial_entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "production_closing_financial_entries_financial_entry_id_fkey",
+      "relation": "production_closing_financial_entries",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (source_entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "production_salary_card_allocations_source_entry_id_fkey",
+      "relation": "production_salary_card_allocations",
+      "schema": "public"
+    },
+    {
+      "definition": "FOREIGN KEY (target_entry_id) REFERENCES financial_entries(id) ON DELETE RESTRICT",
+      "name": "production_salary_card_allocations_target_entry_id_fkey",
+      "relation": "production_salary_card_allocations",
+      "schema": "public"
+    }
+  ],
+  "policies": [
+    {
+      "cmd": "ALL",
+      "permissive": "PERMISSIVE",
+      "policyname": "Allow all on financial_accounts",
+      "qual": "true",
+      "roles": "{public}",
+      "tablename": "financial_accounts",
+      "with_check": "true"
+    },
+    {
+      "cmd": "ALL",
+      "permissive": "PERMISSIVE",
+      "policyname": "Allow all on financial_categories",
+      "qual": "true",
+      "roles": "{public}",
+      "tablename": "financial_categories",
+      "with_check": "true"
+    },
+    {
+      "cmd": "SELECT",
+      "permissive": "PERMISSIVE",
+      "policyname": "Active financial entries are readable",
+      "qual": "(lifecycle_status = 'active'::text)",
+      "roles": "{public}",
+      "tablename": "financial_entries",
+      "with_check": null
+    },
+    {
+      "cmd": "DELETE",
+      "permissive": "PERMISSIVE",
+      "policyname": "Financial entries can be deleted",
+      "qual": "true",
+      "roles": "{public}",
+      "tablename": "financial_entries",
+      "with_check": null
+    },
+    {
+      "cmd": "INSERT",
+      "permissive": "PERMISSIVE",
+      "policyname": "Financial entries can be inserted",
+      "qual": null,
+      "roles": "{public}",
+      "tablename": "financial_entries",
+      "with_check": "true"
+    },
+    {
+      "cmd": "UPDATE",
+      "permissive": "PERMISSIVE",
+      "policyname": "Financial entries can be updated",
+      "qual": "true",
+      "roles": "{public}",
+      "tablename": "financial_entries",
+      "with_check": "true"
+    },
+    {
+      "cmd": "ALL",
+      "permissive": "PERMISSIVE",
+      "policyname": "Allow all on financial_movements",
+      "qual": "true",
+      "roles": "{public}",
+      "tablename": "financial_movements",
+      "with_check": "true"
+    }
+  ],
+  "triggers": [
+    {
+      "definition": "CREATE TRIGGER trg_guard_commercial_entry_account_v1 BEFORE INSERT OR UPDATE OF account_id, order_id, type, notes ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION guard_commercial_cash_account_v1()",
+      "name": "trg_guard_commercial_entry_account_v1",
+      "relation": "financial_entries"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_historical_purchase_entry BEFORE INSERT OR DELETE OR UPDATE ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION guard_historical_purchase_entry()",
+      "name": "trg_guard_historical_purchase_entry",
+      "relation": "financial_entries"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_purchase_financial_entry BEFORE DELETE OR UPDATE ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION guard_purchase_financial_entry()",
+      "name": "trg_guard_purchase_financial_entry",
+      "relation": "financial_entries"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_salary_attributed_entry BEFORE UPDATE ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION guard_salary_attributed_entry()",
+      "name": "trg_guard_salary_attributed_entry",
+      "relation": "financial_entries"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_supplier_credit_entry BEFORE INSERT OR UPDATE ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION guard_supplier_credit_entry()",
+      "name": "trg_guard_supplier_credit_entry",
+      "relation": "financial_entries"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_inherit_financial_channel_references BEFORE INSERT OR UPDATE OF order_id ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION inherit_financial_channel_references()",
+      "name": "trg_inherit_financial_channel_references",
+      "relation": "financial_entries"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_refresh_production_closing_from_financial AFTER UPDATE OF value, value_paid, payment_date, lifecycle_status ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION trg_refresh_production_closing_from_financial()",
+      "name": "trg_refresh_production_closing_from_financial",
+      "relation": "financial_entries"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_cancelled_financial_payment BEFORE INSERT ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION guard_cancelled_financial_payment()",
+      "name": "trg_guard_cancelled_financial_payment",
+      "relation": "financial_movements"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_commercial_movement_account_v1 BEFORE INSERT OR UPDATE OF account_id, entry_id ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION guard_commercial_cash_account_v1()",
+      "name": "trg_guard_commercial_movement_account_v1",
+      "relation": "financial_movements"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_historical_purchase_movement BEFORE INSERT OR DELETE OR UPDATE ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION guard_historical_purchase_movement()",
+      "name": "trg_guard_historical_purchase_movement",
+      "relation": "financial_movements"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_salary_advance_movement BEFORE INSERT OR DELETE OR UPDATE ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION guard_salary_advance_movement()",
+      "name": "trg_guard_salary_advance_movement",
+      "relation": "financial_movements"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_guard_supplier_credit_movement BEFORE INSERT OR DELETE OR UPDATE ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION guard_supplier_credit_movement()",
+      "name": "trg_guard_supplier_credit_movement",
+      "relation": "financial_movements"
+    },
+    {
+      "definition": "CREATE TRIGGER trg_sync_contact_on_payment AFTER INSERT OR DELETE OR UPDATE ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION sync_contact_on_payment()",
+      "name": "trg_sync_contact_on_payment",
+      "relation": "financial_movements"
+    },
+    {
+      "definition": "CREATE TRIGGER update_balance_on_movement AFTER INSERT OR DELETE ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION update_account_balance()",
+      "name": "update_balance_on_movement",
+      "relation": "financial_movements"
+    },
+    {
+      "definition": "CREATE TRIGGER update_value_paid_on_movement AFTER INSERT OR DELETE OR UPDATE ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION update_entry_value_paid()",
+      "name": "update_value_paid_on_movement",
+      "relation": "financial_movements"
+    }
+  ]
+}
