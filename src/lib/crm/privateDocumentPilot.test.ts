@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server.browser';
 import { CrmAssistantCard } from '../../components/crm/CrmAssistantCard';
 import test from 'node:test';
 import { historicalAttachmentReference, createHistoricalDocumentTransport, verifyHistoricalScope } from './historicalDocumentReview';
-import { extractCrmQuoteRows, projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext, structureCrmDocumentFields, getCrmSaleDocumentReference } from './privateDocumentAssistantEvidence';
+import { extractCrmQuoteRows, projectCrmDocumentEvidence, sameCrmDocumentScope, describeCrmDocumentNextStep, summarizeCrmDocumentItems, describeCrmDocumentContext, structureCrmDocumentFields, getCrmSaleDocumentReference, getCrmSaleReceiptReference } from './privateDocumentAssistantEvidence';
 import assert from 'node:assert/strict';
 import {canReviewPrivateConversationAttachment,createCrmPrivateReviewTransport,CRM_PRIVATE_DOCUMENT_PILOT_ENABLED} from './privateDocumentPilot';
 const uid=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -286,3 +286,20 @@ test('CRM approximate suggestions preserve numeric tokens and require corroborat
  });
 
  test('R10 scopes contact reads without dropping old contacts or implying a conversation exists',()=>{const ids=Array.from({length:121},(_,i)=>String(i));assert.deepEqual(crmContactReadBatches([...ids,'1']).flat(),ids);assert.deepEqual(crmContactReadBatches(ids).map(a=>a.length),[50,50,21]);const row={conversation_id:'',last_inbound_at:null,last_outbound_at:null,last_summary:null,channel:null,platform_name:null};assert.equal(crmConversationSearchLabel(row),'Cadastro sem conversa localizada');assert.equal(crmConversationSearchLabel({...row,conversation_id:'c',channel:'whatsapp',last_inbound_at:'2026-12-08'}),'whatsapp · Histórico disponível')});
+
+test('CRM20 C3: reviewed receipt transfers only explicit scoped method and literal references',()=>{
+ const hint=(label:string,value:string,line:number)=>({label,value,page:1,line,source:'ocr'});
+ const receipt=projectCrmDocumentEvidence(scope,{authority:'consultivo_nao_homologado',documentKind:'Comprovante de pagamento',hints:[hint('Valor declarado no comprovante','R$ 149,90',2),hint('Data/hora declarada','14/12/2026 15:40',3),hint('Descrição no comprovante','Pix Enviado',4)]});
+ assert.ok(receipt);
+ const ref=getCrmSaleReceiptReference(receipt,scope.contactId,scope.conversationId);
+ assert.equal(ref?.method,'pix');assert.equal(ref?.amount?.value,'R$ 149,90');assert.equal(ref?.date?.value,'14/12/2026 15:40');
+ assert.equal(getCrmSaleReceiptReference(receipt,uid(8),scope.conversationId),null);
+ assert.equal(getCrmSaleReceiptReference(receipt,scope.contactId,uid(8)),null);
+ assert.equal(getCrmSaleReceiptReference({...receipt,partial:true},scope.contactId,scope.conversationId),null);
+ assert.equal(getCrmSaleReceiptReference({...receipt,kind:'Pedido'},scope.contactId,scope.conversationId),null);
+ assert.equal(getCrmSaleReceiptReference({...receipt,fields:[...receipt.fields,{label:'Valor declarado no comprovante',value:'R$ 200,00',page:1,line:5,source:'ocr'}]},scope.contactId,scope.conversationId)?.amount,null);
+ assert.equal(getCrmSaleReceiptReference({...receipt,fields:[...receipt.fields,{label:'Descrição no comprovante',value:'Cartão',page:1,line:5,source:'ocr'}]},scope.contactId,scope.conversationId)?.method,null);
+ assert.equal(getCrmSaleReceiptReference({...receipt,fields:[{label:'Total cobrado no cartão',value:'R$ 208,45',page:1,line:2,source:'ocr'}]},scope.contactId,scope.conversationId)?.method,'cartao');
+ assert.equal(Object.hasOwnProperty.call(ref,'paymentStatus'),false);
+ assert.equal(Object.hasOwnProperty.call(ref,'accountId'),false);
+});
