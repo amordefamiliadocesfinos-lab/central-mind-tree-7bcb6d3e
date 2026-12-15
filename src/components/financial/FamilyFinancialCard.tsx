@@ -75,7 +75,7 @@ export function FamilyFinancialCard({onContextChanged}:{onContextChanged:()=>voi
  return <article className="rounded-xl border bg-card p-5 sm:col-span-2 space-y-3">
   <Users className="h-7 w-7 text-primary" aria-hidden="true"/>
   <h2 className="font-semibold">Familiar</h2>
-  <p className="text-sm text-muted-foreground">Cada pessoa mantém seu contexto. Somente saldos expressamente compartilhados entram na visão familiar; não são copiadas contas nem movimentações.</p>
+  <p className="text-sm text-muted-foreground">Cada pessoa mantém seu contexto. Somente saldos expressamente compartilhados entram na visão familiar. Ao compartilhar, você autoriza a visualização do total pelos membros atuais e futuros até retirar o compartilhamento; contas e movimentações não são copiadas.</p>
   {message&&<p role="status" className="text-sm">{message}</p>}
   {!access?<button className={btn} onClick={()=>setRevision(v=>v+1)}>Consultar novamente</button>:<>
    <label className="block text-xs">Seu código de convite (compartilhe com a pessoa de confiança)<input className="w-full rounded border bg-background p-2 text-xs" readOnly value={access.actor_id} onFocus={e=>e.target.select()}/></label>
