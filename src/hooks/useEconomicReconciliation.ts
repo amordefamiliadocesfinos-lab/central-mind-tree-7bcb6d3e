@@ -1,3 +1,4 @@
+import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useCallback, useState } from 'react';
 import {directOrderCash} from '@/lib/financial/economicCashEvidence';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
@@ -167,10 +168,10 @@ export function useEconomicReconciliation() {
         settlementOrderCount=settlementOrders.length;
       }
 
-      const directEntries=await readFinancialPages<any>((from,to)=>db.from('financial_entries')
-        .select('id,type,value,value_paid:value_paid::text,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status',{count:'exact'})
+      const directEntries=await readFinancialPages<any>((from,to)=>scopeBusinessQuery(db.from('financial_entries')
+        .select('id,type,value,value_paid:value_paid::text,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status',{count:'exact'}))
         .eq('type','receber').eq('order_id',order.id).order('id').range(from,to));
-      const logisticsEntries=await readFinancialPages<any>((from,to)=>db.from('financial_entries').select('id,value,value_paid,is_conciliated,payment_date,created_at',{count:'exact'}).eq('type','pagar').eq('order_id',order.id).ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%').eq('lifecycle_status','active').order('id').range(from,to));
+      const logisticsEntries=await readFinancialPages<any>((from,to)=>scopeBusinessQuery(db.from('financial_entries').select('id,value,value_paid,is_conciliated,payment_date,created_at',{count:'exact'})).eq('type','pagar').eq('order_id',order.id).ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%').eq('lifecycle_status','active').order('id').range(from,to));
 
       const attributionColumns='id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id)';
       const economicAttributions=await readFinancialPages<CostAttribution>((from,to)=>db.from('economic_financial_attributions').select(attributionColumns,{count:'exact'}).eq('order_id',order.id).order('id').range(from,to));
@@ -191,7 +192,7 @@ export function useEconomicReconciliation() {
       const movements:any[]=[],allLinks:any[]=[];
       for(const entry of activeDirect){
         const [m,l]=await Promise.all([
-          readFinancialPages<any>((from,to)=>db.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date',{count:'exact'}).eq('entry_id',entry.id).order('id').range(from,to)),
+          readFinancialPages<any>((from,to)=>scopeBusinessQuery(db.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date',{count:'exact'})).eq('entry_id',entry.id).order('id').range(from,to)),
           readFinancialPages<any>((from,to)=>db.from('financial_order_links').select('id,financial_entry_id,order_id',{count:'exact'}).eq('financial_entry_id',entry.id).order('id').range(from,to)),
         ]);
         movements.push(...m);allLinks.push(...l);
