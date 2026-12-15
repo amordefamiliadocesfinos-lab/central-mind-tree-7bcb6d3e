@@ -30,7 +30,7 @@ function fixture(){
     action:'intake',history_cutoff:NOW/1000-3600,expires_at:iso(NOW+60000)}}),
    checkLease:async()=>({ok:f.valid}),
    readAccount:async()=>{f.calls.push('account');return {account:{id:A,name:'SYNTHETIC'}};},
-   readMappings:async()=>{f.calls.push('catalog');return {mappings:[{id:'m1'}]};},attachPhysical:async(_core,mappings)=>{f.calls.push('physical');return {mappings};},
+   readMappings:async(_core,account,name,options)=>{f.calls.push('catalog');f.catalogOptions=options;return {mappings:[{id:'m1'}]};},attachPhysical:async(_core,mappings)=>{f.calls.push('physical');return {mappings};},
    verifyOrder:async(_core,payload)=>{f.calls.push('verify');return {ok:true,status:'verified_existing',channel_account_id:A,order_number:payload.order_number,order_id:I};}
  });
  return f;
@@ -122,4 +122,20 @@ test('R1.10 normal read still loads account, mappings and physical evidence',asy
  assert.equal(r.ok,true);
  assert.equal((await r.readExistingBatch(batch)).ok,true);
  assert.deepEqual(f.calls.filter(x=>['account','catalog','physical'].includes(x)),['account','catalog','physical']);
+});
+
+test('IP2.2 verify-only performs three full inspections with proof fenced before and after',async()=>{
+ const f=fixture(),r=await f.run({...scope,expectedObservationId:I,verificationOnly:true});
+ assert.equal(r.ok,true);assert.equal(f.calls.filter(x=>x==='shopee_cycle_state').length,1);
+ assert.equal((await r.verifyCanonicalOrder(projection)).order_id,I);
+ assert.equal(f.calls.filter(x=>x==='shopee_cycle_state').length,3);
+ const g=fixture(),v=await g.run({...scope,expectedObservationId:I,verificationOnly:true});
+ g.valid=false;assert.equal((await v.verifyCanonicalOrder(projection)).ok,false);
+ assert.equal(g.calls.includes('verify'),false);
+});
+test('IP2.2 normal reader forwards only receipt Item list and retains all three read inspections',async()=>{
+ const f=fixture(),r=await f.run(scope);
+ assert.equal(r.ok,true);assert.deepEqual(f.catalogOptions.orderItems,f.rows[0].payload.response.order_list[0].item_list);
+ assert.equal((await r.readExistingBatch(batch)).ok,true);
+ assert.equal(f.calls.filter(x=>x==='shopee_cycle_state').length,3);
 });

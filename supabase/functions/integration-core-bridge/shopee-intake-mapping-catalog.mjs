@@ -21,7 +21,25 @@ async function allPages(makeQuery, max, errorCode) {
   return {error:errorCode};
 }
 
-export async function readShopeeScopedMappingCatalog(core, channelAccountId, marketplaceAccount) {
+// The protected D11 receipt contains exactly the order being reconciled.
+// Keep ALL models of every referenced Item (not just the matching Model):
+// their presence is the Hub's authoritative veto of unsafe legacy fallback.
+// Keep incomplete official identities and all legacy mappings conservatively.
+// Unknown/malformed scope deliberately retains the complete catalog.
+function relevantItemIds(orderItems) {
+  if (!Array.isArray(orderItems) || !orderItems.length) return null;
+  const ids=new Set();
+  for (const item of orderItems) {
+    const v=item?.item_id;
+    if (!['string','number'].includes(typeof v) ||
+        (typeof v==='number' && !Number.isSafeInteger(v)) ||
+        !/^[0-9]+$/.test(String(v).trim())) return null;
+    ids.add(String(v).trim());
+  }
+  return ids;
+}
+
+export async function readShopeeScopedMappingCatalog(core, channelAccountId, marketplaceAccount, {orderItems=null}={}) {
   if (!channelAccountId || !marketplaceAccount) return {error:'intake_mapping_read_failed'};
   const select='id,marketplace,marketplace_account,external_item_key,external_item_id,external_model_id,product_id,variant_id,physical_multiplier,channel_account_id';
   const [scoped,legacy]=await Promise.all([
@@ -40,6 +58,15 @@ export async function readShopeeScopedMappingCatalog(core, channelAccountId, mar
     if(!m?.id || mappingById.has(String(m.id)))return {error:'intake_mapping_catalog_ambiguous'};
     mappingById.set(String(m.id),m);
     if(mappingById.size>MAX_MAPPINGS)return {error:'intake_mapping_catalog_too_large'};
+  }
+  // Complete header pagination and ambiguity/size checks above are unchanged.
+  // Only narrow the expensive component/physical expansion, after reading
+  // the complete account catalog. Legacy callers omit orderItems.
+  const relevant=relevantItemIds(orderItems);
+  if(relevant) for(const [id,m] of mappingById) {
+    const item=String(m.external_item_id??'').trim();
+    const model=String(m.external_model_id??'').trim();
+    if(item && model && !relevant.has(item)) mappingById.delete(id);
   }
   const componentsByMapping=new Map();
   let componentTotal=0;

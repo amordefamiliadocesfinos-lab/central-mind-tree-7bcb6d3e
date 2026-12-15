@@ -81,13 +81,17 @@ export function createProtectedReconciliationReader(core,{
     account=await readAccount(core,accountId);
     if(account?.unavailable||account?.account?.id!==accountId||!account.account.name)
      return denied('reconcile_account_unavailable');
-    const catalog=await readMappings(core,accountId,account.account.name);
+    const catalog=await readMappings(core,accountId,account.account.name,{orderItems:initial.row.payload.response.order_list[0].item_list});
     if(catalog?.error||!Array.isArray(catalog?.mappings))return denied('reconcile_mapping_unavailable');
     physical=await attachPhysical(core,catalog.mappings);
     if(physical?.error||!Array.isArray(physical?.mappings))return denied('reconcile_mapping_unavailable');
     snapshot=sanitizeIntakeSnapshot(initial.row);
    }
-   if(!unchanged(await inspect()))return denied('reconcile_scope_changed');
+   // Verify-only performed no I/O after initial inspect. Its one-shot verify
+   // method still independently rechecks the complete scope immediately
+   // before canonical verification AND afterwards. No proof is returned here.
+   // Normal intake retains the post-catalog inspection and batch recheck.
+   if(!verificationOnly&&!unchanged(await inspect()))return denied('reconcile_scope_changed');
    return {ok:true,code:'reconcile_reader_prepared',orderSn:initial.orderSn,observationId:initial.observationId,rawId:initial.rawId,shopId:initial.shop,
     readExistingBatch:async request=>{
      if(verificationOnly||attempted||request?.channel_account_id!==accountId||request?.order_sn!==initial.orderSn||request?.limit!==1)
