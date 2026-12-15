@@ -153,3 +153,20 @@ export function getCrmSaleDocumentReference(e:CrmDocumentAssistantEvidence|null|
  if(!sections.length&&!items.length&&!e.referenceOnly)return null;
  return {kind:e.kind,operatorPurpose:e.operatorPurpose,quoteRows:e.quoteRows??[],origin:e.origin,messageId:e.messageId,referenceOnly:e.referenceOnly===true,sections,items,partial:e.partial||Boolean(e.itemsPartial)};
 }
+
+
+/** Reviewed receipt is a reference, not a payment confirmation. Never derive
+ * settlement date/account or commercial price from the document. */
+export function getCrmSaleReceiptReference(e:CrmDocumentAssistantEvidence|null|undefined,contactId:string,conversationId:string|null|undefined){
+ if(!e||!conversationId||e.contactId!==contactId||e.conversationId!==conversationId||e.kind!=='Comprovante de pagamento'||e.partial)return null;
+ const unique=(labels:string[])=>{
+  const fields=e.fields.filter(f=>labels.includes(f.label));
+  return new Set(fields.map(f=>f.value)).size===1?fields[0]:null;
+ };
+ const amount=unique(['Valor declarado no comprovante','Total cobrado no cartão']);
+ const date=unique(['Data/hora declarada']);
+ const description=unique(['Descrição no comprovante']);
+ const installments=unique(['Parcelamento declarado']);
+ const method=amount?.label==='Total cobrado no cartão'?'cartao':description&&/^pix\s+(?:enviado|recebido|realizado|efetuado)$/i.test(description.value)?'pix':null;
+ return {messageId:e.messageId,origin:e.origin,amount,date,description,installments,method:method as 'cartao'|'pix'|null};
+}
