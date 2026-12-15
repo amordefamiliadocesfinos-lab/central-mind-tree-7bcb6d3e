@@ -5,6 +5,7 @@ import listOrdersTool from "./tools/list-orders";
 import listTasksTool from "./tools/list-tasks";
 import createTaskTool from "./tools/create-task";
 import financialSummaryTool from "./tools/financial-summary";
+import { financialContextReferences, financialContextAccountState, financialContextImport, financialContextReconcile } from "./tools/financial-context-tools";
 
 const projectRef = import.meta.env.VITE_SUPABASE_PROJECT_ID ?? "project-ref-unset";
 
@@ -25,5 +26,9 @@ export default defineMcp({
     listTasksTool,
     createTaskTool,
     financialSummaryTool,
+    financialContextReferences,
+    financialContextAccountState,
+    financialContextImport,
+    financialContextReconcile,
   ],
 });
