@@ -27,13 +27,13 @@ function publicKey(value) {
 function resolveMcpSupabaseConfig(read = runtimeEnv) {
   const url = read("SUPABASE_URL")?.trim();
   if (!url) return null;
-  let current;
+  let defaultPublicKey;
   try {
     const keys = JSON.parse(read("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
-    current = publicKey(keys?.default);
+    defaultPublicKey = publicKey(keys?.default);
   } catch {
   }
-  const key = current ?? publicKey(read("SUPABASE_ANON_KEY")) ?? publicKey(read("SUPABASE_PUBLISHABLE_KEY"));
+  const key = defaultPublicKey ?? publicKey(read("SUPABASE_ANON_KEY")) ?? publicKey(read("SUPABASE_PUBLISHABLE_KEY"));
   return key ? { url, key } : null;
 }
 var McpConfigError = class extends Error {

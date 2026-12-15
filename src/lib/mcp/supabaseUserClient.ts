@@ -18,28 +18,35 @@ function publicKey(value: unknown): string | undefined {
   // Legacy anon JWT only. This classification does not authenticate the JWT;
   // the gateway verifies it. Never accept service_role or sb_secret_ keys.
   const parts = key.split(".");
-  if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) return undefined;
+  if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return undefined;
   try {
     const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
     return payload?.role === "anon" ? key : undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
 export function resolveMcpSupabaseConfig(read: EnvReader = runtimeEnv) {
   const url = read("SUPABASE_URL")?.trim();
   if (!url) return null;
-  let current: string | undefined;
+  let defaultPublicKey: string | undefined;
   try {
     const keys = JSON.parse(read("SUPABASE_PUBLISHABLE_KEYS") ?? "{}");
     // Supabase documents the default entry; never select an arbitrary key.
-    current = publicKey(keys?.default);
-  } catch { /* allow the documented legacy public key fallback */ }
-  const key = current ?? publicKey(read("SUPABASE_ANON_KEY")) ?? publicKey(read("SUPABASE_PUBLISHABLE_KEY"));
+    defaultPublicKey = publicKey(keys?.default);
+  } catch {
+    /* allow the documented legacy public key fallback */
+  }
+  const key = defaultPublicKey ?? publicKey(read("SUPABASE_ANON_KEY")) ?? publicKey(read("SUPABASE_PUBLISHABLE_KEY"));
   return key ? { url, key } : null;
 }
 
 export class McpConfigError extends Error {
-  constructor() { super("Canal MCP indisponível."); this.name = "McpConfigError"; }
+  constructor() {
+    super("Canal MCP indisponível.");
+    this.name = "McpConfigError";
+  }
 }
 
 // Keep the caller's OAuth access token as Authorization. The public API key
