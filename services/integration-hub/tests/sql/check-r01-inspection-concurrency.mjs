@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 const exec=promisify(execFile);
-assert.equal(process.env.PGDATABASE,'r01_inspection_disposable');
+assert.equal(process.env.PGDATABASE,'p4_shopee_writer_disposable');
 assert.equal(process.env.PGHOST,'127.0.0.1');
 assert.ok(!process.env.PGSERVICE&&!process.env.PGSERVICEFILE&&!process.env.PGHOSTADDR);
 const cwd=fileURLToPath(new URL('.',import.meta.url));
