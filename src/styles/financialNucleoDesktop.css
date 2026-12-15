@@ -1,0 +1,148 @@
+/* FIN-UX04 — linguagem visual da Biblioteca do Núcleo, limitada ao Financeiro desktop.
+ * Referência: Núcleo / Biblioteca local (azul #1a73e8, tinta #202124, fundo #f6f9ff).
+ * Não sobrescreve temas globais, lógica de lançamento ou formulários em portais.
+ */
+@media (min-width: 768px) {
+  .financeiro-nucleo {
+    --fin-library-blue: #1a73e8;
+    --fin-library-blue-dark: #174ea6;
+    --fin-library-wash: #e8f0fe;
+    --fin-library-border: #e1e6ee;
+    --fin-library-muted: #5f6368;
+    min-height: 100vh;
+    background: #f6f9ff;
+    color: #202124;
+  }
+  .financeiro-nucleo-main {
+    max-width: 1580px;
+  }
+  .financeiro-nucleo-hero {
+    background: linear-gradient(116deg, #ffffff 0%, #ffffff 58%, #edf4ff 100%);
+  }
+  .financeiro-nucleo-hero > div > p {
+    color: var(--fin-library-muted);
+  }
+  .financeiro-nucleo-panel,
+  .financeiro-nucleo-filter-panel {
+    padding: 17px 20px;
+    border: 1px solid var(--fin-library-border);
+    border-radius: 22px;
+    background: white;
+    box-shadow: 0 10px 28px -23px rgba(60,64,67,.38);
+  }
+  .financeiro-nucleo-panel > h2 {
+    color: var(--fin-library-blue-dark);
+    font-size: 14px;
+  }
+  .financeiro-nucleo-panel > div:first-of-type > button {
+    min-height: 52px;
+    border-radius: 14px;
+    border-color: #d2e3fc;
+    background: #f7faff;
+    color: #202124;
+    font-weight: 600;
+  }
+  .financeiro-nucleo-panel > div:first-of-type > button:hover {
+    border-color: #8ab4f8;
+    background: var(--fin-library-wash);
+  }
+  .financeiro-nucleo-panel details,
+  .financeiro-nucleo-filter-panel details {
+    border-color: var(--fin-library-border);
+    border-radius: 15px;
+    background: #fafcff;
+  }
+  .financeiro-nucleo-panel summary,
+  .financeiro-nucleo-filter-panel summary {
+    color: var(--fin-library-blue-dark);
+  }
+  .financeiro-nucleo-tabs {
+    display: grid;
+    grid-template-columns: minmax(235px, 255px) minmax(0, 1fr);
+    gap: 12px 18px;
+    align-items: start;
+  }
+  .financeiro-nucleo-tabs > .financeiro-nucleo-nav {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    align-self: start;
+    position: sticky;
+    top: 16px;
+    margin-top: 0;
+  }
+  .financeiro-nucleo-tabs > :not(.financeiro-nucleo-nav) {
+    grid-column: 2;
+    min-width: 0;
+    margin-top: 0;
+  }
+  .financeiro-nucleo-nav-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-nav-action {
+    width: 100%;
+    min-width: 0;
+    border-radius: 999px;
+    justify-content: flex-start;
+    padding: 10px 13px;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.25;
+    font-size: 13px;
+    transition: background-color .15s ease, border-color .15s ease;
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-nav-action[aria-pressed="true"] {
+    background: #1a73e8;
+    color: #ffffff;
+    border-color: #1a73e8;
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-nav-action[aria-pressed="true"]:hover {
+    background: #185abc;
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-nav-action:not([aria-pressed="true"]) {
+    border-color: #d5dce7;
+    background: #ffffff;
+    color: #174ea6;
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-nav-action:not([aria-pressed="true"]):hover {
+    background: #e8f0fe;
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-nav-action:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 2px;
+  }
+  .financeiro-nucleo-nav > p {
+    color: #5f6368;
+    line-height: 1.5;
+  }
+  .financeiro-nucleo-all-areas {
+    box-shadow: 0 10px 28px -25px rgba(60,64,67,.34);
+  }
+  .financeiro-nucleo-all-areas [role="tablist"] {
+    height: auto;
+    border-radius: 14px;
+    background: #edf4ff;
+  }
+  .financeiro-nucleo-all-areas [role="tab"][data-state="active"] {
+    border-radius: 999px;
+    background: #d2e3fc;
+    color: #174ea6;
+    box-shadow: none;
+  }
+  .financeiro-nucleo-tabs > [role="tabpanel"] {
+    border: 1px solid var(--fin-library-border);
+    border-radius: 22px;
+    background: #ffffff;
+    padding: 14px;
+    box-shadow: 0 10px 28px -24px rgba(60,64,67,.35);
+  }
+}
+@media (min-width: 768px) and (max-width: 1020px) {
+  .financeiro-nucleo-tabs {
+    grid-template-columns: minmax(205px, 220px) minmax(0, 1fr);
+    gap: 10px;
+  }
+  .financeiro-nucleo-panel,
+  .financeiro-nucleo-filter-panel {
+    padding: 14px;
+  }
+}
