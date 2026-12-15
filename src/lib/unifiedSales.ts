@@ -104,6 +104,7 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
       metadata:{...commonMetadata,...receipt.metadata},
     });
     if (paymentFact.status !== 'applied') {
+      result.crm_fact_warning = true;
       console.warn('F6-I: payment_confirmed da venda unificada não materializado no CRM',paymentFact);
     }
   }
