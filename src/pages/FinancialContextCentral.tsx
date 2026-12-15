@@ -1,11 +1,12 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FINANCE_BUSINESS_PATH } from '@/lib/financial/financialNavigation';
-import { Building2, Users, TrendingUp, Coins, PlusCircle, Factory, LayoutDashboard, ArrowRight } from 'lucide-react';
+import { Building2, TrendingUp, Coins, PlusCircle, Factory, LayoutDashboard, ArrowRight } from 'lucide-react';
+import { FamilyFinancialCard } from '@/components/financial/FamilyFinancialCard';
 import { PersonalFinancialCard } from '@/components/financial/PersonalFinancialCard';
 import { MobileHeader } from '@/components/ui/mobile-header';
 
 const models = [
- { title: 'Familiar', description: 'Gestão compartilhada, orçamento e metas', icon: Users },
  { title: 'Investimentos', description: 'Patrimônio, aportes e rendimentos', icon: TrendingUp },
  { title: 'Outras rendas', description: 'Atividades e receitas complementares', icon: Coins },
  { title: 'Nova empresa', description: 'Reutilização do modelo empresarial', icon: Building2 },
@@ -16,6 +17,7 @@ const models = [
 // E02.1: personal read-only pilot uses the existing scoped position engine.
 // The existing company route and future model previews remain unchanged.
 export default function FinancialContextCentral() {
+ const [personalRevision,setPersonalRevision]=useState(0);
  return <div className="min-h-screen bg-background">
   <MobileHeader title="Central Financeira" showBack />
   <main className="container mx-auto max-w-5xl space-y-5 p-4">
@@ -27,7 +29,8 @@ export default function FinancialContextCentral() {
      <p className="mt-1 text-sm text-muted-foreground">Financeiro empresarial existente</p>
      <span className="mt-4 inline-flex items-center gap-2 text-sm font-medium">Abrir Financeiro <ArrowRight className="h-4 w-4" aria-hidden="true"/></span>
     </Link>
-    <PersonalFinancialCard />
+    <PersonalFinancialCard key={personalRevision} />
+    <FamilyFinancialCard onContextChanged={()=>setPersonalRevision(v=>v+1)} />
     {models.map(({title,description,icon:Icon})=><article key={title} className="rounded-xl border bg-card p-5">
       <Icon className="mb-3 h-7 w-7 text-muted-foreground" aria-hidden="true"/>
       <h2 className="font-semibold">{title}</h2><p className="mt-1 text-sm text-muted-foreground">{description}</p>
