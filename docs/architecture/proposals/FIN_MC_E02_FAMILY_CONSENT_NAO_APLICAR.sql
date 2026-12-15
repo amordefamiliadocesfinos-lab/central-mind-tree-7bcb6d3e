@@ -163,3 +163,20 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.fin_mc_family_remove_v1(uuid,uuid),public.fin_mc_family_members_v1(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.fin_mc_family_remove_v1(uuid,uuid),public.fin_mc_family_members_v1(uuid) TO authenticated;
+
+-- Return only the caller's own authorized contexts and explicitly granted shares.
+CREATE FUNCTION public.fin_mc_family_access_v1()
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE actor uuid:=fin_mc_private.family_human();
+BEGIN
+ RETURN jsonb_build_object('actor_id',actor,'contexts',coalesce((
+ SELECT jsonb_agg(jsonb_build_object('id',c.id,'name',c.name,'model',c.model,'access_level',m.access_level) ORDER BY c.name,c.id)
+ FROM public.financial_contexts c JOIN public.financial_context_members m ON c.id=m.context_id
+ WHERE m.auth_user_id=actor AND m.active AND c.active AND c.policy='standard' AND c.model IN ('family','personal')
+ ),'[]'::jsonb),'shares',coalesce((
+ SELECT jsonb_agg(jsonb_build_object('family_id',s.family_id,'personal_id',s.personal_id))
+ FROM fin_mc_private.family_cash_shares s WHERE s.granted_by=actor
+ ),'[]'::jsonb));
+END $$;
+REVOKE ALL ON FUNCTION public.fin_mc_family_access_v1() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_family_access_v1() TO authenticated;
