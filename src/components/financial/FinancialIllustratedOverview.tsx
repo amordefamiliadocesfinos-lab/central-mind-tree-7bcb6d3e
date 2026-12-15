@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { format, parseISO, isValid } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from 'recharts';
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, Sparkles, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatCurrency } from '@/lib/utils';
 import type { FinancialAccount, FinancialEntry, FinancialFilters } from '@/hooks/useFinancial';
@@ -83,7 +83,7 @@ export function FinancialIllustratedOverview({
         </article>
         <article className="finux05-kpi finux05-kpi-green">
           <span className="finux05-kpi-icon"><ArrowUpRight size={21} /></span>
-          <p className="finux05-kpi-label">A receber · principal restante</p>
+          <p className="finux05-kpi-label">A receber · diferença nominal</p>
           <strong>{canShow ? money(summary.abertoEntradas) : '—'}</strong>
           <button type="button" onClick={() => onEntries('receber')}>Consultar recebíveis <ArrowRight size={13} /></button>
         </article>
@@ -123,7 +123,7 @@ export function FinancialIllustratedOverview({
                   <CartesianGrid stroke="#e6edf8" vertical={false}/>
                   <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
                   <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
-                  <Tooltip formatter={(value: number, name: string) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']}/>
+                  <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']}/>
                   <Legend formatter={value => value === 'receber' ? 'Receber (nominal)' : 'Pagar (nominal)'}/>
                   <Area type="monotone" dataKey="receber" stroke="#1a73e8" strokeWidth={2.8} fill="url(#finux05-in)" dot={{r:3}}/>
                   <Area type="monotone" dataKey="pagar" stroke="#ff9b42" strokeWidth={2.5} fill="url(#finux05-out)" dot={{r:3}}/>
