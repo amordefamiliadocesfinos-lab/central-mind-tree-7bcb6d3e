@@ -106,3 +106,19 @@ test('IMG03.2 image loose product and quantity fields remain literal, with no in
  }
  console.log('CRM_IMG032_NO_INFERRED_IMAGE_TABLE_PASS');
 });
+
+test('CRM20 C2: explicit installment total remains distinct from sale value and settlement',async()=>{
+ const raw=observedCardFixture.replace('Pagamento 1x R$ 123,45 (R$ 123,45)','Pagamento 3x R$ 69,48 (R$ 208,45)');
+ for(const mime of ['image/png','image/jpeg']){
+  const r=await summaryResult(raw,90,mime);
+  assert.equal(r.documentKind,'Comprovante de pagamento');
+  assert.equal(r.authority,'consultivo_nao_homologado');
+  assert.deepEqual(r.hints.map(h=>[h.label,h.value,h.line]),[['Total cobrado no cartão','R$ 208,45',2],['Data/hora declarada','10/11/2026 10:30',6],['Parcelamento declarado','3x',2]]);
+  assert.ok(r.hints.every(h=>raw.split('\n')[h.line-1].includes(h.value)));
+ }
+ for(const bad of [raw.replace('208,45','192,00'),raw.replace('3x','99x'),raw.replace('69,48','0,00'),raw+'\nTotal: R$ 192,00',raw.replace(' (R$ 208,45)','')]){
+  const r=await summaryResult(bad);assert.equal(r.documentKind,'Tipo não identificado');assert.equal(r.hints.length,0);
+ }
+ const low=await summaryResult(raw,59);assert.equal(low.hints.length,0);assert.equal(low.documentKind,'Tipo não identificado');
+ const pdf=await summaryResult(raw,90,'application/pdf');assert.equal(pdf.hints.length,0);assert.equal(pdf.imageQuality,undefined);
+});
