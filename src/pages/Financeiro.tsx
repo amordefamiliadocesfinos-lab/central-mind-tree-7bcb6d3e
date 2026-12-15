@@ -400,7 +400,7 @@ function BusinessFinanceiro() {
             <InvoicesManager />
           </TabsContent>
         </Tabs>
-      </div>
-    </main>
+      </main>
+    </div>
   );
 }
