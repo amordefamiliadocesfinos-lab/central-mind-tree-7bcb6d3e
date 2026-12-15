@@ -1,0 +1,90 @@
+/* FIN-UX05 — dynamic illustrated desktop financial experience.
+ * Scoped to /financeiro desktop; no global overrides or mobile redesign.
+ * Visual reference approved by owner; all metrics sourced from existing hooks.
+ */
+@media (min-width: 768px) {
+  .finux05-hero { min-height: 148px; padding: 20px 24px; overflow: hidden; position: relative; background: linear-gradient(109deg,#fff 0%,#edf5ff 66%,#d6eaff 100%)!important; }
+  .finux05-hero:after { content: ""; position: absolute; inset: auto -8% -90px 36%; height: 160px; background: radial-gradient(ellipse at 55% 45%,rgba(56,148,255,.12),transparent 65%); pointer-events:none; }
+  .finux05-hero-right { display: flex; align-items: center; gap: 22px; position: relative; z-index: 1; }
+  .finux05-hero-art { height: 120px; width: 205px; position: relative; filter: drop-shadow(0 13px 15px rgba(35,105,184,.12)); }
+  .finux05-hero-bubble { position:absolute; display:flex; align-items:center; justify-content:center; color:#1370e8; border:1px solid rgba(141,189,251,.55); box-shadow:0 8px 19px rgba(42,98,171,.13); background:linear-gradient(142deg,white,#d5eaff); }
+  .finux05-hero-bubble.one { width:67px; height:67px; left:4px; bottom:6px; border-radius:20px; transform:rotate(-11deg); color:#eaa40a; }
+  .finux05-hero-bubble.two { width:115px; height:93px; left:53px; top:2px; border-radius:19px; transform:rotate(6deg); }
+  .finux05-hero-bubble.three { width:55px; height:55px; right:0; bottom:0; border-radius:16px; color:#23aa73; transform:rotate(9deg); }
+  .finux05-hero-spark { position:absolute; right:15px; top:0; color:#86b3f7; }
+  .finux05-shell { row-gap: 12px; }
+  .finux05-shell > .financeiro-nucleo-nav { padding: 16px; border: 1px solid #d6e5fb; }
+  .finux05-shell > .financeiro-nucleo-nav .financeiro-nucleo-nav-action { min-height:47px; }
+  .finux05-dashboard-tab { padding:0!important; border:none!important; background:transparent!important; box-shadow:none!important; }
+  .finux05 { color:#1b2a46; }
+  .finux05-kpis { display:grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap:12px; }
+  .finux05-kpi { min-width:0; min-height:148px; position:relative; border-radius:18px; padding:17px; border:1px solid #dce8f6; background:#fff; overflow:hidden; box-shadow:0 10px 28px -22px #6589b3; display:flex; flex-direction:column; gap:6px; }
+  .finux05-kpi:after { content:""; position:absolute; width:100px; height:100px; right:-33px; top:-26px; border-radius:100%; background:rgba(255,255,255,.43); }
+  .finux05-kpi-blue { background:linear-gradient(138deg,#fff,#eaf4ff); }
+  .finux05-kpi-green { background:linear-gradient(138deg,#fff,#e9fff1); }
+  .finux05-kpi-orange { background:linear-gradient(138deg,#fff,#fff1e4); }
+  .finux05-kpi-purple { background:linear-gradient(138deg,#fff,#eff0ff); }
+  .finux05-kpi-icon { display:flex; align-items:center; justify-content:center; border-radius:12px; width:34px; height:34px; color:#1375ea; background:#e1eeff; }
+  .finux05-kpi-green .finux05-kpi-icon { color:#00a86b; background:#dcfce9; }
+  .finux05-kpi-orange .finux05-kpi-icon { color:#ef793a; background:#fff0e2; }
+  .finux05-kpi-purple .finux05-kpi-icon { color:#635bc2; background:#e9eaff; }
+  .finux05-kpi-label { font-size:12px; color:#52647e; font-weight:550; line-height:1.4; }
+  .finux05-kpi strong { font-size:clamp(17px,1.5vw,25px); color:#142038; font-weight:750; letter-spacing:-.03em; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .finux05-kpi small { color:#65738a; font-size:10px; line-height:1.35; }
+  .finux05-kpi button { display:inline-flex; align-items:center; gap:3px; width:fit-content; font-size:11px; color:#1459bd; font-weight:650; background:none; margin-top:auto; }
+  .finux05-kpi button:hover { text-decoration:underline; }
+  .finux05-chart-grid { display:grid; grid-template-columns: minmax(0,1.65fr) minmax(270px,1fr); gap:13px; align-items:stretch; }
+  .finux05-surface { min-width:0; border:1px solid #dce7f6; border-radius:20px; background:linear-gradient(145deg,#fff,#fbfdff); padding:18px; box-shadow:0 11px 27px -23px rgba(29,90,150,.38); }
+  .finux05-card-heading { display:flex; gap:10px; align-items:center; margin-bottom:13px; }
+  .finux05-card-heading h3 { color:#1b263b; font-weight:730; font-size:15px; letter-spacing:-.015em; }
+  .finux05-card-heading p { color:#73809a; font-size:11px; margin-top:1px; line-height:1.45; }
+  .finux05-card-symbol { width:35px; height:35px; flex:none; border-radius:11px; display:grid; place-items:center; background:#eaf2ff; color:#1a73e8; }
+  .finux05-chart-area { width:100%; height:245px; }
+  .finux05-donut { width:100%; height:222px; position:relative; }
+  .finux05-donut-center { position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; pointer-events:none; }
+  .finux05-donut-center strong { font-size:19px; font-weight:750; color:#15233c; }
+  .finux05-donut-center small { font-size:10px; color:#7a8798; }
+  .finux05-legend { display:grid; gap:8px; padding:0 5px; }
+  .finux05-legend > div { display:flex; align-items:flex-start; gap:9px; font-size:11px; color:#5e6a80; }
+  .finux05-legend > div > span { width:9px; height:9px; border-radius:100%; margin-top:4px; flex:none; }
+  .finux05-legend strong { display:block; color:#26344c; font-size:12px; margin-top:3px; }
+  .finux05-bottom-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; }
+  .finux05-timeline { border-left:2px solid #e0ebf9; margin-left:9px; display:grid; gap:13px; padding:2px 0 0 16px; }
+  .finux05-timeline li { display:flex; gap:7px; align-items:flex-start; position:relative; min-width:0; }
+  .finux05-dot { position:absolute; left:-22px; top:4px; width:10px; height:10px; border-radius:100%; border:2px solid white; box-shadow:0 0 0 2px #e5eefb; }
+  .finux05-dot.green { background:#25c777; } .finux05-dot.orange { background:#ff9b42; }
+  .finux05-timeline li div { min-width:0; }
+  .finux05-timeline li strong { display:block; font-size:12px; font-weight:650; color:#24324c; overflow-wrap:anywhere; }
+  .finux05-timeline li small { display:block; margin-top:3px; color:#71809a; font-size:10px; }
+  .finux05-quick-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+  .finux05-quick { min-height:94px; padding:12px 8px; white-space:normal; line-height:1.35; border-radius:15px; box-shadow:none; display:flex; flex-direction:column; text-align:center; justify-content:center; gap:8px; font-size:11px; font-weight:650; }
+  .finux05-quick svg { width:23px; height:23px; }
+  .finux05-quick.green { color:#038951; background:#eafaf2; } .finux05-quick.green:hover { background:#daf6e6; }
+  .finux05-quick.orange { color:#d45e29; background:#fff0e7; } .finux05-quick.orange:hover { background:#ffe1ce; }
+  .finux05-quick.blue { color:#1366cc; background:#e9f3ff; } .finux05-quick.blue:hover { background:#d4e8ff; }
+  .finux05-quick.purple { color:#6452ba; background:#f0edff; } .finux05-quick.purple:hover { background:#e7e1ff; }
+  .finux05-context { background:#f8fbff; border:1px solid #e2eaf6; border-radius:11px; padding:9px 11px; margin:8px 0; }
+  .finux05-context small { display:block; font-size:10px; color:#697994; }
+  .finux05-context strong { display:block; font-size:11px; font-weight:650; color:#1f3a6a; margin-top:4px; }
+  .finux05-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:10px; }
+  .finux05-actions button { min-height:38px; border-radius:999px; font-size:11px; gap:5px; }
+  .finux05-actions button:first-child { background:#1a73e8; color:white; }
+  .finux05-actions button:last-child { border-color:#d0ddf0; background:#fff; color:#174ea6; }
+  .finux05-notice-small { font-size:10px; color:#64788e; display:flex; align-items:center; gap:5px; margin-top:12px; }
+  .finux05-empty { color:#77849a; font-size:12px; padding:26px 10px; }
+  .finux05-notice { background:#fff8ea; border:1px solid #f4db9d; border-radius:12px; display:flex; gap:9px; padding:12px; color:#8c6318; font-size:12px; }
+  .finux05-legacy-details summary:hover { background:#f0f6ff; }
+}
+@media (min-width: 768px) and (max-width: 1250px) {
+  .finux05-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .finux05-chart-grid { grid-template-columns:minmax(0,1fr); }
+  .finux05-bottom-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .finux05-bottom-grid > :last-child { grid-column:1/-1; }
+  .finux05-hero-art { width:125px; transform:scale(.82); transform-origin:right center; }
+  .finux05-hero-right { gap:5px; }
+}
+@media (min-width: 768px) and (max-width: 1000px) {
+  .finux05-hero-art { display:none; }
+  .finux05-bottom-grid { grid-template-columns:minmax(0,1fr); }
+  .finux05-bottom-grid > :last-child { grid-column:auto; }
+}

@@ -9,7 +9,7 @@ assert.equal(new Set(manifest.mcp.tools.map(t=>t.name)).size,10);
 for(const t of manifest.mcp.tools){
  assert.ok(bundle.includes('name: "'+t.name+'"'),"Tool absent in generated bundle: "+t.name);
  if(wanted.includes(t.name)){
-  assert.ok(source.includes('name:"'+t.name+'"'),"Tool absent in source");
+  assert.ok(source.includes('name:"'+t.name+'"') || source.includes('name: "'+t.name+'"'),"Tool absent in source: "+t.name);
   assert.equal(t.annotations.readOnlyHint,!["financial_context_import_new","financial_context_reconcile_bank"].includes(t.name));
   assert.equal(t.inputSchema.additionalProperties,false);
   assert.ok(!Object.hasOwn(t.inputSchema.properties,"actor_id")&&!Object.hasOwn(t.inputSchema.properties,"agent_id"));

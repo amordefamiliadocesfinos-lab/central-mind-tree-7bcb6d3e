@@ -1,4 +1,6 @@
 import '@/styles/financialNucleoDesktop.css';
+import '@/styles/financialIllustratedOverview.css';
+import { FinancialIllustratedOverview } from '@/components/financial/FinancialIllustratedOverview';
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
@@ -28,7 +30,7 @@ import { useFinancial, EntryStatus } from '@/hooks/useFinancial';
 import { Users, DollarSign, FileText, Upload } from 'lucide-react';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { CalendarIcon, Calculator, LayoutDashboard, TrendingDown, TrendingUp, Wallet, Tag, ArrowRightLeft, ShoppingBag } from 'lucide-react';
+import { CalendarIcon, Calculator, LayoutDashboard, TrendingDown, TrendingUp, Wallet, Tag, ArrowRightLeft, ShoppingBag, BarChart3, BadgeCheck, Coins, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SALES_CHANNELS } from '@/lib/salesChannels';
@@ -126,13 +128,13 @@ function BusinessFinanceiro() {
       <MobileHeader title="Financeiro" showBack />
 
       <main className="financeiro-nucleo-main mx-auto max-w-[1580px] space-y-4 px-4 py-5">
-        <header className="financeiro-nucleo-hero flex flex-wrap items-center justify-between gap-4 rounded-[24px] border border-[#e1e6ee] bg-white p-5 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]" aria-label="Início do Financeiro">
+        <header className="financeiro-nucleo-hero finux05-hero flex flex-wrap items-center justify-between gap-4 rounded-[24px] border border-[#e1e6ee] bg-white p-5 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]" aria-label="Início do Financeiro">
           <div className="min-w-0">
             <div className="flex items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e8f0fe] text-[#1a73e8]"><Wallet className="h-5 w-5" /></span><div><h1 className="text-2xl font-semibold tracking-tight text-[#202124]">Financeiro</h1><p className="text-xs font-medium text-[#174ea6]">Visão executiva · Painel Central</p></div></div>
-            <p className="text-sm text-muted-foreground">Operações, compromissos e análise financeira com fontes distintas.</p>
+            <p className="text-sm text-muted-foreground">Recebimentos, pagamentos e compromissos em uma visão clara, ilustrativa e operacional.</p>
             <p className="mt-1 text-xs font-medium text-muted-foreground">Financeiro empresarial atual · outros contextos ainda não habilitados</p>
           </div>
-          <Button variant="outline" className="min-h-11 rounded-full border-[#d5dce7] bg-[#e8f0fe] px-5 text-[#174ea6] hover:bg-[#d2e3fc]" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button>
+          <div className="finux05-hero-right"><div className="finux05-hero-art" aria-hidden="true"><span className="finux05-hero-bubble one"><Coins size={27}/></span><span className="finux05-hero-bubble two"><BarChart3 size={47}/></span><span className="finux05-hero-bubble three"><BadgeCheck size={28}/></span><span className="finux05-hero-spark"><Sparkles size={22}/></span></div><Button variant="outline" className="min-h-11 rounded-full border-[#d5dce7] bg-white px-5 text-[#174ea6] hover:bg-[#e8f0fe]" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button></div>
         </header>
         {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={() => {fetchEntries();fetchAccounts();}}/>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
@@ -238,7 +240,7 @@ function BusinessFinanceiro() {
         <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={() => {fetchEntries();fetchAccounts();}} onOpenAccounts={()=>{setSettlementOpen(false);setActiveTab('contas');}} onInspectReceipt={initial=>{setReceiptInitial(initial);setSettlementOpen(false);setReceiptAssistOpen(true);}} />
 
         {readError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{readError} <Button variant="outline" size="sm" onClick={()=>fetchEntries()}>Consultar novamente</Button></div>}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="financeiro-nucleo-tabs space-y-3">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="financeiro-nucleo-tabs finux05-shell space-y-3">
           <nav aria-label="Navegar no Financeiro por finalidade" className="financeiro-nucleo-nav rounded-[22px] border border-[#e1e6ee] bg-white p-4 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.22)] space-y-3">
             <h2 className="text-sm font-semibold text-[#202124]">Áreas do Financeiro</h2>
             <div className="financeiro-nucleo-nav-grid grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -316,8 +318,22 @@ function BusinessFinanceiro() {
             </TabsList>
           )}
 
-          <TabsContent value="dashboard">
-            <FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} entriesUnavailable={loading||!!readError} />
+          <TabsContent value="dashboard" className="finux05-dashboard-tab">
+            <FinancialIllustratedOverview
+              entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters}
+              loading={loading} readError={readError}
+              onReceive={() => openQuickAction("receber")}
+              onPay={() => openQuickAction("pagar")}
+              onTransfer={() => openQuickAction("contas")}
+              onImport={() => setImporterOpen(true)}
+              onAccounts={() => setActiveTab("contas")}
+              onIntegrity={() => setIntegrityOpen(true)}
+              onEntries={(type) => setActiveTab(type)}
+            />
+            <details className="finux05-legacy-details mt-5 rounded-2xl border border-[#dbe5f4] bg-white">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-[#174ea6]">Análises operacionais completas e indicadores financeiros anteriores</summary>
+              <div className="border-t border-[#e1e6ee] p-3"><FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} entriesUnavailable={loading||!!readError} /></div>
+            </details>
           </TabsContent>
 
 
