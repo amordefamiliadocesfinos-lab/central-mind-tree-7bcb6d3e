@@ -1,4 +1,4 @@
-import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationProductionQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, parseRegisteredPresentationProposalQuestion, prepareRegisteredPresentationMix, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
+import { prepareRegisteredAvailability, prepareRegisteredPresentationAvailability, parseRegisteredPresentationStockQuestion, parseRegisteredPresentationProductionQuestion, parseRegisteredPresentationPriceQuestion, parseRegisteredPresentationBudgetQuestion, parseRegisteredPresentationMixQuestion, parseRegisteredPresentationProposalQuestion, parseNaturalAlfajorPresentationQuestion, prepareRegisteredPresentationMix, describePresentationBudgetReference, describePresentationPriceReference, prepareRegisteredBiscuitOptions, prepareRegisteredCommercialCatalog, describeRegisteredComposite, describeCatalogDefaultPrice, parseCrmCatalogPriceDiscovery, parseCrmCatalogDiscovery, resolveAvailabilityProduct, type AvailabilityReader } from './registeredAvailability';
 import { projectRegisteredAvailability, type AvailabilityProduct, type AvailabilityVariant, type AvailabilitySnapshot } from '@/lib/operations/registeredAvailability';
 import { isPendingOperationalDemand } from '@/lib/operations/operationalDemand';
 import { suggestCrmReplyFromContext } from './aiReplySuggestion';
@@ -535,6 +535,24 @@ async function run(){
  assert(!describePresentationPriceReference([approvedRow],alfajor,{...kit36,conversion_factor:6},1,[alfajor.id],'2026-12-14').includes('R$'),'non-equivalent tasting pack remains unpriced');
  assert(!describePresentationPriceReference([approvedRow],alfajor,kit36,1,[other.id],'2026-12-14').includes('R$'),'unapproved cross-master composition not priced');
  assert(!describePresentationPriceReference([expired],alfajor,kit36,1,[alfajor.id],'2026-12-14').includes('R$'),'expired table not revived by equivalence');
+ // C01: natural phrasing resolves the actual product, pack and variant.
+ const naturalReader:AvailabilityReader={...namedReader,presentations:async()=>[namedWhite,namedDark,mix,kit36]};
+ let naturalReads=0;
+ const naturalOptions={...options,localOnly:true,availabilityLookup:(q:string)=>{naturalReads++;return prepareRegisteredAvailability(q,naturalReader);}};
+ const naturalStock=await suggestCrmReplyFromContext(context('Vocês têm 11 bandejas de alfajor branco?'),naturalOptions);
+ assert(naturalStock.reply===null&&naturalStock.reason.includes('50 apresentações completas')&&naturalStock.reason.includes('comporta a quantidade informada')&&naturalReads===1,'natural stock resolves registered white tray');
+ const naturalPrice=await suggestCrmReplyFromContext(context('Quanto fica 6 kits de 36 alfajores brancos?'),naturalOptions);
+ assert(naturalPrice.reply===null&&naturalPrice.reason.includes('12 bandejas equivalentes')&&naturalPrice.reason.includes('R$ 372,00')&&naturalReads===2,'natural price uses equivalent tier');
+ const naturalDark=await prepareRegisteredAvailability('Tem 11 bandejas de alfajor meio amargo?',naturalReader);
+ assert(naturalDark?.reason.includes('35 apresentações completas'),'natural dark resolves separate stock');
+ const ambiguousNatural=await prepareRegisteredAvailability('Tem 11 bandejas de alfajor?',naturalReader);
+ assert(ambiguousNatural?.reason.includes('Qual cobertura ou composição')&&ambiguousNatural.reason.includes('Chocolate Branco')&&ambiguousNatural.reason.includes('Chocolate Meio Amargo'),'missing variant is not guessed');
+ for(const q of ['Tem 0 bandejas de alfajor branco?','Tem 2,5 bandejas de alfajor branco?','Tem 6 kits de alfajor branco?','Tem 6 kits de 6 alfajores brancos?','Tem 6 bandejas de 36 alfajores brancos?','Tem 11 bandejas de alfajor branco com frete?','Quanto custa 6 kits de 36 alfajores brancos no pix?','Tem 11 bandejas de biscoito para alfajor?','Tem 11 bandejas de alfajor branco e trufa?'])assert(parseNaturalAlfajorPresentationQuestion(q)===null,'unsupported natural request not simplified');
+ const priorNatural=context('Quanto fica 6 kits de 36 alfajores brancos?');
+ const naturalNegotiated=await suggestCrmReplyFromContext({...priorNatural,messages:[{...priorNatural.messages[0],direction:'outbound' as const,sender:'agent' as const,content:'Valor combinado: R$ 300,00'},...priorNatural.messages]},naturalOptions);
+ assert(naturalNegotiated.reply===null&&naturalNegotiated.reason.includes('referência comercial anterior')&&naturalReads===2,'negotiated reference preserved');
+ const deniedNatural=await suggestCrmReplyFromContext(priorNatural,{...naturalOptions,decision:{shouldReply:false,reason:'Sem resposta'} as any});
+ assert(deniedNatural.reply===null&&naturalReads===2,'operator decision respected');
  console.log('registeredAvailability.test: OK');
 }
 run();
