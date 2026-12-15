@@ -1,4 +1,5 @@
-const BUSINESS_FINANCIAL_CONTEXT_ID = '10000000-0000-4000-8000-000000000001';
+// FIN-MC E01.6 | PR #1717 | Escopo empresarial explícito — ai-ceo
+const BUSINESS_FINANCIAL_CONTEXT_ID = "10000000-0000-4000-8000-000000000001";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.86.0";
 import { renderCatalogForPrompt, listModules, CAPABILITIES_CATALOG } from "../_shared/capabilities-catalog.ts";
@@ -68,7 +69,10 @@ serve(async (req) => {
   }
 
   const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-  const bearer = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "").trim();
+  const bearer = req.headers
+    .get("Authorization")
+    ?.replace(/^Bearer\s+/i, "")
+    .trim();
   const { data: authData } = bearer ? await supabase.auth.getUser(bearer) : { data: { user: null } };
   const requestedBy = authData.user?.id;
   // Vínculo seguro Rotinas: resolve app_users.id via auth_user_id.
@@ -129,8 +133,13 @@ serve(async (req) => {
       ] = await Promise.all([
         supabase.from("tasks").select("*").is("deleted_at", null).limit(300),
         supabase.from("nodes").select("*"),
-        supabase.from("financial_entries").select("*").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID).order("due_date").limit(200),
-        supabase.from("financial_accounts").select("*").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID),
+        supabase
+          .from("financial_entries")
+          .select("*")
+          .eq("context_id", BUSINESS_FINANCIAL_CONTEXT_ID)
+          .order("due_date")
+          .limit(200),
+        supabase.from("financial_accounts").select("*").eq("context_id", BUSINESS_FINANCIAL_CONTEXT_ID),
         supabase.from("routine_blocks").select("*").gte("date", new Date().toISOString().split("T")[0]).limit(100),
         supabase.from("ai_policies").select("*"),
         supabase.from("orders").select("*").is("deleted_at", null).order("due_date").limit(100),
@@ -459,10 +468,14 @@ EXEMPLOS DE PAYLOAD PARA PROPOSTA:
         supabase.from("nodes").select("id, title, color, parent_id"),
         supabase
           .from("financial_entries")
-          .select("id, description, value, type, due_date, payment_date").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID)
+          .select("id, description, value, type, due_date, payment_date")
+          .eq("context_id", BUSINESS_FINANCIAL_CONTEXT_ID)
           .order("due_date")
           .limit(100),
-        supabase.from("financial_accounts").select("id, name, current_balance").eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID),
+        supabase
+          .from("financial_accounts")
+          .select("id, name, current_balance")
+          .eq("context_id", BUSINESS_FINANCIAL_CONTEXT_ID),
         supabase
           .from("orders")
           .select("id, customer_name, status, due_date, total_value")
@@ -819,14 +832,17 @@ async function executeAction(
       case "financial_create": {
         const { data, error } = await supabase
           .from("financial_entries")
-          .insert({ ...({
-            description: payload.description,
-            value: payload.value,
-            type: payload.type || "pagar",
-            due_date: payload.due_date,
-            category_id: payload.category_id,
-            contact_id: payload.contact_id,
-          }), context_id: BUSINESS_FINANCIAL_CONTEXT_ID })
+          .insert({
+            ...{
+              description: payload.description,
+              value: payload.value,
+              type: payload.type || "pagar",
+              due_date: payload.due_date,
+              category_id: payload.category_id,
+              contact_id: payload.contact_id,
+            },
+            context_id: BUSINESS_FINANCIAL_CONTEXT_ID,
+          })
           .select()
           .single();
         if (error) throw error;
@@ -835,14 +851,22 @@ async function executeAction(
         break;
       }
       case "financial_update": {
-        const { error } = await supabase.from("financial_entries").update(payload).eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID).eq("id", payload.id);
+        const { error } = await supabase
+          .from("financial_entries")
+          .update(payload)
+          .eq("context_id", BUSINESS_FINANCIAL_CONTEXT_ID)
+          .eq("id", payload.id);
         if (error) throw error;
         actionRecord.status = "ok";
         actionRecord.result = `Lançamento atualizado: ${payload.id}`;
         break;
       }
       case "financial_delete": {
-        const { error } = await supabase.from("financial_entries").delete().eq('context_id', BUSINESS_FINANCIAL_CONTEXT_ID).eq("id", payload.id);
+        const { error } = await supabase
+          .from("financial_entries")
+          .delete()
+          .eq("context_id", BUSINESS_FINANCIAL_CONTEXT_ID)
+          .eq("id", payload.id);
         if (error) throw error;
         actionRecord.status = "ok";
         actionRecord.result = `Lançamento excluído: ${payload.id}`;
@@ -850,12 +874,15 @@ async function executeAction(
       }
       case "financial_pay": {
         // Dar baixa - criar movimento financeiro
-        const { error } = await supabase.from("financial_movements").insert({ ...({
-          entry_id: payload.id,
-          account_id: payload.account_id,
-          value: payload.value,
-          movement_date: new Date().toISOString(),
-        }), context_id: BUSINESS_FINANCIAL_CONTEXT_ID });
+        const { error } = await supabase.from("financial_movements").insert({
+          ...{
+            entry_id: payload.id,
+            account_id: payload.account_id,
+            value: payload.value,
+            movement_date: new Date().toISOString(),
+          },
+          context_id: BUSINESS_FINANCIAL_CONTEXT_ID,
+        });
         if (error) throw error;
         actionRecord.status = "ok";
         actionRecord.result = `Baixa realizada: R$ ${payload.value}`;
@@ -1213,14 +1240,18 @@ ROTINAS — intenção de leitura:
         const label = labels.map((item) => item.toLowerCase()).find((item) => lower.includes(item));
         if (!label) return undefined;
         const start = lower.indexOf(label) + label.length;
-        const ends = nextLabels
-          .map((item) => lower.indexOf(item.toLowerCase(), start))
-          .filter((index) => index >= 0);
+        const ends = nextLabels.map((item) => lower.indexOf(item.toLowerCase(), start)).filter((index) => index >= 0);
         const end = ends.length > 0 ? Math.min(...ends) : text.length;
-        const value = text.slice(start, end).replace(/[.\n]+$/g, "").trim();
+        const value = text
+          .slice(start, end)
+          .replace(/[.\n]+$/g, "")
+          .trim();
         return value || undefined;
       };
-      const title = readField(["título:", "titulo:"], ["data:", "horário inicial:", "horario inicial:", "duração:", "duracao:", "foco:"]);
+      const title = readField(
+        ["título:", "titulo:"],
+        ["data:", "horário inicial:", "horario inicial:", "duração:", "duracao:", "foco:"],
+      );
       const date = readField(["data:"], ["horário inicial:", "horario inicial:", "duração:", "duracao:", "foco:"]);
       const plannedStart = readField(["horário inicial:", "horario inicial:"], ["duração:", "duracao:", "foco:"]);
       const duration = readField(["duração:", "duracao:"], ["foco:"]);
@@ -1425,7 +1456,8 @@ async function runCoordinationMotor(
     operation: intent.operation,
     scope: intent.scope,
     params: normalizedParams,
-    requested_by: String(intent.module ?? "").toLowerCase() === "rotina" ? (routineRequestedBy ?? requestedBy) : requestedBy,
+    requested_by:
+      String(intent.module ?? "").toLowerCase() === "rotina" ? (routineRequestedBy ?? requestedBy) : requestedBy,
   });
 }
 
@@ -1673,14 +1705,20 @@ function resolveConversationContinuity(
   const type = String(pending.type ?? "");
   if (type === "routine_plan") {
     if (!requestedBy || pending.owner_id !== requestedBy) {
-      return { kind: "local", text: "Este plano expirou ou não é compatível com o usuário atual. Gere um novo plano antes de executar um passo.\n" };
+      return {
+        kind: "local",
+        text: "Este plano expirou ou não é compatível com o usuário atual. Gere um novo plano antes de executar um passo.\n",
+      };
     }
     const steps = (Array.isArray(pending.steps) ? pending.steps : []) as Array<any>;
     if (/^(cancelar|encerrar|abandonar)\s+(o\s+)?plano$/.test(userNorm)) {
       return { kind: "local", text: `Plano cancelado.${terminalPcContext("cancelled", { type: "routine_plan" })}\n` };
     }
     if (isCancel) {
-      return { kind: "local", text: `Operação cancelada. Os passos do plano continuam disponíveis.${pcContext({ type: "routine_plan", owner_id: requestedBy, steps })}\n` };
+      return {
+        kind: "local",
+        text: `Operação cancelada. Os passos do plano continuam disponíveis.${pcContext({ type: "routine_plan", owner_id: requestedBy, steps })}\n`,
+      };
     }
     // Perguntas locais somente-leitura sobre o plano: não executam ação,
     // preservam o mesmo pc-context routine_plan.
@@ -1688,31 +1726,75 @@ function resolveConversationContinuity(
     const stepLabel = (s: any) => String(s?.label ?? s?.title ?? "").trim() || `passo ${s?.index ?? "?"}`;
     const formatStep = (s: any) => `Passo ${s.index}: ${stepLabel(s)}`;
     if (steps.length > 0) {
-      const wordIdx: Record<string, number> = { primeiro: 1, segundo: 2, terceiro: 3, quarto: 4, quinto: 5, ultimo: steps.length };
-      const askStep = userNorm.match(/^(?:qual\s+(?:e|eh|é)\s+)?(?:o\s+)?(primeiro|segundo|terceiro|quarto|quinto|ultimo)\s+passo\??$/);
+      const wordIdx: Record<string, number> = {
+        primeiro: 1,
+        segundo: 2,
+        terceiro: 3,
+        quarto: 4,
+        quinto: 5,
+        ultimo: steps.length,
+      };
+      const askStep = userNorm.match(
+        /^(?:qual\s+(?:e|eh|é)\s+)?(?:o\s+)?(primeiro|segundo|terceiro|quarto|quinto|ultimo)\s+passo\??$/,
+      );
       if (askStep) {
         const idx = wordIdx[askStep[1]];
         const s = steps.find((it: any) => Number(it.index) === idx);
-        return { kind: "local", text: s ? `${formatStep(s)}${planCtx}\n` : `Esse passo não existe no plano atual.${planCtx}\n` };
+        return {
+          kind: "local",
+          text: s ? `${formatStep(s)}${planCtx}\n` : `Esse passo não existe no plano atual.${planCtx}\n`,
+        };
       }
       if (/^e\s+depois\??$/.test(userNorm) || /^(?:qual\s+(?:e|eh|é)\s+)?(?:o\s+)?proximo\s+passo\??$/.test(userNorm)) {
         const s = steps[1] ?? steps[0];
-        return { kind: "local", text: s ? `${formatStep(s)}${planCtx}\n` : `Não há próximo passo no plano atual.${planCtx}\n` };
+        return {
+          kind: "local",
+          text: s ? `${formatStep(s)}${planCtx}\n` : `Não há próximo passo no plano atual.${planCtx}\n`,
+        };
       }
-      if (/^(?:resuma|resumir|resumo\s+d[eo])\s+(?:o\s+)?plano$/.test(userNorm) || /^mostre?\s+(?:o\s+)?plano$/.test(userNorm)) {
+      if (
+        /^(?:resuma|resumir|resumo\s+d[eo])\s+(?:o\s+)?plano$/.test(userNorm) ||
+        /^mostre?\s+(?:o\s+)?plano$/.test(userNorm)
+      ) {
         const lines = steps.map((s: any) => `- ${formatStep(s)}`).join("\n");
-        return { kind: "local", text: `Plano atual (${steps.length} ${steps.length === 1 ? "passo" : "passos"}):\n${lines}${planCtx}\n` };
+        return {
+          kind: "local",
+          text: `Plano atual (${steps.length} ${steps.length === 1 ? "passo" : "passos"}):\n${lines}${planCtx}\n`,
+        };
       }
     }
-    const command = userNorm.match(/^(?:execute|executar|faca|pode executar)\s+(?:o\s+)?(?:(?:passo|item)\s*)?(\d+|primeiro|segundo|terceiro|quarto|quinto|ultimo)$/);
+    const command = userNorm.match(
+      /^(?:execute|executar|faca|pode executar)\s+(?:o\s+)?(?:(?:passo|item)\s*)?(\d+|primeiro|segundo|terceiro|quarto|quinto|ultimo)$/,
+    );
     if (!command) return { kind: "passthrough" };
-    const words: Record<string, number> = { primeiro: 1, segundo: 2, terceiro: 3, quarto: 4, quinto: 5, ultimo: steps.length };
+    const words: Record<string, number> = {
+      primeiro: 1,
+      segundo: 2,
+      terceiro: 3,
+      quarto: 4,
+      quinto: 5,
+      ultimo: steps.length,
+    };
     const index = /^\d+$/.test(command[1]) ? Number(command[1]) : words[command[1]];
     const step = steps.find((item) => Number(item.index) === index);
     if (!step) return { kind: "local", text: "Esse passo não existe no plano atual.\n" };
     const allowed = ["iniciar", "pausar", "concluir", "pular"];
-    if (!step.id || !allowed.includes(step.operation)) return { kind: "local", text: "Este passo não é compatível com uma operação de rotina. Gere um novo plano.\n" };
-    return { kind: "intent", intent: { objective: `${step.operation} bloco_rotina`, module: "rotina", entity: "bloco_rotina", operation: step.operation, params: { locator: { id: String(step.id) }, confirm: false, __pc_plan: { owner_id: requestedBy, steps, executed_id: String(step.id) } } } };
+    if (!step.id || !allowed.includes(step.operation))
+      return { kind: "local", text: "Este passo não é compatível com uma operação de rotina. Gere um novo plano.\n" };
+    return {
+      kind: "intent",
+      intent: {
+        objective: `${step.operation} bloco_rotina`,
+        module: "rotina",
+        entity: "bloco_rotina",
+        operation: step.operation,
+        params: {
+          locator: { id: String(step.id) },
+          confirm: false,
+          __pc_plan: { owner_id: requestedBy, steps, executed_id: String(step.id) },
+        },
+      },
+    };
   }
   const module = pending.module as string | undefined;
   const entity = String(pending.entity ?? "");
@@ -1759,7 +1841,11 @@ function resolveConversationContinuity(
         module,
         entity,
         operation,
-        params: { ...(pending.params && typeof pending.params === "object" ? pending.params : {}), locator: { id: target_id }, confirm: true },
+        params: {
+          ...(pending.params && typeof pending.params === "object" ? pending.params : {}),
+          locator: { id: target_id },
+          confirm: true,
+        },
       },
     };
   }
@@ -1845,9 +1931,10 @@ function formatMotorBlock(resp: CoordinationResponse | null, requestedBy?: strin
   const entityName = resp.suggested_specialist?.entity_name ?? "registro";
   const operation = resp.planned_action?.operation ?? "";
   const planMeta: any = (resp.planned_action?.params as any)?.__pc_plan;
-  const preservedPlanContext = planMeta && requestedBy && planMeta.owner_id === requestedBy && Array.isArray(planMeta.steps)
-    ? pcContext({ type: "routine_plan", owner_id: requestedBy, steps: planMeta.steps })
-    : "";
+  const preservedPlanContext =
+    planMeta && requestedBy && planMeta.owner_id === requestedBy && Array.isArray(planMeta.steps)
+      ? pcContext({ type: "routine_plan", owner_id: requestedBy, steps: planMeta.steps })
+      : "";
 
   // --- Falhas / estados que não executaram ------------------------------
   if (resp.status === "invalid_request") {
@@ -1880,9 +1967,16 @@ function formatMotorBlock(resp: CoordinationResponse | null, requestedBy?: strin
   }
 
   const data: any = resp.execution.data ?? {};
-  const remainingPlanContext = planMeta && requestedBy && planMeta.owner_id === requestedBy && Array.isArray(planMeta.steps)
-    ? pcContext({ type: "routine_plan", owner_id: requestedBy, steps: planMeta.steps.filter((step: any) => String(step.id) !== String(planMeta.executed_id)).map((step: any, index: number) => ({ ...step, index: index + 1 })) })
-    : "";
+  const remainingPlanContext =
+    planMeta && requestedBy && planMeta.owner_id === requestedBy && Array.isArray(planMeta.steps)
+      ? pcContext({
+          type: "routine_plan",
+          owner_id: requestedBy,
+          steps: planMeta.steps
+            .filter((step: any) => String(step.id) !== String(planMeta.executed_id))
+            .map((step: any, index: number) => ({ ...step, index: index + 1 })),
+        })
+      : "";
 
   const moduleId = resp.suggested_specialist?.module_id;
   const entityId = resp.suggested_specialist?.entity_id ?? entityName;
@@ -1926,10 +2020,10 @@ function formatMotorBlock(resp: CoordinationResponse | null, requestedBy?: strin
           type: "confirmation",
           module: moduleId,
           entity: entityId,
-        operation,
-        target_id: String(t.id),
-        target_label: targetLabel,
-        params: resp.planned_action?.params ?? {},
+          operation,
+          target_id: String(t.id),
+          target_label: targetLabel,
+          params: resp.planned_action?.params ?? {},
         })
       : "";
     return [
@@ -1989,9 +2083,24 @@ function formatMotorBlock(resp: CoordinationResponse | null, requestedBy?: strin
     if (!Array.isArray(p.steps)) {
       return `${resp.message ?? "Não foi possível gerar o plano agora."}\nNenhuma alteração foi realizada.\n`;
     }
-    const steps = p.steps.map((step: any, index: number) => `${index + 1}. ${step.label} **${step.title}**, pois ${step.reason}.`);
-    const review = p.skipped_count ? `\n\nHá ${p.skipped_count} bloco${p.skipped_count === 1 ? "" : "s"} pulado${p.skipped_count === 1 ? "" : "s"} para revisão, fora do plano.` : "";
-    const planContext = requestedBy ? pcContext({ type: "routine_plan", owner_id: requestedBy, steps: p.steps.map((step: any, index: number) => ({ index: index + 1, id: step.id, operation: step.operation, label: step.title })) }) : "";
+    const steps = p.steps.map(
+      (step: any, index: number) => `${index + 1}. ${step.label} **${step.title}**, pois ${step.reason}.`,
+    );
+    const review = p.skipped_count
+      ? `\n\nHá ${p.skipped_count} bloco${p.skipped_count === 1 ? "" : "s"} pulado${p.skipped_count === 1 ? "" : "s"} para revisão, fora do plano.`
+      : "";
+    const planContext = requestedBy
+      ? pcContext({
+          type: "routine_plan",
+          owner_id: requestedBy,
+          steps: p.steps.map((step: any, index: number) => ({
+            index: index + 1,
+            id: step.id,
+            operation: step.operation,
+            label: step.title,
+          })),
+        })
+      : "";
     return `Plano sugerido para agora:\n\n${steps.join("\n")}${review}\n\nNenhuma alteração foi realizada.${planContext}\n`;
   }
   const plannedParams: any = resp.planned_action?.params ?? {};
