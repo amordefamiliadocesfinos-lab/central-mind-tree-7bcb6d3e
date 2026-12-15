@@ -1,12 +1,12 @@
 import { useMemo } from 'react';
-import { format, parseISO, isValid } from 'date-fns';
+import { format, parseISO, isValid, differenceInCalendarDays, startOfDay } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from 'recharts';
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle, CreditCard, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatCurrency } from '@/lib/utils';
 import type { FinancialAccount, FinancialEntry, FinancialFilters } from '@/hooks/useFinancial';
-import { getEntryStatus } from '@/hooks/useFinancial';
+import { remainingPrincipal } from '@/lib/financial/supplierCredit';
 
 type Summary = {
   previstoEntradas: number;
@@ -29,6 +29,10 @@ interface Props {
   onAccounts: () => void;
   onIntegrity: () => void;
   onEntries: (type: 'receber' | 'pagar') => void;
+  onInspectEntry: (entry: FinancialEntry) => void;
+  onBankManagement: () => void;
+  onCardManagement: () => void;
+  onReviewUncategorized: () => void;
 }
 
 const money = (value: number) => formatCurrency(value);
@@ -36,7 +40,7 @@ const compact = (value: number) => new Intl.NumberFormat('pt-BR', { notation: 'c
 const colors = ['#25c777', '#ffb463'];
 
 export function FinancialIllustratedOverview({
-  entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries,
+  entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onCardManagement, onReviewUncategorized,
 }: Props) {
   const canShow = !loading && !readError;
   // Registered account balances are distinct from realized cash and exclude credit cards.
@@ -84,10 +88,35 @@ export function FinancialIllustratedOverview({
   }, [entries, grouped, singleMonth]);
   const chartData = singleMonth ? weeklyGroups : grouped;
 
-  const upcoming = useMemo(() => [...entries]
-    .filter(e => e.due_date && isValid(parseISO(e.due_date)) && getEntryStatus(e) !== 'pago')
-    .sort((a, b) => a.due_date.localeCompare(b.due_date))
-    .slice(0, 5), [entries]);
+  // Lista de trabalho baseada SOMENTE nos lançamentos retornados pelo filtro global.
+  // Não extrapolar vencimentos para meses que não foram consultados.
+  const workQueue = useMemo(() => {
+    const today = startOfDay(new Date());
+    const groups = { overdue: [] as FinancialEntry[], today: [] as FinancialEntry[], next: [] as FinancialEntry[], later: [] as FinancialEntry[] };
+    let unreliable = 0;
+    for (const entry of entries) {
+      if (!entry.due_date) continue;
+      const due = parseISO(entry.due_date);
+      if (!isValid(due)) { unreliable += 1; continue; }
+      try {
+        if (remainingPrincipal(entry) <= 0) continue;
+      } catch {
+        unreliable += 1;
+        continue;
+      }
+      const days = differenceInCalendarDays(due, today);
+      if (days < 0) groups.overdue.push(entry);
+      else if (days === 0) groups.today.push(entry);
+      else if (days <= 7) groups.next.push(entry);
+      else groups.later.push(entry);
+    }
+    for (const list of Object.values(groups)) list.sort((a,b) => a.due_date.localeCompare(b.due_date));
+    return { ...groups, unreliable, queue: [...groups.overdue, ...groups.today, ...groups.next, ...groups.later].slice(0, 6) };
+  }, [entries]);
+  const statusFor = (entry: FinancialEntry) => {
+    const days = differenceInCalendarDays(parseISO(entry.due_date), startOfDay(new Date()));
+    return days < 0 ? 'Vencido' : days === 0 ? 'Hoje' : days <= 7 ? 'Próx. 7 dias' : 'Posterior';
+  };
 
   const chartTotal = summary.previstoEntradas + summary.previstoSaidas;
   const donut = [
@@ -132,6 +161,69 @@ export function FinancialIllustratedOverview({
           <AlertCircle size={17} /> {readError ? 'Indicadores de lançamentos indisponíveis. Confira a leitura antes de interpretar resultados.' : 'Carregando lançamentos financeiros…'}
         </div>
       )}
+      <section className="finux09-priority finux05-surface" aria-label="Prioridades operacionais no período consultado">
+        <div className="finux05-card-heading">
+          <span className="finux05-card-symbol"><ListChecks size={19}/></span>
+          <div><h3>O que precisa de atenção</h3><p>Compromissos com saldo principal restante, por vencimento — somente no recorte carregado</p></div>
+        </div>
+        {canShow ? (
+          <div className="finux09-priority-cards">
+            <div><span className="finux09-priority-dot overdue" /> <span>Vencidos</span><strong>{workQueue.overdue.length}</strong></div>
+            <div><span className="finux09-priority-dot today" /> <span>Vencem hoje</span><strong>{workQueue.today.length}</strong></div>
+            <div><span className="finux09-priority-dot next" /> <span>Próximos 7 dias</span><strong>{workQueue.next.length}</strong></div>
+          </div>
+        ) : <p className="finux05-empty">Conferência indisponível enquanto os lançamentos não forem carregados.</p>}
+        {canShow && workQueue.unreliable > 0 && <p role="status" className="mt-2 text-xs text-amber-700">{workQueue.unreliable} registro(s) exigem conferência de data ou saldo e não foram classificados nesta fila.</p>}
+        <p className="mt-2 text-xs text-[#64788e]">A fila não representa todas as dívidas da empresa fora do período ou da base temporal selecionada. Nenhuma baixa é executada por esta tela.</p>
+      </section>
+
+      <section className="finux05-bottom-grid">
+        <article className="finux05-surface">
+          <div className="finux05-card-heading">
+            <span className="finux05-card-symbol"><CalendarClock size={19}/></span>
+            <div><h3>Fila de compromissos</h3><p>Abra o lançamento para consultar; nenhuma alteração automática</p></div>
+          </div>
+          {canShow && workQueue.queue.length ? <ol className="finux05-timeline finux09-timeline">
+            {workQueue.queue.map(entry => <li key={entry.id}>
+              <span className={entry.type==='receber'?'finux05-dot green':'finux05-dot orange'} aria-hidden="true"/>
+              <button type="button" className="finux09-entry-link" onClick={() => onInspectEntry(entry)} aria-label={`Consultar ${entry.type === 'receber' ? 'recebível' : 'pagamento'}: ${entry.description}`}>
+                <strong>{entry.description || (entry.type === 'receber' ? 'Conta a receber' : 'Conta a pagar')}</strong>
+                <small>{statusFor(entry)} · {entry.type === 'receber' ? 'Receber' : 'Pagar'} · {money(remainingPrincipal(entry))} restante · {format(parseISO(entry.due_date),'dd/MM/yyyy')}</small>
+              </button>
+            </li>)}
+          </ol> : <p className="finux05-empty">{canShow ? 'Nenhum compromisso em aberto encontrado no recorte consultado.' : 'Fila indisponível.'}</p>}
+          <p className="mt-3 text-xs text-[#64788e]">Mostrando até 6 registros. Para a lista completa, utilize as áreas Receber e Pagar.</p>
+        </article>
+        <article className="finux05-surface">
+          <div className="finux05-card-heading">
+            <span className="finux05-card-symbol"><Zap size={19}/></span>
+            <div><h3>Operações rápidas</h3><p>Mesmas ações financeiras já existentes</p></div>
+          </div>
+          <div className="finux05-quick-grid">
+            <Button type="button" onClick={onReceive} className="finux05-quick green"><ArrowUpRight/> Nova conta a receber</Button>
+            <Button type="button" onClick={onPay} className="finux05-quick orange"><ArrowDownRight/> Nova conta a pagar</Button>
+            <Button type="button" onClick={onTransfer} className="finux05-quick blue"><Landmark/> Transferir entre contas</Button>
+            <Button type="button" onClick={onImport} className="finux05-quick purple"><Upload/> Importar extrato</Button>
+          </div>
+        </article>
+        <article className="finux05-surface">
+          <div className="finux05-card-heading">
+            <span className="finux05-card-symbol"><Filter size={19}/></span>
+            <div><h3>Conferência e gestão</h3><p>Abrir as ferramentas já existentes, sem ajustes automáticos</p></div>
+          </div>
+          <div className="finux05-context"><small>Recorte da consulta</small><strong>{dateLabel}</strong></div>
+          <div className="finux09-manage-grid">
+            <Button type="button" variant="outline" onClick={onBankManagement}><Landmark size={16}/> Conferir contas bancárias</Button>
+            <Button type="button" variant="outline" onClick={onCardManagement}><CreditCard size={16}/> Consultar cartões e faturas</Button>
+            <Button type="button" variant="outline" onClick={onReviewUncategorized}><ListChecks size={16}/> Revisar sem categoria</Button>
+            <Button type="button" variant="outline" onClick={onIntegrity}><ShieldCheck size={16}/> Verificar integridade</Button>
+          </div>
+          <p className="finux05-notice-small"><CircleCheck size={14}/> Sem contagens de pendências presumidas: cada ferramenta faz sua própria consulta.</p>
+        </article>
+      </section>
+      <details className="finux09-charts finux05-surface">
+        <summary className="cursor-pointer text-sm font-semibold text-[#174ea6]">Gráficos e comparações nominais <span className="ml-2 text-xs font-normal text-[#72819a]">Análises complementares</span></summary>
+        <div className="pt-4">
       <section className="finux05-chart-grid" aria-label="Análises visuais das obrigações">
         <article className="finux05-surface finux05-chart-wide">
           <div className="finux05-card-heading">
@@ -193,47 +285,8 @@ export function FinancialIllustratedOverview({
         </article>
       </section>
 
-      <section className="finux05-bottom-grid">
-        <article className="finux05-surface">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><CalendarClock size={19}/></span>
-            <div><h3>Próximos compromissos</h3><p>Vencimentos dos lançamentos consultados</p></div>
-          </div>
-          {canShow && upcoming.length ? <ol className="finux05-timeline">
-            {upcoming.map(entry => <li key={entry.id}>
-              <span className={entry.type==='receber'?'finux05-dot green':'finux05-dot orange'} aria-hidden="true"/>
-              <div><strong>{entry.description || (entry.type === 'receber' ? 'Conta a receber' : 'Conta a pagar')}</strong>
-                <small>{entry.type === 'receber' ? 'Receber' : 'Pagar'} · {money(Number(entry.value))} · {format(parseISO(entry.due_date),'dd/MM/yyyy')}</small></div>
-            </li>)}
-          </ol> : <p className="finux05-empty">{canShow?'Nenhum compromisso não quitado no recorte.':'Agenda indisponível.'}</p>}
-        </article>
-        <article className="finux05-surface">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><Zap size={19}/></span>
-            <div><h3>Operações rápidas</h3><p>Mesmas ações financeiras já existentes</p></div>
-          </div>
-          <div className="finux05-quick-grid">
-            <Button type="button" onClick={onReceive} className="finux05-quick green"><ArrowUpRight/> Nova conta a receber</Button>
-            <Button type="button" onClick={onPay} className="finux05-quick orange"><ArrowDownRight/> Nova conta a pagar</Button>
-            <Button type="button" onClick={onTransfer} className="finux05-quick blue"><Landmark/> Transferir entre contas</Button>
-            <Button type="button" onClick={onImport} className="finux05-quick purple"><Upload/> Importar extrato</Button>
-          </div>
-        </article>
-        <article className="finux05-surface">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><Filter size={19}/></span>
-            <div><h3>Período e conferência</h3><p>O filtro detalhado permanece disponível acima</p></div>
-          </div>
-          <div className="finux05-context"><small>Período das obrigações</small><strong>{dateLabel}</strong></div>
-          <div className="finux05-context"><small>Contas bancárias e caixas</small><strong>{accountBalances.length} conta(s) ativa(s) registradas</strong></div>
-          <div className="finux05-context"><small>Canal comercial</small><strong>{filters.salesChannel || 'Todos os canais'}</strong></div>
-          <div className="finux05-actions">
-            <Button type="button" onClick={onAccounts}><Landmark size={16}/> Caixas e bancos</Button>
-            <Button type="button" variant="outline" onClick={onIntegrity}><ShieldCheck size={16}/> Integridade</Button>
-          </div>
-          <div className="finux05-notice-small"><CircleCheck size={14}/> Indicadores de contas e obrigações usam fontes distintas.</div>
-        </article>
-      </section>
+        </div>
+      </details>
     </div>
   );
 }
