@@ -31,6 +31,7 @@ on:
       - 'src/lib/financial/personalCatalogApi.ts'
       - 'src/lib/financial/personalCatalogRpc*.ts'
       - 'src/lib/financial/personalBankImport*.ts'
+      - 'src/lib/financial/personalBankReconcile*.ts'
       - 'supabase/tests/fin_bank_statement_import_disposable.sql'
       - 'src/lib/financial/contextPosition*.ts'
       - 'docs/architecture/proposals/FIN_MC_E01_MANUAL_OBLIGATION_NAO_APLICAR.sql'
@@ -89,7 +90,7 @@ jobs:
       - run: node scripts/fin-mc/audit-consumers.mjs
       - run: node scripts/fin-mc/check-mcp-manifest.mjs
       - run: node --test tests/performance/deferred-routes.test.mjs
-      - run: node --experimental-strip-types --test src/lib/financial/personalCatalogRpc.test.ts src/lib/financial/contextPosition.test.ts src/lib/financial/personalContextCatalog.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/personalBankImport.test.ts
+      - run: node --experimental-strip-types --test src/lib/financial/personalCatalogRpc.test.ts src/lib/financial/contextPosition.test.ts src/lib/financial/personalContextCatalog.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/personalBankImport.test.ts src/lib/financial/personalBankReconcile.test.ts
       - run: npm run build
       - name: Capture candidate MCP generated diff
         run: git diff -- supabase/functions/mcp/index.ts .lovable/mcp/manifest.json
