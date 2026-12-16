@@ -17,11 +17,11 @@ function fixture(accountId=A, fiscalMode='cpf_no_invoice_step', universal=false)
   readScope:async()=>f.base,
   readEffectScope:async()=>{f.reads=(f.reads??0)+1;return f.effect},
   claimEffect:async p=>{f.calls.push('claim');assert.equal(p.observationId,I);assert.equal(p.packageNumber,'PKG1');f.hash=p.requestHash;
-   if(f.pauseAfterClaim)f.effect=null;if(f.expireAfterClaim)f.time=N+48001;return f.claim;},
+   if(f.pauseAfterClaim)f.effect=null;if(f.expireAfterClaim)f.time=N+48001;if(f.shortAfterClaim)f.time=N+41000;return f.claim;},
   resolveEffect:async p=>{f.calls.push('resolve:'+p.outcome);assert.equal(p.attemptId,T);assert.equal(p.requestHash,f.hash);assert.equal(p.observationId,I);return f.resolveMissing?null:{status:'resolved',state:p.outcome};}
  },
  reconcile:async()=>{f.calls.push('reconcile');return f.reconciliation;},
- makePreflight:()=>async()=>{f.calls.push('preflight');return f.proof;},
+ makePreflight:()=>async()=>{f.calls.push('preflight');if(f.shortBeforeClaim)f.time=N+34000;return f.proof;},
  readConnection:async()=>({ok:true,payload:{shop_id:123,partner_id:2047685,access_token_expires_at:iso(N+120000),access_token_ciphertext:'fixture'}}),
  guardOptions:{decryptToken:async()=> 'synthetic',logDiagnostic:e=>(f.logs??=[]).push(e),
  ship:async p=>{assert.equal(p.omitPackageNumber,!f.effect?.splitUp);const response=await p.fetchImpl('https://partner.shopeemobile.com/api/v2/logistics/ship_order',{method:'POST'});return {response,payload:await response.json()};}},
@@ -168,4 +168,15 @@ test('IP2.1 distinguishes unsupported logistics from technical failure before cl
  const g=fixture();g.proof={ok:false,code:'shipping_parameter_rejected'};
  assert.equal((await g.run(scope)).code,'shipping_parameter_rejected');
  assert.deepEqual(g.calls,['reconcile','preflight']);
+});
+
+test('F06.1 defers before claim when remaining time cannot cover POST and resolution',async()=>{
+ const f=fixture();f.shortBeforeClaim=true;const r=await f.run(scope);
+ assert.equal(r.code,'d11_ship_budget_exhausted');assert.equal(r.effects,0);assert.equal(r.reconciliationRequired,false);
+ assert.deepEqual(f.calls,['reconcile','preflight']);
+});
+test('F06.1 refuses short transport window after durable claim without replay',async()=>{
+ const f=fixture();f.shortAfterClaim=true;const r=await f.run(scope);
+ assert.equal(r.reconciliationRequired,true);assert.deepEqual(f.calls,['reconcile','preflight','claim','resolve:uncertain']);
+ assert.equal(f.logs.some(e=>e.phase==='fetch_invoked'),false);
 });
