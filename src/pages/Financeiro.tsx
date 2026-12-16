@@ -244,30 +244,14 @@ function BusinessFinanceiro() {
                 </div>
               </details>
               <details className="financeiro-nucleo-all-areas rounded-2xl border border-[#e1e6ee] bg-white">
-            <summary className="cursor-pointer p-3 text-sm font-medium text-[#174ea6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8]">Todas as áreas: notas fiscais, cadastros, valores e Motor Shopee</summary>
+            <summary className="cursor-pointer p-3 text-sm font-medium text-[#174ea6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8]">Áreas complementares: notas fiscais, cadastros, valores e Motor Shopee</summary>
           <div className="border-t p-2">
           <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
-            <TabsTrigger value="dashboard" className="gap-2">
-              <LayoutDashboard className="h-4 w-4" />
-              {!isMobile && "Dashboard"}
-            </TabsTrigger>
-            <TabsTrigger value="receber" className="gap-2">
-              <TrendingUp className="h-4 w-4" />
-              {!isMobile && "A Receber"}
-            </TabsTrigger>
-            <TabsTrigger value="pagar" className="gap-2">
-              <TrendingDown className="h-4 w-4" />
-              {!isMobile && "A Pagar"}
-            </TabsTrigger>
             {!isMobile && (
               <>
                 <TabsTrigger value="notas" className="gap-2">
                   <FileText className="h-4 w-4" />
                   Nota Fiscal
-                </TabsTrigger>
-                <TabsTrigger value="contas" className="gap-2">
-                  <Wallet className="h-4 w-4" />
-                  Caixas/Bancos
                 </TabsTrigger>
                 <TabsTrigger value="contatos" className="gap-2">
                   <Users className="h-4 w-4" />
