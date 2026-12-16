@@ -1,19 +1,21 @@
 -- FIN-MC E02.5.3.2 engineering candidate. NOT a Drizzle migration. DO NOT APPLY IN PRODUCTION.
 -- Reuse the standard context authority, canonical receipts and existing ledger triggers.
--- No public API until reporting neutrality and the full disposable tests are approved.
+-- Public wrappers below are candidates tested only in a disposable database.
+-- Do not promote until reversals, UI and consumer review are approved.
 CREATE TABLE fin_mc_private.card_payment_groups (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), context_id uuid NOT NULL, bank_id uuid NOT NULL, card_id uuid NOT NULL,
  external_id text NOT NULL, canonical_hash text NOT NULL UNIQUE, file_digest text NOT NULL, file_name text NOT NULL, file_type text NOT NULL,
  movement_date date NOT NULL, amount numeric NOT NULL CHECK(amount>0), actor_id uuid NOT NULL REFERENCES auth.users(id),
  allocation jsonb NOT NULL, recorded_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE(context_id,bank_id,external_id),
+ UNIQUE(context_id,bank_id,external_id),UNIQUE(context_id,id),
  FOREIGN KEY(context_id,bank_id) REFERENCES public.financial_accounts(context_id,id),
  FOREIGN KEY(context_id,card_id) REFERENCES public.financial_accounts(context_id,id)
 );
 CREATE TABLE fin_mc_private.card_payment_parts (
- group_id uuid NOT NULL REFERENCES fin_mc_private.card_payment_groups(id),
+ group_id uuid NOT NULL,
  context_id uuid NOT NULL, entry_id uuid NOT NULL, movement_id uuid NOT NULL UNIQUE, amount numeric NOT NULL CHECK(amount>0),
  PRIMARY KEY(group_id,entry_id),
+ FOREIGN KEY(context_id,group_id) REFERENCES fin_mc_private.card_payment_groups(context_id,id),
  FOREIGN KEY(context_id,entry_id) REFERENCES public.financial_entries(context_id,id),
  FOREIGN KEY(context_id,movement_id) REFERENCES public.financial_movements(context_id,id)
 );
@@ -22,6 +24,8 @@ CREATE TABLE fin_mc_private.own_transfer_groups (
  debit_external text NOT NULL,credit_external text NOT NULL,amount numeric NOT NULL CHECK(amount>0), movement_date date NOT NULL,
  debit_entry uuid NOT NULL UNIQUE,credit_entry uuid NOT NULL UNIQUE,actor_id uuid NOT NULL REFERENCES auth.users(id),
  UNIQUE(context_id,from_id,debit_external),UNIQUE(context_id,to_id,credit_external),CHECK(from_id<>to_id),
+ FOREIGN KEY(context_id,from_id) REFERENCES public.financial_accounts(context_id,id),
+ FOREIGN KEY(context_id,to_id) REFERENCES public.financial_accounts(context_id,id),
  FOREIGN KEY(context_id,debit_entry) REFERENCES public.financial_entries(context_id,id),
  FOREIGN KEY(context_id,credit_entry) REFERENCES public.financial_entries(context_id,id)
 );
@@ -137,3 +141,74 @@ BEGIN
  RETURN jsonb_build_object('group_id',gid,'replayed',false,'from_balance',a->'balance_after','to_balance',b->'balance_after');
 END $$;
 REVOKE ALL ON FUNCTION fin_mc_private.own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
+
+-- Do not allow individual deletion, relinking or re-evidencing of grouped
+-- movements. Corrections must use a future explicit group reversal contract.
+CREATE FUNCTION fin_mc_private.guard_composite_movement() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE ctx uuid; eid uuid; mid uuid;
+BEGIN
+ IF TG_OP='INSERT' THEN ctx:=NEW.context_id; eid:=NEW.entry_id; mid:=NEW.id;
+ ELSE ctx:=OLD.context_id; eid:=OLD.entry_id; mid:=OLD.id; END IF;
+ IF EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=ctx AND eid IN(g.debit_entry,g.credit_entry))
+ OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.context_id=ctx AND p.movement_id=mid)
+ OR (TG_OP='UPDATE' AND EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=NEW.context_id AND NEW.entry_id IN(g.debit_entry,g.credit_entry)))
+ THEN RAISE EXCEPTION 'Movimento composto: correção exige reversão do grupo' USING ERRCODE='23514'; END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION fin_mc_private.guard_composite_movement() FROM PUBLIC,anon,authenticated;
+CREATE TRIGGER fin_mc_guard_composite_movement BEFORE INSERT OR UPDATE OR DELETE ON public.financial_movements FOR EACH ROW EXECUTE FUNCTION fin_mc_private.guard_composite_movement();
+
+CREATE FUNCTION fin_mc_private.guard_composite_entry() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE paired boolean; allocated boolean;
+BEGIN
+ SELECT EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=OLD.context_id AND OLD.id IN(g.debit_entry,g.credit_entry)) INTO paired;
+ SELECT EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.context_id=OLD.context_id AND p.entry_id=OLD.id) INTO allocated;
+ IF NOT paired AND NOT allocated THEN IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW; END IF;
+ IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Lançamento composto: reversão do grupo necessária' USING ERRCODE='23514'; END IF;
+ IF ROW(NEW.id,NEW.context_id,NEW.account_id,NEW.type,NEW.value,NEW.lifecycle_status,NEW.import_hash,NEW.import_source,NEW.import_external_id,NEW.import_transaction_date,NEW.category_id,NEW.due_date,NEW.competence_date,NEW.value_supplier_credit,NEW.value_historical_settlement)
+ IS DISTINCT FROM ROW(OLD.id,OLD.context_id,OLD.account_id,OLD.type,OLD.value,OLD.lifecycle_status,OLD.import_hash,OLD.import_source,OLD.import_external_id,OLD.import_transaction_date,OLD.category_id,OLD.due_date,OLD.competence_date,OLD.value_supplier_credit,OLD.value_historical_settlement)
+ OR (paired AND NEW.value_paid IS DISTINCT FROM OLD.value_paid)
+ OR (allocated AND NEW.value_paid IS DISTINCT FROM OLD.value_paid AND NEW.value_paid IS DISTINCT FROM (SELECT coalesce(sum(m.value),0) FROM public.financial_movements m WHERE m.context_id=OLD.context_id AND m.entry_id=OLD.id))
+ THEN RAISE EXCEPTION 'Lançamento composto: alteração incompatível' USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION fin_mc_private.guard_composite_entry() FROM PUBLIC,anon,authenticated;
+CREATE TRIGGER fin_mc_guard_composite_entry BEFORE UPDATE OR DELETE ON public.financial_entries FOR EACH ROW EXECUTE FUNCTION fin_mc_private.guard_composite_entry();
+
+-- The economic reader excludes the two technical legs by immutable group
+-- membership, never by a user-editable description or category. Existing
+-- cash balances still reflect the movements, and card purchases count once.
+CREATE FUNCTION public.fin_mc_personal_economic_totals_candidate(p_context uuid,p_from date,p_to date)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE income numeric; expense numeric; n bigint;
+BEGIN
+ IF auth.uid() IS NULL OR nullif(auth.jwt()->>'client_id','') IS NOT NULL OR NOT public.fin_mc_can_access(p_context,false)
+ OR NOT EXISTS(SELECT 1 FROM public.financial_contexts c WHERE c.id=p_context AND c.active AND c.model='personal' AND c.policy='standard')
+ THEN RAISE EXCEPTION 'Contexto econômico não autorizado' USING ERRCODE='42501'; END IF;
+ IF p_from IS NULL OR p_to IS NULL OR NOT isfinite(p_from) OR NOT isfinite(p_to) OR p_to<p_from OR p_to-p_from>366
+ THEN RAISE EXCEPTION 'Período inválido' USING ERRCODE='22023'; END IF;
+ SELECT coalesce(sum(e.value) FILTER(WHERE e.type='receber'),0),coalesce(sum(e.value) FILTER(WHERE e.type='pagar'),0),count(*)
+ INTO income,expense,n FROM public.financial_entries e
+ WHERE e.context_id=p_context AND e.lifecycle_status='active' AND coalesce(e.competence_date,e.import_transaction_date,e.due_date) BETWEEN p_from AND p_to
+ AND NOT EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=e.context_id AND e.id IN(g.debit_entry,g.credit_entry));
+ RETURN jsonb_build_object('contract','fin-mc-economic-competence-v1','context_id',p_context,'from',p_from,'to',p_to,'income',income::text,'expense',expense::text,'count',n);
+END $$;
+REVOKE ALL ON FUNCTION public.fin_mc_personal_economic_totals_candidate(uuid,date,date) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_personal_economic_totals_candidate(uuid,date,date) TO authenticated;
+
+-- Candidate wrappers only. Existing import_scope revalidates both account
+-- authorities and rejects OAuth/G3 before any ledger mutation.
+CREATE FUNCTION public.fin_mc_settle_card_invoice_candidate(p_context uuid,p_bank uuid,p_card uuid,p_file_name text,p_file_type text,p_digest text,p_external text,p_description text,p_amount numeric,p_date date,p_allocations jsonb)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT fin_mc_private.settle_card_invoice_candidate(p_context,p_bank,p_card,p_file_name,p_file_type,p_digest,p_external,p_description,p_amount,p_date,p_allocations)
+$$;
+REVOKE ALL ON FUNCTION public.fin_mc_settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb) TO authenticated;
+CREATE FUNCTION public.fin_mc_own_transfer_candidate(p_context uuid,p_from uuid,p_to uuid,p_out_name text,p_out_type text,p_out_digest text,p_in_name text,p_in_type text,p_in_digest text,p_out jsonb,p_in jsonb)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT fin_mc_private.own_transfer_candidate(p_context,p_from,p_to,p_out_name,p_out_type,p_out_digest,p_in_name,p_in_type,p_in_digest,p_out,p_in)
+$$;
+REVOKE ALL ON FUNCTION public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) TO authenticated;
