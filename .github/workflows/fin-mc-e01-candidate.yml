@@ -18,6 +18,7 @@ on:
       - 'drizzle/migrations/0079_fin_mc_personal_catalog.sql'
       - 'drizzle/migrations/0082_fin_mc_family_consent.sql'
       - 'drizzle/migrations/0084_fin_mc_global_admin.sql'
+      - 'drizzle/migrations/0088_fin_mc_composite_settlement.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_GLOBAL_ADMIN_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_COMPOSITE_SETTLEMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_FAMILY_CONSENT_NAO_APLICAR.sql'
@@ -136,6 +137,10 @@ jobs:
         run: |
           node -e 'const fs=require("fs"),p="drizzle/migrations/0079_fin_mc_personal_catalog.sql",s=fs.readFileSync(p,"utf8"),r=fs.readFileSync("docs/architecture/proposals/FIN_MC_E02_PERSONAL_CATALOG_NAO_APLICAR.sql","utf8"),j=require("./drizzle/migrations/meta/_journal.json").entries,i=j.findIndex(e=>e.tag==="0079_fin_mc_personal_catalog");if(s.split("\n--> statement-breakpoint").join("")!==r||s.split("--> statement-breakpoint").length!==8||i<1||j[i-1].tag!=="0078_sho_f12_recuperacao_evidencia_externa"||j[i].idx!==j[i-1].idx+1||j[i].when!==j[i-1].when+1)throw Error("personal catalog migration drift");console.log("PASS exact personal catalog migration and predecessor");'
           sha256sum drizzle/migrations/0079_fin_mc_personal_catalog.sql
+      - name: Verify exact composite migration body and predecessor
+        run: |
+          node -e 'const fs=require("fs"),p="drizzle/migrations/0088_fin_mc_composite_settlement.sql",s=fs.readFileSync(p,"utf8"),r=fs.readFileSync("docs/architecture/proposals/FIN_MC_E02_COMPOSITE_SETTLEMENT_NAO_APLICAR.sql","utf8"),j=require("./drizzle/migrations/meta/_journal.json").entries,i=j.findIndex(e=>e.tag==="0088_fin_mc_composite_settlement");if(s.split("\n--> statement-breakpoint").join("").split("\n").slice(4).join("\n")!==r.split("\n").slice(4).join("\n")||s.split("--> statement-breakpoint").length!==43||i<1||j[i-1].tag!=="0087_sho_f12_directed_blocked_probe"||j[i].idx!==j[i-1].idx+1||j[i].when!==j[i-1].when+1)throw Error("composite migration drift");console.log("PASS exact composite migration and predecessor");'
+          sha256sum drizzle/migrations/0088_fin_mc_composite_settlement.sql
       - run: psql -X -v ON_ERROR_STOP=1 -v FIN_MC_B_SQL=drizzle/migrations/0077_fin_mc_transition_b.sql -h 127.0.0.1 -U postgres -d fin_mc_representative -f supabase/tests/fin_mc_e01_representative.disposable.sql
         env:
           PGPASSWORD: disposable
