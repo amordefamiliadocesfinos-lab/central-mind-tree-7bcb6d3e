@@ -8,7 +8,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency } from '@/lib/utils';
-import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
+import { acquisitionReference } from '@/lib/financial/industrialEvidence';
+import { openPurchaseEvidence, purchaseEvidenceDateState, type PurchaseEvidence } from '@/lib/economic-engine/purchaseEvidence';
 
 const db = supabase as any;
 
@@ -49,7 +50,7 @@ interface BomRow {
   component_variant?: { id: string; variant_name: string; cost_override: number | null; unit: string | null } | null;
 }
 
-type PurchaseHistoryRow = Acquisition;
+type PurchaseHistoryRow = PurchaseEvidence;
 
 interface ComponentCostLine {
   key: string;
@@ -60,6 +61,8 @@ interface ComponentCostLine {
   source: CostSource;
   sourceId: string | null;
   unit: string | null;
+  productId: string;
+  variantId: string | null;
 }
 
 interface IdentityCost {
@@ -174,7 +177,11 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         .from('purchase_order_items')
         .select(`
           id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,
-          order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)
+          purchase_presentation_id,purchase_unit_label,ordered_purchase_qty,presentation_snapshot,
+          order:purchase_orders!purchase_order_items_purchase_order_id_fkey(
+            id,status,billing_status,billed_at,internal_purchase_number,ordered_at,expected_at,supplier_contact_id,
+            supplier:contacts!purchase_orders_supplier_contact_id_fkey(name)
+          )
         `)
         .in('product_id', componentIds);
 
@@ -282,6 +289,8 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
           source,
           sourceId: reference?.sourceId ?? null,
           unit,
+          productId: line.component_id,
+          variantId: line.variant_id,
         };
       });
       const missingCount = lines.filter(line => line.source === 'missing').length + (relevantBom.length === 0 ? 1 : 0);
@@ -310,6 +319,10 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
       };
     });
   }, [product, variants, bom, purchaseHistory, processCost, optionalCost]);
+
+  const cutoff = new Date().toISOString();
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cutoff));
+  const evidenceById = new Map(purchaseHistory.map(row => [row.id, row]));
 
   return (
       <div className="space-y-4 p-1">
@@ -342,7 +355,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                           <Badge variant="destructive">Custo incompleto · {identity.missingCount} pendência(s)</Badge>
                         )}
                         {identity.directPurchaseSource && <Badge variant="outline">Fonte: {sourceLabel(identity.directPurchaseSource)}</Badge>}
-                        {identity.directPurchaseSourceId && <span className="text-xs text-muted-foreground break-all">Item de compra: {identity.directPurchaseSourceId}</span>}
+                        {identity.directPurchaseSourceId && <PurchaseOrigin row={evidenceById.get(identity.directPurchaseSourceId)} />}
                       </div>
                     </div>
                     <div className="text-right text-sm">
@@ -366,6 +379,10 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                     <span>{identity.isComplete ? 'Margem calculável com a base atual.' : 'Margem não exibida porque a base de custo está incompleta.'}</span>
                   </div>
 
+                  {product?.is_purchased && identity.referenceUnit && (
+                    <OpenPurchaseReferences rows={openPurchaseEvidence(purchaseHistory, product.id, identity.variantId, identity.referenceUnit, cutoff)} today={today} />
+                  )}
+
                   {identity.lines.length > 0 && (
                     <div className="overflow-x-auto rounded-md border">
                       <Table>
@@ -385,7 +402,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                               <TableCell className="text-right font-mono">{line.qty.toLocaleString('pt-BR', { maximumFractionDigits: 6 })}</TableCell>
                               <TableCell className="text-right font-mono">{formatReferenceCost(line.unitCost, line.unit)}</TableCell>
                               <TableCell className="text-right font-mono">{line.totalCost !== null ? formatCurrency(line.totalCost) : '—'}</TableCell>
-                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{sourceLabel(line.source)}</Badge>{line.sourceId && <p className="mt-1 text-xs text-muted-foreground break-all">Item: {line.sourceId}</p>}</TableCell>
+                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{sourceLabel(line.source)}</Badge>{line.sourceId && <PurchaseOrigin row={evidenceById.get(line.sourceId)} />}{line.unit && openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff).length > 0 && <details className="mt-2"><summary className="cursor-pointer text-xs">Reposição negociada</summary><OpenPurchaseReferences rows={openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff)} today={today} /></details>}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
@@ -402,6 +419,41 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
           Esta visão é analítica e não sobrescreve automaticamente `products.cost`. Margem bruta V1 não inclui taxas de canal, impostos, frete de venda nem rateios gerais; esses elementos permanecem na camada de precificação/Financeiro até terem contrato próprio.
         </p>
       </div>
+  );
+}
+
+function PurchaseOrigin({ row }: { row: PurchaseEvidence | undefined }) {
+  if (!row?.order) return <span className="text-xs text-muted-foreground">Origem não disponível</span>;
+  const order = row.order;
+  return (
+    <div className="text-xs text-muted-foreground space-y-0.5">
+      <p>{order.internal_purchase_number} · {order.supplier?.name ?? 'Fornecedor não disponível'}</p>
+      <p>{row.presentation_snapshot?.name ?? row.purchase_unit_label}{row.presentation_snapshot?.is_approximate ? ' (aprox.)' : ''} · {formatReferenceCost(Number(row.unit_price), row.purchase_unit_label)}</p>
+      {order.billed_at && order.status === 'recebido' && <p>Faturamento: {new Date(order.billed_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>}
+    </div>
+  );
+}
+
+function OpenPurchaseReferences({ rows, today }: { rows: PurchaseEvidence[]; today: string }) {
+  return (
+    <section className="rounded-md border p-3 space-y-2">
+      <h4 className="text-sm font-semibold">Reposição negociada · pedidos em aberto</h4>
+      <p className="text-xs text-muted-foreground">Valores registrados em Compras, sem frete. Não são custo de aquisição realizada, cotação futura nem quantidade disponível. A previsão pode estar vencida ou não informada.</p>
+      {rows.length === 0 ? <p className="text-xs text-muted-foreground">Sem pedido aberto com preço e apresentação compatíveis.</p> : rows.map(row => {
+        const order = row.order!;
+        const state = purchaseEvidenceDateState(order.expected_at, today);
+        return (
+          <div key={row.id} className="border-t pt-2 text-sm">
+            <div className="flex flex-wrap justify-between gap-2">
+              <p className="font-medium">{formatReferenceCost(Number(row.unit_price) / Number(row.conversion_factor), row.stock_unit_label)}{row.presentation_snapshot?.is_approximate ? ' (aprox.)' : ''}</p>
+              <Badge variant="outline">{order.status === 'confirmado' ? 'Confirmado' : order.status === 'em_transito' ? 'Em trânsito' : 'Parcialmente recebido'}</Badge>
+            </div>
+            <PurchaseOrigin row={row} />
+            <p className="text-xs text-muted-foreground">Pedido: {order.ordered_at ? new Date(order.ordered_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'data não informada'} · {state === 'sem_previsao' ? 'Sem previsão de entrega' : (state === 'previsao_vencida' ? 'Previsão vencida: ' : 'Previsão registrada: ') + order.expected_at?.split('-').reverse().join('/')}</p>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
