@@ -27,3 +27,20 @@ export function validatePersonalEconomicTotals(data:unknown,contextId:string,fro
  const amount=(v:unknown)=>{if(typeof v!=='string'||!/^\d+(\.\d+)?$/.test(v)||!Number.isFinite(Number(v)))throw Error('Total nominal inválido.');return Number(v);};
  return {income:amount(d.income),expense:amount(d.expense),count:d.count!};
 }
+
+/** Display aggregation only, over the already validated realized cash rows. */
+export function groupPersonalCash(rows:ReadonlyArray<{id:string;date:string;signed:number}>,grain:'day'|'month'){
+ const groups=new Map<string,{incoming:number;outgoing:number;net:number;count:number}>();
+ const seen=new Set<string>();
+ for(const row of rows){
+  if(seen.has(row.id)||!Number.isSafeInteger(row.signed)||!/^\d{4}-\d{2}-\d{2}$/.test(row.date))throw Error('Movimento inválido para análise.');
+  seen.add(row.id);
+  const key=grain==='month'?row.date.slice(0,7):row.date;
+  const g=groups.get(key)??{incoming:0,outgoing:0,net:0,count:0};
+  if(row.signed>0)g.incoming+=row.signed;else g.outgoing-=row.signed;
+  g.net=g.incoming-g.outgoing;g.count++;
+  if(![g.incoming,g.outgoing,g.net].every(Number.isSafeInteger))throw Error('Total fora da precisão.');
+  groups.set(key,g);
+ }
+ return [...groups.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([key,g])=>({key,...g,incoming:g.incoming/100,outgoing:g.outgoing/100,net:g.net/100}));
+}
