@@ -1,0 +1,44 @@
+-- Disposable test only. Use synthetic managed context already provisioned by E02.4.
+\ir ../../docs/architecture/proposals/FIN_MC_E02_COMPOSITE_SETTLEMENT_NAO_APLICAR.sql
+SELECT set_config('fixture.jwt','{"role":"authenticated"}',true);
+SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
+DO $$
+DECLARE ctx uuid:='10000000-0000-4000-8000-000000000005'; bank uuid:='30000000-0000-4000-8000-000000000006';
+ dest uuid:=gen_random_uuid(); card uuid:=gen_random_uuid(); cat uuid:=gen_random_uuid(); d date:=current_date-1;
+ a jsonb; b jsonb; alloc jsonb; res jsonb; x jsonb; y jsonb; e1 uuid; e2 uuid; before_bank numeric; before_entries integer;
+BEGIN
+ PERFORM public.fin_mc_personal_create_account_v1(ctx,dest,'Destination fixture','banco',10,current_date-2,'Fixture');
+ PERFORM public.fin_mc_personal_create_account_v1(ctx,card,'Card fixture','cartao',0,NULL,'Fixture');
+ PERFORM public.fin_mc_personal_create_category_v1(ctx,cat,'Fixture purchases','pagar');
+ a:=fin_mc_private.import_new_facts(ctx,card,'card','card.ofx','ofx',repeat('a',64),jsonb_build_array(jsonb_build_object('external_id','purchase-1','type','pagar','description','Purchase A','value','3.00','movement_date',d,'due_date',current_date+2,'category_id',cat),jsonb_build_object('external_id','purchase-2','type','pagar','description','Purchase B','value','4.00','movement_date',d,'due_date',current_date+2,'category_id',cat)),NULL);
+ e1:=(a#>>'{rows,0,entry_id}')::uuid;e2:=(a#>>'{rows,1,entry_id}')::uuid;
+ alloc:=jsonb_build_array(jsonb_build_object('entry_id',e1,'amount',3),jsonb_build_object('entry_id',e2,'amount',4));
+ SELECT current_balance INTO before_bank FROM public.financial_accounts WHERE id=bank;
+ SELECT count(*) INTO before_entries FROM public.financial_entries WHERE context_id=ctx;
+ BEGIN
+  PERFORM fin_mc_private.settle_card_invoice_candidate(ctx,bank,card,'bank.csv','csv',repeat('b',64),'pay-1','Pagamento de fatura',8,d,alloc);
+  RAISE EXCEPTION 'invalid allocation accepted';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ res:=fin_mc_private.settle_card_invoice_candidate(ctx,bank,card,'bank.csv','csv',repeat('b',64),'pay-1','Pagamento de fatura',7,d,alloc);
+ IF (res->>'balance_after')::numeric<>before_bank-7 OR (SELECT count(*) FROM public.financial_entries WHERE context_id=ctx)<>before_entries OR (SELECT sum(value_paid) FROM public.financial_entries WHERE id IN(e1,e2))<>7 THEN RAISE EXCEPTION 'card payment mismatch'; END IF;
+ res:=fin_mc_private.settle_card_invoice_candidate(ctx,bank,card,'bank.csv','csv',repeat('b',64),'pay-1','Pagamento de fatura',7,d,alloc);
+ IF res->>'replayed'<>'true' OR (SELECT current_balance FROM public.financial_accounts WHERE id=bank)<>before_bank-7 THEN RAISE EXCEPTION 'card replay mismatch'; END IF;
+ BEGIN
+  PERFORM fin_mc_private.import_new_facts(ctx,bank,'bank','bank.csv','csv',repeat('b',64),jsonb_build_array(jsonb_build_object('external_id','pay-1','type','pagar','description','Pagamento de fatura','value','7.00','movement_date',d,'due_date',d)),NULL);
+  RAISE EXCEPTION 'composite fact imported twice';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ IF (SELECT current_balance FROM public.financial_accounts WHERE id=bank)<>before_bank-7 THEN RAISE EXCEPTION 'duplicate rollback failed'; END IF;
+ x:=jsonb_build_object('external_id','transfer-out','type','pagar','description','PIX enviado','value','2.50','movement_date',d,'due_date',d);
+ y:=jsonb_build_object('external_id','transfer-in','type','receber','description','PIX recebido','value','2.50','movement_date',d,'due_date',d);
+ res:=fin_mc_private.own_transfer_candidate(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y);
+ IF (res->>'from_balance')::numeric<>before_bank-9.50 OR (res->>'to_balance')::numeric<>12.50 THEN RAISE EXCEPTION 'transfer balances wrong'; END IF;
+ res:=fin_mc_private.own_transfer_candidate(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y);
+ IF res->>'replayed'<>'true' THEN RAISE EXCEPTION 'transfer replay failed'; END IF;
+ BEGIN
+  PERFORM fin_mc_private.own_transfer_candidate(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x||jsonb_build_object('external_id','new-out','value','1.10'),y||jsonb_build_object('external_id','transfer-in','value','1.10'));
+  RAISE EXCEPTION 'divergent second leg accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ IF (SELECT current_balance FROM public.financial_accounts WHERE id=bank)<>before_bank-9.50 OR (SELECT current_balance FROM public.financial_accounts WHERE id=dest)<>12.50 THEN RAISE EXCEPTION 'atomic rollback failed'; END IF;
+ IF has_function_privilege('authenticated','fin_mc_private.settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb)','EXECUTE') OR has_function_privilege('authenticated','fin_mc_private.own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'candidate exposed'; END IF;
+END $$;
+\echo FIN-MC E02.5.3.2 composite settlement candidate fixture passed
