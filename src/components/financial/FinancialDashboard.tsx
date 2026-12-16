@@ -352,7 +352,14 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
           </div>
 
           {/* Selectable list */}
-          <div className="rounded-lg border">
+          <div className="min-w-0 rounded-lg border">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
+              <div className="min-w-0">
+                <strong className="block truncate text-xs">{selectedGroup === null ? 'Todos os movimentos' : selectedGroup === '__others__' ? 'Outros (agrupados)' : selectedGroup}</strong>
+                <small className="text-[10px] text-muted-foreground">{drilldown.length} movimento(s) · {formatCurrency(drilldownValue)}</small>
+              </div>
+              {selectedGroup !== null && <Button size="sm" variant="outline" onClick={() => setSelectedGroup(null)}>Limpar grupo</Button>}
+            </div>
             <div className="flex items-center justify-between border-b p-2">
               <Button size="sm" variant="ghost" onClick={toggleAll} className="gap-2">
                 {allSelected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4" />}
@@ -366,10 +373,10 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             </div>
             <ScrollArea className="h-[185px]">
               <div className="divide-y">
-                {filteredList.length === 0 ? (
+                {drilldown.length === 0 ? (
                   <p className="p-4 text-sm text-muted-foreground text-center">Nenhum lançamento</p>
                 ) : (
-                  filteredList.map((e) => {
+                  drilldown.map((e) => {
                     const status = getEntryStatus(e.entry as FinancialEntry);
                     const isSel = selected.has(e.id);
                     return (
@@ -406,9 +413,11 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
           </div>
         </div>
 
-        {/* Breakdown table */}
+        {/* Tabela detalhada permanece acessível, mas fechada por padrão */}
         {chartData.length > 0 && (
-          <div className="rounded-lg border max-h-[180px] overflow-y-auto">
+          <details className="rounded-lg border">
+            <summary className="cursor-pointer p-3 text-xs font-semibold text-[#174ea6]">Ranking e detalhes por grupo · {chartData.length} grupos</summary>
+            <div className="max-h-[250px] overflow-y-auto border-t">
             <div className="sticky top-0 grid grid-cols-[1fr_auto_auto_auto] gap-2 border-b bg-muted/60 backdrop-blur p-1.5 text-[10px] font-semibold text-muted-foreground">
               <span>Grupo</span>
               <span className="text-right">Qtd</span>
@@ -417,8 +426,8 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             </div>
 
             <div className="divide-y">
-              {chartData.map((d, i) => (
-                <div key={d.name} className="grid grid-cols-[1fr_auto_auto_auto] gap-2 p-2 text-sm items-center">
+              {chartData.filter(d => selectedGroup === null || (selectedGroup === '__others__' ? hiddenGroups.some(g => g.name === d.name) : d.name === selectedGroup)).map((d, i) => (
+                <button type="button" onClick={() => selectBar(d.name)} key={d.name} className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-2 p-2 text-left text-sm items-center hover:bg-muted/40">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="h-3 w-3 rounded-sm shrink-0" style={{ background: PALETTE[i % PALETTE.length] }} />
                     <span className="truncate">{d.name}</span>
@@ -428,10 +437,11 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                   <span className="text-right text-xs text-muted-foreground">
                     {totalValue > 0 ? `${((d.value / totalValue) * 100).toFixed(1)}%` : '—'}
                   </span>
-                </div>
+                </button>
               ))}
             </div>
-          </div>
+            </div>
+          </details>
         )}
       </CardContent>
     </Card>
