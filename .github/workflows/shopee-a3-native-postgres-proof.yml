@@ -1,0 +1,39 @@
+name: Shopee A3 native PostgreSQL proof
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'drizzle/migrations/0094_sho_f12_a3_retry_fresh_receipt.sql'
+      - 'services/integration-hub/tests/sql/sho12-a3-approved-retry.sql'
+      - '.github/workflows/shopee-a3-native-postgres-proof.yml'
+permissions:
+  contents: read
+jobs:
+  native-disposable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run canonical consolidated SQL on the runner's native PostgreSQL
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          unset PGHOST PGHOSTADDR PGSERVICE PGSERVICEFILE PGDATABASE PGUSER PGPASSWORD PGPORT
+          pg_lsclusters
+          sudo service postgresql start
+          sudo -u postgres pg_isready
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -Atc "SELECT version()"
+          tmp="$(mktemp -d /tmp/shopee-a3-proof.XXXXXX)"
+          sudo chown postgres:postgres "$tmp"
+          trap 'sudo -u postgres dropdb --if-exists p4_shopee_writer_disposable; sudo rm -rf "$tmp"' EXIT
+          git archive HEAD -- supabase services/integration-hub/tests/sql drizzle/migrations | sudo -u postgres tar -xf - -C "$tmp"
+          sudo -u postgres createdb -h /var/run/postgresql p4_shopee_writer_disposable
+          sudo -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$tmp/supabase/tests/p4_shopee_writer_fixture_disposable.sql"
+          # Match cycle-fixture.sql, whose preexisting role is reused by canonical CI.
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "ALTER ROLE service_role BYPASSRLS"
+          sudo -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$tmp/services/integration-hub/tests/sql/u03-engine-consolidated-proof.sql" | tee "$RUNNER_TEMP/a3-native-proof.log"
+          grep -Fx 'SHO_F12_A3_APPROVED_RETRY_PASS' "$RUNNER_TEMP/a3-native-proof.log"
+          grep -Fx 'SHO_F12_A3_FRESH_RECEIPT_PASS' "$RUNNER_TEMP/a3-native-proof.log"
+          grep -Fx 'SHO_F12_A2_PUSH_D11_PASS' "$RUNNER_TEMP/a3-native-proof.log"
