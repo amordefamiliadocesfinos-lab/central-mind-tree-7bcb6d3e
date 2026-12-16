@@ -39,8 +39,9 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  SELECT fin_mc_private.is_global_finance_admin() AND EXISTS(
  SELECT 1 FROM fin_mc_private.admin_managed_contexts s JOIN public.financial_contexts c ON c.id=s.context_id
  WHERE s.context_id=p_context AND s.admin_id=auth.uid() AND s.active AND c.active
- AND c.policy='standard' AND c.model<>'business')
-$$;
+ AND c.policy='standard' AND c.model<>'business'
+ AND EXISTS(SELECT 1 FROM public.financial_context_members m JOIN auth.users u ON u.id=m.auth_user_id WHERE m.context_id=c.id AND m.active AND m.access_level='owner' AND u.is_anonymous IS FALSE AND (s.origin='provisioned' OR m.auth_user_id=s.granted_by)))
+$;
 CREATE FUNCTION fin_mc_private.admin_manage_write(p_context uuid,p_action text) RETURNS boolean
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
@@ -64,7 +65,7 @@ DECLARE actor uuid:=auth.uid(); clean text:=btrim(p_name);
 BEGIN
  IF NOT fin_mc_private.is_global_finance_admin() OR p_id IS NULL OR p_holder IS NULL OR clean IS NULL OR length(clean) NOT BETWEEN 1 AND 120
  THEN RAISE EXCEPTION 'Administração financeira não autorizada ou dados inválidos' USING ERRCODE='42501'; END IF;
- PERFORM 1 FROM fin_mc_private.global_finance_admin g WHERE g.actor_id=actor AND g.active FOR SHARE;
+ PERFORM 1 FROM fin_mc_private.global_finance_admin g JOIN public.app_users a ON a.auth_user_id=g.actor_id JOIN auth.users u ON u.id=g.actor_id WHERE g.actor_id=actor AND g.active AND a.is_active AND a.role='Administrador' AND a.access_model='legacy' AND u.is_anonymous IS FALSE FOR SHARE OF g,a,u;
  IF NOT FOUND THEN RAISE EXCEPTION 'Autoridade revogada' USING ERRCODE='42501'; END IF;
  PERFORM pg_advisory_xact_lock(hashtextextended('fin_mc_self_context:'||p_holder::text,0));
  IF NOT EXISTS(SELECT 1 FROM auth.users u JOIN public.app_users a ON a.auth_user_id=u.id WHERE u.id=p_holder AND u.is_anonymous IS FALSE AND a.is_active)
