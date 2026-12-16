@@ -645,6 +645,13 @@
       "when": 1797379200011,
       "tag": "0091_fin_mc_personal_classification",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797379200012,
+      "tag": "0092_fin_salary_closing_link_uniqueness",
+      "breakpoints": true
     }
   ]
 }
