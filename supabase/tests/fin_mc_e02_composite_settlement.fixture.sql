@@ -51,28 +51,28 @@ BEGIN
  BEGIN UPDATE public.financial_entries SET value=value+1 WHERE id=g.debit_entry; RAISE EXCEPTION 'transfer entry mutable'; EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN DELETE FROM public.financial_movements WHERE entry_id=g.credit_entry; RAISE EXCEPTION 'transfer leg deleted'; EXCEPTION WHEN check_violation THEN NULL; END;
  BEGIN UPDATE public.financial_movements SET import_external_id='other' WHERE id=mid; RAISE EXCEPTION 'composite evidence mutable'; EXCEPTION WHEN check_violation THEN NULL; END;
- IF has_function_privilege('anon','public.fin_mc_personal_economic_totals_candidate(uuid,date,date)','EXECUTE')
- OR has_function_privilege('anon','public.fin_mc_settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb)','EXECUTE')
- OR has_function_privilege('anon','public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb)','EXECUTE')
+ IF has_function_privilege('anon','public.fin_mc_personal_economic_totals_v1(uuid,date,date)','EXECUTE')
+ OR has_function_privilege('anon','public.fin_mc_settle_card_invoice_v1(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb)','EXECUTE')
+ OR has_function_privilege('anon','public.fin_mc_own_transfer_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb)','EXECUTE')
  THEN RAISE EXCEPTION 'anonymous candidate exposed'; END IF;
 END $$;
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE ctx uuid:='10000000-0000-4000-8000-000000000005'; res jsonb; bank uuid:='30000000-0000-4000-8000-000000000006';
 BEGIN
- res:=public.fin_mc_personal_economic_totals_candidate(ctx,current_date-2,current_date+2);
+ res:=public.fin_mc_personal_economic_totals_v1(ctx,current_date-2,current_date+2);
  IF (res->>'income')::numeric<>7.25 OR (res->>'expense')::numeric<>12 OR (res->>'count')::int<>4 THEN RAISE EXCEPTION 'economic neutrality failed: %',res; END IF;
- BEGIN PERFORM public.fin_mc_personal_economic_totals_candidate('10000000-0000-4000-8000-000000000001',current_date-2,current_date); RAISE EXCEPTION 'business economic bypass'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
- BEGIN PERFORM public.fin_mc_own_transfer_candidate(ctx,bank,'30000000-0000-4000-8000-000000000001','a.csv','csv',repeat('a',64),'b.csv','csv',repeat('b',64),'{}','{}'); RAISE EXCEPTION 'cross-context accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_personal_economic_totals_v1('10000000-0000-4000-8000-000000000001',current_date-2,current_date); RAISE EXCEPTION 'business economic bypass'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_own_transfer_v1(ctx,bank,'30000000-0000-4000-8000-000000000001','a.csv','csv',repeat('a',64),'b.csv','csv',repeat('b',64),'{}','{}'); RAISE EXCEPTION 'cross-context accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
 DO $$ BEGIN
- BEGIN PERFORM public.fin_mc_personal_economic_totals_candidate('10000000-0000-4000-8000-000000000005',current_date-2,current_date); RAISE EXCEPTION 'foreign context exposed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_personal_economic_totals_v1('10000000-0000-4000-8000-000000000005',current_date-2,current_date); RAISE EXCEPTION 'foreign context exposed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
 SELECT set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000001"}',true);
 DO $$ BEGIN
- BEGIN PERFORM public.fin_mc_settle_card_invoice_candidate('10000000-0000-4000-8000-000000000005','30000000-0000-4000-8000-000000000006',gen_random_uuid(),'a.csv','csv',repeat('a',64),'test','Pagamento',1,current_date,'[]'); RAISE EXCEPTION 'OAuth inherited composite authority'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_settle_card_invoice_v1('10000000-0000-4000-8000-000000000005','30000000-0000-4000-8000-000000000006',gen_random_uuid(),'a.csv','csv',repeat('a',64),'test','Pagamento',1,current_date,'[]'); RAISE EXCEPTION 'OAuth inherited composite authority'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
 SELECT set_config('fixture.jwt','{"role":"authenticated"}',true);
@@ -93,28 +93,28 @@ DECLARE ctx uuid:='10000000-0000-4000-8000-000000000005'; bank uuid:='30000000-0
 BEGIN
  x:=jsonb_build_object('external_id','transfer-out','type','pagar','description','PIX enviado','value','2.50','movement_date',d,'due_date',d);
  y:=jsonb_build_object('external_id','transfer-in','type','receber','description','PIX recebido','value','2.50','movement_date',d,'due_date',d);
- res:=public.fin_mc_settle_card_invoice_candidate(ctx,bank,card,'bank.csv','csv',repeat('b',64),'pay-1','Pagamento de fatura',7,d,alloc);
+ res:=public.fin_mc_settle_card_invoice_v1(ctx,bank,card,'bank.csv','csv',repeat('b',64),'pay-1','Pagamento de fatura',7,d,alloc);
  IF res->>'replayed'<>'true' OR res->>'group_id'<>cg::text THEN RAISE EXCEPTION 'authenticated card replay failed'; END IF;
- res:=public.fin_mc_own_transfer_candidate(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y);
+ res:=public.fin_mc_own_transfer_v1(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y);
  IF res->>'replayed'<>'true' OR res->>'group_id'<>tg::text THEN RAISE EXCEPTION 'authenticated transfer replay failed'; END IF;
- BEGIN PERFORM public.fin_mc_reverse_composite_candidate(ctx,'card',cg,' '); RAISE EXCEPTION 'empty reversal reason accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_reverse_composite_v1(ctx,'card',cg,' '); RAISE EXCEPTION 'empty reversal reason accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  PERFORM set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000001"}',true);
- BEGIN PERFORM public.fin_mc_reverse_composite_candidate(ctx,'card',cg,'OAuth forbidden'); RAISE EXCEPTION 'OAuth reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_reverse_composite_v1(ctx,'card',cg,'OAuth forbidden'); RAISE EXCEPTION 'OAuth reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  PERFORM set_config('fixture.jwt','{"role":"authenticated"}',true);
  PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
- BEGIN PERFORM public.fin_mc_reverse_composite_candidate(ctx,'transfer',tg,'Foreign forbidden'); RAISE EXCEPTION 'foreign reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_reverse_composite_v1(ctx,'transfer',tg,'Foreign forbidden'); RAISE EXCEPTION 'foreign reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
- res:=public.fin_mc_reverse_composite_candidate(ctx,'card',cg,'Fixture correction');
+ res:=public.fin_mc_reverse_composite_v1(ctx,'card',cg,'Fixture correction');
  IF res->>'reversed'<>'true' OR res->>'replayed'<>'false' OR (res->>'bank_balance')::numeric<>current_setting('fixture.bank_before')::numeric+7 THEN RAISE EXCEPTION 'card reversal failed: %',res; END IF;
- res:=public.fin_mc_reverse_composite_candidate(ctx,'card',cg,'Fixture correction');
+ res:=public.fin_mc_reverse_composite_v1(ctx,'card',cg,'Fixture correction');
  IF res->>'replayed'<>'true' THEN RAISE EXCEPTION 'card reversal replay failed'; END IF;
- BEGIN PERFORM public.fin_mc_settle_card_invoice_candidate(ctx,bank,card,'bank.csv','csv',repeat('b',64),'pay-1','Pagamento de fatura',7,d,alloc); RAISE EXCEPTION 'reversed card replay accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
- res:=public.fin_mc_reverse_composite_candidate(ctx,'transfer',tg,'Fixture correction');
+ BEGIN PERFORM public.fin_mc_settle_card_invoice_v1(ctx,bank,card,'bank.csv','csv',repeat('b',64),'pay-1','Pagamento de fatura',7,d,alloc); RAISE EXCEPTION 'reversed card replay accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ res:=public.fin_mc_reverse_composite_v1(ctx,'transfer',tg,'Fixture correction');
  IF res->>'reversed'<>'true' OR (res->>'from_balance')::numeric<>current_setting('fixture.bank_before')::numeric+9.50 OR (res->>'to_balance')::numeric<>10 THEN RAISE EXCEPTION 'transfer reversal failed: %',res; END IF;
- res:=public.fin_mc_reverse_composite_candidate(ctx,'transfer',tg,'Fixture correction');
+ res:=public.fin_mc_reverse_composite_v1(ctx,'transfer',tg,'Fixture correction');
  IF res->>'replayed'<>'true' THEN RAISE EXCEPTION 'transfer reversal replay failed'; END IF;
- BEGIN PERFORM public.fin_mc_own_transfer_candidate(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y); RAISE EXCEPTION 'reversed transfer replay accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
- res:=public.fin_mc_personal_economic_totals_candidate(ctx,current_date-2,current_date+2);
+ BEGIN PERFORM public.fin_mc_own_transfer_v1(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y); RAISE EXCEPTION 'reversed transfer replay accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
+ res:=public.fin_mc_personal_economic_totals_v1(ctx,current_date-2,current_date+2);
  IF (res->>'income')::numeric<>7.25 OR (res->>'expense')::numeric<>12 OR (res->>'count')::int<>4 THEN RAISE EXCEPTION 'economic neutrality after reversal failed: %',res; END IF;
 END $$;
 RESET ROLE;
@@ -130,7 +130,7 @@ BEGIN
   PERFORM fin_mc_private.import_new_facts(ctx,bank,'bank','out.csv','csv',repeat('c',64),jsonb_build_array(jsonb_build_object('external_id','transfer-out','type','pagar','description','PIX enviado','value','2.50','movement_date',current_date-1,'due_date',current_date-1)),NULL);
   RAISE EXCEPTION 'reversed bank identity reused';
  EXCEPTION WHEN unique_violation THEN NULL; END;
- IF has_function_privilege('anon','public.fin_mc_reverse_composite_candidate(uuid,text,uuid,text)','EXECUTE') OR has_function_privilege('authenticated','fin_mc_private.reverse_composite_candidate(uuid,text,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'reversal authority exposed'; END IF;
+ IF has_function_privilege('anon','public.fin_mc_reverse_composite_v1(uuid,text,uuid,text)','EXECUTE') OR has_function_privilege('authenticated','fin_mc_private.reverse_composite_candidate(uuid,text,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'reversal authority exposed'; END IF;
 END $$;
 
 \echo FIN-MC E02.5.3.2 composite settlement candidate fixture passed
