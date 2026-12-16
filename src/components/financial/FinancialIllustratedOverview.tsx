@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { format, parseISO, isValid, differenceInCalendarDays, startOfDay } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from 'recharts';
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle, CreditCard, ListChecks } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle, CreditCard, ListChecks, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatCurrency } from '@/lib/utils';
 import type { FinancialAccount, FinancialEntry, FinancialFilters } from '@/hooks/useFinancial';
@@ -43,6 +43,9 @@ export function FinancialIllustratedOverview({
   entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onCardManagement, onReviewUncategorized,
 }: Props) {
   const canShow = !loading && !readError;
+  const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | null>(null);
+  const [selectedType, setSelectedType] = useState<'all' | 'receber' | 'pagar'>('all');
+  const [visibleCount, setVisibleCount] = useState(12);
   // Registered account balances are distinct from realized cash and exclude credit cards.
   // Their sum is NOT a verified cash availability or historical bank balance.
   const accountBalances = accounts.filter(a => a.is_active && a.type !== 'cartao');
@@ -113,6 +116,15 @@ export function FinancialIllustratedOverview({
     for (const list of Object.values(groups)) list.sort((a,b) => a.due_date.localeCompare(b.due_date));
     return { ...groups, unreliable, queue: [...groups.overdue, ...groups.today, ...groups.next, ...groups.later].slice(0, 6) };
   }, [entries]);
+  const activeBucket = selectedBucket ? workQueue[selectedBucket] : [];
+  const typedBucket = selectedType === 'all' ? activeBucket : activeBucket.filter(entry => entry.type === selectedType);
+  const visibleBucket = typedBucket.slice(0, visibleCount);
+  const bucketLabel = selectedBucket === 'overdue' ? 'Vencidos' : selectedBucket === 'today' ? 'Vencem hoje' : 'Próximos 7 dias';
+  const toggleBucket = (bucket: 'overdue' | 'today' | 'next') => {
+    setSelectedBucket(current => current === bucket ? null : bucket);
+    setSelectedType('all');
+    setVisibleCount(12);
+  };
   const statusFor = (entry: FinancialEntry) => {
     const days = differenceInCalendarDays(parseISO(entry.due_date), startOfDay(new Date()));
     return days < 0 ? 'Vencido' : days === 0 ? 'Hoje' : days <= 7 ? 'Próx. 7 dias' : 'Posterior';
@@ -168,11 +180,66 @@ export function FinancialIllustratedOverview({
         </div>
         {canShow ? (
           <div className="finux09-priority-cards">
-            <div><span className="finux09-priority-dot overdue" /> <span>Vencidos</span><strong>{workQueue.overdue.length}</strong></div>
-            <div><span className="finux09-priority-dot today" /> <span>Vencem hoje</span><strong>{workQueue.today.length}</strong></div>
-            <div><span className="finux09-priority-dot next" /> <span>Próximos 7 dias</span><strong>{workQueue.next.length}</strong></div>
+            {([
+              { key: 'overdue', label: 'Vencidos', count: workQueue.overdue.length },
+              { key: 'today', label: 'Vencem hoje', count: workQueue.today.length },
+              { key: 'next', label: 'Próximos 7 dias', count: workQueue.next.length },
+            ] as const).map(item => (
+              <button
+                key={item.key}
+                type="button"
+                className="finux09-priority-action"
+                aria-expanded={selectedBucket === item.key}
+                aria-controls="finux09-priority-results"
+                onClick={() => toggleBucket(item.key)}
+              >
+                <span className={`finux09-priority-dot ${item.key}`} aria-hidden="true" />
+                <span>{item.label}</span>
+                <strong>{item.count}</strong>
+                {selectedBucket === item.key ? <ChevronUp size={15} aria-hidden="true"/> : <ChevronDown size={15} aria-hidden="true"/>}
+              </button>
+            ))}
           </div>
         ) : <p className="finux05-empty">Conferência indisponível enquanto os lançamentos não forem carregados.</p>}
+        {canShow && selectedBucket && (
+          <div id="finux09-priority-results" className="finux09-priority-results" aria-live="polite">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-semibold text-[#183d70]">{bucketLabel} — {activeBucket.length} compromisso(s)</h4>
+                <p className="text-xs text-[#687a93]">Clique em um lançamento para consultar seus detalhes, sem alterar valores ou situação.</p>
+              </div>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedBucket(null)}>Fechar relação</Button>
+            </div>
+            <div className="finux09-priority-type-controls" role="group" aria-label="Filtrar por tipo de compromisso">
+              {([
+                { key: 'all', label: 'Todos' },
+                { key: 'pagar', label: 'A pagar' },
+                { key: 'receber', label: 'A receber' },
+              ] as const).map(item => (
+                <Button key={item.key} type="button" size="sm" variant={selectedType === item.key ? 'default' : 'outline'}
+                  aria-pressed={selectedType === item.key}
+                  onClick={() => { setSelectedType(item.key); setVisibleCount(12); }}>{item.label}</Button>
+              ))}
+            </div>
+            {visibleBucket.length ? <ol className="finux09-priority-results-list">
+              {visibleBucket.map(entry => (
+                <li key={entry.id}>
+                  <button type="button" className="finux09-priority-row" onClick={() => onInspectEntry(entry)}>
+                    <span className="finux09-priority-row-main">
+                      <strong>{entry.description || (entry.type === 'pagar' ? 'Conta a pagar' : 'Conta a receber')}</strong>
+                      <small>{entry.type === 'pagar' ? 'A pagar' : 'A receber'} · vencimento {format(parseISO(entry.due_date), 'dd/MM/yyyy')}</small>
+                    </span>
+                    <span className="finux09-priority-row-value">{money(remainingPrincipal(entry))} <ArrowRight size={14} aria-hidden="true"/></span>
+                  </button>
+                </li>
+              ))}
+            </ol> : <p className="py-3 text-xs text-[#687a93]">Nenhum compromisso desse tipo no grupo selecionado.</p>}
+            {typedBucket.length > visibleCount && <Button type="button" variant="outline" size="sm" onClick={() => setVisibleCount(v => v + 12)}>
+              Mostrar mais 12 ({typedBucket.length - visibleCount} restantes)
+            </Button>}
+            <p className="mt-2 text-xs text-[#687a93]">Exibindo {visibleBucket.length} de {typedBucket.length} registros desta categoria, somente no período carregado.</p>
+          </div>
+        )}
         {canShow && workQueue.unreliable > 0 && <p role="status" className="mt-2 text-xs text-amber-700">{workQueue.unreliable} registro(s) exigem conferência de data ou saldo e não foram classificados nesta fila.</p>}
         <p className="mt-2 text-xs text-[#64788e]">A fila não representa todas as dívidas da empresa fora do período ou da base temporal selecionada. Nenhuma baixa é executada por esta tela.</p>
       </section>
