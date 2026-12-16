@@ -156,7 +156,8 @@ export function createD11RecurringRound({enabled=false,intakeCommitEnabled=false
     return finish('d11_effect_requires_review',result(false,'d11_round_effect_requires_review',{effects,reconciliationRequired:true}),x?.missing);
    if(effect==='label'&&x?.ok===true&&['label_attached','already_available'].includes(x.code)&&id(x.documentId))
     return finish('d11_label_available',result(true,x.code,{effects,documentId:x.documentId,orderSn:scope.orderSn}));
-   return finish('d11_effect_pending',result(x?.ok===true||['document_task_created_check_later','document_processing'].includes(x?.code),
+   const fiscalCode=effect==='ship'&&x?.ok===false&&effects===0&&x?.reconciliationRequired!==true&&['invoice_pending_in_seller_center','fiscal_not_confirmed_by_shopee','fiscal_review_required','fiscal_profile_not_configured'].includes(x?.code)?x.code:'d11_effect_pending';
+   return finish(fiscalCode,result(x?.ok===true||['document_task_created_check_later','document_processing'].includes(x?.code),
      x?.code??'d11_round_effect_pending',{effects,orderSn:scope.orderSn}));
   }catch{
    // The unknown operation is never replayed in this round. The existing

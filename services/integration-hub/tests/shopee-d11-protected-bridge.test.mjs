@@ -176,3 +176,10 @@ test('D11 signed scheduler selection has no caller identity and refresh requires
  const refresh=await f.adapters.readRefreshScope(scope);assert.equal(refresh.status,'refresh_scope');assert.equal(refresh.shopId,123);
  f.lease=false;assert.equal(await f.adapters.readRefreshScope(scope),null);
 });
+
+test('F02 signed bridge forwards exact fiscal wait code',async()=>{
+ const f=fixture();for(const code of ['invoice_pending_in_seller_center','fiscal_not_confirmed_by_shopee','fiscal_review_required','fiscal_profile_not_configured']){
+  assert.equal((await f.adapters.finishPreflight({...scope,orderSn:S},code)).status,'finished');
+  assert.equal(f.calls.at(-1).args.p_code,code);
+ }
+});
