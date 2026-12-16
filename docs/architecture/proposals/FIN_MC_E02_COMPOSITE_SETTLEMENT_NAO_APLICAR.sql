@@ -32,7 +32,7 @@ CREATE TABLE fin_mc_private.own_transfer_groups (
 CREATE TABLE fin_mc_private.composite_reversals (
  kind text NOT NULL CHECK(kind IN ('card','transfer')), group_id uuid NOT NULL, context_id uuid NOT NULL REFERENCES public.financial_contexts(id),
  actor_id uuid NOT NULL REFERENCES auth.users(id), reason text NOT NULL CHECK(length(btrim(reason)) BETWEEN 1 AND 1000),
- original_snapshot jsonb NOT NULL, reversed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(kind,group_id)
+ original_snapshot jsonb NOT NULL, reversed_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz, PRIMARY KEY(kind,group_id)
 );
 ALTER TABLE fin_mc_private.composite_reversals ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON fin_mc_private.composite_reversals FROM PUBLIC,anon,authenticated;
@@ -162,9 +162,9 @@ DECLARE ctx uuid; eid uuid; mid uuid;
 BEGIN
  IF TG_OP='INSERT' THEN ctx:=NEW.context_id; eid:=NEW.entry_id; mid:=NEW.id;
  ELSE ctx:=OLD.context_id; eid:=OLD.entry_id; mid:=OLD.id; END IF;
- IF EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=ctx AND eid IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id))
+ IF EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=ctx AND eid IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id AND z.completed_at IS NULL))
  OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.context_id=ctx AND p.movement_id=mid)
- OR (TG_OP='UPDATE' AND EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=NEW.context_id AND NEW.entry_id IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id)))
+ OR (TG_OP='UPDATE' AND EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=NEW.context_id AND NEW.entry_id IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id AND z.completed_at IS NULL)))
  THEN RAISE EXCEPTION 'Movimento composto: correção exige reversão do grupo' USING ERRCODE='23514'; END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
 END $$;
@@ -175,7 +175,7 @@ CREATE FUNCTION fin_mc_private.guard_composite_entry() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE paired boolean; allocated boolean;
 BEGIN
- SELECT EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=OLD.context_id AND OLD.id IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id)) INTO paired;
+ SELECT EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=OLD.context_id AND OLD.id IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id AND z.completed_at IS NULL)) INTO paired;
  SELECT EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.context_id=OLD.context_id AND p.entry_id=OLD.id) INTO allocated;
  IF NOT paired AND NOT allocated THEN IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW; END IF;
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Lançamento composto: reversão do grupo necessária' USING ERRCODE='23514'; END IF;
@@ -262,6 +262,7 @@ BEGIN
    UPDATE public.financial_entries SET payment_date=NULL,is_conciliated=false WHERE context_id=p_context AND id=r.entry_id;
   END LOOP;
   IF (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=g.bank_id) IS DISTINCT FROM a.current_balance+g.amount OR (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=g.card_id) IS DISTINCT FROM b.current_balance THEN RAISE EXCEPTION 'Contraprova da reversão divergente'; END IF;
+  UPDATE fin_mc_private.composite_reversals SET completed_at=now() WHERE kind=p_kind AND group_id=p_group AND context_id=p_context;
   RETURN jsonb_build_object('group_id',p_group,'replayed',false,'reversed',true,'bank_balance',a.current_balance+g.amount);
  ELSE
   SELECT * INTO t FROM fin_mc_private.own_transfer_groups WHERE id=p_group AND context_id=p_context FOR UPDATE;
@@ -291,6 +292,7 @@ BEGIN
   GET DIAGNOSTICS affected=ROW_COUNT;
   IF affected<>2 THEN RAISE EXCEPTION 'Lançamentos divergentes'; END IF;
   IF (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=t.from_id) IS DISTINCT FROM a.current_balance+t.amount OR (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=t.to_id) IS DISTINCT FROM b.current_balance-t.amount THEN RAISE EXCEPTION 'Contraprova de saldo divergente'; END IF;
+  UPDATE fin_mc_private.composite_reversals SET completed_at=now() WHERE kind=p_kind AND group_id=p_group AND context_id=p_context;
   RETURN jsonb_build_object('group_id',p_group,'replayed',false,'reversed',true,'from_balance',a.current_balance+t.amount,'to_balance',b.current_balance-t.amount);
  END IF;
 END $$;
