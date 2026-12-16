@@ -8,7 +8,7 @@ type Entry={id:string;context_id:string;account_id:string;description:string;val
 const db=supabase as any;
 const money=(c:number)=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const remaining=(x:Entry)=>signedCents(x.value)-signedCents(x.value_paid);
-export function PersonalInvoiceSettlement({contextId,bank,accounts,row,source,refreshing,onDone}:{contextId:string;bank:string;accounts:readonly Account[];row:BankReview;source:{name:string;fileType:'csv'|'ofx';digest:string};refreshing:boolean;onDone:(r:{balance:number;replayed:boolean;groupId:string})=>void}){
+export function PersonalInvoiceSettlement({contextId,bank,accounts,row,source,refreshing,onDone}:{contextId:string;bank:string;accounts:readonly Account[];row:BankReview;source:{name:string;fileType:'csv'|'ofx'|'pdf';digest:string};refreshing:boolean;onDone:(r:{balance:number;replayed:boolean;groupId:string})=>void}){
  const cards=accounts.filter(a=>a.type==='cartao');
  const [card,setCard]=useState(''),[entries,setEntries]=useState<Entry[]>([]),[amounts,setAmounts]=useState<Record<string,string>>({}),[enabled,setEnabled]=useState(false),[busy,setBusy]=useState(false),[confirm,setConfirm]=useState(false),[notice,setNotice]=useState('');
  const epoch=useRef(0),running=useRef(false);
