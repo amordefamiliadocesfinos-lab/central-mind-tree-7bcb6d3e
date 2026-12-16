@@ -264,17 +264,26 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Tabs value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
+          <Tabs value={groupBy} onValueChange={(v) => { setGroupBy(v as GroupBy); setSelectedGroup(null); }}>
             <TabsList>
               <TabsTrigger value="category">Categoria</TabsTrigger>
               <TabsTrigger value="contact">Contato</TabsTrigger>
               <TabsTrigger value="account">Conta</TabsTrigger>
               <TabsTrigger value="channel">Canal</TabsTrigger>
-              <TabsTrigger value="channel_account">Loja</TabsTrigger>
-              <TabsTrigger value="type">Tipo</TabsTrigger>
-              <TabsTrigger value="status">Status</TabsTrigger>
+              
+              
+              
             </TabsList>
           </Tabs>
+          <Select value={['channel_account','type','status'].includes(groupBy) ? groupBy : 'more'}
+            onValueChange={v => { setGroupBy(v as GroupBy); setSelectedGroup(null); }}>
+            <SelectTrigger className="h-9 w-[135px]" aria-label="Mais dimensões"><SelectValue placeholder="Mais dimensões"/></SelectTrigger>
+            <SelectContent><SelectItem value="more" disabled>Mais dimensões</SelectItem>
+              <SelectItem value="channel_account">Loja</SelectItem>
+              <SelectItem value="type">Tipo</SelectItem>
+              <SelectItem value="status">Status</SelectItem>
+            </SelectContent>
+          </Select>
           <div className="flex gap-1">
             <Button size="sm" variant={chartKind === 'pie' ? 'default' : 'outline'} onClick={() => setChartKind('pie')}>
               <PieIcon className="h-4 w-4 mr-1" /> Pizza
@@ -285,11 +294,18 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
           </div>
         </div>
 
-        <div className="grid gap-2 lg:grid-cols-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/30 p-2">
+          <span className="text-xs text-muted-foreground">Valor efetivado · clique na barra para filtrar movimentos</span>
+          <Select value={topLimit} onValueChange={(v: '10' | '20' | 'all') => { setTopLimit(v); setSelectedGroup(null); }}>
+            <SelectTrigger className="h-8 w-[110px]" aria-label="Quantidade de grupos"><SelectValue/></SelectTrigger>
+            <SelectContent><SelectItem value="10">Top 10</SelectItem><SelectItem value="20">Top 20</SelectItem><SelectItem value="all">Todos</SelectItem></SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-2 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {/* Chart */}
-          <div className="rounded-lg border bg-muted/20 p-2 h-[230px]">
+          <div className="min-w-0 rounded-lg border bg-muted/20 p-2" style={{height: Math.min(880, Math.max(275, chartVisible.length * 38 + 70))}}>
 
-            {chartData.length === 0 ? (
+            {chartVisible.length === 0 ? (
               <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
                 Sem dados para o filtro atual
               </div>
@@ -298,7 +314,8 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                 {chartKind === 'pie' ? (
                   <PieChart>
                     <Pie
-                      data={chartData}
+                      onClick={(point: any) => selectBar(String(point?.name || point?.payload?.name || ''))}
+                      data={chartVisible}
                       dataKey="value"
                       nameKey="name"
                       innerRadius={50}
@@ -308,7 +325,7 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                         e.percent && e.percent > 0.04 ? `${(e.percent * 100).toFixed(0)}%` : ''
                       }
                     >
-                      {chartData.map((_, i) => (
+                      {chartVisible.map((_, i) => (
                         <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
                       ))}
                     </Pie>
@@ -318,13 +335,13 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                     <Legend wrapperStyle={{ fontSize: 12 }} />
                   </PieChart>
                 ) : (
-                  <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 40 }}>
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                    <XAxis dataKey="name" angle={-25} textAnchor="end" interval={0} tick={{ fontSize: 11 }} height={60} />
-                    <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCurrency(v, { compact: true })} />
+                  <BarChart data={chartVisible} layout="vertical" margin={{ top: 10, right: 24, left: 0, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" opacity={0.3} horizontal={false} />
+                    <XAxis type="number" tick={{ fontSize: 10 }} tickFormatter={(v) => formatCurrency(v, { compact: true })} />
+                    <YAxis type="category" dataKey="name" width={140} tick={{ fontSize: 10 }} tickFormatter={(v: string) => v.length > 21 ? v.slice(0, 20) + "…" : v} />
                     <Tooltip formatter={(v: number) => formatCurrency(v)} />
-                    <Bar dataKey="value" radius={[6, 6, 0, 0]}>
-                      {chartData.map((_, i) => (
+                    <Bar dataKey="value" radius={[0, 6, 6, 0]} cursor="pointer" onClick={(point: any) => selectBar(String(point?.name || point?.payload?.name || ''))}>
+                      {chartVisible.map((_, i) => (
                         <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
                       ))}
                     </Bar>
