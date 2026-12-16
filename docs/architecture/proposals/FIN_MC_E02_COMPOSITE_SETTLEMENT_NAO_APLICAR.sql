@@ -37,6 +37,7 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF EXISTS(SELECT 1 FROM fin_mc_private.card_payment_groups g WHERE g.context_id=NEW.context_id AND g.bank_id=NEW.account_id AND (g.external_id=NEW.external_id OR g.canonical_hash=NEW.canonical_hash))
  OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.movement_id=NEW.movement_id)
+ OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_groups g JOIN public.financial_movements m ON m.id=NEW.movement_id AND m.context_id=NEW.context_id JOIN public.financial_entries e ON e.id=m.entry_id AND e.context_id=m.context_id WHERE g.context_id=NEW.context_id AND g.bank_id=NEW.account_id AND e.type='pagar' AND g.amount=m.value AND g.movement_date BETWEEN m.movement_date-7 AND m.movement_date+7)
  THEN RAISE EXCEPTION 'Fato já vinculado a quitação composta' USING ERRCODE='23505'; END IF;
  RETURN NEW;
 END $$;
@@ -76,7 +77,7 @@ BEGIN
  OR EXISTS(SELECT 1 FROM public.financial_movements x WHERE x.import_hash=h OR (x.context_id=p_context AND x.account_id=p_bank AND x.import_external_id=p_external))
  OR EXISTS(SELECT 1 FROM public.fin_bank_statement_evidence_groups g CROSS JOIN LATERAL jsonb_array_elements(g.bank_rows) br WHERE g.account_id=p_bank AND br->>'external_id'=p_external)
  OR EXISTS(SELECT 1 FROM public.financial_movements x JOIN public.financial_entries y ON y.id=x.entry_id AND y.context_id=x.context_id WHERE x.context_id=p_context AND x.account_id=p_bank AND y.type='pagar' AND x.value=p_amount AND x.movement_date BETWEEN p_date-7 AND p_date+7)
- OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_groups x WHERE x.context_id=p_context AND x.bank_id=p_bank AND x.amount=p_amount AND x.movement_date=p_date)
+ OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_groups x WHERE x.context_id=p_context AND x.bank_id=p_bank AND x.amount=p_amount AND x.movement_date BETWEEN p_date-7 AND p_date+7)
  THEN RAISE EXCEPTION 'Possível pagamento existente; conferir' USING ERRCODE='23505'; END IF;
  FOR r IN SELECT * FROM jsonb_to_recordset(normalized) x(entry_id uuid,amount numeric) ORDER BY entry_id LOOP
   SELECT * INTO e FROM public.financial_entries WHERE context_id=p_context AND id=r.entry_id FOR UPDATE;
