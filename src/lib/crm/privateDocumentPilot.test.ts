@@ -1,6 +1,6 @@
 import {crmContactReadBatches,crmConversationSearchLabel} from './inboxConversationSearch';
 import {buildPortfolio,portfolioImageUrl} from './commercialPortfolio';
-import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity, findSalePresentationCandidates } from './saleProductSearch';
+import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity, findSalePresentationCandidates, resolveExactSaleCode } from './saleProductSearch';
 import { createElement } from 'react';
 // Browser SSR entry avoids Node's CommonJS stream dependency in the ESM test bundle.
 import { renderToStaticMarkup } from 'react-dom/server.browser';
@@ -325,4 +325,16 @@ test('CRM20 C4: search registered presentation identity without inferring varian
  assert.deepEqual(findSalePresentationCandidates(p,variants,rows,'pacote 24'),[]);
  assert.deepEqual(findSalePresentationCandidates(p,variants,rows,' '),[]);
  assert.equal(base.conversion_factor,22);
+});
+
+test('CRM20 C4.2: exact catalog code resolves unique physical identity only',()=>{
+ const p={id:'biscoito',name:'BISCOITO PARA ALFAJOR',sku:'BISCOITO-ALFAJOR-MESTRE'};
+ const v={id:'trad',product_id:p.id,variant_name:'Tradicional',sku:'200408000'};
+ assert.equal(resolveExactSaleCode([p],[v],'200408000')?.variant?.id,'trad');
+ assert.equal(resolveExactSaleCode([p],[v],' biscoito-alfajor-mestre ')?.variant,null);
+ assert.equal(resolveExactSaleCode([p],[v],'200408'),null);
+ assert.equal(resolveExactSaleCode([p],[v],'200408000 pacote'),null);
+ assert.equal(resolveExactSaleCode([p],[v,{...v,id:'other'}],'200408000'),null);
+ assert.equal(resolveExactSaleCode([p],[{...v,product_id:'other'}],'200408000'),null);
+ assert.equal(resolveExactSaleCode([p,{...p,id:'other',sku:v.sku}],[v],'200408000'),null);
 });

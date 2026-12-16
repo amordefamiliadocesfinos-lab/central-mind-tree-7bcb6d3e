@@ -36,7 +36,7 @@ import { readOfficialWhatsappPriceRows, type CrmCommercialPriceRow, findRecentAc
 import { CrmPrivateDocumentPilot } from './CrmPrivateDocumentPilot';
 import { getCrmSaleDocumentReference, getCrmSaleReceiptReference, type CrmDocumentAssistantEvidence } from '@/lib/crm/privateDocumentAssistantEvidence';
 import { getSaleDiscountBasis, discountForNegotiatedTotal, isSaleDiscountReviewRequired } from '@/lib/crm/saleIntegrity';
-import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity, findSalePresentationCandidates } from '@/lib/crm/saleProductSearch';
+import { approximateSaleCandidates, matchesSaleProduct, reusableQuoteQuantity, findSalePresentationCandidates, resolveExactSaleCode } from '@/lib/crm/saleProductSearch';
 import { resolveDirectSalePriceAdvice, directCommercialDate } from '@/lib/operations/commercialPricing';
 
 interface SaleItem {
@@ -168,6 +168,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
     return ()=>{active=false;};
   },[open,Boolean(productSearch.trim())]);
   const presentationMatches=useMemo(()=>products.filter(p=>!onlyFinishedProducts||p.category==='Doces').flatMap(product=>findSalePresentationCandidates(product,variants,presentationSearchRows,productSearch).map(presentation=>({product,presentation}))),[products,variants,presentationSearchRows,productSearch,onlyFinishedProducts]);
+  const exactCodeMatch = useMemo(()=>resolveExactSaleCode(products,variants,productSearch),[products,variants,productSearch]);
   const searchMatches = useMemo(() => products.filter(product => (!onlyFinishedProducts || product.category==='Doces') && (matchesSaleProduct(product,variants,productSearch)||presentationMatches.some(m=>m.product.id===product.id))),[products,variants,productSearch,onlyFinishedProducts,presentationMatches]);
   const [quoteSelection,setQuoteSelection]=useState<{messageId:string;line:number}|null>(null);
   const selectedQuoteRow=documentReference?.messageId===quoteSelection?.messageId?documentReference?.quoteRows.find(row=>row.line===quoteSelection?.line):undefined;
@@ -420,6 +421,15 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
 
   const updateItem = (index: number, patch: Partial<SaleItem>) => {
     setItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  };
+
+  const addExactCodeItem = () => {
+    if(saving||!exactCodeMatch)return;
+    const {product,variant}=exactCodeMatch;
+    if(variant&&!isSaleVariantAllowed(product.id,variant.id))return;
+    // Explicit operator selection; master SKU does not resolve a physical variant.
+    setItems(current=>[...current,{product_id:product.id,variant_id:variant?.id??null,quantity:1,commercial_quantity:1,unit_price:getDefaultCommercialUnitPrice(product,variant),commercial_presentation:null}]);
+    setProductSearch('');setQuoteSelection(null);setProposalSelection(null);
   };
 
   const pickProduct = (index: number, productId: string) => {
@@ -700,6 +710,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </label>
           </div>
           {productSearch.trim() && <div role="status" className="text-xs space-y-1">{productsLoading?'Consultando produtos…':`${searchMatches.length} produto(s) encontrado(s) no filtro atual.`}{!productsLoading&&searchMatches.length===0&&<p>Sem correspondência nesta busca. Edite os termos ou confira o filtro; não significa ausência definitiva no catálogo.</p>}{searchMatches.slice(0,8).map(p=><p key={p.id}>{p.name} · {p.sku} · {p.unit}</p>)}</div>}
+          {exactCodeMatch&&<div className="rounded border p-2 text-xs space-y-1"><p className="font-medium">Código exato do catálogo</p><p>{exactCodeMatch.product.name}{exactCodeMatch.variant?' · '+exactCodeMatch.variant.variant_name:''}</p>{onlyFinishedProducts&&exactCodeMatch.product.category!=='Doces'?<Button type="button" size="sm" variant="outline" onClick={()=>setOnlyFinishedProducts(false)}>Mostrar todos os produtos</Button>:<Button type="button" size="sm" variant="outline" disabled={saving} onClick={addExactCodeItem}>Adicionar identidade encontrada</Button>}<p className="text-muted-foreground">Confira apresentação, quantidade e preço. Código mestre não identifica variante física.</p></div>}
           {productSearch.trim()&&presentationSearchState==='loading'&&<p className="text-xs text-muted-foreground">Consultando apresentações comerciais…</p>}
           {productSearch.trim()&&presentationSearchState==='error'&&<p role="status" className="text-xs text-muted-foreground">Não foi possível consultar apresentações; a pesquisa de produtos permanece disponível.</p>}
           {presentationMatches.length>0&&<div className="space-y-1 text-xs rounded border p-2"><p className="font-medium">Apresentações cadastradas ({presentationMatches.length})</p><p>Confira a variante e a unidade antes de selecionar o item. Nenhuma quantidade ou preço é aplicado automaticamente.</p>{presentationMatches.slice(0,12).map(({product,presentation})=><div key={presentation.id} className="flex flex-wrap items-center gap-2 border-t pt-1"><span className="flex-1">{product.name} · {presentation.name} · {presentation.variant_id?variants.find(v=>v.id===presentation.variant_id)?.variant_name: presentation.composition_mode==='composite'?'Composição cadastrada':'Sem variante'} · fator {presentation.conversion_factor}</span><Button type="button" size="sm" variant="outline" onClick={()=>setProductSearch(product.sku||product.name)}>Localizar produto</Button></div>)}</div>}

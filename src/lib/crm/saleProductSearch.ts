@@ -66,3 +66,17 @@ export function findSalePresentationCandidates<T extends SalePresentationSearchR
   return tokens.every(token=>identity.includes(token))&&tokens.some(token=>presentation.includes(token));
  });
 }
+
+
+/** Exact catalog SKU only. Never equate marketplace seller codes, partial
+ * numeric matches or OCR corrections with a physical SKU. */
+export function resolveExactSaleCode<P extends Product,V extends Variant & {id:string}>(products:P[],variants:V[],query:string){
+ const code=normalizeSaleSearch(query);
+ if(!code||! /^[a-z0-9][a-z0-9._/-]{0,63}$/.test(code))return null;
+ const matches:Array<{product:P;variant:V|null}>=[];
+ for(const p of products){
+  if(p.sku&&normalizeSaleSearch(p.sku)===code)matches.push({product:p,variant:null});
+  for(const v of variants)if(v.product_id===p.id&&v.sku&&normalizeSaleSearch(v.sku)===code)matches.push({product:p,variant:v});
+ }
+ return matches.length===1?matches[0]:null;
+}
