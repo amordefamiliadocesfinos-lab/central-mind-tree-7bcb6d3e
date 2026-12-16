@@ -68,7 +68,7 @@ export function PersonalFinancialCard(){
   </div>}
   {visible&&!error&&<PersonalBankImport key={'bank-import:'+selected} contextId={selected} accounts={visible.accountDetails} refreshing={loading} onReconciled={r=>{setImportNotice('Conciliação confirmada: '+(r.replayed?'recibo existente':r.mode==='movement'?'evidência vinculada sem nova baixa':'baixa de obrigação existente')+'. Saldo registrado: '+money.format(r.balance/100)+'.');setPositionRevision(v=>v+1);}} onImported={r=>{setImportNotice('Recibo confirmado: '+r.newCount+' novos fatos. Saldo registrado: '+money.format(r.balance/100)+'.');setPositionRevision(v=>v+1);}}/>}
   {visible&&!error&&<PersonalCardImport key={'card-import:'+selected} contextId={selected} accounts={visible.accountDetails} refreshing={loading} onImported={n=>{setImportNotice('Recibo confirmado: '+n+' compras novas de cartão. Caixa preservado.');setPositionRevision(v=>v+1);}}/>}
-  {visible&&!error&&<PersonalTransferReview key={'transfer-review:'+selected} accounts={visible.accountDetails} refreshing={loading}/>}
+  {visible&&!error&&<PersonalTransferReview key={'transfer-review:'+selected} contextId={selected} accounts={visible.accountDetails} refreshing={loading} onDone={id=>{setImportNotice('Transferência confirmada: '+id);setPositionRevision(v=>v+1);}}/>}
   {selectedAuthorized&&<PersonalCatalogForm key={'catalog:'+selected} contextId={selected} onChanged={()=>setPositionRevision(v=>v+1)}/>}
   <button type="button" className="mt-4 text-sm font-medium underline underline-offset-4" onClick={()=>{setResult(null);setSelected('');setContexts(null);setRevision(v=>v+1);}}>Atualizar contextos</button>
  </article>;
