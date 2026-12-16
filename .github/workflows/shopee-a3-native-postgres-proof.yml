@@ -31,6 +31,8 @@ jobs:
           git archive HEAD -- supabase services/integration-hub/tests/sql drizzle/migrations | sudo -u postgres tar -xf - -C "$tmp"
           sudo -u postgres createdb -h /var/run/postgresql p4_shopee_writer_disposable
           sudo -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$tmp/supabase/tests/p4_shopee_writer_fixture_disposable.sql"
+          # Match cycle-fixture.sql, whose preexisting role is reused by canonical CI.
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -c "ALTER ROLE service_role BYPASSRLS"
           sudo -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$tmp/services/integration-hub/tests/sql/u03-engine-consolidated-proof.sql" | tee "$RUNNER_TEMP/a3-native-proof.log"
           grep -Fx 'SHO_F12_A3_APPROVED_RETRY_PASS' "$RUNNER_TEMP/a3-native-proof.log"
           grep -Fx 'SHO_F12_A3_FRESH_RECEIPT_PASS' "$RUNNER_TEMP/a3-native-proof.log"
