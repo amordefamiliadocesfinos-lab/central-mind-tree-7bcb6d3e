@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Wallet, FileInput, CreditCard, ArrowRightLeft, History, FolderOpen, Users, ShieldCheck, BarChart3 } from 'lucide-react';
+import { ArrowLeft, Wallet, FileInput, CreditCard, ArrowRightLeft, History, FolderOpen, Users, ShieldCheck, BarChart3, TrendingUp, TrendingDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MobileHeader } from '@/components/ui/mobile-header';
 import { PersonalFinancialCard, type PersonalFinanceSection } from '@/components/financial/PersonalFinancialCard';
@@ -10,6 +10,8 @@ import { FINANCE_CENTRAL_PATH, FINANCE_MANAGEMENT_PATH, type FinancialContextKin
 
 const personalSections = [
   {key:'overview',label:'Visão geral',icon:BarChart3,detail:'Posição registrada e contas'},
+  {key:'receber',label:'Lançamentos a receber',icon:TrendingUp,detail:'Consultar e registrar recebíveis'},
+  {key:'pagar',label:'Lançamentos a pagar',icon:TrendingDown,detail:'Consultar e registrar compromissos'},
   {key:'bank-import',label:'Extratos e conciliação',icon:FileInput,detail:'CSV, OFX e PDF autorizados'},
   {key:'card-import',label:'Cartões e importação',icon:CreditCard,detail:'Compras e faturas disponíveis'},
   {key:'transfers',label:'Transferências',icon:ArrowRightLeft,detail:'Conferência de operações existentes'},
