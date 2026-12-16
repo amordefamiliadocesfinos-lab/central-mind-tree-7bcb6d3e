@@ -3,7 +3,7 @@
 import {CLAIM_NOT_DISPATCHED} from './shopee-u03-engine-adapter.mjs';
 import {createD11BridgeAdapters} from './shopee-d11-bridge-adapter.mjs';
 import {createD11RecurringPreflight} from './shopee-d11-recurring-preflight.mjs';
-import {createGuardedShopeeShipOrder} from './shopee-ship-order-guard.mjs';
+import {createGuardedShopeeShipOrder,D11_SHIP_TRANSPORT_BUDGET_MS} from './shopee-ship-order-guard.mjs';
 import {createShopeeShippingPreflight} from './shopee-shipping-preflight.mjs';
 import {readLiveShopeeOauthConnection} from './core-bridge.mjs';
 import {getOrderDetail,getShippingParameter} from './connectors/shopee-protocol.mjs';
@@ -12,6 +12,8 @@ const id=v=>typeof v==='string'&&UUID.test(v);
 const legacy=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
 // Candidate cutover gate; Core still must admit the exact account/lease.
 const universalAdmission=getEnv=>getEnv('SHOPEE_U03_HUB_ENABLED')==='true'&&getEnv('SHOPEE_U03_ADMISSION_ENABLED')==='true';
+const POST_CLAIM_RESERVE_MS=5000+D11_SHIP_TRANSPORT_BUDGET_MS;
+const MIN_CLAIM_MS=2000;
 const fail=(code,extra={})=>({ok:false,code,ordersWritten:0,effects:0,reconciliationRequired:false,physicalHandoffConfirmed:false,...extra});
 export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=>process.env[k],
  adapters=createD11BridgeAdapters({enabled,call}),reconcile=createD11RecurringPreflight({enabled,now,call,adapters}),
@@ -22,7 +24,7 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
   if(enabled!==true||getEnv('SHOPEE_D11_SHIP_EXECUTOR_ENABLED')!=='true')return fail('d11_ship_disabled');
   if(!id(accountId)||(!universalAdmission(getEnv)&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!Number.isSafeInteger(revision)||revision<1)return fail('d11_ship_scope_refused');
   const scope={accountId,leaseId,revision},started=now();
-  let missing=null,claimAttempted=false,attemptId=null,resolved=null;
+  let missing=null,claimAttempted=false,attemptId=null,resolved=null,budgetDeferred=false;
   try{
    const base=await adapters.readScope({...scope,...(Number.isFinite(outerDeadline)?{remainingMs:outerDeadline-now()}:{})});
    if(base?.ok!==true||base.accountId!==accountId||base.leaseId!==leaseId||base.revision!==revision
@@ -74,11 +76,13 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
     preflight:()=>within()?preflight():fail('d11_scope_changed'),
     claim:async m=>{
      if(claimAttempted||m.channel_account_id!==accountId||m.shop_id!==s.shopId||m.order_sn!==s.orderSn
-      ||m.package_number!==s.packageNumber||!await same())return {ok:false};
-     const remainingMs=deadline-now()-1500;
-     if(!Number.isFinite(remainingMs)||remainingMs<1)return {ok:false};
+      ||m.package_number!==s.packageNumber)return {ok:false};
+     if(deadline-now()<POST_CLAIM_RESERVE_MS+MIN_CLAIM_MS){budgetDeferred=true;return {ok:false};}
+     if(!await same())return {ok:false};
+     const remainingMs=deadline-now()-POST_CLAIM_RESERVE_MS;
+     if(!Number.isFinite(remainingMs)||remainingMs<MIN_CLAIM_MS){budgetDeferred=true;return {ok:false};}
      claimAttempted=true;
-     const r=await adapters.claimEffect({...pin,remainingMs,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:m.request_hash});
+     const r=await adapters.claimEffect({...pin,remainingMs,shopId:s.shopId,orderSn:s.orderSn,packageNumber:s.packageNumber,requestHash:m.request_hash,minDispatchMs:MIN_CLAIM_MS});
      if(r===CLAIM_NOT_DISPATCHED){claimAttempted=false;return {ok:false};}
      if(r?.status!=='claimed'||r.fresh!==true||!id(r.attempt_id))return {ok:false};
      attemptId=r.attempt_id;return {ok:true,payload:r};
@@ -96,7 +100,7 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
     },fetchImpl});
    const result=await guard();
    if(result?.ok===true&&resolved==='succeeded')return {ok:true,code:result.code,attemptId,ordersWritten:0,effects:1,physicalHandoffConfirmed:false};
-   return fail(result?.code??'d11_ship_unconfirmed',{...(missing?{missing}:{}),attemptId,effects:attemptId?1:claimAttempted?null:0,
+   return fail(budgetDeferred&&!claimAttempted?'d11_ship_budget_exhausted':result?.code??'d11_ship_unconfirmed',{...(missing?{missing}:{}),attemptId,effects:attemptId?1:claimAttempted?null:0,
     reconciliationRequired:claimAttempted,ordersWritten:0});
   }catch{return fail('d11_ship_unavailable',{...(missing?{missing}:{}),attemptId,effects:attemptId?1:claimAttempted?null:0,
    reconciliationRequired:claimAttempted,ordersWritten:0});}

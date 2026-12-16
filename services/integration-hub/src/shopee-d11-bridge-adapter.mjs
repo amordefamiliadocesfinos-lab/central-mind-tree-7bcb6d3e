@@ -92,7 +92,7 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
     try{s=await u03.readScope(p);}catch{return CLAIM_NOT_DISPATCHED;}
     if(!s||s.shopId!==p.shopId)return CLAIM_NOT_DISPATCHED;
     const remainingMs=p.remainingMs===undefined?undefined:p.remainingMs-(performance.now()-start);
-    if(scopedTimeout({remainingMs})===null)return CLAIM_NOT_DISPATCHED;
+    if(scopedTimeout({remainingMs})===null||(p.minDispatchMs!==undefined&&remainingMs<p.minDispatchMs))return CLAIM_NOT_DISPATCHED;
     return u03.claimEffect(s,{...p,remainingMs});
    }
    return invoke('shopee.d11.effect.claim',{

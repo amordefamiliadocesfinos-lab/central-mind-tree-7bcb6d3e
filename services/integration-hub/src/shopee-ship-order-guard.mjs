@@ -14,6 +14,10 @@ import {
 
 const API_BASE = 'https://partner.shopeemobile.com';
 const SHIPPING_PATH = '/api/v2/logistics/ship_order';
+// D11: keep the existing 5s transport cap and reserve 3s for Core resolution.
+export const D11_SHIP_TRANSPORT_MS=5000;
+export const D11_SHIP_RESOLUTION_MS=3000;
+export const D11_SHIP_TRANSPORT_BUDGET_MS=D11_SHIP_TRANSPORT_MS+D11_SHIP_RESOLUTION_MS;
 const CELIVIO_C7_ACCOUNT='d26c7a30-aa4a-4441-8012-600d70453689';
 const CELIVIO_C7_SHOP=1357031949;
 const CELIVIO_C7_ORDER='2611258Y00VM5U';
@@ -266,7 +270,7 @@ export function createGuardedShopeeShipOrder({
     // The window is checked again immediately before acquiring an irreversible
     // claim. A claim never authorizes automatic retries after expiry.
     const remaining = windowExpiresAt - now();
-    if (!Number.isFinite(remaining) || remaining <= (automaticScope?.profileMode==='d11'?1000:60_000)) {
+    if (!Number.isFinite(remaining) || remaining <= (automaticScope?.profileMode==='d11'?D11_SHIP_TRANSPORT_BUDGET_MS:60_000)) {
       return { ok: false, code: 'ship_order_window_inactive' };
     }
     let reserved;
@@ -322,7 +326,8 @@ export function createGuardedShopeeShipOrder({
           // Keep the originally approved expiry and check at the network boundary.
           if (beforeTransport) await beforeTransport();
           const remainingAtTransport = windowExpiresAt - now();
-          if (!Number.isFinite(remainingAtTransport) || remainingAtTransport <= 0) {
+          if (!Number.isFinite(remainingAtTransport) || remainingAtTransport <= 0 ||
+              (automaticScope?.profileMode==='d11' && remainingAtTransport<D11_SHIP_TRANSPORT_BUDGET_MS)) {
             throw new Error('window_expired_before_transport');
           }
           const parsed = new URL(url);
@@ -334,7 +339,7 @@ export function createGuardedShopeeShipOrder({
           diagnostic(phase);
           const upstream = await fetchImpl(url, {
             ...options, redirect: 'error',
-            signal: AbortSignal.timeout(Math.max(1, Math.min(automaticScope?.profileMode === 'd11' ? 5000 : 15000, Math.floor(remainingAtTransport)))),
+            signal: AbortSignal.timeout(Math.max(1, Math.min(automaticScope?.profileMode === 'd11' ? D11_SHIP_TRANSPORT_MS : 15000, Math.floor(remainingAtTransport)))),
           });
           externalHttpStatus = Number.isInteger(upstream?.status) ? upstream.status : null;
           phase = 'headers_received';
