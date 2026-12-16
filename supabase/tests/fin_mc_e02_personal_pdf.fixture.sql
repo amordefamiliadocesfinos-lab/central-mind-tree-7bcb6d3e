@@ -31,7 +31,8 @@ BEGIN
   RAISE EXCEPTION 'invalid PDF identity accepted';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  -- Existing obligation, not another expense.
- PERFORM public.fin_mc_record_manual_obligation_v1(ctx,obligation,'pagar','PDF existing obligation',19.41,current_date,bank,NULL);
+ r:=public.fin_mc_record_manual_obligation_v1(ctx,obligation,'pagar','PDF existing obligation',19.41,current_date,bank,NULL);
+ obligation:=(r->>'entry_id')::uuid;
  r:=public.fin_mc_reconcile_bank_fact_v1(ctx,bank,'entry',obligation,'fixture.pdf','pdf',repeat('a',64),'pdf:'||repeat('2',64),'pagar','PDF existing obligation',19.41,d);
  IF (r->>'balance_after')::numeric<>initial+13.27-19.41 OR (SELECT value_paid FROM public.financial_entries WHERE id=obligation)<>19.41 THEN RAISE EXCEPTION 'PDF reconciliation mismatch'; END IF;
  -- Purchase from PDF card, no cash movement.
