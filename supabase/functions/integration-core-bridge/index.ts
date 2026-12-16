@@ -1,3 +1,4 @@
+// SHO-F12 A3 (dc24803e): Push admission disabled until pilot; D11 scheduler preserved.
 // SHO-F12 IP2.2 - scoped catalog and cycle reconciliation (43de8515).
 import { executeLabelAction } from "./label-storage.mjs";
 // SHO-F12 0072 - D11 worker recovery deployment (default off).
