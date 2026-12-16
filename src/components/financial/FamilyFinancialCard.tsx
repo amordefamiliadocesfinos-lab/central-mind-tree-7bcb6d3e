@@ -16,7 +16,7 @@ async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
  if(error)throw error;
  return data as T;
 }
-export function FamilyFinancialCard({onContextChanged}:{onContextChanged:()=>void}){
+export function FamilyFinancialCard({onContextChanged,contextId,positionOnly=false}:{onContextChanged:()=>void;contextId?:string;positionOnly?:boolean}){
  const [access,setAccess]=useState<Access|null>(null),[invites,setInvites]=useState<Invite[]>([]);
  const [family,setFamily]=useState(''),[position,setPosition]=useState<Position|null>(null),[members,setMembers]=useState<Member[]>([]);
  const [recipient,setRecipient]=useState(''),[name,setName]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
@@ -40,10 +40,10 @@ export function FamilyFinancialCard({onContextChanged}:{onContextChanged:()=>voi
    if(!uuid.test(a?.actor_id)||!Array.isArray(a.contexts)||!Array.isArray(a.shares)||!Array.isArray(i))throw Error('invalid access');
    setAccess(a);setInvites(i);
    const fs=a.contexts.filter(c=>c.model==='family');
-   setFamily(old=>fs.some(c=>c.id===old)?old:fs.length===1?fs[0].id:'');
+   setFamily(old=>contextId?(fs.some(c=>c.id===contextId)?contextId:''):(fs.some(c=>c.id===old)?old:fs.length===1?fs[0].id:''));
   }).catch(()=>{if(live&&epoch===sessionEpoch.current)setMessage('Não foi possível consultar a estrutura familiar autorizada.');});
   return ()=>{live=false;};
- },[revision]);
+ },[revision,contextId]);
  const selected=access?.contexts.find(c=>c.id===family&&c.model==='family');
  useEffect(()=>{
   let live=true;const epoch=sessionEpoch.current;
@@ -74,28 +74,29 @@ export function FamilyFinancialCard({onContextChanged}:{onContextChanged:()=>voi
  const btn='rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50';
  return <article className="rounded-xl border bg-card p-5 sm:col-span-2 space-y-3">
   <Users className="h-7 w-7 text-primary" aria-hidden="true"/>
-  <h2 className="font-semibold">Familiar</h2>
+  <h2 className="font-semibold">{positionOnly?'Visão familiar autorizada':'Familiar'}</h2>
   <p className="text-sm text-muted-foreground">Cada pessoa mantém seu contexto. Somente saldos expressamente compartilhados entram na visão familiar. Ao compartilhar, você autoriza a visualização do total pelos membros atuais e futuros até retirar o compartilhamento; contas e movimentações não são copiadas.</p>
   {message&&<p role="status" className="text-sm">{message}</p>}
   {!access?<button className={btn} onClick={()=>setRevision(v=>v+1)}>Consultar novamente</button>:<>
-   <label className="block text-xs">Seu código de convite (compartilhe com a pessoa de confiança)<input className="w-full rounded border bg-background p-2 text-xs" readOnly value={access.actor_id} onFocus={e=>e.target.select()}/></label>
-   {(!personals.length||!families.some(c=>c.access_level==='owner'))&&<div className="space-y-2 rounded border p-3">
+   {!positionOnly&&<label className="block text-xs">Seu código de convite (compartilhe com a pessoa de confiança)<input className="w-full rounded border bg-background p-2 text-xs" readOnly value={access.actor_id} onFocus={e=>e.target.select()}/></label>}
+   {!positionOnly&&(!personals.length||!families.some(c=>c.access_level==='owner'))&&<div className="space-y-2 rounded border p-3">
     <label className="block text-sm">Nome do novo contexto<input className="w-full rounded border bg-background p-2" value={name} maxLength={120} onChange={e=>setName(e.target.value)}/></label>
     {!personals.length&&<button className={btn} disabled={busy||!name.trim()} onClick={()=>create('personal')}>Criar meu contexto individual</button>}
     {!families.some(c=>c.access_level==='owner')&&<button className={btn} disabled={busy||!name.trim()} onClick={()=>create('family')}>Criar contexto familiar</button>}
    </div>}
-   {invites.map(i=><div className="rounded border p-3" key={i.family_id}><p className="text-sm">Convite: {i.family_name}</p><button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_accept_v1',{p_family:i.family_id}),'Participação aceita. O seu saldo ainda não foi compartilhado.')}>Aceitar convite</button></div>)}
-   {families.length>0&&<label className="block text-sm">Contexto familiar<select className="w-full rounded border bg-background p-2" value={family} disabled={busy} onChange={e=>{setPosition(null);setMembers([]);setFamily(e.target.value);}}><option value="">Selecione</option>{families.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+   {!positionOnly&&invites.map(i=><div className="rounded border p-3" key={i.family_id}><p className="text-sm">Convite: {i.family_name}</p><button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_accept_v1',{p_family:i.family_id}),'Participação aceita. O seu saldo ainda não foi compartilhado.')}>Aceitar convite</button></div>)}
+   {!positionOnly&&families.length>0&&<label className="block text-sm">Contexto familiar<select className="w-full rounded border bg-background p-2" value={family} disabled={busy} onChange={e=>{setPosition(null);setMembers([]);setFamily(e.target.value);}}><option value="">Selecione</option>{families.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+   {contextId&&!selected&&access&&<p role="alert" className="text-sm text-destructive">Contexto familiar não autorizado ou indisponível.</p>}
    {selected&&<>
     {position?<div className="rounded border p-3"><p className="text-xs text-muted-foreground">Disponibilidade registrada familiar (não é saldo bancário confirmado)</p><strong>{money.format(Number(position.registered_cash))}</strong><p className="text-xs">{position.shared_personal_count} contextos individuais compartilhados · {position.account_count} contas bancárias/caixas</p></div>:<p className="text-xs">Posição ainda não confirmada.</p>}
-    {personals.map(p=>{const shared=access.shares.some(s=>s.family_id===family&&s.personal_id===p.id);return <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2"><span className="text-sm">{p.name} — {shared?'saldo compartilhado':'privado'}</span><button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_share_cash_v1',{p_family:family,p_personal:p.id,p_enable:!shared}),shared?'Compartilhamento removido.':'Saldo compartilhado com os membros atuais e futuros da família.')}>{shared?'Retirar compartilhamento':'Compartilhar saldo'}</button></div>;})}
-    {selected.access_level==='owner'?<div className="space-y-2">
+    {!positionOnly&&personals.map(p=>{const shared=access.shares.some(s=>s.family_id===family&&s.personal_id===p.id);return <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2"><span className="text-sm">{p.name} — {shared?'saldo compartilhado':'privado'}</span><button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_share_cash_v1',{p_family:family,p_personal:p.id,p_enable:!shared}),shared?'Compartilhamento removido.':'Saldo compartilhado com os membros atuais e futuros da família.')}>{shared?'Retirar compartilhamento':'Compartilhar saldo'}</button></div>;})}
+    {!positionOnly&&(selected.access_level==='owner'?<div className="space-y-2">
      <label className="block text-sm">Código de convite da pessoa<input className="w-full rounded border bg-background p-2" value={recipient} onChange={e=>setRecipient(e.target.value.trim())}/></label>
      <button className={btn} disabled={busy||!uuid.test(recipient)||recipient===access.actor_id} onClick={()=>void act(()=>rpc('fin_mc_family_invite_v1',{p_family:family,p_recipient:recipient}),'Convite registrado. A outra pessoa precisa aceitar.')}>Convidar</button>
      {members.map(m=><div className="flex flex-wrap gap-2 items-center text-xs" key={m.member_id}><span>{m.member_id===access.actor_id?'Você':m.member_id} · {m.member_state==='active'?'Ativo':'Convidado'}</span>{m.access_level!=='owner'&&<button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_remove_v1',{p_family:family,p_member:m.member_id}),'Participação ou convite removido.')}>{m.member_state==='invited'?'Cancelar convite':'Remover membro'}</button>}</div>)}
-    </div>:<button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_remove_v1',{p_family:family,p_member:access.actor_id}),'Participação e compartilhamento encerrados.')}>Sair da família</button>}
+    </div>:<button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_remove_v1',{p_family:family,p_member:access.actor_id}),'Participação e compartilhamento encerrados.')}>Sair da família</button>)}
    </>}
-   <button className={btn} disabled={busy} onClick={()=>setRevision(v=>v+1)}>Atualizar</button>
+   <button className={btn} disabled={busy} onClick={()=>setRevision(v=>v+1)}>Atualizar posição</button>
   </>}
  </article>;
 }
