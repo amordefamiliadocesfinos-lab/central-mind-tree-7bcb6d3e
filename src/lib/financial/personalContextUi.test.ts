@@ -15,6 +15,8 @@ test('import and catalog have distinct context-scoped React keys',()=>{
 test('context position and forms require an explicit authorized context',()=>{
  assert.ok(source.includes('Boolean(selected&&contexts?.some(c=>c.id===selected))'));
  assert.ok(source.includes('selectedAuthorized&&result?.contextId===selected?result.position:null'));
- assert.ok(source.includes('{visible&&!error&&<PersonalBankImport'));
- assert.ok(source.includes('{selectedAuthorized&&<PersonalCatalogForm'));
+ assert.ok(source.includes("{visible&&!error&&(!contextId||section==='bank-import')&&<PersonalBankImport"));
+ assert.ok(source.includes("{selectedAuthorized&&(!contextId||section==='catalog')&&<PersonalCatalogForm"));
+ assert.ok(source.includes("rows.some(c=>c.id===contextId)?contextId:''"));
+ assert.ok(source.includes('readSelectedContextPosition(selected,localDay(),controller.signal,true)'));
 });
