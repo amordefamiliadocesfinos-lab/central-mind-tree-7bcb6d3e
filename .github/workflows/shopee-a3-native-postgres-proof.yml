@@ -25,11 +25,13 @@ jobs:
           sudo service postgresql start
           sudo -u postgres pg_isready
           sudo -u postgres psql -X -v ON_ERROR_STOP=1 -Atc "SELECT version()"
-          sudo -u postgres createuser --superuser "$(id -un)"
-          createdb -h /var/run/postgresql p4_shopee_writer_disposable
-          trap 'dropdb -h /var/run/postgresql --if-exists p4_shopee_writer_disposable' EXIT
-          psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$GITHUB_WORKSPACE/supabase/tests/p4_shopee_writer_fixture_disposable.sql"
-          psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$GITHUB_WORKSPACE/services/integration-hub/tests/sql/u03-engine-consolidated-proof.sql" | tee "$RUNNER_TEMP/a3-native-proof.log"
+          tmp="$(mktemp -d /tmp/shopee-a3-proof.XXXXXX)"
+          sudo chown postgres:postgres "$tmp"
+          trap 'sudo -u postgres dropdb --if-exists p4_shopee_writer_disposable; sudo rm -rf "$tmp"' EXIT
+          git archive HEAD -- supabase services/integration-hub/tests/sql drizzle/migrations | sudo -u postgres tar -xf - -C "$tmp"
+          sudo -u postgres createdb -h /var/run/postgresql p4_shopee_writer_disposable
+          sudo -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$tmp/supabase/tests/p4_shopee_writer_fixture_disposable.sql"
+          sudo -u postgres psql -h /var/run/postgresql -X -v ON_ERROR_STOP=1 -d p4_shopee_writer_disposable -f "$tmp/services/integration-hub/tests/sql/u03-engine-consolidated-proof.sql" | tee "$RUNNER_TEMP/a3-native-proof.log"
           grep -Fx 'SHO_F12_A3_APPROVED_RETRY_PASS' "$RUNNER_TEMP/a3-native-proof.log"
           grep -Fx 'SHO_F12_A3_FRESH_RECEIPT_PASS' "$RUNNER_TEMP/a3-native-proof.log"
           grep -Fx 'SHO_F12_A2_PUSH_D11_PASS' "$RUNNER_TEMP/a3-native-proof.log"
