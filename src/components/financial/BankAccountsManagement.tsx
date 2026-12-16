@@ -14,9 +14,11 @@ const money=(v:string|null)=>v===null?'Não informado':formatCurrency(Number(v),
 const day=(v:string|null)=>v?v.split('-').reverse().join('/'):'Não informado';
 const empty=()=>({date:'',source:'',balance:'',cutoff:'end_of_day' as 'end_of_day'|'intraday'});
 const labels:Record<string,string>={no_observation:'Sem posição bancária registrada.',intraday:'Posição parcial: sem comparação automática com saldo de fim do dia.',no_baseline:'Data anterior à abertura ou saldo de abertura indisponível.',ledger_drift:'Saldo interno inconsistente ou movimento sem data/origem válida. Confira o extrato antes de comparar.',comparable:'Comparação com os movimentos registrados até o fim do mesmo dia, recalculada na consulta.'};
-export function BankAccountsManagement(){
+export function BankAccountsManagement({ openRequest = 0 }: { openRequest?: number }){
  const [open,setOpen]=useState(false),[accounts,setAccounts]=useState<BankAccount[]|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[selected,setSelected]=useState<string|null>(null),[form,setForm]=useState(empty),[saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
  const generation=useRef(0),busy=useRef(false);
+ const initialRequest = useRef(openRequest);
+ useEffect(() => { if (openRequest !== initialRequest.current) { initialRequest.current = openRequest; setOpen(true); } }, [openRequest]);
  const load=async()=>{
   const request=++generation.current;setLoading(true);setAccounts(null);setError('');
   try{const {data,error}=await (supabase.rpc as any)('list_fin_bank_account_management');if(error||!Array.isArray(data))throw Error(error?.message||'Consulta incompleta.');if(request===generation.current)setAccounts(data);}

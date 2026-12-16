@@ -28,7 +28,7 @@ import { ShopeeReceiptAssistDialog } from '@/components/financial/ShopeeReceiptA
 import { GlobalFinancialSearchDialog } from '@/components/financial/GlobalFinancialSearchDialog';
 import { CreditCardsManagement } from '@/components/financial/CreditCardsManagement';
 import { MobileFinancialView } from '@/components/financial/MobileFinancialView';
-import { useFinancial, EntryStatus } from '@/hooks/useFinancial';
+import { useFinancial, EntryStatus, type FinancialEntry } from '@/hooks/useFinancial';
 import { Users, DollarSign, FileText, Upload } from 'lucide-react';
 import { format, startOfMonth, endOfMonth } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -52,6 +52,9 @@ function BusinessFinanceiro() {
   const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [inspectionTarget, setInspectionTarget] = useState<FinancialEntry | null>(null);
+  const [bankManagementRequest, setBankManagementRequest] = useState(0);
+  const [cardManagementRequest, setCardManagementRequest] = useState(0);
   const [quickAction, setQuickAction] = useState<'receber' | 'pagar' | 'contas' | null>(null);
   const openQuickAction = (target: 'receber' | 'pagar' | 'contas') => {
     setActiveTab(target);
@@ -244,6 +247,10 @@ function BusinessFinanceiro() {
               onAccounts={() => setActiveTab("contas")}
               onIntegrity={() => setIntegrityOpen(true)}
               onEntries={(type) => setActiveTab(type)}
+              onInspectEntry={(entry) => { setInspectionTarget(entry); setActiveTab(entry.type); }}
+              onBankManagement={() => setBankManagementRequest(v => v + 1)}
+              onCardManagement={() => setCardManagementRequest(v => v + 1)}
+              onReviewUncategorized={() => setReviewImportedOpen(true)}
             />
             <details className="finux05-legacy-details mt-5 rounded-2xl border border-[#dbe5f4] bg-white">
               <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-[#174ea6]">Análises operacionais completas e indicadores financeiros anteriores</summary>
@@ -275,6 +282,8 @@ function BusinessFinanceiro() {
               periodStart={filters.startDate}
               periodEnd={filters.endDate}
               onPeriodChange={handleDateRangeChange}
+              inspectEntryId={inspectionTarget?.type === 'receber' ? inspectionTarget.id : null}
+              onInspectEntryConsumed={() => setInspectionTarget(null)}
             />}
           </TabsContent>
 
@@ -301,6 +310,8 @@ function BusinessFinanceiro() {
               periodStart={filters.startDate}
               periodEnd={filters.endDate}
               onPeriodChange={handleDateRangeChange}
+              inspectEntryId={inspectionTarget?.type === 'pagar' ? inspectionTarget.id : null}
+              onInspectEntryConsumed={() => setInspectionTarget(null)}
             />}
           </TabsContent>
 
@@ -342,11 +353,6 @@ function BusinessFinanceiro() {
         <details aria-label="Operações tradicionais e marketplace" className="financeiro-nucleo-panel finux053-additional-tools">
           <summary className="finux053-summary cursor-pointer text-sm font-semibold text-[#174ea6]">Ferramentas operacionais adicionais <span className="finux053-summary-hint">Atalhos principais já disponíveis no painel acima</span></summary>
           <div className="finux053-additional-content space-y-3 pt-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('receber')}><TrendingUp className="h-5 w-5 text-emerald-600" /> Receber · nova conta</Button>
-            <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('pagar')}><TrendingDown className="h-5 w-5 text-red-500" /> Pagar · nova conta</Button>
-            <Button variant="outline" className="min-h-12 justify-start gap-2" onClick={() => openQuickAction('contas')}><ArrowRightLeft className="h-5 w-5 text-blue-600" /> Transferir entre contas</Button>
-          </div>
           <details className="rounded-lg border bg-card">
             <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Operações de marketplace e repasses</summary>
             <div className="grid gap-2 border-t p-3 sm:grid-cols-2">
@@ -388,19 +394,14 @@ function BusinessFinanceiro() {
           <Select value={filters.salesChannel || 'all'} onValueChange={v => applyGlobalFilter({ salesChannel: v === 'all' ? undefined : v, marketplaceAccount: undefined })}><SelectTrigger className="w-[190px]"><SelectValue placeholder="Todos os canais" /></SelectTrigger><SelectContent><SelectItem value="all">Todos os canais</SelectItem>{SALES_CHANNELS.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent></Select>
           <Select value={filters.marketplaceAccount || 'all'} onValueChange={v => applyGlobalFilter({ marketplaceAccount: v === 'all' ? undefined : v })}><SelectTrigger className="w-[190px]"><SelectValue placeholder="Todas as lojas" /></SelectTrigger><SelectContent><SelectItem value="all">Todas as contas do canal</SelectItem>{channelAccounts.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent></Select>
 
-          <Button variant="outline" size="sm" onClick={() => setIntegrityOpen(true)} className="ml-auto">Revisar integrações</Button>
-          <Button variant="outline" size="sm" onClick={() => setReviewImportedOpen(true)}>Revisar sem categoria</Button>
-          <Button variant="outline" size="sm" onClick={() => setImporterOpen(true)} className="gap-2">
-            <Upload className="h-4 w-4" /> Importar Extrato
-          </Button>
+          <p className="text-xs text-muted-foreground">Importação e conferência têm acessos prioritários na visão geral. Os filtros de consulta permanecem aqui.</p>
           </div>
         </details>
         <details className="finux053-support-areas rounded-lg border bg-card" aria-label="Cartões e contas bancárias">
           <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Gestão de cartões e contas bancárias</summary>
           <div className="grid gap-2 border-t p-3 sm:grid-cols-3" aria-label="Acessos frequentes">
-            <CreditCardsManagement/>
-            <BankAccountsManagement/>
-            <Button variant="outline" onClick={()=>setImporterOpen(true)} className="min-h-11 gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
+            <CreditCardsManagement openRequest={cardManagementRequest}/>
+            <BankAccountsManagement openRequest={bankManagementRequest}/>
           </div>
         </details>
         <details className="rounded-lg border bg-card">

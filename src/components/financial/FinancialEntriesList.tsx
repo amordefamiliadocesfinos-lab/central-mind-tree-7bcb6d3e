@@ -60,6 +60,8 @@ interface FinancialEntriesListProps {
   periodStart?: Date;
   periodEnd?: Date;
   onPeriodChange?: (start: Date | undefined, end: Date | undefined) => void;
+  inspectEntryId?: string | null;
+  onInspectEntryConsumed?: () => void;
 }
 
 const statusLabels: Record<EntryStatus, string> = {
@@ -98,10 +100,20 @@ export function FinancialEntriesList({
   periodStart,
   periodEnd,
   onPeriodChange,
+  inspectEntryId,
+  onInspectEntryConsumed,
 }: FinancialEntriesListProps) {
   const isMobile = useIsMobile();
   const [formOpen, setFormOpen] = useState(false);
   const [viewEntry, setViewEntry] = useState<FinancialEntry | null>(null);
+  useEffect(() => {
+    if (!inspectEntryId) return;
+    const target = entries.find(entry => entry.id === inspectEntryId && entry.type === type);
+    if (!target) return;
+    setViewEntry(target);
+    onInspectEntryConsumed?.();
+  }, [inspectEntryId, entries, type, onInspectEntryConsumed]);
+
   const [editingEntry, setEditingEntry] = useState<FinancialEntry | undefined>();
   const [creditEntry,setCreditEntry]=useState<FinancialEntry|null>(null);
   const [historyEntry,setHistoryEntry]=useState<FinancialEntry|null>(null);
