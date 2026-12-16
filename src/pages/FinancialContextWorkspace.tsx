@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Wallet, FileInput, CreditCard, ArrowRightLeft, History, FolderOpen, Users, ShieldCheck, BarChart3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -19,16 +19,18 @@ const personalSections = [
 
 export function FinancialContextWorkspace({kind,contextId}:{kind:FinancialContextKind;contextId:string}) {
   const [active,setActive]=useState<PersonalFinanceSection>('overview');
+  const [authorizedContextName,setAuthorizedContextName]=useState('');
+  useEffect(()=>{setAuthorizedContextName('');setActive('overview');},[contextId,kind]);
   const family=kind==='family';
   return <div className="financeiro-nucleo min-h-screen bg-[#f6f9ff] text-[#202124]">
     <MobileHeader title={family?'Financeiro familiar':'Financeiro pessoal'} showBack backTo={FINANCE_CENTRAL_PATH}/>
     <main className="financeiro-nucleo-main mx-auto max-w-[1580px] space-y-4 px-4 py-5">
-      <header className="finux05-hero flex flex-wrap items-center justify-between gap-4 rounded-[24px] border border-[#e1e6ee] bg-gradient-to-r from-white via-[#f1f8ff] to-[#d8eaff] p-5 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]">
+      <header className="finux05-hero flex flex-wrap items-center justify-between gap-3 rounded-[24px] border border-[#e1e6ee] bg-gradient-to-r from-white via-[#f1f8ff] to-[#d8eaff] px-5 py-4 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]">
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#e8f0fe] text-[#1a73e8]">{family?<Users className="h-5 w-5"/>:<Wallet className="h-5 w-5"/>}</span>
           <div>
-            <h1 className="text-2xl font-semibold">{family?'Financeiro familiar':'Financeiro pessoal'}</h1>
-            <p className="text-xs font-medium text-[#174ea6]">Painel Central · Ambiente selecionado</p>
+            <h1 className="text-xl font-semibold">{family?'Financeiro familiar':'Financeiro pessoal'}{authorizedContextName ? ` · ${authorizedContextName}` : ''}</h1>
+            <p className="text-xs font-medium text-[#174ea6]">Painel Central · {authorizedContextName ? 'Contexto autorizado' : 'Verificando contexto'}</p>
             <p className="text-xs text-muted-foreground">{family?'Posição familiar autorizada, sem somar dados privados não compartilhados':'Ferramentas e posição exclusivamente do contexto pessoal autorizado'}</p>
           </div>
         </div>
@@ -38,14 +40,14 @@ export function FinancialContextWorkspace({kind,contextId}:{kind:FinancialContex
       </header>
       <div className="grid items-start gap-4 md:grid-cols-[225px_minmax(0,1fr)]">
         <nav aria-label="Áreas do contexto financeiro" className="space-y-3 rounded-[22px] border border-[#e1e6ee] bg-white p-4 shadow-sm">
-          <h2 className="text-sm font-semibold">Áreas do Financeiro</h2>
+          <h2 className="text-sm font-semibold text-[#244d86]">Áreas do Financeiro</h2>
           {family ? <div className="space-y-2">
             <div className="flex items-center gap-2 rounded-xl bg-[#1a73e8] px-3 py-3 text-sm font-medium text-white"><Users className="h-4 w-4"/> Posição familiar</div>
             <p className="text-xs text-muted-foreground">Somente saldos e contextos expressamente compartilhados. Outras operações familiares ainda não estão disponíveis.</p>
           </div> : <div className="space-y-2">
             {personalSections.map(({key,label,icon:Icon})=><Button key={key} type="button" variant={active===key?'default':'outline'}
               aria-current={active===key?'page':undefined}
-              className="h-auto min-h-11 w-full justify-start gap-2 whitespace-normal rounded-xl px-3 py-2 text-left text-xs" onClick={()=>setActive(key)}>
+              className={`h-auto min-h-10 w-full justify-start gap-2 whitespace-normal rounded-xl px-3 py-2 text-left text-xs ${active===key?'bg-[#1a73e8] text-white hover:bg-[#1769d6]':'border-[#dbe5f4] bg-white text-[#174ea6] hover:bg-[#eff6ff]'}`} onClick={()=>setActive(key)}>
               <Icon className="h-4 w-4 shrink-0"/>{label}
             </Button>)}
           </div>}
@@ -56,12 +58,12 @@ export function FinancialContextWorkspace({kind,contextId}:{kind:FinancialContex
           </div>
         </nav>
         <section aria-label={family?'Posição familiar':'Operações financeiras pessoais'} className="min-w-0 space-y-3">
-          {!family && <p className="rounded-xl border border-[#dbe6f6] bg-white px-4 py-3 text-xs text-[#42618c]">
+          {!family && active !== 'overview' && <p className="rounded-xl border border-[#dbe6f6] bg-white px-4 py-2 text-xs text-[#42618c]">
             {personalSections.find(item=>item.key===active)?.detail}. Os importadores, conciliações e cadastros permanecem sujeitos às permissões e confirmações originais.
           </p>}
           {family
-            ? <FamilyFinancialCard key={contextId} contextId={contextId} positionOnly onContextChanged={()=>{}}/>
-            : <PersonalFinancialCard key={contextId+':'+active} contextId={contextId} section={active}/>}
+            ? <FamilyFinancialCard key={contextId} contextId={contextId} positionOnly onContextChanged={()=>{}} onContextNameResolved={setAuthorizedContextName}/>
+            : <PersonalFinancialCard key={contextId+':'+active} contextId={contextId} section={active} onContextNameResolved={setAuthorizedContextName}/>}
         </section>
       </div>
     </main>
