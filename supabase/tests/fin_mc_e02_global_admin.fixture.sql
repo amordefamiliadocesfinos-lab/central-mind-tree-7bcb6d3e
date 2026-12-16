@@ -16,6 +16,8 @@ BEGIN
  PERFORM public.fin_mc_personal_create_account_v1(ctx,acc,'Managed bank','banco',20,current_date-2,'Fixture');
  PERFORM public.fin_mc_record_manual_obligation_v1(ctx,gen_random_uuid(),'pagar','Managed obligation',5,current_date,acc,NULL);
  IF (SELECT current_balance FROM public.financial_accounts WHERE id=acc)<>20 THEN RAISE EXCEPTION 'managed read failed'; END IF;
+ PERFORM public.fin_mc_import_new_facts_v1(ctx,acc,'bank','managed.csv','csv',repeat('e',64),jsonb_build_array(jsonb_build_object('external_id','managed-receipt-1','type','receber','description','Managed deposit','value','7.25','movement_date',current_date-1,'due_date',current_date-1)));
+ IF (SELECT current_balance FROM public.financial_accounts WHERE id=acc)<>27.25 THEN RAISE EXCEPTION 'managed import failed'; END IF;
  BEGIN PERFORM public.fin_mc_family_share_cash_v1('10000000-0000-4000-8000-000000000002',ctx,true); RAISE EXCEPTION 'admin impersonated holder'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
@@ -40,7 +42,8 @@ SELECT set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000
 DO $$ BEGIN IF public.fin_mc_can_access('10000000-0000-4000-8000-000000000004',false) THEN RAISE EXCEPTION 'OAuth inherited admin'; END IF; END $$;
 RESET ROLE;
 DO $$ BEGIN
- IF (SELECT count(*) FROM fin_mc_private.global_finance_admin_audit WHERE action IN ('provision_empty_context','personal_catalog','manual_obligation','holder_revoke','holder_grant'))<>5 THEN RAISE EXCEPTION 'audit incomplete'; END IF;
+ IF (SELECT count(*) FROM fin_mc_private.global_finance_admin_audit WHERE action IN ('provision_empty_context','personal_catalog','manual_obligation','holder_revoke','holder_grant','import_or_reconcile'))<>6 THEN RAISE EXCEPTION 'audit incomplete'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM fin_mc_private.import_fact_receipts WHERE external_id='managed-receipt-1' AND actor_id='20000000-0000-4000-8000-000000000001') THEN RAISE EXCEPTION 'import actor wrong'; END IF;
  IF has_function_privilege('anon','public.fin_mc_admin_create_personal_v1(uuid,uuid,text)','EXECUTE') THEN RAISE EXCEPTION 'anonymous grant'; END IF;
  IF (SELECT current_balance FROM public.financial_accounts WHERE id='30000000-0000-4000-8000-000000000001')<>80 THEN RAISE EXCEPTION 'business balance changed'; END IF;
 END $$;
