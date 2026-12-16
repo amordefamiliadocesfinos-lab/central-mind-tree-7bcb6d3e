@@ -638,6 +638,13 @@
       "when": 1797379200010,
       "tag": "0090_sho_f12_a2_push_d11",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797379200011,
+      "tag": "0091_fin_mc_personal_classification",
+      "breakpoints": true
     }
   ]
 }
