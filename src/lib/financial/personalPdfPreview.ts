@@ -43,10 +43,11 @@ export async function parsePersonalPdfPages(pages:readonly PdfPage[],kind:'bank'
   const ls=lines(pages[p]);const labels=kind==='bank'?['data','lancamentos','descricao','valor','saldo']:['data','descricao','valor'];
   const hi=ls.findIndex(l=>header(l,labels)!==null);
   if(hi<0){
-   if(kind==='bank'&&recognized&&ls.some(l=>norm(l.text)==='posicao consolidada'))continue;
+   if(kind==='bank'&&recognized&&p===pages.length-1&&ls.some(l=>norm(l.text)==='posicao consolidada')&&!ls.some(l=>/^\d{2}\/\d{2}\/\d{4}\b/.test(l.text)))continue;
    throw Error('Layout PDF não homologado na página '+(p+1)+'. Utilize CSV/OFX original.');
   }
   if(kind==='card'&&(ls.some(l=>header(l,['data','lancamentos','descricao','valor','saldo']))||!ls.some(l=>/\bfatura\b|\bcartao\b/.test(norm(l.text)))))throw Error('Selecione uma fatura com tabela Data, Descrição, Valor e identificação de cartão.');
+  if(!/r\$|brl/i.test(ls[hi].text))throw Error('Moeda BRL não identificada no cabeçalho.');
   recognized++;const pos=header(ls[hi],labels)!;let last:Fact|undefined;
   for(const l of ls.slice(hi+1)){
    const c=cells(l,pos),d=c[0],desc=kind==='bank'?[c[1],c[2]].filter(Boolean).join(' · '):c[1],v=kind==='bank'?c[3]:c[2],balance=kind==='bank'?c[4]:'';
