@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Users } from 'lucide-react';
+import { Users, Wallet, Landmark, ShieldCheck } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 
 type Ctx={id:string;name:string;model:'personal'|'family';access_level:'owner'|'editor'|'viewer'};
@@ -16,7 +16,7 @@ async function rpc<T>(name:string,args:Record<string,unknown>={}):Promise<T>{
  if(error)throw error;
  return data as T;
 }
-export function FamilyFinancialCard({onContextChanged,contextId,positionOnly=false}:{onContextChanged:()=>void;contextId?:string;positionOnly?:boolean}){
+export function FamilyFinancialCard({onContextChanged,contextId,positionOnly=false,onContextNameResolved}:{onContextChanged:()=>void;contextId?:string;positionOnly?:boolean;onContextNameResolved?:(name:string)=>void}){
  const [access,setAccess]=useState<Access|null>(null),[invites,setInvites]=useState<Invite[]>([]);
  const [family,setFamily]=useState(''),[position,setPosition]=useState<Position|null>(null),[members,setMembers]=useState<Member[]>([]);
  const [recipient,setRecipient]=useState(''),[name,setName]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
@@ -46,6 +46,9 @@ export function FamilyFinancialCard({onContextChanged,contextId,positionOnly=fal
  },[revision,contextId]);
  const selected=access?.contexts.find(c=>c.id===family&&c.model==='family');
  useEffect(()=>{
+  onContextNameResolved?.(positionOnly && contextId && selected?.id===contextId ? selected.name : '');
+ },[positionOnly,contextId,selected?.id,selected?.name,onContextNameResolved]);
+ useEffect(()=>{
   let live=true;const epoch=sessionEpoch.current;
   setPosition(null);setMembers([]);
   if(!selected)return ()=>{live=false;};
@@ -72,9 +75,11 @@ export function FamilyFinancialCard({onContextChanged,contextId,positionOnly=fal
  const personals=access?.contexts.filter(c=>c.model==='personal'&&c.access_level==='owner')??[];
  const families=access?.contexts.filter(c=>c.model==='family')??[];
  const btn='rounded-md border px-3 py-2 text-sm font-medium disabled:opacity-50';
- return <article className="rounded-xl border bg-card p-5 sm:col-span-2 space-y-3">
-  <Users className="h-7 w-7 text-primary" aria-hidden="true"/>
-  <h2 className="font-semibold">{positionOnly?'Visão familiar autorizada':'Familiar'}</h2>
+ return <article className="min-w-0 space-y-3 rounded-[22px] border border-[#dce6f4] bg-white p-4 shadow-sm sm:col-span-2">
+  <div className="flex items-center gap-3">
+    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f0ebff] text-[#7152bc]"><Users className="h-5 w-5" aria-hidden="true"/></span>
+    <h2 className="font-semibold text-[#233953]">{positionOnly?'Visão familiar autorizada':'Familiar'}</h2>
+  </div>
   <p className="text-sm text-muted-foreground">Cada pessoa mantém seu contexto. Somente saldos expressamente compartilhados entram na visão familiar. Ao compartilhar, você autoriza a visualização do total pelos membros atuais e futuros até retirar o compartilhamento; contas e movimentações não são copiadas.</p>
   {message&&<p role="status" className="text-sm">{message}</p>}
   {!access?<button className={btn} onClick={()=>setRevision(v=>v+1)}>Consultar novamente</button>:<>
@@ -88,7 +93,26 @@ export function FamilyFinancialCard({onContextChanged,contextId,positionOnly=fal
    {!positionOnly&&families.length>0&&<label className="block text-sm">Contexto familiar<select className="w-full rounded border bg-background p-2" value={family} disabled={busy} onChange={e=>{setPosition(null);setMembers([]);setFamily(e.target.value);}}><option value="">Selecione</option>{families.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
    {contextId&&!selected&&access&&<p role="alert" className="text-sm text-destructive">Contexto familiar não autorizado ou indisponível.</p>}
    {selected&&<>
-    {position?<div className="rounded border p-3"><p className="text-xs text-muted-foreground">Disponibilidade registrada familiar (não é saldo bancário confirmado)</p><strong>{money.format(Number(position.registered_cash))}</strong><p className="text-xs">{position.shared_personal_count} contextos individuais compartilhados · {position.account_count} contas bancárias/caixas</p></div>:<p className="text-xs">Posição ainda não confirmada.</p>}
+    {position?<div className="space-y-3">
+     <div className="rounded-xl bg-[#f4f8ff] p-3 text-xs text-[#496687]">Somente saldos expressamente compartilhados com a família. A posição registrada não é saldo bancário confirmado.</div>
+     <div className="grid gap-3 sm:grid-cols-3">
+      <div className="rounded-2xl border border-[#dce6f4] bg-gradient-to-br from-white to-[#e8f3ff] p-4">
+       <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e5f0ff] text-[#1976d2]"><Wallet className="h-5 w-5"/></span>
+       <p className="mt-2 text-xs text-[#53687f]">Disponibilidade familiar registrada</p>
+       <strong className="mt-1 block text-xl font-bold tabular-nums text-[#1f3047]">{money.format(Number(position.registered_cash))}</strong>
+      </div>
+      <div className="rounded-2xl border border-[#dce6f4] bg-gradient-to-br from-white to-[#f1ecff] p-4">
+       <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f0ebff] text-[#7152bc]"><ShieldCheck className="h-5 w-5"/></span>
+       <p className="mt-2 text-xs text-[#53687f]">Contextos compartilhados</p>
+       <strong className="mt-1 block text-xl font-bold tabular-nums text-[#1f3047]">{position.shared_personal_count}</strong>
+      </div>
+      <div className="rounded-2xl border border-[#dce6f4] bg-gradient-to-br from-white to-[#e9f9f0] p-4">
+       <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e3f8ec] text-[#168455]"><Landmark className="h-5 w-5"/></span>
+       <p className="mt-2 text-xs text-[#53687f]">Contas bancárias e caixas</p>
+       <strong className="mt-1 block text-xl font-bold tabular-nums text-[#1f3047]">{position.account_count}</strong>
+      </div>
+     </div>
+    </div>:<p className="text-xs">Posição ainda não confirmada.</p>}
     {!positionOnly&&personals.map(p=>{const shared=access.shares.some(s=>s.family_id===family&&s.personal_id===p.id);return <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2"><span className="text-sm">{p.name} — {shared?'saldo compartilhado':'privado'}</span><button className={btn} disabled={busy} onClick={()=>void act(()=>rpc('fin_mc_family_share_cash_v1',{p_family:family,p_personal:p.id,p_enable:!shared}),shared?'Compartilhamento removido.':'Saldo compartilhado com os membros atuais e futuros da família.')}>{shared?'Retirar compartilhamento':'Compartilhar saldo'}</button></div>;})}
     {!positionOnly&&(selected.access_level==='owner'?<div className="space-y-2">
      <label className="block text-sm">Código de convite da pessoa<input className="w-full rounded border bg-background p-2" value={recipient} onChange={e=>setRecipient(e.target.value.trim())}/></label>
