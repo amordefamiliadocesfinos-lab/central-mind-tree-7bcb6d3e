@@ -1,7 +1,7 @@
--- FIN-MC E02.5.3.2 engineering candidate. NOT a Drizzle migration. DO NOT APPLY IN PRODUCTION.
+-- FIN-MC E02.5.3.2 tracked migration 0088. Deployment requires predecessor 0087 and approved gates.
 -- Reuse the standard context authority, canonical receipts and existing ledger triggers.
--- Public wrappers below are candidates tested only in a disposable database.
--- Do not promote until reversals, UI and consumer review are approved.
+-- Public wrappers use versioned contracts; private implementation names are preserved.
+-- Apply transactionally through the official Drizzle deployment procedure.
 CREATE TABLE fin_mc_private.card_payment_groups (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), context_id uuid NOT NULL, bank_id uuid NOT NULL, card_id uuid NOT NULL,
  external_id text NOT NULL, canonical_hash text NOT NULL UNIQUE, file_digest text NOT NULL, file_name text NOT NULL, file_type text NOT NULL,
