@@ -187,9 +187,9 @@ export function ProductCard({
                   </Button>
                   <span className={cn(
                     'text-xs',
-                    isLow ? 'text-amber-500 font-bold' : 'text-muted-foreground'
+                    !showInventoryActions && isLow ? 'text-amber-500 font-bold' : 'text-muted-foreground'
                   )}>
-                    {showInventoryActions ? 'Saldo da identidade:' : 'Est:'} {balance} {product.unit || 'un'}
+                    {showInventoryActions ? 'Saldo base:' : 'Est:'} {balance} {product.unit || 'un'}
                   </span>
                 </div>
               </div>
