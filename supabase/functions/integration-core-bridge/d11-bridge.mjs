@@ -1,3 +1,4 @@
+// SHO-F12 F06.4.2 (9c2dcef6): directed blocked probe.
 // SHO-F12 F06.2 (8fe598b1): explicit fiscal rejection evidence.
 // SHO-F12 F01/F02 (85d0e98d): preserve fiscal wait reasons.
 // SHO-F12 R1.11: terminal observations close only the integration queue.
