@@ -288,6 +288,7 @@ export function createGuardedShopeeShipOrder({
     // After reservation, ANY transport ambiguity must keep the one-shot claim.
     let outcome = 'uncertain';
     let evidence = 'before_transport';
+    let fiscalRejection = false;
     let phase = 'preparation';
     let externalHttpStatus = null;
     const diagnosticStart = now();
@@ -358,6 +359,7 @@ export function createGuardedShopeeShipOrder({
         evidence = 'acknowledged';
       } else if (['http_rejected','shopee_error'].includes(assessment.category)) {
         evidence = 'negative_response';
+        fiscalRejection = assessment.category === 'shopee_error' && assessment.knownError === 'logistics.lack_of_invoice_data';
       } else evidence = 'transport_unknown';
     } catch (error) {
       // Do not confuse a local exception with proof Shopee did or did not receive a POST.
@@ -372,7 +374,7 @@ export function createGuardedShopeeShipOrder({
     let completion;
     try {
       completion = await resolve({ attempt_id: attemptId, request_hash: requestHash, outcome,
-        ...(automaticScope?.profileMode === 'd11' ? { evidence } : {}) });
+        ...(automaticScope?.profileMode === 'd11' ? { evidence, ...(fiscalRejection?{shopee_error_code:'logistics.lack_of_invoice_data'}:{}) } : {}) });
     } catch { completion = null; }
     if (completion?.ok !== true
         || !['resolved', 'already_resolved'].includes(completion?.payload?.status)
@@ -382,7 +384,7 @@ export function createGuardedShopeeShipOrder({
     }
     return outcome === 'succeeded'
       ? { ok: true, code: 'ship_order_api_acknowledged_not_collected' }
-      : { ok: false, code: 'ship_order_uncertain_requires_reconciliation' };
+      : { ok: false, code: automaticScope?.profileMode==='d11' && fiscalRejection ? 'ship_order_fiscal_rejected' : 'ship_order_uncertain_requires_reconciliation' };
   };
 }
 

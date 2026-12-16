@@ -43,7 +43,8 @@ export function validateD11Payload(p,{universalAdmission=false}={}){
  if(p.action===D11_ACTIONS[4]||p.action===D11_ACTIONS[10])return exact(p,[...base,'observation_id','projection'])&&id(p.observation_id)&&object(p.projection);
  if(p.action===D11_ACTIONS[11])return exact(p,[...base,'observation_id','effect'])&&id(p.observation_id)&&['ship','label'].includes(p.effect);
  if(p.action===D11_ACTIONS[12])return exact(p,[...base,'observation_id','effect','attempt_id','request_hash','outcome',
-  ...(Object.hasOwn(p,'evidence')?['evidence']:[])])
+  ...(Object.hasOwn(p,'evidence')?['evidence']:[]),...(Object.hasOwn(p,'shopee_error_code')?['shopee_error_code']:[])])
+  &&(!Object.hasOwn(p,'shopee_error_code')||(p.effect==='ship'&&p.outcome==='uncertain'&&p.evidence==='negative_response'&&p.shopee_error_code==='logistics.lack_of_invoice_data'))
   &&(!Object.hasOwn(p,'evidence')||(p.outcome==='succeeded'?p.evidence==='acknowledged':
     ['before_transport','transport_unknown','negative_response'].includes(p.evidence)))
   &&id(p.observation_id)&&id(p.attempt_id)&&['ship','label'].includes(p.effect)&&text(p.request_hash,HASH)&&['succeeded','uncertain'].includes(p.outcome);
@@ -114,7 +115,8 @@ export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,
  }
  if(p.action===D11_ACTIONS[12]){
   try{
-   const r=await core.rpc(p.evidence?'resolve_shopee_d11_evidenced':'resolve_shopee_d11_effect',{
+   const r=await core.rpc(p.shopee_error_code?'resolve_shopee_d11_fiscal_rejection':p.evidence?'resolve_shopee_d11_evidenced':'resolve_shopee_d11_effect',{
+    ...(p.shopee_error_code?{p_error_code:p.shopee_error_code}:{}),
     ...(p.evidence?{p_evidence:p.evidence}:{}),p_account:p.channel_account_id,p_lease:p.lease_id,p_revision:p.revision,
     p_observation:p.observation_id,p_effect:p.effect,p_attempt:p.attempt_id,p_hash:p.request_hash,p_outcome:p.outcome});
    if(r.error)return unavailable();
