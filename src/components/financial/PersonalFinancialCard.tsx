@@ -88,7 +88,7 @@ export function PersonalFinancialCard({contextId,section='overview',onContextNam
       <p className="mt-2 text-[11px] text-[#718198]">{description}</p>
      </div>)}
    </dl>
-   <PersonalPeriodFlow key={selected} contextId={selected} revision={positionRevision}/>
+   <PersonalPeriodFlow key={'period-flow:'+selected} contextId={selected} revision={positionRevision}/>
    <div className="rounded-2xl border border-[#e0e9f6] bg-white p-4">
     <div className="mb-3 flex items-center gap-2">
       <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e8f0fe] text-[#1a73e8]"><Landmark className="h-5 w-5" aria-hidden="true"/></span>
