@@ -39,6 +39,8 @@ on:
       - 'src/lib/financial/personalComposite*.ts'
       - 'src/lib/financial/personalPdfPreview*.ts'
       - 'src/lib/financial/personalPeriodFlow*.ts'
+      - 'src/lib/financial/personalObligations*.ts'
+      - 'src/components/financial/PersonalObligations.tsx'
       - 'src/components/financial/PersonalPeriodFlow.tsx'
       - 'src/lib/financial/readPersonalPdf.ts'
       - 'src/lib/financial/personalContextUi.test.ts'
@@ -100,7 +102,7 @@ jobs:
       - run: node scripts/fin-mc/audit-consumers.mjs
       - run: node scripts/fin-mc/check-mcp-manifest.mjs
       - run: node --test tests/performance/deferred-routes.test.mjs
-      - run: node --experimental-strip-types --test src/lib/financial/personalCatalogRpc.test.ts src/lib/financial/contextPosition.test.ts src/lib/financial/personalContextCatalog.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/personalBankImport.test.ts src/lib/financial/personalBankReconcile.test.ts src/lib/financial/personalContextUi.test.ts src/lib/financial/personalCardImport.test.ts src/lib/financial/personalComposite.test.ts src/lib/financial/personalPdfPreview.test.ts src/lib/financial/personalPeriodFlow.test.ts
+      - run: node --experimental-strip-types --test src/lib/financial/personalCatalogRpc.test.ts src/lib/financial/contextPosition.test.ts src/lib/financial/personalContextCatalog.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/personalBankImport.test.ts src/lib/financial/personalBankReconcile.test.ts src/lib/financial/personalContextUi.test.ts src/lib/financial/personalCardImport.test.ts src/lib/financial/personalComposite.test.ts src/lib/financial/personalPdfPreview.test.ts src/lib/financial/personalPeriodFlow.test.ts src/lib/financial/personalObligations.test.ts
       - run: npm run build
       - name: Capture candidate MCP generated diff
         run: git diff -- supabase/functions/mcp/index.ts .lovable/mcp/manifest.json
