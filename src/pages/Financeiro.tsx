@@ -6,7 +6,8 @@ import { BankAccountsManagement } from '@/components/financial/BankAccountsManag
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FINANCE_CENTRAL_PATH, isFinancialCentral } from '@/lib/financial/financialNavigation';
+import { FINANCE_CENTRAL_PATH, isFinancialCentral, readFinancialContextRoute } from '@/lib/financial/financialNavigation';
+import { FinancialContextWorkspace, FinancialContextManagement, InvalidFinancialContext } from './FinancialContextWorkspace';
 import FinancialContextCentral from './FinancialContextCentral';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -42,7 +43,13 @@ import { MarketplaceSettlementDialog } from '@/components/financial/MarketplaceS
 import { useIsMobile } from '@/hooks/use-mobile';
 export default function Financeiro() {
   const [params] = useSearchParams();
-  return isFinancialCentral(params.toString()) ? <FinancialContextCentral /> : <BusinessFinanceiro />;
+  const search = params.toString();
+  if (isFinancialCentral(search)) return <FinancialContextCentral/>;
+  if (params.get('gestao') === '1') return <FinancialContextManagement/>;
+  const context = readFinancialContextRoute(search);
+  if (context) return <FinancialContextWorkspace key={context.id+':'+context.kind} kind={context.kind} contextId={context.id}/>;
+  if (params.has('contexto') || params.has('tipo') || params.has('gestao')) return <InvalidFinancialContext/>;
+  return <BusinessFinanceiro/>;
 }
 
 function BusinessFinanceiro() {
