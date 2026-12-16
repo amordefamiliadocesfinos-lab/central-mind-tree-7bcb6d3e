@@ -36,7 +36,7 @@ export function PersonalFinancialCard(){
  },[revision]);
  useEffect(()=>{
   const controller=new AbortController();
-  setResult(null);setLoading(false);
+  setResult(prev=>prev?.contextId===selected?prev:null);setLoading(false);
   if(!selected||!contexts?.some(c=>c.id===selected))return ()=>controller.abort();
   setError('');setLoading(true);
   readSelectedContextPosition(selected,localDay(),controller.signal,true)
@@ -63,7 +63,7 @@ export function PersonalFinancialCard(){
    <h3 className="text-sm font-medium">Contas e cartões ativos</h3>
    {visible.accountDetails.length===0?<p className="text-sm text-muted-foreground">Nenhuma conta registrada.</p>:<ul className="divide-y">{visible.accountDetails.map(a=><li className="flex justify-between gap-2 py-2 text-sm" key={a.id}><span>{a.name} ({a.type})</span><span>{money.format(a.balance)}</span></li>)}</ul>}
   </div>}
-  {visible&&!error&&<PersonalBankImport key={selected} contextId={selected} accounts={visible.accountDetails} onImported={r=>{setImportNotice('Recibo confirmado: '+r.newCount+' novos fatos. Saldo registrado: '+money.format(r.balance/100)+'.');setPositionRevision(v=>v+1);}}/>}
+  {visible&&!error&&<PersonalBankImport key={selected} contextId={selected} accounts={visible.accountDetails} refreshing={loading} onReconciled={r=>{setImportNotice('Conciliação confirmada: '+(r.replayed?'recibo existente':r.mode==='movement'?'evidência vinculada sem nova baixa':'baixa de obrigação existente')+'. Saldo registrado: '+money.format(r.balance/100)+'.');setPositionRevision(v=>v+1);}} onImported={r=>{setImportNotice('Recibo confirmado: '+r.newCount+' novos fatos. Saldo registrado: '+money.format(r.balance/100)+'.');setPositionRevision(v=>v+1);}}/>}
   {selected&&contexts?.some(c=>c.id===selected)&&<PersonalCatalogForm key={selected} contextId={selected} onChanged={()=>setPositionRevision(v=>v+1)}/>}
   <button type="button" className="mt-4 text-sm font-medium underline underline-offset-4" onClick={()=>{setResult(null);setSelected('');setContexts(null);setRevision(v=>v+1);}}>Atualizar contextos</button>
  </article>;
