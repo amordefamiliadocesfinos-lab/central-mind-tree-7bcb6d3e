@@ -66,7 +66,7 @@ export function FinancialContextWorkspace({kind,contextId}:{kind:FinancialContex
           </p>}
           {family
             ? <FamilyFinancialCard key={contextId} contextId={contextId} positionOnly onContextChanged={()=>{}} onContextNameResolved={setAuthorizedContextName}/>
-            : <PersonalFinancialCard key={contextId+':'+active} contextId={contextId} section={active} onContextNameResolved={setAuthorizedContextName}/>}
+            : <PersonalFinancialCard key={contextId} contextId={contextId} section={active} onContextNameResolved={setAuthorizedContextName}/>}
         </section>
       </div>
     </main>
