@@ -624,6 +624,13 @@
       "when": 1797379200008,
       "tag": "0088_fin_mc_composite_settlement",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797379200009,
+      "tag": "0089_fin_mc_personal_pdf",
+      "breakpoints": true
     }
   ]
 }
