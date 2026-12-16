@@ -1,5 +1,5 @@
 -- Disposable test only. Use synthetic managed context already provisioned by E02.4.
-\ir ../../docs/architecture/proposals/FIN_MC_E02_COMPOSITE_SETTLEMENT_NAO_APLICAR.sql
+\ir ../../drizzle/migrations/0088_fin_mc_composite_settlement.sql
 SELECT set_config('fixture.jwt','{"role":"authenticated"}',true);
 SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
 DO $$
