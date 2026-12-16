@@ -33,6 +33,7 @@ interface Props {
   onBankManagement: () => void;
   onCardManagement: () => void;
   onReviewUncategorized: () => void;
+  showNominalCharts: boolean;
 }
 
 const money = (value: number) => formatCurrency(value);
@@ -40,7 +41,7 @@ const compact = (value: number) => new Intl.NumberFormat('pt-BR', { notation: 'c
 const colors = ['#25c777', '#ffb463'];
 
 export function FinancialIllustratedOverview({
-  entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onCardManagement, onReviewUncategorized,
+  entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onCardManagement, onReviewUncategorized, showNominalCharts,
 }: Props) {
   const canShow = !loading && !readError;
   const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | null>(null);
@@ -288,8 +289,8 @@ export function FinancialIllustratedOverview({
           <p className="finux05-notice-small"><CircleCheck size={14}/> Sem contagens de pendências presumidas: cada ferramenta faz sua própria consulta.</p>
         </article>
       </section>
-      <details className="finux09-charts finux05-surface">
-        <summary className="cursor-pointer text-sm font-semibold text-[#174ea6]">Gráficos e comparações nominais <span className="ml-2 text-xs font-normal text-[#72819a]">Análises complementares</span></summary>
+      {showNominalCharts && <section id="finux10-charts" className="finux09-charts finux05-surface" aria-label="Gráficos e comparações nominais">
+        <h3 className="text-sm font-semibold text-[#174ea6]">Gráficos e comparações nominais</h3>
         <div className="pt-4">
       <section className="finux05-chart-grid" aria-label="Análises visuais das obrigações">
         <article className="finux05-surface finux05-chart-wide">
@@ -353,7 +354,7 @@ export function FinancialIllustratedOverview({
       </section>
 
         </div>
-      </details>
+      </section>}
     </div>
   );
 }

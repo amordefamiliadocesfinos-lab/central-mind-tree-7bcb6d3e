@@ -55,6 +55,8 @@ function BusinessFinanceiro() {
   const [inspectionTarget, setInspectionTarget] = useState<FinancialEntry | null>(null);
   const [bankManagementRequest, setBankManagementRequest] = useState(0);
   const [cardManagementRequest, setCardManagementRequest] = useState(0);
+  const [showNominalCharts, setShowNominalCharts] = useState(false);
+  const [showPreviousAnalysis, setShowPreviousAnalysis] = useState(false);
   const [quickAction, setQuickAction] = useState<'receber' | 'pagar' | 'contas' | null>(null);
   const openQuickAction = (target: 'receber' | 'pagar' | 'contas') => {
     setActiveTab(target);
@@ -169,9 +171,79 @@ function BusinessFinanceiro() {
               <Button type="button" variant="outline" onClick={() => setImporterOpen(true)} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><Upload className="h-4 w-4"/> Importar extrato</Button>
               <Button type="button" variant="outline" onClick={() => setIntegrityOpen(true)} className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2"><FileText className="h-4 w-4"/> Conferir integridade e integrações</Button>
             </div>
-            <p className="text-xs text-muted-foreground">Cartões de crédito e contas bancárias: acessos frequentes acima. Importação e conferência mantêm suas validações existentes.</p>
-          </nav>
-          <details className="financeiro-nucleo-all-areas rounded-2xl border border-[#e1e6ee] bg-white">
+            <p className="text-xs text-muted-foreground">Consulte, filtre e gerencie pelas ferramentas organizadas abaixo.</p>
+
+            <div className="finux10-nav-groups space-y-2 border-t border-[#e1e6ee] pt-3">
+              <details className="finux10-nav-section" open>
+                <summary className="finux10-nav-summary">Período e filtros</summary>
+                <div className="finux10-nav-section-body space-y-2">
+                  <FinancialPeriodPicker
+                    startDate={filters.startDate}
+                    endDate={filters.endDate}
+                    onChange={handleDateRangeChange}
+                    className="w-full min-w-0 justify-start gap-1 overflow-hidden rounded-xl border-[#d5dce7] bg-white px-2 text-[11px] text-[#174ea6]"
+                  />
+                  <details className="finux10-nav-subsection">
+                    <summary className="cursor-pointer p-2 text-xs text-[#174ea6]">Filtros avançados</summary>
+                    <div className="space-y-2 p-2 pt-0">
+                      <label className="block text-xs text-muted-foreground">Base de data
+                        <Select value={filters.dateBasis || 'due_date'} onValueChange={v => applyGlobalFilter({ dateBasis: v as any })}>
+                          <SelectTrigger className="mt-1 w-full min-w-0 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="due_date">Por vencimento</SelectItem>
+                            <SelectItem value="competence_date">Por competência</SelectItem>
+                            <SelectItem value="payment_date">Por data de quitação</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </label>
+                      <label className="block text-xs text-muted-foreground">Canal
+                        <Select value={filters.salesChannel || 'all'} onValueChange={v => applyGlobalFilter({ salesChannel: v === 'all' ? undefined : v, marketplaceAccount: undefined })}>
+                          <SelectTrigger className="mt-1 w-full min-w-0 text-xs"><SelectValue placeholder="Todos os canais" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">Todos os canais</SelectItem>
+                            {SALES_CHANNELS.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </label>
+                      <label className="block text-xs text-muted-foreground">Conta do canal
+                        <Select value={filters.marketplaceAccount || 'all'} onValueChange={v => applyGlobalFilter({ marketplaceAccount: v === 'all' ? undefined : v })}>
+                          <SelectTrigger className="mt-1 w-full min-w-0 text-xs"><SelectValue placeholder="Todas as lojas" /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">Todas as contas do canal</SelectItem>
+                            {channelAccounts.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}
+                          </SelectContent>
+                        </Select>
+                      </label>
+                    </div>
+                  </details>
+                </div>
+              </details>
+              <details className="finux10-nav-section">
+                <summary className="finux10-nav-summary">Gestão e operações</summary>
+                <div className="finux10-nav-section-body space-y-2">
+                  <CreditCardsManagement openRequest={cardManagementRequest}/>
+                  <BankAccountsManagement openRequest={bankManagementRequest}/>
+                  <Button variant="outline" className="finux10-nav-button" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 shrink-0"/> Preparar repasse</Button>
+                  <Button variant="outline" className="finux10-nav-button" onClick={() => {setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 shrink-0"/> Recebimento Shopee</Button>
+                  <Button variant="outline" className="finux10-nav-button" onClick={() => setPeriodCloseOpen(true)}><CalendarIcon className="h-4 w-4 shrink-0"/> Fechamento financeiro</Button>
+                  <Button variant="outline" className="finux10-nav-button" onClick={() => setReviewImportedOpen(true)}><FileText className="h-4 w-4 shrink-0"/> Revisar sem categoria</Button>
+                </div>
+              </details>
+              <details className="finux10-nav-section">
+                <summary className="finux10-nav-summary">Gráficos e análises</summary>
+                <div className="finux10-nav-section-body space-y-2">
+                  <Button type="button" variant={showNominalCharts ? 'secondary' : 'outline'} aria-pressed={showNominalCharts} className="finux10-nav-button"
+                    onClick={() => {setActiveTab('dashboard'); setShowNominalCharts(v=>!v);}}>
+                    <BarChart3 className="h-4 w-4 shrink-0"/> Gráficos nominais
+                  </Button>
+                  <Button type="button" variant={showPreviousAnalysis ? 'secondary' : 'outline'} aria-pressed={showPreviousAnalysis} className="finux10-nav-button"
+                    onClick={() => {setActiveTab('dashboard'); setShowPreviousAnalysis(v=>!v);}}>
+                    <Calculator className="h-4 w-4 shrink-0"/> Análises completas
+                  </Button>
+                  <p className="text-[11px] text-muted-foreground">Abra ou recolha as análises na visão geral.</p>
+                </div>
+              </details>
+              <details className="financeiro-nucleo-all-areas rounded-2xl border border-[#e1e6ee] bg-white">
             <summary className="cursor-pointer p-3 text-sm font-medium text-[#174ea6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8]">Todas as áreas: notas fiscais, cadastros, valores e Motor Shopee</summary>
           <div className="border-t p-2">
           <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
@@ -218,7 +290,8 @@ function BusinessFinanceiro() {
           </TabsList>
           </div>
           </details>
-
+            </div>
+          </nav>
           {isMobile && (
             <TabsList className="grid w-full grid-cols-4">
               <TabsTrigger value="notas" className="gap-2">
@@ -251,11 +324,15 @@ function BusinessFinanceiro() {
               onBankManagement={() => setBankManagementRequest(v => v + 1)}
               onCardManagement={() => setCardManagementRequest(v => v + 1)}
               onReviewUncategorized={() => setReviewImportedOpen(true)}
+              showNominalCharts={showNominalCharts}
             />
-            <details className="finux05-legacy-details mt-5 rounded-2xl border border-[#dbe5f4] bg-white">
-              <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-[#174ea6]">Análises operacionais completas e indicadores financeiros anteriores</summary>
-              <div className="border-t border-[#e1e6ee] p-3"><FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} entriesUnavailable={loading||!!readError} /></div>
-            </details>
+            {showPreviousAnalysis && <section id="finux10-previous-analysis" className="finux05-legacy-details mt-5 rounded-2xl border border-[#dbe5f4] bg-white p-3" aria-label="Análises operacionais completas">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[#174ea6]">Análises operacionais completas e indicadores anteriores</h2>
+                <Button size="sm" variant="ghost" onClick={() => setShowPreviousAnalysis(false)}>Recolher</Button>
+              </div>
+              <FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} entriesUnavailable={loading||!!readError} />
+            </section>}
           </TabsContent>
 
 
@@ -348,67 +425,6 @@ function BusinessFinanceiro() {
             <InvoicesManager />
           </TabsContent>
         </Tabs>
-
-        {/* FIN-UX05.2: ferramentas tradicionais acessíveis após o painel visual no desktop. */}
-        <details aria-label="Operações tradicionais e marketplace" className="financeiro-nucleo-panel finux053-additional-tools">
-          <summary className="finux053-summary cursor-pointer text-sm font-semibold text-[#174ea6]">Ferramentas operacionais adicionais <span className="finux053-summary-hint">Atalhos principais já disponíveis no painel acima</span></summary>
-          <div className="finux053-additional-content space-y-3 pt-3">
-          <details className="rounded-lg border bg-card">
-            <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Operações de marketplace e repasses</summary>
-            <div className="grid gap-2 border-t p-3 sm:grid-cols-2">
-
-
-
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-5 w-5 text-orange-600" /> Preparar repasse</Button>
-          <Button variant="outline" className="h-auto py-3 justify-start gap-2" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
-            </div>
-          </details>
-          </div>
-        </details>
-        {/* Filtro temporal sempre visível; filtros operacionais avançados sob demanda. */}
-        <section aria-label="Período e filtros financeiros" className="financeiro-nucleo-filter-panel space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">Período</span>
-          <FinancialPeriodPicker
-            startDate={filters.startDate}
-            endDate={filters.endDate}
-            onChange={handleDateRangeChange}
-          />
-          
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              const start = startOfMonth(new Date());
-              const end = endOfMonth(new Date());
-              handleDateRangeChange(start, end);
-            }}
-          >
-            Este mês
-          </Button>
-        </div>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Mais filtros, importação e conferência</summary>
-          <div className="flex flex-wrap items-center gap-2 border-t p-3">
-          <Select value={filters.dateBasis || 'due_date'} onValueChange={v => applyGlobalFilter({ dateBasis: v as any })}><SelectTrigger className="w-[190px]"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="due_date">Por vencimento</SelectItem><SelectItem value="competence_date">Por competência</SelectItem><SelectItem value="payment_date">Por data de quitação</SelectItem></SelectContent></Select>
-          <Select value={filters.salesChannel || 'all'} onValueChange={v => applyGlobalFilter({ salesChannel: v === 'all' ? undefined : v, marketplaceAccount: undefined })}><SelectTrigger className="w-[190px]"><SelectValue placeholder="Todos os canais" /></SelectTrigger><SelectContent><SelectItem value="all">Todos os canais</SelectItem>{SALES_CHANNELS.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent></Select>
-          <Select value={filters.marketplaceAccount || 'all'} onValueChange={v => applyGlobalFilter({ marketplaceAccount: v === 'all' ? undefined : v })}><SelectTrigger className="w-[190px]"><SelectValue placeholder="Todas as lojas" /></SelectTrigger><SelectContent><SelectItem value="all">Todas as contas do canal</SelectItem>{channelAccounts.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent></Select>
-
-          <p className="text-xs text-muted-foreground">Importação e conferência têm acessos prioritários na visão geral. Os filtros de consulta permanecem aqui.</p>
-          </div>
-        </details>
-        <details className="finux053-support-areas rounded-lg border bg-card" aria-label="Cartões e contas bancárias">
-          <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Gestão de cartões e contas bancárias</summary>
-          <div className="grid gap-2 border-t p-3 sm:grid-cols-3" aria-label="Acessos frequentes">
-            <CreditCardsManagement openRequest={cardManagementRequest}/>
-            <BankAccountsManagement openRequest={bankManagementRequest}/>
-          </div>
-        </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Fechamento e ferramentas adicionais</summary>
-          <div className="border-t p-3"><Button variant="outline" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button></div>
-        </details>
-        </section>
 
       </main>
     </div>
