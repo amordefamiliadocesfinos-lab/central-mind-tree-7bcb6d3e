@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {PersonalInvoiceSettlement} from './PersonalInvoiceSettlement';
 import {supabase} from '@/integrations/supabase/client';
 import {readPersonalCategories,type PersonalCategory} from '@/lib/financial/personalCatalogApi';
 import {parseBankPreview,previewDelta,signedCents,validateImportReceipt,type BankPreview,type BankReview} from '@/lib/financial/personalBankImport';
@@ -13,8 +14,9 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function PersonalBankImport({contextId,accounts,refreshing=false,onImported,onReconciled}:{contextId:string;accounts:readonly Account[];refreshing?:boolean;onImported:(receipt:{newCount:number;balance:number})=>void;onReconciled:(receipt:{balance:number;replayed:boolean;mode:'entry'|'movement'})=>void}){
  const banks=accounts.filter(a=>a.type==='banco');
  const [account,setAccount]=useState(''),[preview,setPreview]=useState<FilePreview|null>(null),[choices,setChoices]=useState<Record<string,Choice>>({}),[cats,setCats]=useState<PersonalCategory[]|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[authorized,setAuthorized]=useState(false),[confirm,setConfirm]=useState(false),[receipt,setReceipt]=useState<{newCount:number;balance:number}|null>(null);
+ const [invoiceId,setInvoiceId]=useState('');
  const [reviewId,setReviewId]=useState(''),[targets,setTargets]=useState<ReconcileTarget[]>([]),[targetKey,setTargetKey]=useState(''),[reconcileConfirm,setReconcileConfirm]=useState(false);
- const clearReconcile=()=>{setReviewId('');setTargets([]);setTargetKey('');setReconcileConfirm(false);};
+ const clearReconcile=()=>{setInvoiceId('');setReviewId('');setTargets([]);setTargetKey('');setReconcileConfirm(false);};
  const epoch=useRef(0),running=useRef(false),input=useRef<HTMLInputElement>(null);
  useEffect(()=>{const controller=new AbortController();readPersonalCategories(contextId,controller.signal).then(c=>{if(!controller.signal.aborted)setCats(c);}).catch(()=>{if(!controller.signal.aborted)setNotice('Não foi possível confirmar as categorias deste contexto.');});return()=>controller.abort();},[contextId]);
  useEffect(()=>{const {data:{subscription}}=supabase.auth.onAuthStateChange(e=>{if(e==='SIGNED_IN'||e==='SIGNED_OUT'||e==='USER_UPDATED'){epoch.current++;running.current=false;setAccount('');setPreview(null);setChoices({});setConfirm(false);setAuthorized(false);setBusy(false);setReceipt(null);setNotice('');clearReconcile();if(input.current)input.current.value='';}});return()=>{epoch.current++;subscription.unsubscribe();};},[]);
@@ -108,10 +110,10 @@ export function PersonalBankImport({contextId,accounts,refreshing=false,onImport
  {receipt&&<p role="status" className="text-sm">Recibo confirmado: {receipt.newCount} novos fatos. Saldo registrado: {money(receipt.balance)}.</p>}
  {preview&&current&&<div className="space-y-3">
  <p className="text-xs">{preview.name} · {preview.rows.length} movimentos · {current.name}</p>
- <p className="text-xs">Revise cada linha. PIX e transferências só podem ser classificados como fatos novos quando não forem transferências próprias ou quitações já registradas. Para registros existentes, utilize a conciliação. Pagamentos de cartão ficam pendentes de conciliação específica.</p>
+ <p className="text-xs">Revise cada linha. PIX e transferências só podem ser classificados como fatos novos quando não forem transferências próprias ou quitações já registradas. Para registros existentes, utilize a conciliação. Pagamentos de cartão usam a quitação composta quando disponível.</p>
  <div className="max-h-[30rem] overflow-y-auto space-y-2">{preview.rows.map(r=>{const c=choices[r.fact.external_id];return <div key={r.fact.external_id} className="rounded border p-2 space-y-1">
  <div className="flex justify-between gap-2 text-sm"><span>{r.fact.movement_date} · {r.fact.description}</span><strong>{money(r.fact.type==='pagar'?-r.cents:r.cents)}</strong></div>
- {r.review==='card'?<p className="text-xs text-muted-foreground">Pagamento de cartão: reservado para conciliação, sem nova despesa.</p>:<>
+ {r.review==='card'?<><p className="text-xs text-muted-foreground">Pagamento de cartão: não importar como nova despesa.</p>{r.fact.type==='pagar'&&<button type="button" className="text-xs underline" disabled={busy||refreshing} onClick={()=>{clearReconcile();setInvoiceId(r.fact.external_id);setConfirm(false);}}>Quitar fatura existente</button>}{invoiceId===r.fact.external_id&&<PersonalInvoiceSettlement key={account+':'+r.fact.external_id} contextId={contextId} bank={account} accounts={accounts} row={r} source={preview} refreshing={busy||refreshing} onDone={result=>{setPreview(p=>p?{...p,rows:p.rows.filter(x=>x.fact.external_id!==r.fact.external_id)}:p);clearReconcile();setConfirm(false);onReconciled({balance:result.balance,replayed:result.replayed,mode:'entry'});setNotice('Grupo de quitação confirmado: '+result.groupId);}}/>}</>:<>
  <button type="button" className="text-xs underline underline-offset-2" disabled={busy||refreshing} onClick={()=>void findTargets(r)}>Conciliar registro existente</button>
  <label className="block text-xs"><input type="checkbox" checked={!!c?.selected} disabled={busy||refreshing} onChange={e=>update(r,{selected:e.target.checked,confirmed:false})}/> Selecionar fato novo</label>
  {c?.selected&&<><label className="block text-xs">Categoria<select className="w-full rounded border bg-background p-1" value={c.category} disabled={busy||refreshing||cats===null} onChange={e=>update(r,{category:e.target.value})}><option value="">Selecione</option><option value="none">Sem categoria — revisar depois</option>{cats?.filter(k=>k.is_active&&(k.type===r.fact.type||k.type==='ambos')).map(k=><option key={k.id} value={k.id}>{k.name}</option>)}</select></label>
