@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'drizzle/migrations/0055_fin_salary_prior_eligibility.sql'
+      - 'drizzle/migrations/0092_fin_salary_closing_link_uniqueness.sql'
       - 'supabase/tests/salary_cycle_eligibility_disposable.sql'
       - '.github/workflows/salary-cycle-eligibility.yml'
 permissions:
