@@ -188,6 +188,7 @@ END $$;
 \ir fin_mc_e02_family_consent.fixture.sql
 \ir fin_mc_e02_global_admin.fixture.sql
 \ir fin_mc_e02_composite_settlement.fixture.sql
+\ir fin_mc_e02_personal_pdf.fixture.sql
 \echo FIN-MC representative integrated test passed
 \if :{?FIN_MC_CONCURRENCY}
 COMMIT;

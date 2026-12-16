@@ -4,6 +4,9 @@ export function parseCardPreview(text:string):CardReview[]{
  if((text.match(/<CCSTMTRS\b/gi)||[]).length!==1||/<STMTRS\b/i.test(text)||!/<CURDEF>\s*BRL(?:\s|<|$)/i.test(text))throw Error('Selecione um único extrato OFX de cartão em BRL.');
  const rows=parseOfxRows(text);
  if(!rows.length||rows.length>300||new Set(rows.map(r=>r.fact.external_id)).size!==rows.length||!Number.isSafeInteger(rows.reduce((a,r)=>a+r.cents,0)))throw Error('Lote de cartão inválido ou identidades repetidas.');
+ return classifyCardRows(rows);
+}
+export function classifyCardRows(rows:readonly BankReview[]):CardReview[]{
  return rows.map(r=>{const d=r.fact.description.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();const payment=/\b(?:pagamento|pagto|pgto|quitacao)\b/.test(d);const review=/\b(?:estorno|reembolso|credito|ajuste|transferencia|resgate)\b/.test(d);return {...r,kind:payment?'payment':r.fact.type==='receber'?'credit':review?'review':'purchase'};});
 }
 export function cardPurchasePayload(rows:readonly CardReview[],due:string,categories:Readonly<Record<string,string>>):BankFact[]{
