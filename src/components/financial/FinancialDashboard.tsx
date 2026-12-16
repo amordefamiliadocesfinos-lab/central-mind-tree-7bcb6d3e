@@ -461,10 +461,14 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       </div>}
 
       </section>
-      <details className="rounded-lg border bg-card">
-        <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Análises completas, marketplace e saldos por conta</summary>
-        <div className="space-y-3 border-t p-3">
-          <StrategicPositionPanel refreshToken={entries}/>
+      <div className="space-y-2" aria-label="Análises gerenciais por finalidade">
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Posição estratégica</summary>
+          <div className="border-t p-3"><StrategicPositionPanel refreshToken={entries}/></div>
+        </details>
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Marketplace e classificação</summary>
+          <div className="space-y-3 border-t p-3">
       <div className="grid gap-2 grid-cols-3">
         <SummaryCard title="Marketplace bruto conciliado" value={settlementTotals.gross} icon={<TrendingUp />} />
         <SummaryCard title="Taxas de marketplace" value={settlementTotals.fees} icon={<TrendingDown />} variant="danger" />
@@ -476,12 +480,26 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
 
       </>}
       {entriesUnavailable&&<p role="status" className="text-sm text-muted-foreground">Indicadores de obrigações indisponíveis enquanto a leitura não é confirmada.</p>}
+          </div>
+        </details>
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Análises estratégicas e evidências</summary>
+          <div className="space-y-3 border-t p-3">
       <StrategicAnalysisPanel cash={cash}/>
       <IndustrialEvidencePanel/>
       <StructuralEvidencePanel filters={props.filters ?? hook.filters}/>
       <EconomicCoveragePanel/>
+          </div>
+        </details>
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Caixa realizado — detalhamento</summary>
+          <div className="border-t p-3">
       {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
-
+          </div>
+        </details>
+        <details className="rounded-lg border bg-card">
+          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Saldos registrados por conta</summary>
+          <div className="border-t p-3">
       <Card>
         <CardHeader className="p-3 pb-1.5">
           <CardTitle className="flex items-center gap-2 text-sm">
@@ -516,8 +534,9 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
           )}
         </CardContent>
       </Card>
-        </div>
-      </details>
+          </div>
+        </details>
+      </div>
     </div>
   );
 
