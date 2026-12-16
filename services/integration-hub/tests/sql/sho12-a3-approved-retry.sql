@@ -125,7 +125,7 @@ BEGIN
  OR NOT EXISTS(SELECT FROM public.shopee_shipping_arrangement_recovery_approvals WHERE original_attempt_id=orig AND consumed AND consumed_at IS NOT NULL)
  OR (SELECT count(*) FROM public.shopee_shipping_arrangement_attempts WHERE channel_account_id=a AND order_sn=sn)<>2
  THEN RAISE EXCEPTION 'history or approval not preserved'; END IF;
- IF dedup AND NOT EXISTS(SELECT FROM public.marketplace_raw_snapshots WHERE id=canonical_raw AND observed_at<clock_timestamp()-interval '1 hour' AND payload->>'request_id' IS NULL) THEN RAISE EXCEPTION 'canonical raw renewed'; END IF;
+ IF dedup AND NOT EXISTS(SELECT FROM public.marketplace_raw_snapshots z WHERE z.id=canonical_raw AND z.observed_at<clock_timestamp()-interval '1 hour' AND z.payload->>'request_id' IS NULL) THEN RAISE EXCEPTION 'canonical raw renewed'; END IF;
  IF has_function_privilege('anon','shopee_engine_private.d11_ready_retry_original(uuid,text,integer,uuid,timestamptz)','EXECUTE')
  OR has_function_privilege('authenticated','shopee_engine_private.d11_ready_retry_original(uuid,text,integer,uuid,timestamptz)','EXECUTE') THEN RAISE EXCEPTION 'retry exposed'; END IF;
 END $retry$;
