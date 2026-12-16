@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+// Structural regression guard for the duplicate sibling key observed during context switches.
+// The authenticated browser switching sequence remains a separate acceptance test.
+const source=readFileSync(new URL('../../components/financial/PersonalFinancialCard.tsx',import.meta.url),'utf8');
+test('import and catalog have distinct context-scoped React keys',()=>{
+ assert.equal((source.match(/<PersonalBankImport\b/g)||[]).length,1);
+ assert.equal((source.match(/<PersonalCatalogForm\b/g)||[]).length,1);
+ assert.ok(source.includes("<PersonalBankImport key={'bank-import:'+selected}"));
+ assert.ok(source.includes("<PersonalCatalogForm key={'catalog:'+selected}"));
+ assert.ok(!source.includes('key={selected}'));
+});
+test('context position and forms require an explicit authorized context',()=>{
+ assert.ok(source.includes('Boolean(selected&&contexts?.some(c=>c.id===selected))'));
+ assert.ok(source.includes('selectedAuthorized&&result?.contextId===selected?result.position:null'));
+ assert.ok(source.includes('{visible&&!error&&<PersonalBankImport'));
+ assert.ok(source.includes('{selectedAuthorized&&<PersonalCatalogForm'));
+});
