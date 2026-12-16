@@ -20,6 +20,7 @@ on:
       - 'drizzle/migrations/0084_fin_mc_global_admin.sql'
       - 'drizzle/migrations/0088_fin_mc_composite_settlement.sql'
       - 'drizzle/migrations/0089_fin_mc_personal_pdf.sql'
+      - 'drizzle/migrations/0091_fin_mc_personal_classification.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_GLOBAL_ADMIN_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_COMPOSITE_SETTLEMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_FAMILY_CONSENT_NAO_APLICAR.sql'
@@ -30,6 +31,7 @@ on:
       - 'docs/architecture/proposals/FIN_MC_E01_*_SCOPE_NAO_APLICAR.sql'
       - 'supabase/tests/fin_mc_e01_*.sql'
       - 'supabase/tests/fin_mc_e02_*.sql'
+      - 'supabase/tests/fin_mc_e03_*.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_PERSONAL_CATALOG_NAO_APLICAR.sql'
       - 'src/lib/financial/personalCatalogApi.ts'
       - 'src/lib/financial/personalCatalogRpc*.ts'
@@ -40,6 +42,7 @@ on:
       - 'src/lib/financial/personalPdfPreview*.ts'
       - 'src/lib/financial/personalPeriodFlow*.ts'
       - 'src/lib/financial/personalObligations*.ts'
+      - 'src/lib/financial/personalClassification*.ts'
       - 'src/components/financial/PersonalObligations.tsx'
       - 'src/components/financial/PersonalPeriodFlow.tsx'
       - 'src/lib/financial/readPersonalPdf.ts'
@@ -102,7 +105,7 @@ jobs:
       - run: node scripts/fin-mc/audit-consumers.mjs
       - run: node scripts/fin-mc/check-mcp-manifest.mjs
       - run: node --test tests/performance/deferred-routes.test.mjs
-      - run: node --experimental-strip-types --test src/lib/financial/personalCatalogRpc.test.ts src/lib/financial/contextPosition.test.ts src/lib/financial/personalContextCatalog.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/personalBankImport.test.ts src/lib/financial/personalBankReconcile.test.ts src/lib/financial/personalContextUi.test.ts src/lib/financial/personalCardImport.test.ts src/lib/financial/personalComposite.test.ts src/lib/financial/personalPdfPreview.test.ts src/lib/financial/personalPeriodFlow.test.ts src/lib/financial/personalObligations.test.ts
+      - run: node --experimental-strip-types --test src/lib/financial/personalCatalogRpc.test.ts src/lib/financial/contextPosition.test.ts src/lib/financial/personalContextCatalog.test.ts src/lib/financial/strategicPosition.test.ts src/lib/financial/cashProjection.test.ts src/lib/financial/personalBankImport.test.ts src/lib/financial/personalBankReconcile.test.ts src/lib/financial/personalContextUi.test.ts src/lib/financial/personalCardImport.test.ts src/lib/financial/personalComposite.test.ts src/lib/financial/personalPdfPreview.test.ts src/lib/financial/personalPeriodFlow.test.ts src/lib/financial/personalObligations.test.ts src/lib/financial/personalClassification.test.ts
       - run: npm run build
       - name: Capture candidate MCP generated diff
         run: git diff -- supabase/functions/mcp/index.ts .lovable/mcp/manifest.json
