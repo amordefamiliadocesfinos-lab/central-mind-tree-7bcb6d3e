@@ -14,8 +14,10 @@ CREATE TABLE financial_accounts(id uuid PRIMARY KEY,type text,name text);
 CREATE TABLE financial_entries(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),type text,description text,value numeric,value_paid numeric,due_date date,category_id uuid,contact_id uuid,notes text,issue_date date,competence_date date,lifecycle_status text,account_id uuid,import_transaction_date date,value_supplier_credit numeric DEFAULT 0,payment_date date);
 CREATE TABLE financial_movements(entry_id uuid,account_id uuid,value numeric,movement_date date);
 CREATE TABLE production_closing_financial_entries(closing_id uuid,employee_name text,financial_entry_id uuid UNIQUE);
+CREATE UNIQUE INDEX uq_production_closing_financial_employee ON public.production_closing_financial_entries (closing_id, lower(btrim(employee_name)));
 CREATE FUNCTION validate_production_closing_integrity(uuid) RETURNS jsonb LANGUAGE sql AS $$SELECT '{"valid":true}'::jsonb$$;
 \ir ../../drizzle/migrations/0049_fin_integrated_salary_closing.sql
+\ir ../../drizzle/migrations/0092_fin_salary_closing_link_uniqueness.sql
 INSERT INTO contacts VALUES('10000000-0000-0000-0000-000000000001','Fixo',true),('10000000-0000-0000-0000-000000000002','Produção',true);
 INSERT INTO financial_salary_terms VALUES('10000000-0000-0000-0000-000000000001',1,'fixed',3000,NULL),('10000000-0000-0000-0000-000000000002',1,'production',NULL,NULL);
 INSERT INTO production_salary_contact_links VALUES('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001'),('20000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000002');
@@ -38,6 +40,19 @@ BEGIN
  result:=integrated_salary_closing(cid,'2020-12-15',first,ids,p);
  IF NOT (result->>'confirmed')::boolean OR result->>'status'<>'parcialmente_pago' OR (SELECT count(*) FROM financial_entries)<>4 OR (SELECT sum(value) FROM financial_entries)<>1600 OR (SELECT count(*) FROM financial_movements)<>1 OR (SELECT total_value FROM production_closings WHERE id=cid)<>110 THEN RAISE EXCEPTION 'confirmation %',result; END IF;
  IF NOT (integrated_salary_closing(cid,'2020-12-15',first,ids,p)->>'already_confirmed')::boolean OR (SELECT count(*) FROM financial_entries)<>4 THEN RAISE EXCEPTION 'duplicate'; END IF;
+ IF (SELECT count(*) FROM production_closing_financial_entries WHERE closing_id=cid)<>4 OR (SELECT count(*) FROM production_closing_financial_entries WHERE closing_id=cid AND employee_name='Fixo')<>3 THEN RAISE EXCEPTION 'integrated links missing'; END IF;
+ BEGIN
+  INSERT INTO production_closing_financial_entries(closing_id,employee_name,financial_entry_id,salary_attribution_kind,salary_attributed_value) VALUES(cid,' FIXO ',gen_random_uuid(),'balance',1);
+  RAISE EXCEPTION 'duplicate balance accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO production_closing_financial_entries(closing_id,employee_name,financial_entry_id,salary_attribution_kind,salary_attributed_value) VALUES(cid,' FIXO ',gen_random_uuid(),NULL,NULL);
+  RAISE EXCEPTION 'legacy collision accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
+ BEGIN
+  INSERT INTO production_closing_financial_entries(closing_id,employee_name,financial_entry_id,salary_attribution_kind,salary_attributed_value) VALUES(cid,'Outro',ids[1],'card',1);
+  RAISE EXCEPTION 'advance reuse accepted';
+ EXCEPTION WHEN unique_violation THEN NULL; END;
  IF (SELECT value_paid FROM financial_entries WHERE id=ids[1])<>0 THEN RAISE EXCEPTION 'card invoice changed'; END IF;
  BEGIN UPDATE financial_entries SET value=300 WHERE id=ids[1]; RAISE EXCEPTION 'prior altered'; EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'salary_attribution_principal_or_identity_locked' THEN RAISE; END IF; END;
  UPDATE financial_entries SET value_paid=value WHERE id IN (SELECT financial_entry_id FROM production_closing_financial_entries WHERE salary_attribution_kind='balance');
