@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openPurchaseEvidence, purchaseEvidenceDateState, type PurchaseEvidence } from './purchaseEvidence.ts';
+import { openPurchaseEvidence, pendingPurchaseQuantity, purchaseEvidenceDateState, type PurchaseEvidence } from './purchaseEvidence.ts';
 import { acquisitionReference } from '../financial/industrialEvidence.ts';
 
 const base: PurchaseEvidence = {
@@ -34,4 +34,16 @@ test('do not invent a next shipment or collapse distinct open orders', () => {
   assert.deepEqual(openPurchaseEvidence([undated, old, base], 'aurea', null, 'g', cutoff).map(x => x.id), ['item-72', 'old', 'undated']);
   assert.equal(purchaseEvidenceDateState(old.order.expected_at, '2026-12-16'), 'previsao_vencida');
   assert.equal(purchaseEvidenceDateState(null, '2026-12-16'), 'sem_previsao');
+});
+
+test('pending is commercial quantity minus confirmed receipts for the exact item, not stock', () => {
+  assert.equal(pendingPurchaseQuantity(base), null);
+  const partial: PurchaseEvidence = { ...base, order: { ...base.order!, status: 'parcialmente_recebido', receipts: [
+    { status: 'confirmed', items: [{ purchase_order_item_id: base.id, received_purchase_qty: 10 }, { purchase_order_item_id: 'other', received_purchase_qty: 99 }] },
+    { status: 'draft', items: [{ purchase_order_item_id: base.id, received_purchase_qty: 5 }] },
+  ] } };
+  assert.equal(pendingPurchaseQuantity(partial), 5);
+  assert.equal(pendingPurchaseQuantity({ ...partial, ordered_purchase_qty: 10 }), 0);
+  assert.equal(pendingPurchaseQuantity({ ...partial, order: { ...partial.order!, receipts: [{ status: 'confirmed' }] } }), null);
+  assert.equal(pendingPurchaseQuantity({ ...base, order: { ...base.order!, receipts: [] } }), 15);
 });
