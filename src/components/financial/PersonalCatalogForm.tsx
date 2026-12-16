@@ -49,7 +49,7 @@ export function PersonalCatalogForm({contextId,onChanged}:{contextId:string;onCh
  }
  return <section className="mt-4 space-y-3 border-t pt-4">
   <h3 className="font-medium">Cadastros pessoais</h3>
-  <p className="text-xs text-muted-foreground">Somente o titular pode cadastrar. Nenhuma concessão ao agente é criada. Não informe senhas, números completos de cartão ou códigos de segurança.</p>
+  <p className="text-xs text-muted-foreground">O titular ou o administrador financeiro autorizado pode cadastrar. Nenhuma concessão ao agente é criada. Não informe senhas, números completos de cartão ou códigos de segurança.</p>
   <form className="space-y-3" onSubmit={submit}>
    <fieldset disabled={busy} className="space-y-3">
     <Label>Cadastro<select className="mt-1 block w-full rounded border bg-background p-2" value={kind} onChange={e=>{const k=e.target.value as 'account'|'category';setKind(k);setType(k==='account'?'banco':'pagar');}}><option value="account">Conta, caixa ou cartão</option><option value="category">Categoria</option></select></Label>
