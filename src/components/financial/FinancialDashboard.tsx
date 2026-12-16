@@ -151,15 +151,7 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
     });
   }, [entries, search, typeFilter]);
 
-  const activeEntries = useMemo(() => {
-    if (selected.size === 0) return filteredList;
-    return filteredList.filter((e) => selected.has(e.id));
-  }, [filteredList, selected]);
-
-  const getValue = (e: CashMovementRow) => {
-    return Number(e.value);
-  };
-
+  const getValue = (e: CashMovementRow) => Number(e.value);
   const groupKey = (e: CashMovementRow & {entry: NonNullable<CashMovementRow['entry']>}): string => {
     switch (groupBy) {
       case 'category': return e.entry.category?.name || 'Sem categoria';
@@ -171,37 +163,53 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
       case 'status': return getEntryStatus(e.entry as FinancialEntry);
     }
   };
-
-  const chartData = useMemo(() => {
+  const aggregate = (rows: typeof filteredList) => {
     const map = new Map<string, { name: string; value: number; count: number }>();
-    for (const e of activeEntries) {
-      const key = groupKey(e);
-      const cur = map.get(key) || { name: key, value: 0, count: 0 };
-      cur.value += getValue(e);
-      cur.count += 1;
-      map.set(key, cur);
+    for (const row of rows) {
+      const name = groupKey(row);
+      const current = map.get(name) || { name, value: 0, count: 0 };
+      current.value += getValue(row);
+      current.count++;
+      map.set(name, current);
     }
     return Array.from(map.values()).sort((a, b) => b.value - a.value);
-  }, [activeEntries, groupBy, valueMode]);
+  };
 
-  const totalValue = chartData.reduce((s, d) => s + d.value, 0);
-  const displayLimit = topLimit === 'all' ? chartData.length : Number(topLimit);
-  const hiddenGroups = chartData.slice(displayLimit);
-  const chartVisible = hiddenGroups.length ? [
-    ...chartData.slice(0, displayLimit),
-    { name: 'Outros (agrupados)', count: hiddenGroups.reduce((sum, g) => sum + g.count, 0),
-      value: hiddenGroups.reduce((sum, g) => sum + g.value, 0) }
-  ] : chartData;
-  const groupName = (e: CashMovementRow & {entry: NonNullable<CashMovementRow['entry']>}) => groupKey(e);
-  const drilldown = filteredList.filter(e => selectedGroup === null
+  // Universo da consulta: busca + tipo + período da fonte de caixa realizado.
+  // Nunca usar seleção parcial para descobrir quais grupos pertencem a "Outros".
+  const consultationTotal = filteredList.reduce((sum, row) => sum + getValue(row), 0);
+  const consultationGroups = aggregate(filteredList);
+  const displayLimit = topLimit === 'all' ? consultationGroups.length : Number(topLimit);
+  const hiddenGroupNames = new Set(consultationGroups.slice(displayLimit).map(group => group.name));
+
+  // Grupo é um subconjunto da consulta; marcar checkbox é um terceiro recorte.
+  const drilldown = filteredList.filter(row => selectedGroup === null
     || (selectedGroup === '__others__'
-      ? hiddenGroups.some(g => g.name === groupName(e))
-      : groupName(e) === selectedGroup));
-  const drilldownValue = drilldown.reduce((sum, e) => sum + getValue(e), 0);
+      ? hiddenGroupNames.has(groupKey(row))
+      : groupKey(row) === selectedGroup));
+  const groupTotal = drilldown.reduce((sum, row) => sum + getValue(row), 0);
+  const selectedInGroup = drilldown.filter(row => selected.has(row.id));
+  const selectionTotal = selectedInGroup.reduce((sum, row) => sum + getValue(row), 0);
+  const hasSelection = selectedInGroup.length > 0;
+
+  // Gráfico e ranking usam EXATAMENTE o mesmo recorte em cada estado.
+  const chartEntries = hasSelection ? selectedInGroup : drilldown;
+  const chartData = aggregate(chartEntries);
+  const totalValue = chartData.reduce((sum, group) => sum + group.value, 0);
+  const needsOtherGroup = selectedGroup === null && !hasSelection && chartData.length > displayLimit;
+  const visibleGroups = needsOtherGroup ? chartData.slice(0, displayLimit) : chartData;
+  const otherGroups = needsOtherGroup ? chartData.slice(displayLimit) : [];
+  const chartVisible = otherGroups.length ? [
+    ...visibleGroups,
+    { name: 'Outros (agrupados)', count: otherGroups.reduce((sum, group) => sum + group.count, 0),
+      value: otherGroups.reduce((sum, group) => sum + group.value, 0) }
+  ] : visibleGroups;
+
   const selectBar = (name: string) => {
     if (!name) return;
     const key = name === 'Outros (agrupados)' ? '__others__' : name;
     setSelectedGroup(previous => previous === key ? null : key);
+    setSelected(new Set());
   };
 
   const toggle = (id: string) => {
@@ -233,9 +241,9 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
           </CardTitle>
           <div className="flex items-center gap-2">
             <Badge variant="secondary" className="text-[10px] h-5">
-              {selected.size > 0 ? `${selected.size} selecionadas` : `${filteredList.length} movimentos`}
+              {filteredList.length} movimentos na consulta
             </Badge>
-            <span className="text-xs font-semibold">{formatCurrency(totalValue)}</span>
+            <span className="text-xs font-semibold" title="Soma de entradas e saídas efetivadas no recorte; inclui transferências internas">Volume bruto movimentado: {formatCurrency(consultationTotal)}</span>
           </div>
         </div>
       </CardHeader>
@@ -301,6 +309,23 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             <SelectContent><SelectItem value="10">Top 10</SelectItem><SelectItem value="20">Top 20</SelectItem><SelectItem value="all">Todos</SelectItem></SelectContent>
           </Select>
         </div>
+        <div className="grid gap-2 sm:grid-cols-3" aria-label="Totais por recorte da análise">
+          <div className="rounded-lg border bg-[#f5f9ff] p-3" title="Soma de todos os movimentos efetivados no período, busca e tipo consultados. Inclui transferências internas.">
+            <p className="text-xs text-muted-foreground">Total da consulta · {filteredList.length} movimentos</p>
+            <strong className="text-sm tabular-nums">{formatCurrency(consultationTotal)}</strong>
+          </div>
+          <div className="rounded-lg border bg-[#f5f9ff] p-3" title="Soma dos movimentos do grupo escolhido no gráfico; quando não há grupo ativo, coincide com a consulta.">
+            <p className="text-xs text-muted-foreground">Total do grupo · {drilldown.length} movimentos</p>
+            <strong className="text-sm tabular-nums">{formatCurrency(groupTotal)}</strong>
+            <p className="truncate text-[11px] text-muted-foreground" title={selectedGroup === '__others__' ? 'Outros (agrupados)' : selectedGroup || 'Todos os grupos'}>{selectedGroup === '__others__' ? 'Outros (agrupados)' : selectedGroup || 'Todos os grupos'}</p>
+          </div>
+          <div className="rounded-lg border bg-[#f5f9ff] p-3" title="Soma apenas dos movimentos marcados na lista, dentro do grupo atual. Não altera lançamentos.">
+            <p className="text-xs text-muted-foreground">Total selecionado · {selectedInGroup.length} movimentos</p>
+            <strong className="text-sm tabular-nums">{formatCurrency(selectionTotal)}</strong>
+            <p className="text-[11px] text-muted-foreground">{hasSelection ? 'Gráfico e ranking exibem a seleção' : 'Nenhum movimento marcado'}</p>
+          </div>
+        </div>
+        <p className="text-[11px] text-muted-foreground">Os três valores representam recortes diferentes. Volume bruto de caixa realizado inclui transferências internas; não é lucro, receita líquida nem saldo disponível.</p>
         <div className="grid gap-2 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {/* Chart */}
           <div className="min-w-0 rounded-lg border bg-muted/20 p-2" style={{height: Math.min(880, Math.max(275, chartVisible.length * 38 + 70))}}>
@@ -356,7 +381,8 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             <div className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
               <div className="min-w-0">
                 <strong className="block truncate text-xs">{selectedGroup === null ? 'Todos os movimentos' : selectedGroup === '__others__' ? 'Outros (agrupados)' : selectedGroup}</strong>
-                <small className="text-[10px] text-muted-foreground">{drilldown.length} movimento(s) · {formatCurrency(drilldownValue)}</small>
+                <small className="text-[10px] text-muted-foreground">Grupo: {drilldown.length} movimento(s) · {formatCurrency(groupTotal)}</small>
+                {hasSelection && <small className="block text-[10px] font-semibold text-[#174ea6]">Selecionados: {selectedInGroup.length} movimento(s) · {formatCurrency(selectionTotal)} — gráfico e ranking</small>}
               </div>
               {selectedGroup !== null && <Button size="sm" variant="outline" onClick={() => setSelectedGroup(null)}>Limpar grupo</Button>}
             </div>
@@ -387,7 +413,7 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                         <Checkbox checked={isSel} onCheckedChange={() => toggle(e.id)} />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium truncate">{e.entry.description}</span>
+                            <span className="text-sm font-medium truncate" title={e.entry.description || ''}>{e.entry.description}</span>
                             <Badge variant={e.entry.type === 'receber' ? 'default' : 'destructive'} className="text-[10px] h-4">
                               {e.entry.type === 'receber' ? 'R' : 'P'}
                             </Badge>
@@ -416,7 +442,7 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
         {/* Tabela detalhada permanece acessível, mas fechada por padrão */}
         {chartData.length > 0 && (
           <details className="rounded-lg border">
-            <summary className="cursor-pointer p-3 text-xs font-semibold text-[#174ea6]">Ranking e detalhes por grupo · {chartData.length} grupos</summary>
+            <summary className="cursor-pointer p-3 text-xs font-semibold text-[#174ea6]">Ranking do {hasSelection ? 'recorte selecionado' : selectedGroup !== null ? 'grupo ativo' : 'total da consulta'} · {chartData.length} grupos · {formatCurrency(totalValue)}</summary>
             <div className="max-h-[250px] overflow-y-auto border-t">
             <div className="sticky top-0 grid grid-cols-[1fr_auto_auto_auto] gap-2 border-b bg-muted/60 backdrop-blur p-1.5 text-[10px] font-semibold text-muted-foreground">
               <span>Grupo</span>
@@ -426,11 +452,11 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             </div>
 
             <div className="divide-y">
-              {chartData.filter(d => selectedGroup === null || (selectedGroup === '__others__' ? hiddenGroups.some(g => g.name === d.name) : d.name === selectedGroup)).map((d, i) => (
+              {chartData.map((d, i) => (
                 <button type="button" onClick={() => selectBar(d.name)} key={d.name} className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-2 p-2 text-left text-sm items-center hover:bg-muted/40">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="h-3 w-3 rounded-sm shrink-0" style={{ background: PALETTE[i % PALETTE.length] }} />
-                    <span className="truncate">{d.name}</span>
+                    <span className="truncate" title={d.name}>{d.name}</span>
                   </div>
                   <span className="text-right text-xs text-muted-foreground">{d.count}</span>
                   <span className="text-right font-semibold">{formatCurrency(d.value)}</span>
