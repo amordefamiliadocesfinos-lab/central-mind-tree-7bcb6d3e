@@ -1,18 +1,17 @@
 import { useState, useEffect } from 'react';
-import { useProductCosts, ProductProcess, ProductOptionalCost, ProductCostBreakdown } from '@/hooks/useProductCosts';
-import { useProcesses, Process } from '@/hooks/useProcesses';
-import { useBOM } from '@/hooks/useBOM';
+import { useProductCosts, type ProductOptionalCost } from '@/hooks/useProductCosts';
+import { ProductCostMarginIntelligenceContent } from './ProductCostMarginIntelligenceDialog';
+import { useProcesses } from '@/hooks/useProcesses';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { Card, CardContent } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Plus, Cog, Package, DollarSign, Trash2, RefreshCw } from 'lucide-react';
-import { formatCurrency, formatNumber } from '@/lib/utils';
+import { Plus, DollarSign, Trash2, RefreshCw } from 'lucide-react';
+import { formatCurrency } from '@/lib/utils';
 
 interface ProductCostEditorProps {
   productId: string;
@@ -32,7 +31,6 @@ export function ProductCostEditor({
   const { 
     productProcesses,
     optionalCosts,
-    loading,
     fetchProductProcesses,
     addProductProcess,
     updateProductProcess,
@@ -41,13 +39,9 @@ export function ProductCostEditor({
     addOptionalCost,
     updateOptionalCost,
     deleteOptionalCost,
-    calculateProductCost,
-    syncProductCost,
   } = useProductCosts();
   const { activeProcesses } = useProcesses();
-  const { fetchComponentsForProduct, components } = useBOM();
-
-  const [costBreakdown, setCostBreakdown] = useState<ProductCostBreakdown | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
   const [showAddProcess, setShowAddProcess] = useState(false);
   const [showAddOptional, setShowAddOptional] = useState(false);
   const [newProcess, setNewProcess] = useState({ process_id: '', cost_per_unit: 0 });
@@ -57,54 +51,46 @@ export function ProductCostEditor({
     if (open && productId) {
       fetchProductProcesses(productId);
       fetchOptionalCosts(productId);
-      fetchComponentsForProduct(productId);
-      loadCostBreakdown();
-    }
-  }, [open, productId, fetchProductProcesses, fetchOptionalCosts, fetchComponentsForProduct]);
 
-  const loadCostBreakdown = async () => {
-    const breakdown = await calculateProductCost(productId);
-    setCostBreakdown(breakdown);
+    }
+  }, [open, productId, fetchProductProcesses, fetchOptionalCosts]);
+
+  const refreshReferences = () => setRefreshToken(previous => previous + 1);
+  const afterCostEdit = () => {
+    refreshReferences();
+    onCostUpdated?.();
   };
 
   const handleAddProcess = async () => {
     if (!newProcess.process_id) return;
-    await addProductProcess(productId, newProcess.process_id, newProcess.cost_per_unit);
+    if (!await addProductProcess(productId, newProcess.process_id, newProcess.cost_per_unit)) return;
     setShowAddProcess(false);
     setNewProcess({ process_id: '', cost_per_unit: 0 });
-    loadCostBreakdown();
+    afterCostEdit();
   };
 
   const handleRemoveProcess = async (id: string) => {
     if (confirm('Remover este processo?')) {
-      await removeProductProcess(id);
-      loadCostBreakdown();
+      if (await removeProductProcess(id)) afterCostEdit();
     }
   };
 
   const handleAddOptional = async () => {
     if (!newOptional.name.trim()) return;
-    await addOptionalCost(productId, newOptional.name, newOptional.cost_per_unit);
+    if (!await addOptionalCost(productId, newOptional.name, newOptional.cost_per_unit)) return;
     setShowAddOptional(false);
     setNewOptional({ name: '', cost_per_unit: 0 });
-    loadCostBreakdown();
+    afterCostEdit();
   };
 
   const handleToggleOptional = async (cost: ProductOptionalCost) => {
-    await updateOptionalCost(cost.id, { is_active: !cost.is_active });
-    loadCostBreakdown();
+    if (await updateOptionalCost(cost.id, { is_active: !cost.is_active })) afterCostEdit();
   };
 
   const handleDeleteOptional = async (id: string) => {
     if (confirm('Excluir este custo opcional?')) {
-      await deleteOptionalCost(id);
-      loadCostBreakdown();
+      if (await deleteOptionalCost(id)) afterCostEdit();
     }
-  };
-
-  const handleSyncCost = async () => {
-    await syncProductCost(productId);
-    onCostUpdated?.();
   };
 
   // Filter out already linked processes
@@ -114,7 +100,7 @@ export function ProductCostEditor({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-5xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <DollarSign className="h-5 w-5" />
@@ -122,78 +108,23 @@ export function ProductCostEditor({
           </DialogTitle>
         </DialogHeader>
 
-        {/* Cost Summary */}
-        {costBreakdown && (
-          <Card className="bg-muted/50">
-            <CardContent className="pt-4">
-              <div className="grid grid-cols-2 gap-3 mb-3">
-                <div className="text-center p-2 bg-background rounded-md">
-                  <p className="text-xs text-muted-foreground mb-1">Materiais</p>
-                  <p className="text-sm font-bold truncate" title={formatCurrency(costBreakdown.materials)}>
-                    {formatCurrency(costBreakdown.materials)}
-                  </p>
-                </div>
-                <div className="text-center p-2 bg-background rounded-md">
-                  <p className="text-xs text-muted-foreground mb-1">Processos</p>
-                  <p className="text-sm font-bold truncate" title={formatCurrency(costBreakdown.processes)}>
-                    {formatCurrency(costBreakdown.processes)}
-                  </p>
-                </div>
-                <div className="text-center p-2 bg-background rounded-md">
-                  <p className="text-xs text-muted-foreground mb-1">Opcionais</p>
-                  <p className="text-sm font-bold truncate" title={formatCurrency(costBreakdown.optionals)}>
-                    {formatCurrency(costBreakdown.optionals)}
-                  </p>
-                </div>
-                <div className="text-center p-2 bg-primary/10 rounded-md border border-primary/20">
-                  <p className="text-xs text-muted-foreground mb-1">Total</p>
-                  <p className="text-sm font-bold text-primary truncate" title={formatCurrency(costBreakdown.total)}>
-                    {formatCurrency(costBreakdown.total)}
-                  </p>
-                </div>
-              </div>
-              <Button 
-                variant="outline" 
-                size="sm" 
-                className="w-full"
-                onClick={handleSyncCost}
-              >
-                <RefreshCw className="h-4 w-4 mr-2" />
-                Sincronizar Custo do Produto
-              </Button>
-            </CardContent>
-          </Card>
-        )}
-
-        <Tabs defaultValue="processes" className="w-full">
+        <Tabs defaultValue="materials" className="w-full">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="materials">Materiais</TabsTrigger>
             <TabsTrigger value="processes">Processos</TabsTrigger>
             <TabsTrigger value="optionals">Opcionais</TabsTrigger>
           </TabsList>
 
-          {/* Materials Tab (BOM - Read Only) */}
+          {/* Same reference view as the product card; never writes products.cost. */}
           <TabsContent value="materials" className="space-y-2">
+            <Button variant="outline" size="sm" className="w-full" onClick={refreshReferences}>
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Atualizar referências de custo
+            </Button>
             <p className="text-xs text-muted-foreground">
-              Componentes da BOM (gerenciar na aba Componentes do produto)
+              Materiais vêm da composição e das compras; gerencie a composição na aba Componentes. Os processos e opcionais continuam editáveis nas abas ao lado.
             </p>
-            {components.length === 0 ? (
-              <p className="text-muted-foreground text-center py-4">Sem componentes</p>
-            ) : (
-              components.map((comp) => (
-                <Card key={comp.id}>
-                  <CardContent className="p-3 flex justify-between items-center">
-                    <div>
-                      <p className="font-medium">{comp.component?.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatNumber(comp.qty_per_unit)} {comp.component?.unit}
-                      </p>
-                    </div>
-                    <Badge variant="secondary">BOM</Badge>
-                  </CardContent>
-                </Card>
-              ))
-            )}
+            <ProductCostMarginIntelligenceContent productId={productId} active={open} refreshToken={refreshToken} />
           </TabsContent>
 
           {/* Processes Tab */}
@@ -227,8 +158,8 @@ export function ProductCostEditor({
                         step="any"
                         className="w-28 h-8 text-right"
                         value={pp.cost_per_unit}
-                        onChange={(e) => {
-                          updateProductProcess(pp.id, parseFloat(e.target.value) || 0);
+                        onChange={async (e) => {
+                          if (await updateProductProcess(pp.id, parseFloat(e.target.value) || 0)) afterCostEdit();
                         }}
                       />
                       <Button 

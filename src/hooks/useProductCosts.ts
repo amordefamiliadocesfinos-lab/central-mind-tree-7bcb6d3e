@@ -24,13 +24,6 @@ export interface ProductOptionalCost {
   created_at: string;
 }
 
-export interface ProductCostBreakdown {
-  materials: number;
-  processes: number;
-  optionals: number;
-  total: number;
-}
-
 export function useProductCosts() {
   const [productProcesses, setProductProcesses] = useState<ProductProcess[]>([]);
   const [optionalCosts, setOptionalCosts] = useState<ProductOptionalCost[]>([]);
@@ -200,69 +193,6 @@ export function useProductCosts() {
     return true;
   }, []);
 
-  // Calculate total product cost
-  const calculateProductCost = useCallback(async (productId: string, productVariantId: string | null = null): Promise<ProductCostBreakdown> => {
-    // Get BOM cost (materials)
-    const query = supabase
-      .from('product_components')
-      .select(`
-        qty_per_unit,
-        component:products!product_components_component_id_fkey(cost),
-        variant:product_variants!product_components_variant_id_fkey(cost_override)
-      `)
-      .eq('product_id', productId);
-    const { data: components } = productVariantId
-      ? await query.eq('product_variant_id', productVariantId)
-      : await query.is('product_variant_id', null);
-
-    const materialsCost = (components || []).reduce((sum, comp: any) => {
-      const unitCost = comp.variant?.cost_override ?? comp.component?.cost ?? 0;
-      return sum + (unitCost * comp.qty_per_unit);
-    }, 0);
-
-    // Get processes cost
-    const { data: processes } = await supabase
-      .from('product_processes')
-      .select('cost_per_unit')
-      .eq('product_id', productId);
-
-    const processesCost = (processes || []).reduce((sum, p) => sum + p.cost_per_unit, 0);
-
-    // Get active optional costs
-    const { data: optionals } = await supabase
-      .from('product_optional_costs')
-      .select('cost_per_unit')
-      .eq('product_id', productId)
-      .eq('is_active', true);
-
-    const optionalsCost = (optionals || []).reduce((sum, o) => sum + o.cost_per_unit, 0);
-
-    return {
-      materials: materialsCost,
-      processes: processesCost,
-      optionals: optionalsCost,
-      total: materialsCost + processesCost + optionalsCost,
-    };
-  }, []);
-
-  // Sync product cost to products table
-  const syncProductCost = useCallback(async (productId: string) => {
-    const breakdown = await calculateProductCost(productId);
-    
-    const { error } = await supabase
-      .from('products')
-      .update({ cost: breakdown.total })
-      .eq('id', productId);
-
-    if (error) {
-      toast.error('Erro ao sincronizar custo');
-      return false;
-    }
-
-    toast.success('Custo do produto atualizado');
-    return true;
-  }, [calculateProductCost]);
-
   return {
     productProcesses,
     optionalCosts,
@@ -275,7 +205,5 @@ export function useProductCosts() {
     addOptionalCost,
     updateOptionalCost,
     deleteOptionalCost,
-    calculateProductCost,
-    syncProductCost,
   };
 }

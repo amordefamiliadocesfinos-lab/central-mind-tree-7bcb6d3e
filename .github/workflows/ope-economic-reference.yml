@@ -7,6 +7,8 @@ on:
       - 'src/lib/financial/industrialEvidence*'
       - 'src/components/operations/ProductCostMarginIntelligenceDialog.tsx'
       - 'src/hooks/useProductCosts.ts'
+      - 'src/components/operations/ProductCostEditor.tsx'
+      - 'tests/operations/shared-product-cost-view.test.mjs'
       - '.github/workflows/ope-economic-reference.yml'
 permissions:
   contents: read
@@ -25,5 +27,7 @@ jobs:
           node "$RUNNER_TEMP/ope-economic/economic-engine/configuration.test.js"
       - name: Verify existing financial acquisition evidence
         run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts
+      - name: Verify shared product cost view and writer boundaries
+        run: node --test tests/operations/shared-product-cost-view.test.mjs
       - name: Build application including changed economic consumers
         run: npm run build
