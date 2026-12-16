@@ -9,7 +9,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency } from '@/lib/utils';
 import { acquisitionReference } from '@/lib/financial/industrialEvidence';
-import { openPurchaseEvidence, purchaseEvidenceDateState, type PurchaseEvidence } from '@/lib/economic-engine/purchaseEvidence';
+import { StockIdentityEvidence } from './StockIdentityEvidence';
+import { openPurchaseEvidence, pendingPurchaseQuantity, purchaseEvidenceDateState, type PurchaseEvidence } from '@/lib/economic-engine/purchaseEvidence';
 
 const db = supabase as any;
 
@@ -19,6 +20,8 @@ interface Props {
   productId: string | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  inventoryContext?: boolean;
+  variantId?: string | null;
 }
 
 interface ProductRow {
@@ -117,16 +120,16 @@ function formatPercent(value: number | null) {
   return `${value.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 }
 
-export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenChange }: Props) {
+export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenChange, inventoryContext = false, variantId }: Props) {
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title="Custos e margens" className="sm:max-w-6xl" scrollable>
-      <ProductCostMarginIntelligenceContent productId={productId} active={open} />
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={inventoryContext ? "Estoque e referências de custo" : "Custos e margens"} className="sm:max-w-6xl" scrollable>
+      <ProductCostMarginIntelligenceContent productId={productId} active={open} inventoryContext={inventoryContext} variantId={variantId} />
     </ResponsiveDialog>
   );
 }
 
 // Both product card and cost editor render this same read-only reference view.
-export function ProductCostMarginIntelligenceContent({ productId, active, refreshToken = 0 }: { productId: string | null; active: boolean; refreshToken?: number }) {
+export function ProductCostMarginIntelligenceContent({ productId, active, refreshToken = 0, inventoryContext = false, variantId }: { productId: string | null; active: boolean; refreshToken?: number; inventoryContext?: boolean; variantId?: string | null }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [product, setProduct] = useState<ProductRow | null>(null);
@@ -180,7 +183,8 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
           purchase_presentation_id,purchase_unit_label,ordered_purchase_qty,presentation_snapshot,
           order:purchase_orders!purchase_order_items_purchase_order_id_fkey(
             id,status,billing_status,billed_at,internal_purchase_number,ordered_at,expected_at,supplier_contact_id,
-            supplier:contacts!purchase_orders_supplier_contact_id_fkey(name)
+            supplier:contacts!purchase_orders_supplier_contact_id_fkey(name),
+            receipts:purchase_receipts(status,items:purchase_receipt_items(purchase_order_item_id,received_purchase_qty))
           )
         `)
         .in('product_id', componentIds);
@@ -224,7 +228,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
             storedCost: positiveOrNull(product.cost),
           }];
 
-    return outputIdentities.map(identity => {
+    return outputIdentities.filter(identity => variantId === undefined || identity.variantId === variantId).map(identity => {
       if (!product.is_manufactured) {
         const variant = identity.variantId ? variants.find(row => row.id === identity.variantId) : null;
         const variantOverride = positiveOrNull(variant?.cost_override);
@@ -316,9 +320,10 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         markupPct: grossProfit !== null && calculatedCost > 0 ? (grossProfit / calculatedCost) * 100 : null,
         lines,
         directPurchaseSource: null,
+        referenceUnit: variants.find(row => row.id === identity.variantId)?.unit ?? product.unit,
       };
     });
-  }, [product, variants, bom, purchaseHistory, processCost, optionalCost]);
+  }, [product, variants, bom, purchaseHistory, processCost, optionalCost, variantId]);
 
   const cutoff = new Date().toISOString();
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cutoff));
@@ -364,6 +369,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                     </div>
                   </div>
 
+                  {inventoryContext && product && identity.referenceUnit && <StockIdentityEvidence productId={product.id} variantId={identity.variantId} unit={identity.referenceUnit} />}
                   <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
                     <Metric label="Materiais" value={identity.directPurchaseSource === 'missing' ? '—' : formatReferenceCost(identity.materials, identity.referenceUnit)} />
                     <Metric label="Processos" value={formatCurrency(identity.processes)} />
@@ -442,6 +448,7 @@ function OpenPurchaseReferences({ rows, today }: { rows: PurchaseEvidence[]; tod
       {rows.length === 0 ? <p className="text-xs text-muted-foreground">Sem pedido aberto com preço e apresentação compatíveis.</p> : rows.map(row => {
         const order = row.order!;
         const state = purchaseEvidenceDateState(order.expected_at, today);
+        const pending = pendingPurchaseQuantity(row);
         return (
           <div key={row.id} className="border-t pt-2 text-sm">
             <div className="flex flex-wrap justify-between gap-2">
@@ -449,6 +456,7 @@ function OpenPurchaseReferences({ rows, today }: { rows: PurchaseEvidence[]; tod
               <Badge variant="outline">{order.status === 'confirmado' ? 'Confirmado' : order.status === 'em_transito' ? 'Em trânsito' : 'Parcialmente recebido'}</Badge>
             </div>
             <PurchaseOrigin row={row} />
+            <p className="text-xs text-muted-foreground">Pedido: {Number(row.ordered_purchase_qty).toLocaleString('pt-BR')} {row.purchase_unit_label} · {pending === null ? 'Saldo a receber não verificável' : pending === 0 ? 'Linha integralmente recebida' : 'A receber: ' + pending.toLocaleString('pt-BR', { maximumFractionDigits: 10 }) + ' ' + row.purchase_unit_label}</p>
             <p className="text-xs text-muted-foreground">Pedido: {order.ordered_at ? new Date(order.ordered_at).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'data não informada'} · {state === 'sem_previsao' ? 'Sem previsão de entrega' : (state === 'previsao_vencida' ? 'Previsão vencida: ' : 'Previsão registrada: ') + order.expected_at?.split('-').reverse().join('/')}</p>
           </div>
         );
