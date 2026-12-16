@@ -52,7 +52,7 @@ export async function runBoundedDispatchBatch({dispatch,maxClaims=1,clock=()=>pe
  return {status:204,result:'limit_reached',attempted,dispatched};
 }
 
-export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fetchImpl=fetch,getAccessToken=metadataToken,observe=()=>{},now=Date.now,maxClaims=1}={}){
+export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fetchImpl=fetch,getAccessToken=metadataToken,observe=()=>{},now=Date.now,maxClaims=1,wakeConfig=null}={}){
  const path=role==='dispatch'?'/internal/shopee/push/dispatch':role==='worker'?'/internal/shopee/push/shadow':null;
  if(!path)throw Error('invalid_runtime_role');
  const report=(operation,result,started)=>{
@@ -70,7 +70,20 @@ export function makePrivatePushRuntime({role,enabled=false,secret,queueConfig,fe
    const shadow=makeD11PushShadow({enabled:true,readEvent:key=>rpc('event',{key}),readAdmission:key=>rpc('admission',{key})});
    const worker=makePushShadowWorker({enabled:true,claim:key=>rpc('claim',{key}),assess:shadow,finish:(key,generation,code)=>rpc('finish',{key,generation,code})});
    const deliver=makePushTaskDelivery({enabled:true,worker,readReceipt:key=>rpc('receipt',{key})});
-   execute=async value=>{const started=now();const status=await deliver(value);report('shadow',status===204?'acknowledged':status===400?'invalid_task':'retry_required',started);return status;};
+   const wake=wakeConfig?makeCloudTasksPushAdapter({...wakeConfig,enabled:true,d11Wake:true,getAccessToken,fetchImpl,timeoutMs:4000}):null;
+   execute=async value=>{
+    const started=now(),status=await deliver(value);
+    report('shadow',status===204?'acknowledged':status===400?'invalid_task':'retry_required',started);
+    if(status!==204||!wake)return status;
+    // Independent deterministic task, no commercial executor in the Shadow worker.
+    try{
+     const accepted=await wake.enqueue(value)??await wake.lookup(value.taskId);
+     if(accepted?.eventKey===value.eventKey){report('d11_wake','accepted',started);return 204;}
+     const receipt=await rpc('receipt',{key:value.eventKey});
+     if(receipt?.eventKey===value.eventKey&&['done','ignored','fallback'].includes(receipt.d11Phase)){report('d11_wake','reconciled',started);return 204;}
+    }catch{}
+    report('d11_wake','retry_required',started);return 503;
+   };
   }
  }
  let busy=false;

@@ -12,9 +12,10 @@ const SN=/^[A-Za-z0-9]{8,100}$/;
 const HASH=/^[0-9a-f]{64}$/;
 const LEGACY=new Set(['8a8ad166-0317-4597-8be6-e43fb46b4d1b','b4027369-5abf-4ac1-ab24-862334fae892']);
 const scopeKeys=['channel_account_id','lease_id','revision'];
-export const D11_ACTIONS=Object.freeze(['shopee.d11.scope.read','shopee.d11.observation.record','shopee.d11.effect.claim','shopee.d11.reconcile.read','shopee.d11.reconcile.verify','shopee.d11.preflight.acquire','shopee.d11.preflight.finish','shopee.d11.discovery.scope','shopee.d11.discovery.finish','shopee.d11.intake.read','shopee.d11.intake.commit','shopee.d11.effect.scope','shopee.d11.effect.resolve','shopee.d11.account.select','shopee.d11.refresh.scope','shopee.d11.blocked.reserve','shopee.d11.blocked.finish']);
+export const D11_ACTIONS=Object.freeze(['shopee.d11.scope.read','shopee.d11.observation.record','shopee.d11.effect.claim','shopee.d11.reconcile.read','shopee.d11.reconcile.verify','shopee.d11.preflight.acquire','shopee.d11.preflight.finish','shopee.d11.discovery.scope','shopee.d11.discovery.finish','shopee.d11.intake.read','shopee.d11.intake.commit','shopee.d11.effect.scope','shopee.d11.effect.resolve','shopee.d11.account.select','shopee.d11.refresh.scope','shopee.d11.blocked.reserve','shopee.d11.blocked.finish','shopee.d11.push.event']);
 export function isD11BridgeActionEnabled(action,getEnv){
  return D11_ACTIONS.includes(action)&&getEnv('SHOPEE_D11_BRIDGE_ENABLED')==='true'
+  &&(action!=='shopee.d11.push.event'||getEnv('SHOPEE_D11_PUSH_ENABLED')==='true')
   &&(action!=='shopee.d11.effect.claim'||getEnv('SHOPEE_D11_EFFECT_CLAIM_ENABLED')==='true')
   &&(action!=='shopee.d11.intake.commit'||getEnv('SHOPEE_D11_INTAKE_COMMIT_ENABLED')==='true');
 }
@@ -25,6 +26,10 @@ const exact=(v,keys)=>object(v)&&Object.keys(v).length===keys.length&&keys.every
 const positive=v=>Number.isSafeInteger(v)&&v>0;
 const iso=v=>typeof v==='string'&&v.length<=40&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(v)&&Number.isFinite(Date.parse(v));
 export function validateD11Payload(p,{universalAdmission=false}={}){
+ if(object(p)&&p.action===D11_ACTIONS[17])return universalAdmission===true&&text(p.event_key,HASH)
+  &&['reserve','scope','finish_read','release_read','ack'].includes(p.operation)
+  &&exact(p,['action','event_key','operation',...(p.operation==='reserve'?[]:['lease_id']),...(p.operation==='finish_read'?['payload_hash']:[])])
+  &&(p.operation==='reserve'||id(p.lease_id))&&(p.operation!=='finish_read'||text(p.payload_hash,HASH));
  if(object(p)&&p.action===D11_ACTIONS[13])return exact(p,['action']);
  if(!object(p)||!D11_ACTIONS.includes(p.action)||!id(p.channel_account_id)||(universalAdmission!==true&&LEGACY.has(p.channel_account_id.toLowerCase())) )return false;
  if(p.action===D11_ACTIONS[5])return exact(p,['action','channel_account_id']);
@@ -62,9 +67,18 @@ export function validateD11Payload(p,{universalAdmission=false}={}){
 }
 const blocked=code=>({status:409,body:{status:'blocked',code}});
 const unavailable=()=>({status:503,body:{error:'d11_bridge_unavailable'}});
-export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,prepareReconciliation=createProtectedReconciliationReader,recoverWorkers=false,universalAdmission=false}={}){
+export async function executeD11BridgeAction(core,p,{enabled=false,now=Date.now,readPolicy=readCyclePolicy,checkLease=checkCyclePolicyLease,prepareReconciliation=createProtectedReconciliationReader,recoverWorkers=false,universalAdmission=false,pushAccounts='',pushSince=''}={}){
  if(enabled!==true)return {status:503,body:{error:'d11_bridge_not_enabled'}};
  if(!validateD11Payload(p,{universalAdmission}))return {status:400,body:{error:'invalid_request'}};
+ if(p.action===D11_ACTIONS[17]){
+  const accounts=pushAccounts.split(',').filter(Boolean);
+  if(!accounts.length||accounts.length>4||new Set(accounts).size!==accounts.length||!accounts.every(id)||!iso(pushSince)||Date.parse(pushSince)>now())return unavailable();
+  try{
+   const r=await core.rpc('shopee_d11_push_event',{p_operation:p.operation,p_key:p.event_key,p_accounts:accounts,p_since:pushSince,p_lease:p.lease_id??null,p_hash:p.payload_hash??null});
+   if(r.error||!r.data||!['reading','processing','ready','done','ignored','fallback','retry','refused'].includes(r.data.status))return unavailable();
+   return {status:200,body:r.data};
+  }catch{return unavailable();}
+ }
  if(p.action===D11_ACTIONS[15]||p.action===D11_ACTIONS[16]){
   try{
    const reserve=p.action===D11_ACTIONS[15];

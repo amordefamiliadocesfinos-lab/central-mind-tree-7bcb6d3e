@@ -176,11 +176,12 @@ const competingFlags=['SHOPEE_D10_ENABLED','SHOPEE_LIVE_COMMIT_ENABLED','SHOPEE_
  'SHOPEE_ADAO_LABEL_SYNC_ENABLED','SHOPEE_CELIVIO_C6_RAW_ONCE_ENABLED','SHOPEE_CELIVIO_C7_LABEL_SYNC_ENABLED',
  'SHOPEE_CELIVIO_NEW_PILOT_RAW_ENABLED','SHOPEE_CELIVIO_NEW_PILOT_COMMIT_ENABLED',
  'SHOPEE_CELIVIO_NEW_PILOT_SHIP_ENABLED','SHOPEE_CELIVIO_NEW_PILOT_LABEL_ENABLED'];
+export const d11CycleAdmitted=getEnv=>getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true'&&!competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true');
 export function createD11ScheduledCycle({getEnv=k=>process.env[k],call,now=Date.now,
  adapters=createD11BridgeAdapters({enabled:getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true',call}),
  round=createD11RecurringRound({enabled:getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true',
   intakeCommitEnabled:getEnv('SHOPEE_D11_INTAKE_ENABLED')==='true',getEnv,now,call,adapters})}={}){
- const admitted=()=>getEnv('SHOPEE_D11_RECURRING_ENABLED')==='true'&&!competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true');
+ const admitted=()=>d11CycleAdmitted(getEnv);
  async function once({deadline}={}){
   if(getEnv('SHOPEE_D11_RECURRING_ENABLED')!=='true')return result(false,'d11_cycle_disabled');
   if(competingFlags.some(k=>String(getEnv(k)??'').trim().toLowerCase()==='true'))
