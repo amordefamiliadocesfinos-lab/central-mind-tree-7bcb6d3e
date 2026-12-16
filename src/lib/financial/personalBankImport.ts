@@ -57,6 +57,7 @@ export function parseBankPreview(text:string,fileType:'csv'|'ofx'):BankPreview{
  }
  if(!rows.length||rows.length>300)throw Error('O arquivo deve conter entre 1 e 300 movimentos.');
  if(new Set(rows.map(r=>r.fact.external_id)).size!==rows.length)throw Error('Identificadores repetidos: confira o documento.');
+ if(!Number.isSafeInteger(rows.reduce((sum,r)=>sum+r.cents,0)))throw Error('Total fora da precisão suportada.');
  return {fileType,rows};
 }
 export function signedCents(raw:unknown):number{
