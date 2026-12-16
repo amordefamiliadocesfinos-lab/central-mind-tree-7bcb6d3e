@@ -115,6 +115,15 @@ function formatPercent(value: number | null) {
 }
 
 export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenChange }: Props) {
+  return (
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title="Custos e margens" className="sm:max-w-6xl" scrollable>
+      <ProductCostMarginIntelligenceContent productId={productId} active={open} />
+    </ResponsiveDialog>
+  );
+}
+
+// Both product card and cost editor render this same read-only reference view.
+export function ProductCostMarginIntelligenceContent({ productId, active, refreshToken = 0 }: { productId: string | null; active: boolean; refreshToken?: number }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [product, setProduct] = useState<ProductRow | null>(null);
@@ -125,7 +134,7 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
   const [optionalCost, setOptionalCost] = useState(0);
 
   useEffect(() => {
-    if (!open || !productId) return;
+    if (!active || !productId) return;
     let cancelled = false;
 
     const load = async () => {
@@ -144,7 +153,7 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
           component:products!product_components_component_id_fkey(id,name,cost,unit),
           component_variant:product_variants!product_components_variant_id_fkey(id,variant_name,cost_override,unit)
         `).eq('product_id', productId),
-        db.from('product_processes').select('cost_per_unit').eq('product_id', productId),
+        db.from('product_processes').select('cost_per_unit').eq('product_id', productId).eq('is_active', true),
         db.from('product_optional_costs').select('cost_per_unit').eq('product_id', productId).eq('is_active', true),
       ]);
 
@@ -187,7 +196,7 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
 
     void load();
     return () => { cancelled = true; };
-  }, [open, productId]);
+  }, [active, productId, refreshToken]);
 
   const identities = useMemo<IdentityCost[]>(() => {
     if (!product) return [];
@@ -302,11 +311,9 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
     });
   }, [product, variants, bom, purchaseHistory, processCost, optionalCost]);
 
-  const title = product ? `Custos e margens — ${product.name}` : 'Custos e margens';
-
   return (
-    <ResponsiveDialog open={open} onOpenChange={onOpenChange} title={title} className="sm:max-w-6xl" scrollable>
       <div className="space-y-4 p-1">
+        {!loading && !error && product && <h3 className="font-semibold">{product.name}</h3>}
         <Alert>
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
@@ -395,7 +402,6 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
           Esta visão é analítica e não sobrescreve automaticamente `products.cost`. Margem bruta V1 não inclui taxas de canal, impostos, frete de venda nem rateios gerais; esses elementos permanecem na camada de precificação/Financeiro até terem contrato próprio.
         </p>
       </div>
-    </ResponsiveDialog>
   );
 }
 
