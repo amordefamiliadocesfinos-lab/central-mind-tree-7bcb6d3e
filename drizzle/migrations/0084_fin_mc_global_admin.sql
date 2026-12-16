@@ -50,7 +50,8 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  WHERE s.context_id=p_context AND s.admin_id=auth.uid() AND s.active AND c.active
  AND c.policy='standard' AND c.model<>'business'
  AND EXISTS(SELECT 1 FROM public.financial_context_members m JOIN auth.users u ON u.id=m.auth_user_id WHERE m.context_id=c.id AND m.active AND m.access_level='owner' AND u.is_anonymous IS FALSE AND (s.origin='provisioned' OR m.auth_user_id=s.granted_by)))
-$;
+$$;
+--> statement-breakpoint
 CREATE FUNCTION fin_mc_private.admin_manage_write(p_context uuid,p_action text) RETURNS boolean
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
