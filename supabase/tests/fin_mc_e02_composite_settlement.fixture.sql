@@ -129,7 +129,7 @@ BEGIN
  res:=public.fin_mc_reverse_composite_v1(ctx,'transfer',tg,'Fixture correction');
  IF res->>'replayed'<>'true' THEN RAISE EXCEPTION 'transfer reversal replay failed'; END IF;
  res:=public.fin_mc_composite_history_v1(ctx);
- IF (SELECT count(*) FROM jsonb_array_elements(res->'rows') x WHERE x->>'reversed'='true')<>2 THEN RAISE EXCEPTION 'history reversed groups missing'; END IF;
+ IF (SELECT count(*) FROM jsonb_array_elements(res->'rows') AS history_row(evidence) WHERE history_row.evidence->>'reversed'='true')<>2 THEN RAISE EXCEPTION 'history reversed groups missing'; END IF;
  IF public.fin_mc_composite_status_v1(ctx,cg)#>>'{evidence,reversed}'<>'true' OR public.fin_mc_composite_status_v1(ctx,tg)#>>'{evidence,reversed}'<>'true' THEN RAISE EXCEPTION 'reversal evidence mismatch'; END IF;
  BEGIN PERFORM public.fin_mc_own_transfer_v1(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y); RAISE EXCEPTION 'reversed transfer replay accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
  res:=public.fin_mc_personal_economic_totals_v1(ctx,current_date-2,current_date+2);
