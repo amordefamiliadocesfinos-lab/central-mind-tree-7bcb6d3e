@@ -1648,8 +1648,8 @@ export default function Operacoes() {
                                 <p className="text-xs text-muted-foreground truncate">{variant.sku}</p>
                               </div>
                               <div className="flex flex-wrap items-center justify-end gap-2">
-                                <Badge title="Saldo da identidade na unidade física, sem somar outros estados" variant={vBalance <= 0 ? 'destructive' : 'secondary'}>
-                                  {vBalance} {getPhysicalIdentityUnit(product, variant)}
+                                <Badge title="Saldo da identidade na unidade física, sem somar outros estados" variant="secondary">
+                                  Base: {vBalance} {getPhysicalIdentityUnit(product, variant)}
                                 </Badge>
                                 <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => setStockCostIdentity({ productId: product.id, variantId: variant.id })}>
                                   Estoque e custos
