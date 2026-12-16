@@ -200,7 +200,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     marketplace_account: '',
   });
   
-  const [showFiltersSidebar, setShowFiltersSidebar] = useState(true);
+  const [showFiltersSidebar, setShowFiltersSidebar] = useState(false);
+  const [showSupportPanel, setShowSupportPanel] = useState(false);
 
   // Fetch movements
   const fetchMovements = async () => {
@@ -728,7 +729,18 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         </Button>
       </div>
 
-      <div className={cn("grid gap-4", isMobile ? "grid-cols-1" : "grid-cols-[200px_1fr_260px]")}>
+      {!isMobile && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e1e6ee] bg-[#f8fbff] px-3 py-2">
+        <span className="text-xs text-muted-foreground">Movimentações e saldos · área de trabalho ampliada</span>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant={showFiltersSidebar ? 'secondary' : 'outline'} aria-pressed={showFiltersSidebar} onClick={() => setShowFiltersSidebar(v=>!v)}>
+            <Filter className="mr-1 h-3.5 w-3.5"/> {showFiltersSidebar ? 'Recolher filtros' : 'Mostrar filtros'}
+          </Button>
+          <Button type="button" size="sm" variant={showSupportPanel ? 'secondary' : 'outline'} aria-pressed={showSupportPanel} onClick={() => setShowSupportPanel(v=>!v)}>
+            <Settings2 className="mr-1 h-3.5 w-3.5"/> {showSupportPanel ? 'Recolher ações' : 'Ações e saldos'}
+          </Button>
+        </div>
+      </div>}
+      <div className={cn("grid min-w-0 gap-3", isMobile ? "grid-cols-1" : showFiltersSidebar && showSupportPanel ? "finux11-three" : showFiltersSidebar ? "finux11-left" : showSupportPanel ? "finux11-right" : "grid-cols-[minmax(0,1fr)]")}>
         {/* Left Sidebar - Filters */}
         {showFiltersSidebar && !isMobile && (
           <Card className="p-4 space-y-4 h-fit">
@@ -800,14 +812,14 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               </div>
 
               <Button variant="outline" size="sm" className="w-full" onClick={clearFilters}>
-                Filtrar
+                Limpar filtros
               </Button>
             </div>
           </Card>
         )}
 
         {/* Main content */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {/* Search and actions bar */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
@@ -887,8 +899,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             </TabsList>
 
             <TabsContent value={activeTab} className="mt-4 pb-20">
-              <div className="rounded-lg border">
-                <Table>
+              <div className="min-w-0 overflow-x-auto rounded-lg border" role="region" aria-label="Movimentações bancárias" tabIndex={0}>
+                <Table className="min-w-[920px]">
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-10">
@@ -991,8 +1003,8 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         </div>
 
         {/* Sidebar */}
-        {!isMobile && (
-          <div className="space-y-4">
+        {!isMobile && showSupportPanel && (
+          <div className="min-w-0 space-y-4">
             {/* Actions */}
             <Card className="p-4 space-y-3">
               <Button 

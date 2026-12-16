@@ -222,3 +222,15 @@
   }
   #finux10-charts, #finux10-previous-analysis { scroll-margin-top:24px; }
 }
+
+/* FIN-UX11: layout operacional desktop; sem alterações de dados ou de mobile. */
+@media (min-width: 768px) {
+  .finux11-three { grid-template-columns: minmax(168px, 200px) minmax(0, 1fr) minmax(190px, 235px); }
+  .finux11-left { grid-template-columns: minmax(168px, 200px) minmax(0, 1fr); }
+  .finux11-right { grid-template-columns: minmax(0, 1fr) minmax(190px, 235px); }
+  .finux11-three > *, .finux11-left > *, .finux11-right > * { min-width:0; }
+  .financeiro-nucleo-tabs > [role="tabpanel"] { min-width:0; }
+}
+@media (min-width: 768px) and (max-width: 1180px) {
+  .finux11-three, .finux11-left, .finux11-right { grid-template-columns:minmax(0,1fr); }
+}
