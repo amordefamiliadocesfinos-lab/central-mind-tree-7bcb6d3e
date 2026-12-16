@@ -8,12 +8,12 @@ type Choice={selected:boolean;category:string;confirmed:boolean};
 const db=supabase as any;
 const money=(c:number)=>(c/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function PersonalBankImport({contextId,accounts,onImported}:{contextId:string;accounts:readonly Account[];onImported:()=>void}){
+export function PersonalBankImport({contextId,accounts,onImported}:{contextId:string;accounts:readonly Account[];onImported:(receipt:{newCount:number;balance:number})=>void}){
  const banks=accounts.filter(a=>a.type==='banco');
  const [account,setAccount]=useState(''),[preview,setPreview]=useState<FilePreview|null>(null),[choices,setChoices]=useState<Record<string,Choice>>({}),[cats,setCats]=useState<PersonalCategory[]|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[authorized,setAuthorized]=useState(false),[confirm,setConfirm]=useState(false),[receipt,setReceipt]=useState<{newCount:number;balance:number}|null>(null);
  const epoch=useRef(0),running=useRef(false),input=useRef<HTMLInputElement>(null);
  useEffect(()=>{const controller=new AbortController();readPersonalCategories(contextId,controller.signal).then(c=>{if(!controller.signal.aborted)setCats(c);}).catch(()=>{if(!controller.signal.aborted)setNotice('Não foi possível confirmar as categorias deste contexto.');});return()=>controller.abort();},[contextId]);
- useEffect(()=>{const {data:{subscription}}=supabase.auth.onAuthStateChange(e=>{if(e==='SIGNED_IN'||e==='SIGNED_OUT'||e==='USER_UPDATED'){epoch.current++;running.current=false;setAccount('');setPreview(null);setChoices({});setConfirm(false);setAuthorized(false);setBusy(false);setReceipt(null);if(input.current)input.current.value='';}});return()=>{epoch.current++;subscription.unsubscribe();};},[]);
+ useEffect(()=>{const {data:{subscription}}=supabase.auth.onAuthStateChange(e=>{if(e==='SIGNED_IN'||e==='SIGNED_OUT'||e==='USER_UPDATED'){epoch.current++;running.current=false;setAccount('');setPreview(null);setChoices({});setConfirm(false);setAuthorized(false);setBusy(false);setReceipt(null);setNotice('');if(input.current)input.current.value='';}});return()=>{epoch.current++;subscription.unsubscribe();};},[]);
  const reset=(id:string)=>{if(running.current)return;epoch.current++;setAccount(id);setPreview(null);setChoices({});setConfirm(false);setAuthorized(false);setNotice('');setReceipt(null);if(input.current)input.current.value='';};
  const current=banks.find(a=>a.id===account);
  async function load(file:File){
@@ -34,7 +34,9 @@ export function PersonalBankImport({contextId,accounts,onImported}:{contextId:st
  }
  const selected=preview?.rows.filter(r=>choices[r.fact.external_id]?.selected)??[];
  const delta=previewDelta(selected);
- const eligible=selected.length>0&&selected.every(r=>r.review!=='card'&&choices[r.fact.external_id]?.confirmed&&(choices[r.fact.external_id]?.category==='none'||cats?.some(c=>c.is_active&&c.id===choices[r.fact.external_id]?.category&&(c.type===r.fact.type||c.type==='ambos'))));
+ let currentCents:number|null=null;try{if(current)currentCents=signedCents(current.balance);}catch{/* saldo histórico sem precisão em centavos */}
+ const projection=currentCents!==null&&Number.isSafeInteger(currentCents+delta)?currentCents+delta:null;
+ const eligible=projection!==null&&selected.length>0&&selected.every(r=>r.review!=='card'&&choices[r.fact.external_id]?.confirmed&&(choices[r.fact.external_id]?.category==='none'||cats?.some(c=>c.is_active&&c.id===choices[r.fact.external_id]?.category&&(c.type===r.fact.type||c.type==='ambos'))));
  const update=(r:BankReview,c:Partial<Choice>)=>{setConfirm(false);setChoices(old=>({...old,[r.fact.external_id]:{...old[r.fact.external_id],...c}}));};
  async function commit(){
   if(running.current||!preview||!current||preview.accountId!==account||!authorized||!eligible||!confirm||!uuid.test(contextId)||!uuid.test(account))return;
@@ -47,7 +49,7 @@ export function PersonalBankImport({contextId,accounts,onImported}:{contextId:st
    const read=await db.from('financial_accounts').select('id,context_id,current_balance:current_balance::text').eq('context_id',contextId).eq('id',account).maybeSingle();
    if(read.error||read.data?.id!==account||read.data?.context_id!==contextId||signedCents(read.data.current_balance)!==result.balance)throw Error('Gravação retornou recibo, mas a posição mudou ou não foi confirmada. Confira antes de repetir.');
    if(e!==epoch.current)return;
-   setReceipt(result);setConfirm(false);setPreview(null);setChoices({});setAuthorized(false);if(input.current)input.current.value='';onImported();
+   setReceipt(result);setConfirm(false);setPreview(null);setChoices({});setAuthorized(false);if(input.current)input.current.value='';onImported(result);
   }catch(err){if(e===epoch.current){setConfirm(false);const code=(err as {code?:string})?.code;setNotice(code==='23505'?'Possível duplicidade ou fato existente. Nenhum lote parcial será criado; confira e use a conciliação de registros existentes.':code==='42501'?'Operação não autorizada.':err instanceof Error?err.message:'Não foi possível confirmar a operação. Preserve o mesmo arquivo e identificadores antes de repetir.');}}
   finally{if(e===epoch.current){running.current=false;setBusy(false);}}
  }
@@ -68,7 +70,7 @@ export function PersonalBankImport({contextId,accounts,onImported}:{contextId:st
  {c?.selected&&<><label className="block text-xs">Categoria<select className="w-full rounded border bg-background p-1" value={c.category} disabled={busy||cats===null} onChange={e=>update(r,{category:e.target.value})}><option value="">Selecione</option><option value="none">Sem categoria — revisar depois</option>{cats?.filter(k=>k.is_active&&(k.type===r.fact.type||k.type==='ambos')).map(k=><option key={k.id} value={k.id}>{k.name}</option>)}</select></label>
  <label className="block text-xs"><input type="checkbox" checked={c.confirmed} disabled={busy} onChange={e=>update(r,{confirmed:e.target.checked})}/> {r.review==='transfer'?'Conferi: não é transferência própria, pagamento já contabilizado ou resgate/aplicação.':'Conferi: é fato novo, não é baixa ou movimento já registrado.'}</label></>}
  </>}</div>;})}</div>
- <div className="rounded border p-2 text-sm"><p>{selected.length} selecionados · variação se todos forem novos: {money(delta)}</p><p>Saldo registrado atual: {money(signedCents(current.balance))}</p><p>Projeção: {money(signedCents(current.balance)+delta)} (repetições não alteram saldo)</p></div>
+ <div className="rounded border p-2 text-sm"><p>{selected.length} selecionados · variação se todos forem novos: {money(delta)}</p><p>Saldo registrado atual: {currentCents===null?'Precisão histórica incompatível':money(currentCents)}</p><p>Projeção: {projection===null?'Indisponível — confira o saldo':money(projection)} (repetições não alteram saldo)</p></div>
  <label className="block text-sm"><input type="checkbox" disabled={busy||!eligible} checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> Conferi o arquivo, a conta e a seleção.</label>
  <button type="button" className="rounded border px-3 py-2 text-sm disabled:opacity-50" disabled={busy||!eligible||!confirm} onClick={()=>void commit()}>{busy?'Processando…':'Importar fatos selecionados'}</button>
  </div>}
