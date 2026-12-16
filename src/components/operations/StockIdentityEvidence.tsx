@@ -8,7 +8,7 @@ import { MALTODExTRINA_PRODUCT_ID } from './MaltodextrinaSealedStockManager';
 
 const db = supabase as any;
 type Position = { location: string; state: string; quantity: number; unit: string };
-type ReadState = { key: string; rows: Position[]; errors: string[]; loading: boolean };
+type ReadState = { key: string; rows: Position[]; errors: string[]; empty: string[]; loading: boolean };
 const formatQuantity = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 6 });
 
 // Read-only projection of the existing physical ledgers. No conversion, pooling,
@@ -16,20 +16,22 @@ const formatQuantity = (n: number) => n.toLocaleString('pt-BR', { maximumFractio
 export function StockIdentityEvidence({ productId, variantId, unit }: { productId: string; variantId: string | null; unit: string }) {
   const key = productId + ':' + (variantId ?? 'base') + ':' + unit;
   const [refresh, setRefresh] = useState(0);
-  const [result, setResult] = useState<ReadState>({ key: '', rows: [], errors: [], loading: true });
+  const [result, setResult] = useState<ReadState>({ key: '', rows: [], errors: [], empty: [], loading: true });
 
   useEffect(() => {
     let cancelled = false;
     let generation = 0;
     const load = async () => {
       const attempt = ++generation;
-      setResult({ key, rows: [], errors: [], loading: true });
+      setResult({ key, rows: [], errors: [], empty: [], loading: true });
       const rows: Position[] = [];
       const errors: string[] = [];
+      const empty: string[] = [];
       const read = async (label: string, query: PromiseLike<any>, project: (row: any) => Position) => {
         try {
           const { data, error } = await query;
           if (error || !Array.isArray(data)) throw error ?? Error('Resposta sem dados');
+          if (data.length === 0) empty.push(label);
           for (const row of data) {
             const position = project(row);
             if (!Number.isFinite(position.quantity)) throw Error('Quantidade inválida');
@@ -63,7 +65,7 @@ export function StockIdentityEvidence({ productId, variantId, unit }: { productI
         })));
       }
       await Promise.all(tasks);
-      if (!cancelled && attempt === generation) setResult({ key, rows: rows.sort((a,b) => a.state.localeCompare(b.state) || a.location.localeCompare(b.location)), errors, loading: false });
+      if (!cancelled && attempt === generation) setResult({ key, rows: rows.sort((a,b) => a.state.localeCompare(b.state) || a.location.localeCompare(b.location)), errors, empty, loading: false });
     };
     void load();
     const changed = () => void load();
@@ -81,7 +83,7 @@ export function StockIdentityEvidence({ productId, variantId, unit }: { productI
       <p className="text-xs text-muted-foreground">Saldos das fontes físicas existentes, sem somar estados diferentes. Não representam disponibilidade líquida para venda ou avaliação patrimonial.</p>
       {!current || current.loading ? <p className="text-sm text-muted-foreground">Consultando fontes de estoque…</p> : <>
         {current.errors.length > 0 && <p role="alert" className="text-sm text-destructive">Consulta incompleta: {current.errors.join(', ')}. Não considerar ausência como zero.</p>}
-        {current.rows.length === 0 && current.errors.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma posição registrada nesta identidade.</p>}
+        {current.empty.map(label => <p key={label} className="text-xs text-muted-foreground">{label}: nenhuma posição registrada.</p>)}
         {current.rows.map((row, index) => (
           <div key={row.state + ':' + row.location + ':' + index} className="flex flex-wrap justify-between gap-2 border-t pt-2 text-sm">
             <div><p>{row.state}</p><p className="text-xs text-muted-foreground">{row.location}</p></div>
