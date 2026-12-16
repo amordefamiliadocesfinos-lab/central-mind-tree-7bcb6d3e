@@ -3,7 +3,8 @@ import {needsTransferReview} from './statementExactMatches.ts';
 
 export type BankFact={external_id:string;type:'pagar'|'receber';description:string;value:string;movement_date:string;due_date:string;category_id?:string|null};
 export type BankReview={fact:BankFact;cents:number;review:'ordinary'|'transfer'|'card'};
-export type BankPreview={fileType:'csv'|'ofx';rows:BankReview[]};
+export type FinancialFileType='csv'|'ofx'|'pdf';
+export type BankPreview={fileType:FinancialFileType;rows:BankReview[];pdfEvidence?:{opening:number|null;closing:number|null;layout:string;sourcePages:number}};
 const normalized=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 export function reviewKind(description:string):BankReview['review']{
  const s=normalized(description);
