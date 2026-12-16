@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Wallet, FileInput, CreditCard, ArrowRightLeft, History, FolderOpen, Users, ShieldCheck, BarChart3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,7 @@ const personalSections = [
 export function FinancialContextWorkspace({kind,contextId}:{kind:FinancialContextKind;contextId:string}) {
   const [active,setActive]=useState<PersonalFinanceSection>('overview');
   const [authorizedContextName,setAuthorizedContextName]=useState('');
+  useEffect(()=>{setAuthorizedContextName('');setActive('overview');},[contextId,kind]);
   const family=kind==='family';
   return <div className="financeiro-nucleo min-h-screen bg-[#f6f9ff] text-[#202124]">
     <MobileHeader title={family?'Financeiro familiar':'Financeiro pessoal'} showBack backTo={FINANCE_CENTRAL_PATH}/>
