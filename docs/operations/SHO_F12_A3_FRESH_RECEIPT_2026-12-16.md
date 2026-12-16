@@ -1,0 +1,2 @@
+# A3 — recibo fresco
+0093 aplicada ID96. Caso 2612163RAYQ8J6: resposta oficial 17:16:06, Raw canônico 11:12:06, digest e hash íntegros. 0094 usa recibo atual vinculado à lease somente no claim; discovery continua exigindo Raw fresco. Mantém aprovação única, dupla prova, fiscal, escopo e proteção de efeito confirmado. Teste descartável reproduz Raw >1h sem request_id, recibo novo, recusa sem recibo, Raw/tempo incorretos e replay. Sem alteração de dados, Hub, Edge ou agendador. Issue #1772; B congelada.

@@ -659,6 +659,13 @@
       "when": 1797379200013,
       "tag": "0093_sho_f12_a3_approved_retry",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797379200014,
+      "tag": "0094_sho_f12_a3_retry_fresh_receipt",
+      "breakpoints": true
     }
   ]
 }

@@ -3,6 +3,8 @@ DO $retry$
 DECLARE a uuid:='8a8ad166-0317-4597-8be6-e43fb46b4d1b'; sn text:='A3RETRYTEST001';
  cfg jsonb; p jsonb; x jsonb; shop bigint; cut bigint; rev integer; l uuid; obs uuid; orig uuid; second uuid;
  oid uuid; stamp timestamptz; payload jsonb; ph text; proof uuid; w text; list_hash text:=repeat('9',64);
+ dedup boolean:=coalesce(current_setting('d11.test_dedup',true),'off')='on';
+ canonical_raw uuid; canonical_payload jsonb; canonical_hash text; lease_start timestamptz;
 BEGIN
  p:=public.admit_shopee_cycle_policy(a,'intake'); rev:=(p->>'revision')::integer;
  cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',true,'label',true,'refresh',false),
@@ -27,9 +29,11 @@ BEGIN
  payload:=jsonb_build_object('request_id','a3_original','response',jsonb_build_object('order_list',jsonb_build_array(jsonb_build_object(
  'order_sn',sn,'create_time',cut+1,'order_status','READY_TO_SHIP','shipping_carrier','Shopee Express','split_up',false,
  'package_list',jsonb_build_array(jsonb_build_object('package_number','PKG1','logistics_status','LOGISTICS_READY'))))));
+ IF dedup THEN payload:=payload-'request_id'; END IF;
  ph:=encode(sha256(convert_to(payload::text,'UTF8')),'hex');
  INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
- VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,stamp,payload);
+ VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,CASE WHEN dedup THEN stamp-interval '62 minutes' ELSE stamp END,payload) RETURNING id INTO canonical_raw;
+ canonical_payload:=payload; canonical_hash:=ph;
  SET LOCAL ROLE service_role;
  x:=public.record_shopee_cycle_observation(a,l,rev,shop,sn,ph,payload,'a3_original',stamp,clock_timestamp());
  IF x->>'status' IS DISTINCT FROM 'observation_recorded' THEN RAISE EXCEPTION 'original observation %',x; END IF;
@@ -84,14 +88,28 @@ BEGIN
  x:=public.claim_shopee_cycle_effect(a,l,rev,'ship',shop,sn,'PKG1',repeat('a',64),obs);
  RESET ROLE;
  IF x->>'status'='claimed' THEN RAISE EXCEPTION 'old observation admitted'; END IF;
- stamp:=clock_timestamp();payload:=payload||jsonb_build_object('request_id','a3_processing');
- ph:=encode(sha256(convert_to(payload::text,'UTF8')),'hex');
- INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
- VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,stamp,payload);
+ SELECT updated_at INTO lease_start FROM public.shopee_cycle_state WHERE channel_account_id=a;
+ stamp:=clock_timestamp();
+ IF dedup THEN
+  payload:=canonical_payload; ph:=canonical_hash;
+  IF shopee_engine_private.d11_ready_retry_original(a,sn,rev,canonical_raw,lease_start) IS NOT NULL THEN RAISE EXCEPTION 'old raw without receipt admitted'; END IF;
+ ELSE
+  payload:=payload||jsonb_build_object('request_id','a3_processing');
+  ph:=encode(sha256(convert_to(payload::text,'UTF8')),'hex');
+  INSERT INTO public.marketplace_raw_snapshots(channel_account_id,source,environment,external_entity_type,endpoint,external_entity_id,payload_hash,observed_at,payload)
+  VALUES(a,'shopee_open_platform','live','order','/api/v2/order/get_order_detail',sn,ph,stamp,payload);
+ END IF;
  SET LOCAL ROLE service_role;
  x:=public.record_shopee_cycle_observation(a,l,rev,shop,sn,ph,payload,'a3_processing',stamp,clock_timestamp());
  IF x->>'status' IS DISTINCT FROM 'observation_recorded' THEN RAISE EXCEPTION 'retry observation %',x; END IF;
  obs:=(x->>'observation_id')::uuid;
+ IF dedup THEN
+  IF x->>'raw_id' IS DISTINCT FROM canonical_raw::text
+   OR shopee_engine_private.d11_ready_retry_original(a,sn,rev,canonical_raw,lease_start) IS DISTINCT FROM orig
+   OR shopee_engine_private.d11_ready_retry_original(a,sn,rev,proof,lease_start) IS NOT NULL
+   OR shopee_engine_private.d11_ready_retry_original(a,sn,rev,canonical_raw,lease_start+interval '1 second') IS NOT NULL
+  THEN RAISE EXCEPTION 'deduplicated receipt binding failed'; END IF;
+ END IF;
  x:=public.claim_shopee_cycle_effect(a,l,rev,'ship',shop,sn,'PKG1',repeat('a',64),obs);
  IF x->>'status' IS DISTINCT FROM 'claimed' OR x->'fresh' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'retry claim %',x; END IF;
  second:=(x->>'attempt_id')::uuid;
@@ -107,6 +125,7 @@ BEGIN
  OR NOT EXISTS(SELECT FROM public.shopee_shipping_arrangement_recovery_approvals WHERE original_attempt_id=orig AND consumed AND consumed_at IS NOT NULL)
  OR (SELECT count(*) FROM public.shopee_shipping_arrangement_attempts WHERE channel_account_id=a AND order_sn=sn)<>2
  THEN RAISE EXCEPTION 'history or approval not preserved'; END IF;
+ IF dedup AND NOT EXISTS(SELECT FROM public.marketplace_raw_snapshots WHERE id=canonical_raw AND observed_at<clock_timestamp()-interval '1 hour' AND payload->>'request_id' IS NULL) THEN RAISE EXCEPTION 'canonical raw renewed'; END IF;
  IF has_function_privilege('anon','shopee_engine_private.d11_ready_retry_original(uuid,text,integer,uuid,timestamptz)','EXECUTE')
  OR has_function_privilege('authenticated','shopee_engine_private.d11_ready_retry_original(uuid,text,integer,uuid,timestamptz)','EXECUTE') THEN RAISE EXCEPTION 'retry exposed'; END IF;
 END $retry$;
