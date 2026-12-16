@@ -20,3 +20,11 @@ test('context position and forms require an explicit authorized context',()=>{
  assert.ok(source.includes("rows.some(c=>c.id===contextId)?contextId:''"));
  assert.ok(source.includes('readSelectedContextPosition(selected,localDay(),controller.signal,true)'));
 });
+
+// FIN-UX13: switching an area must not remount the entire authenticated context.
+test('personal section switching keeps context-scoped component mounted',()=>{
+ const workspace=readFileSync(new URL('../../pages/FinancialContextWorkspace.tsx',import.meta.url),'utf8');
+ assert.ok(workspace.includes("<PersonalFinancialCard key={contextId} contextId={contextId} section={active}"));
+ assert.ok(!workspace.includes("key={contextId+':'+active}"));
+ assert.ok(workspace.includes('onClick={()=>setActive(key)}'));
+});
