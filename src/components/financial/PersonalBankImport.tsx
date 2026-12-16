@@ -25,11 +25,11 @@ export function PersonalBankImport({contextId,accounts,refreshing=false,onImport
  async function load(file:File){
   if(running.current||refreshing||!current)return;const e=++epoch.current;running.current=true;setBusy(true);setPreview(null);setChoices({});setConfirm(false);setAuthorized(false);setReceipt(null);setNotice('');clearReconcile();
   try{
-   const ext=file.name.split('.').pop()?.toLowerCase();if(ext!=='csv'&&ext!=='ofx')throw Error('Use CSV revisado ou OFX bancário.');
+   const ext=file.name.split('.').pop()?.toLowerCase();if(ext!=='csv'&&ext!=='ofx'&&ext!=='pdf')throw Error('Use CSV revisado, OFX bancário ou PDF digital.');
    if(file.size>5*1024*1024)throw Error('Arquivo acima de 5 MB.');
    const bytes=await file.arrayBuffer();
    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
-   const parsed=parseBankPreview(new TextDecoder('utf-8',{fatal:true}).decode(bytes),ext);
+   const parsed:BankPreview=ext==='pdf'?await (async()=>{const pdf=await (await import('@/lib/financial/readPersonalPdf')).readPersonalPdf(bytes,'bank');return {fileType:'pdf',rows:pdf.rows,pdfEvidence:pdf};})():parseBankPreview(new TextDecoder('utf-8',{fatal:true}).decode(bytes),ext);
    const {data,error}=await db.rpc('fin_mc_import_scope_v1',{p_context:contextId,p_account:account,p_kind:'bank'});
    if(error||data?.authorization_confirmed!==true||data?.context_id!==contextId||data?.account_id!==account||data?.kind!=='bank')throw Error('Importação não autorizada para a conta selecionada.');
    if(e!==epoch.current)return;
@@ -103,13 +103,14 @@ export function PersonalBankImport({contextId,accounts,refreshing=false,onImport
  }
  return <section className="mt-4 space-y-3 border-t pt-4">
  <h3 className="font-medium">Importar extrato bancário pessoal</h3>
- <p className="text-xs text-muted-foreground">Use OFX bancário ou CSV conferido (id;data;descricao;valor, valor negativo para saída). PDF e faturas exigem revisão própria. Identificadores devem permanecer estáveis. Registre fatos novos ou concilie registros existentes. Pagamentos de cartão exigem tratamento específico.</p>
+ <p className="text-xs text-muted-foreground">Use OFX bancário ou CSV conferido (id;data;descricao;valor, valor negativo para saída). PDF digital Itaú: saldos diários conferidos; layouts não reconhecidos são recusados. Identificadores devem permanecer estáveis. Registre fatos novos ou concilie registros existentes. Pagamentos de cartão exigem tratamento específico.</p>
  <label className="block text-sm">Conta bancária<select className="mt-1 w-full rounded border bg-background p-2" value={account} disabled={busy||refreshing} onChange={e=>reset(e.target.value)}><option value="">Selecione</option>{banks.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
- <input ref={input} type="file" accept=".csv,.ofx" disabled={busy||refreshing||!current} onChange={e=>{const f=e.target.files?.[0];if(f)void load(f);}} aria-label="Selecionar extrato bancário"/>
+ <input ref={input} type="file" accept=".csv,.ofx,.pdf" disabled={busy||refreshing||!current} onChange={e=>{const f=e.target.files?.[0];if(f)void load(f);}} aria-label="Selecionar extrato bancário"/>
  {notice&&<p role="alert" className="text-sm">{notice}</p>}
  {receipt&&<p role="status" className="text-sm">Recibo confirmado: {receipt.newCount} novos fatos. Saldo registrado: {money(receipt.balance)}.</p>}
  {preview&&current&&<div className="space-y-3">
  <p className="text-xs">{preview.name} · {preview.rows.length} movimentos · {current.name}</p>
+ {preview.pdfEvidence&&<div className="rounded border p-2 text-xs"><p>{preview.pdfEvidence.layout} · {preview.pdfEvidence.sourcePages} páginas de lançamentos</p><p>Saldo inicial do documento: {money(preview.pdfEvidence.opening!)} · saldo final de lançamentos: {money(preview.pdfEvidence.closing!)}. Limites e rendimentos não lançados ficam fora da escrituração.</p><p>Confira a titularidade, período e todos os lançamentos no PDF original. O saldo do documento não substitui o saldo cadastrado.</p></div>}
  <p className="text-xs">Revise cada linha. PIX e transferências só podem ser classificados como fatos novos quando não forem transferências próprias ou quitações já registradas. Para registros existentes, utilize a conciliação. Pagamentos de cartão usam a quitação composta quando disponível.</p>
  <div className="max-h-[30rem] overflow-y-auto space-y-2">{preview.rows.map(r=>{const c=choices[r.fact.external_id];return <div key={r.fact.external_id} className="rounded border p-2 space-y-1">
  <div className="flex justify-between gap-2 text-sm"><span>{r.fact.movement_date} · {r.fact.description}</span><strong>{money(r.fact.type==='pagar'?-r.cents:r.cents)}</strong></div>
