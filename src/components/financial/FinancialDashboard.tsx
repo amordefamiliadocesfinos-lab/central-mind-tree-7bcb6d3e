@@ -129,7 +129,9 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'pagar' | 'receber'>('all');
   const [groupBy, setGroupBy] = useState<GroupBy>('category');
-  const [chartKind, setChartKind] = useState<ChartKind>('pie');
+  const [chartKind, setChartKind] = useState<ChartKind>('bar');
+  const [topLimit, setTopLimit] = useState<'10'|'20'|'all'>('10');
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const valueMode: ValueMode = 'value_paid';
 
   const filteredList = useMemo(() => {
@@ -183,6 +185,24 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
   }, [activeEntries, groupBy, valueMode]);
 
   const totalValue = chartData.reduce((s, d) => s + d.value, 0);
+  const displayLimit = topLimit === 'all' ? chartData.length : Number(topLimit);
+  const hiddenGroups = chartData.slice(displayLimit);
+  const chartVisible = hiddenGroups.length ? [
+    ...chartData.slice(0, displayLimit),
+    { name: 'Outros (agrupados)', count: hiddenGroups.reduce((sum, g) => sum + g.count, 0),
+      value: hiddenGroups.reduce((sum, g) => sum + g.value, 0) }
+  ] : chartData;
+  const groupName = (e: CashMovementRow & {entry: NonNullable<CashMovementRow['entry']>}) => groupKey(e);
+  const drilldown = filteredList.filter(e => selectedGroup === null
+    || (selectedGroup === '__others__'
+      ? hiddenGroups.some(g => g.name === groupName(e))
+      : groupName(e) === selectedGroup));
+  const drilldownValue = drilldown.reduce((sum, e) => sum + getValue(e), 0);
+  const selectBar = (name: string) => {
+    if (!name) return;
+    const key = name === 'Outros (agrupados)' ? '__others__' : name;
+    setSelectedGroup(previous => previous === key ? null : key);
+  };
 
   const toggle = (id: string) => {
     setSelected((prev) => {
@@ -192,10 +212,16 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
     });
   };
   const toggleAll = () => {
-    if (selected.size === filteredList.length) setSelected(new Set());
-    else setSelected(new Set(filteredList.map((e) => e.id)));
+    setSelected(previous => {
+      const next = new Set(previous);
+      for (const movement of drilldown) {
+        if (allSelected) next.delete(movement.id);
+        else next.add(movement.id);
+      }
+      return next;
+    });
   };
-  const allSelected = selected.size > 0 && selected.size === filteredList.length;
+  const allSelected = drilldown.length > 0 && drilldown.every(e => selected.has(e.id));
 
   return (
     <Card>
@@ -222,11 +248,11 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             <Input
               placeholder="Buscar por descrição, categoria ou contato"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setSelectedGroup(null); setSelected(new Set()); }}
               className="pl-8"
             />
           </div>
-          <Select value={typeFilter} onValueChange={(v: 'all' | 'pagar' | 'receber') => setTypeFilter(v)}>
+          <Select value={typeFilter} onValueChange={(v: 'all' | 'pagar' | 'receber') => { setTypeFilter(v); setSelectedGroup(null); setSelected(new Set()); }}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Todos os tipos</SelectItem>
@@ -234,26 +260,30 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
               <SelectItem value="receber">A Receber</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={valueMode} disabled>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="value_paid">Valor efetivado</SelectItem>
-            </SelectContent>
-          </Select>
+          <div className="flex items-center rounded-md border bg-muted/20 px-3 text-xs text-muted-foreground">Valor efetivado · caixa realizado</div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Tabs value={groupBy} onValueChange={(v) => setGroupBy(v as GroupBy)}>
+          <Tabs value={groupBy} onValueChange={(v) => { setGroupBy(v as GroupBy); setSelectedGroup(null); }}>
             <TabsList>
               <TabsTrigger value="category">Categoria</TabsTrigger>
               <TabsTrigger value="contact">Contato</TabsTrigger>
               <TabsTrigger value="account">Conta</TabsTrigger>
               <TabsTrigger value="channel">Canal</TabsTrigger>
-              <TabsTrigger value="channel_account">Loja</TabsTrigger>
-              <TabsTrigger value="type">Tipo</TabsTrigger>
-              <TabsTrigger value="status">Status</TabsTrigger>
+              
+              
+              
             </TabsList>
           </Tabs>
+          <Select value={['channel_account','type','status'].includes(groupBy) ? groupBy : 'more'}
+            onValueChange={v => { setGroupBy(v as GroupBy); setSelectedGroup(null); }}>
+            <SelectTrigger className="h-9 w-[135px]" aria-label="Mais dimensões"><SelectValue placeholder="Mais dimensões"/></SelectTrigger>
+            <SelectContent><SelectItem value="more" disabled>Mais dimensões</SelectItem>
+              <SelectItem value="channel_account">Loja</SelectItem>
+              <SelectItem value="type">Tipo</SelectItem>
+              <SelectItem value="status">Status</SelectItem>
+            </SelectContent>
+          </Select>
           <div className="flex gap-1">
             <Button size="sm" variant={chartKind === 'pie' ? 'default' : 'outline'} onClick={() => setChartKind('pie')}>
               <PieIcon className="h-4 w-4 mr-1" /> Pizza
@@ -264,11 +294,18 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
           </div>
         </div>
 
-        <div className="grid gap-2 lg:grid-cols-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/30 p-2">
+          <span className="text-xs text-muted-foreground">Valor efetivado · clique na barra para filtrar movimentos</span>
+          <Select value={topLimit} onValueChange={(v: '10' | '20' | 'all') => { setTopLimit(v); setSelectedGroup(null); }}>
+            <SelectTrigger className="h-8 w-[110px]" aria-label="Quantidade de grupos"><SelectValue/></SelectTrigger>
+            <SelectContent><SelectItem value="10">Top 10</SelectItem><SelectItem value="20">Top 20</SelectItem><SelectItem value="all">Todos</SelectItem></SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-2 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {/* Chart */}
-          <div className="rounded-lg border bg-muted/20 p-2 h-[230px]">
+          <div className="min-w-0 rounded-lg border bg-muted/20 p-2" style={{height: Math.min(880, Math.max(275, chartVisible.length * 38 + 70))}}>
 
-            {chartData.length === 0 ? (
+            {chartVisible.length === 0 ? (
               <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
                 Sem dados para o filtro atual
               </div>
@@ -277,7 +314,8 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                 {chartKind === 'pie' ? (
                   <PieChart>
                     <Pie
-                      data={chartData}
+                      onClick={(point: any) => selectBar(String(point?.name || point?.payload?.name || ''))}
+                      data={chartVisible}
                       dataKey="value"
                       nameKey="name"
                       innerRadius={50}
@@ -287,7 +325,7 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                         e.percent && e.percent > 0.04 ? `${(e.percent * 100).toFixed(0)}%` : ''
                       }
                     >
-                      {chartData.map((_, i) => (
+                      {chartVisible.map((_, i) => (
                         <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
                       ))}
                     </Pie>
@@ -297,13 +335,13 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                     <Legend wrapperStyle={{ fontSize: 12 }} />
                   </PieChart>
                 ) : (
-                  <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 40 }}>
-                    <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                    <XAxis dataKey="name" angle={-25} textAnchor="end" interval={0} tick={{ fontSize: 11 }} height={60} />
-                    <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => formatCurrency(v, { compact: true })} />
+                  <BarChart data={chartVisible} layout="vertical" margin={{ top: 10, right: 24, left: 0, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" opacity={0.3} horizontal={false} />
+                    <XAxis type="number" tick={{ fontSize: 10 }} tickFormatter={(v) => formatCurrency(v, { compact: true })} />
+                    <YAxis type="category" dataKey="name" width={140} tick={{ fontSize: 10 }} tickFormatter={(v: string) => v.length > 21 ? v.slice(0, 20) + "…" : v} />
                     <Tooltip formatter={(v: number) => formatCurrency(v)} />
-                    <Bar dataKey="value" radius={[6, 6, 0, 0]}>
-                      {chartData.map((_, i) => (
+                    <Bar dataKey="value" radius={[0, 6, 6, 0]} cursor="pointer" onClick={(point: any) => selectBar(String(point?.name || point?.payload?.name || ''))}>
+                      {chartVisible.map((_, i) => (
                         <Cell key={i} fill={PALETTE[i % PALETTE.length]} />
                       ))}
                     </Bar>
@@ -314,7 +352,14 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
           </div>
 
           {/* Selectable list */}
-          <div className="rounded-lg border">
+          <div className="min-w-0 rounded-lg border">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
+              <div className="min-w-0">
+                <strong className="block truncate text-xs">{selectedGroup === null ? 'Todos os movimentos' : selectedGroup === '__others__' ? 'Outros (agrupados)' : selectedGroup}</strong>
+                <small className="text-[10px] text-muted-foreground">{drilldown.length} movimento(s) · {formatCurrency(drilldownValue)}</small>
+              </div>
+              {selectedGroup !== null && <Button size="sm" variant="outline" onClick={() => setSelectedGroup(null)}>Limpar grupo</Button>}
+            </div>
             <div className="flex items-center justify-between border-b p-2">
               <Button size="sm" variant="ghost" onClick={toggleAll} className="gap-2">
                 {allSelected ? <CheckSquare className="h-4 w-4" /> : <Square className="h-4 w-4" />}
@@ -328,10 +373,10 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             </div>
             <ScrollArea className="h-[185px]">
               <div className="divide-y">
-                {filteredList.length === 0 ? (
+                {drilldown.length === 0 ? (
                   <p className="p-4 text-sm text-muted-foreground text-center">Nenhum lançamento</p>
                 ) : (
-                  filteredList.map((e) => {
+                  drilldown.map((e) => {
                     const status = getEntryStatus(e.entry as FinancialEntry);
                     const isSel = selected.has(e.id);
                     return (
@@ -368,9 +413,11 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
           </div>
         </div>
 
-        {/* Breakdown table */}
+        {/* Tabela detalhada permanece acessível, mas fechada por padrão */}
         {chartData.length > 0 && (
-          <div className="rounded-lg border max-h-[180px] overflow-y-auto">
+          <details className="rounded-lg border">
+            <summary className="cursor-pointer p-3 text-xs font-semibold text-[#174ea6]">Ranking e detalhes por grupo · {chartData.length} grupos</summary>
+            <div className="max-h-[250px] overflow-y-auto border-t">
             <div className="sticky top-0 grid grid-cols-[1fr_auto_auto_auto] gap-2 border-b bg-muted/60 backdrop-blur p-1.5 text-[10px] font-semibold text-muted-foreground">
               <span>Grupo</span>
               <span className="text-right">Qtd</span>
@@ -379,8 +426,8 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             </div>
 
             <div className="divide-y">
-              {chartData.map((d, i) => (
-                <div key={d.name} className="grid grid-cols-[1fr_auto_auto_auto] gap-2 p-2 text-sm items-center">
+              {chartData.filter(d => selectedGroup === null || (selectedGroup === '__others__' ? hiddenGroups.some(g => g.name === d.name) : d.name === selectedGroup)).map((d, i) => (
+                <button type="button" onClick={() => selectBar(d.name)} key={d.name} className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-2 p-2 text-left text-sm items-center hover:bg-muted/40">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="h-3 w-3 rounded-sm shrink-0" style={{ background: PALETTE[i % PALETTE.length] }} />
                     <span className="truncate">{d.name}</span>
@@ -390,10 +437,11 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
                   <span className="text-right text-xs text-muted-foreground">
                     {totalValue > 0 ? `${((d.value / totalValue) * 100).toFixed(1)}%` : '—'}
                   </span>
-                </div>
+                </button>
               ))}
             </div>
-          </div>
+            </div>
+          </details>
         )}
       </CardContent>
     </Card>
@@ -415,6 +463,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
   const summary = props.summary ?? hook.getDashboardSummary();
   const cash = useRealizedCash(props.filters ?? hook.filters, entries);
   const [settlementTotals, setSettlementTotals] = useState({ gross: 0, fees: 0, net: 0 });
+  const [activeAnalysis, setActiveAnalysis] = useState<string | null>('cash');
   const entriesUnavailable=props.entriesUnavailable??(hook.loading||!!hook.readError);
   const sales = entries.filter(e => e.type === 'receber');
   const withoutChannel = sales.filter(e => !e.sales_channel).length;
@@ -462,12 +511,12 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
 
       </section>
       <div className="space-y-2" aria-label="Análises gerenciais por finalidade">
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Posição estratégica</summary>
+        <details open={activeAnalysis === 'strategic'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'strategic' ? null : 'strategic'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Posição estratégica</summary>
           <div className="border-t p-3"><StrategicPositionPanel refreshToken={entries}/></div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Marketplace e classificação</summary>
+        <details open={activeAnalysis === 'marketplace'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'marketplace' ? null : 'marketplace'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Marketplace e classificação</summary>
           <div className="space-y-3 border-t p-3">
       <div className="grid gap-2 grid-cols-3">
         <SummaryCard title="Marketplace bruto conciliado" value={settlementTotals.gross} icon={<TrendingUp />} />
@@ -482,8 +531,8 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       {entriesUnavailable&&<p role="status" className="text-sm text-muted-foreground">Indicadores de obrigações indisponíveis enquanto a leitura não é confirmada.</p>}
           </div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Análises estratégicas e evidências</summary>
+        <details open={activeAnalysis === 'evidence'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'evidence' ? null : 'evidence'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Análises estratégicas e evidências</summary>
           <div className="space-y-3 border-t p-3">
       <StrategicAnalysisPanel cash={cash}/>
       <IndustrialEvidencePanel/>
@@ -491,14 +540,14 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       <EconomicCoveragePanel/>
           </div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Caixa realizado — detalhamento</summary>
+        <details open={activeAnalysis === 'cash'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'cash' ? null : 'cash'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Caixa realizado — detalhamento</summary>
           <div className="border-t p-3">
       {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
           </div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Saldos registrados por conta</summary>
+        <details open={activeAnalysis === 'balances'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'balances' ? null : 'balances'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Saldos registrados por conta</summary>
           <div className="border-t p-3">
       <Card>
         <CardHeader className="p-3 pb-1.5">
