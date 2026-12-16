@@ -228,6 +228,8 @@ async function executeAction(payload: Record<string, unknown>) {
     return executeD11BridgeAction(core, payload, {
       enabled,
       recoverWorkers: Deno.env.get("SHOPEE_D11_RECOVER_WORKERS") === "true",
+      pushAccounts: Deno.env.get("SHOPEE_D11_PUSH_ACCOUNTS") ?? "",
+      pushSince: Deno.env.get("SHOPEE_D11_PUSH_SINCE") ?? "",
       universalAdmission:
         Deno.env.get("SHOPEE_U03_BRIDGE_ENABLED") === "true" && Deno.env.get("SHOPEE_U03_ADMISSION_ENABLED") === "true",
     });
