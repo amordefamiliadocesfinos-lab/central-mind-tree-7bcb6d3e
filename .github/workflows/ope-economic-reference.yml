@@ -25,3 +25,5 @@ jobs:
           node "$RUNNER_TEMP/ope-economic/economic-engine/configuration.test.js"
       - name: Verify existing financial acquisition evidence
         run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts
+      - name: Build application including changed economic consumers
+        run: npm run build
