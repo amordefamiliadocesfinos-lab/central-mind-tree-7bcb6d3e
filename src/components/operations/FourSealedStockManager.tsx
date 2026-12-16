@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-const PHYSICAL_STATES = [
+export const PHYSICAL_STATES = [
   { family: 'italac', product: 'Italac 395 g', productId: '0d1fb8c8-4938-4bbf-b8f0-b0a525c78d9b', state: 'originalBoxes27', action: 'open_original_box', label: 'Caixa original fechada (27 × 395 g)', result: '27 unidades intactas por caixa' },
   { family: 'italac', product: 'Italac 395 g', productId: '0d1fb8c8-4938-4bbf-b8f0-b0a525c78d9b', state: 'intactUnits395', action: 'open_intact_unit', label: 'Unidade intacta de 395 g', result: '395 g por unidade para consumo' },
   { family: 'sorbato', product: 'Sorbato de Potássio', productId: '6f43ad65-74d5-4db9-b931-1ecd6d124987', state: 'originalPackages1kg', action: 'open_original_package', label: 'Pacote original fechado de 1 kg', result: '1.000 g por pacote para consumo' },
