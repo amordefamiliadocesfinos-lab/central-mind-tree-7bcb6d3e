@@ -23,15 +23,18 @@ RETURNS uuid LANGUAGE sql SET search_path TO '' AS $$
    AND cur.id::text=(public.read_shopee_cycle_observation(p_account,v.lease_id,p_revision,'ship')->>'observation_id')
  ) receipt ON true
  CROSS JOIN LATERAL (
-  SELECT CASE WHEN v.candidate_order_sn IS NULL THEN r.observed_at ELSE receipt.response_received_at END AS seen_at,
-         CASE WHEN v.candidate_order_sn IS NULL THEN r.payload->>'request_id' ELSE receipt.official_request_id END AS request_id
+  SELECT CASE WHEN q.state='blocked' THEN r.observed_at ELSE receipt.response_received_at END AS seen_at,
+         CASE WHEN q.state='blocked' THEN r.payload->>'request_id' ELSE receipt.official_request_id END AS request_id
  ) fresh
  CROSS JOIN LATERAL (SELECT public.admit_shopee_cycle_policy(p_account,'ship') p) sp
  WHERE p_account='8a8ad166-0317-4597-8be6-e43fb46b4d1b'::uuid AND a.channel_account_id=p_account AND a.order_sn=p_order
- AND v.lease_id IS NOT NULL AND v.lease_expires_at>clock_timestamp()
- AND v.lease_policy_revision=p_revision AND v.halted_code IS NULL
- AND ((v.candidate_order_sn IS NULL AND q.state='blocked')
-   OR (v.candidate_order_sn=p_order AND q.state='pending' AND receipt.request_started_at>=p_started
+ -- Discovery callers already validate their lease and page/probe before this
+ -- reconciliation; finish_discovery releases that lease first. Retain 0093
+ -- Raw freshness there. Only a pending processing candidate needs live lease.
+ AND (q.state='blocked'
+   OR (q.state='pending' AND v.lease_id IS NOT NULL AND v.lease_expires_at>clock_timestamp()
+     AND v.lease_policy_revision=p_revision AND v.halted_code IS NULL
+     AND v.candidate_order_sn=p_order AND receipt.request_started_at>=p_started
      AND p_started=v.updated_at))
  AND a.shop_id=531736366 AND a.operation='ship_order' AND a.attempt_sequence=1
  AND a.state='uncertain' AND a.outcome_source='transport_uncertain' AND a.resolved_at IS NOT NULL
@@ -73,8 +76,8 @@ RETURNS uuid LANGUAGE sql SET search_path TO '' AS $$
   OR z.payload#>>'{response,order_list,0,package_list,0,logistics_status}'='LOGISTICS_REQUEST_CREATED'))
  AND NOT EXISTS(SELECT FROM public.marketplace_raw_snapshots z WHERE z.channel_account_id=p_account AND z.external_entity_id=p_order
   AND z.source=r.source AND z.environment=r.environment AND z.external_entity_type=r.external_entity_type AND z.endpoint=r.endpoint
-  AND ((v.candidate_order_sn IS NULL AND (z.observed_at,z.id)>(r.observed_at,r.id))
-   OR (v.candidate_order_sn IS NOT NULL AND z.id<>r.id AND z.observed_at>=fresh.seen_at)))
+  AND ((q.state='blocked' AND (z.observed_at,z.id)>(r.observed_at,r.id))
+   OR (q.state='pending' AND z.id<>r.id AND z.observed_at>=fresh.seen_at)))
  AND NOT EXISTS(SELECT FROM public.shopee_cycle_observations ce
   JOIN public.marketplace_raw_snapshots cz ON cz.id=ce.raw_id
   WHERE ce.channel_account_id=p_account AND ce.order_sn=p_order AND ce.shop_id=a.shop_id
