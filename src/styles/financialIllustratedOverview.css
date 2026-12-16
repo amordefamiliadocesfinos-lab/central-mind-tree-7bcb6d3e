@@ -131,8 +131,10 @@
   .finux09-priority { padding: 16px 18px; }
   .finux09-priority .finux05-card-heading { margin-bottom: 9px; }
   .finux09-priority-cards { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:10px; }
-  .finux09-priority-cards > div { min-width:0; display:flex; align-items:center; gap:8px; padding:11px; border:1px solid #e1eaf6; border-radius:13px; background:#f8fbff; color:#45617e; font-size:12px; }
-  .finux09-priority-cards strong { margin-left:auto; font-size:20px; font-variant-numeric:tabular-nums; font-weight:760; color:#21334d; }
+  .finux09-priority-cards > .finux09-priority-action { min-width:0; display:flex; align-items:center; gap:8px; padding:11px; border:1px solid #e1eaf6; border-radius:13px; background:#f8fbff; color:#45617e; font-size:12px; width:100%; cursor:pointer; text-align:left; transition:background-color .15s,border-color .15s; }
+  .finux09-priority-action:hover, .finux09-priority-action[aria-expanded="true"] { background:#e9f3ff; border-color:#8ab7f0; }
+  .finux09-priority-action:focus-visible, .finux09-priority-row:focus-visible { outline:2px solid #1a73e8; outline-offset:2px; }
+  .finux09-priority-cards .finux09-priority-action strong { margin-left:auto; font-size:20px; font-variant-numeric:tabular-nums; font-weight:760; color:#21334d; }
   .finux09-priority-dot { display:block; flex:none; width:9px; height:9px; border-radius:50%; background:#7c9fd7; }
   .finux09-priority-dot.overdue { background:#e86b67; }
   .finux09-priority-dot.today { background:#edaf48; }
@@ -151,4 +153,22 @@
 }
 @media (min-width: 768px) and (max-width: 980px) {
   .finux09-priority-cards { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+
+@media (min-width: 768px) {
+  .finux09-priority-results { margin-top:14px; border-top:1px solid #dbe5f4; padding:14px 2px 2px; display:grid; gap:10px; }
+  .finux09-priority-type-controls { display:flex; flex-wrap:wrap; gap:7px; }
+  .finux09-priority-type-controls button { border-radius:999px; font-size:11px; min-height:32px; }
+  .finux09-priority-type-controls button[aria-pressed="true"] { background:#1a73e8; color:white; }
+  .finux09-priority-results-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .finux09-priority-results-list li { min-width:0; }
+  .finux09-priority-row { min-width:0; display:flex; align-items:center; justify-content:space-between; width:100%; gap:12px; background:#f8fbff; border:1px solid #e0eaf7; border-radius:12px; padding:12px; text-align:left; }
+  .finux09-priority-row:hover { border-color:#8fb9f0; background:#edf5ff; }
+  .finux09-priority-row-main { min-width:0; display:grid; gap:4px; }
+  .finux09-priority-row-main strong { font-size:12px; line-height:1.4; color:#233953; overflow-wrap:anywhere; }
+  .finux09-priority-row-main small { color:#708098; font-size:10px; }
+  .finux09-priority-row-value { display:flex; align-items:center; gap:4px; flex:none; color:#1459bd; font-weight:650; font-size:12px; white-space:nowrap; }
+}
+@media (min-width: 768px) and (max-width: 1080px) {
+  .finux09-priority-results-list { grid-template-columns:1fr; }
 }
