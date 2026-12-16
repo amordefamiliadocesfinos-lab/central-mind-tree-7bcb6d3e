@@ -192,7 +192,7 @@ CREATE TRIGGER fin_mc_guard_composite_entry BEFORE UPDATE OR DELETE ON public.fi
 -- The economic reader excludes the two technical legs by immutable group
 -- membership, never by a user-editable description or category. Existing
 -- cash balances still reflect the movements, and card purchases count once.
-CREATE FUNCTION public.fin_mc_personal_economic_totals_candidate(p_context uuid,p_from date,p_to date)
+CREATE FUNCTION public.fin_mc_personal_economic_totals_v1(p_context uuid,p_from date,p_to date)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE income numeric; expense numeric; n bigint;
 BEGIN
@@ -207,23 +207,23 @@ BEGIN
  AND NOT EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=e.context_id AND e.id IN(g.debit_entry,g.credit_entry));
  RETURN jsonb_build_object('contract','fin-mc-economic-competence-v1','context_id',p_context,'from',p_from,'to',p_to,'income',income::text,'expense',expense::text,'count',n);
 END $$;
-REVOKE ALL ON FUNCTION public.fin_mc_personal_economic_totals_candidate(uuid,date,date) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.fin_mc_personal_economic_totals_candidate(uuid,date,date) TO authenticated;
+REVOKE ALL ON FUNCTION public.fin_mc_personal_economic_totals_v1(uuid,date,date) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_personal_economic_totals_v1(uuid,date,date) TO authenticated;
 
 -- Candidate wrappers only. Existing import_scope revalidates both account
 -- authorities and rejects OAuth/G3 before any ledger mutation.
-CREATE FUNCTION public.fin_mc_settle_card_invoice_candidate(p_context uuid,p_bank uuid,p_card uuid,p_file_name text,p_file_type text,p_digest text,p_external text,p_description text,p_amount numeric,p_date date,p_allocations jsonb)
+CREATE FUNCTION public.fin_mc_settle_card_invoice_v1(p_context uuid,p_bank uuid,p_card uuid,p_file_name text,p_file_type text,p_digest text,p_external text,p_description text,p_amount numeric,p_date date,p_allocations jsonb)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT fin_mc_private.settle_card_invoice_candidate(p_context,p_bank,p_card,p_file_name,p_file_type,p_digest,p_external,p_description,p_amount,p_date,p_allocations)
 $$;
-REVOKE ALL ON FUNCTION public.fin_mc_settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.fin_mc_settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb) TO authenticated;
-CREATE FUNCTION public.fin_mc_own_transfer_candidate(p_context uuid,p_from uuid,p_to uuid,p_out_name text,p_out_type text,p_out_digest text,p_in_name text,p_in_type text,p_in_digest text,p_out jsonb,p_in jsonb)
+REVOKE ALL ON FUNCTION public.fin_mc_settle_card_invoice_v1(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_settle_card_invoice_v1(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb) TO authenticated;
+CREATE FUNCTION public.fin_mc_own_transfer_v1(p_context uuid,p_from uuid,p_to uuid,p_out_name text,p_out_type text,p_out_digest text,p_in_name text,p_in_type text,p_in_digest text,p_out jsonb,p_in jsonb)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT fin_mc_private.own_transfer_candidate(p_context,p_from,p_to,p_out_name,p_out_type,p_out_digest,p_in_name,p_in_type,p_in_digest,p_out,p_in)
 $$;
-REVOKE ALL ON FUNCTION public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) TO authenticated;
+REVOKE ALL ON FUNCTION public.fin_mc_own_transfer_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_own_transfer_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) TO authenticated;
 
 -- Correction of bookkeeping only: no external bank transaction is initiated.
 -- Keep an immutable tombstone and original evidence; reject reuse of its identity.
@@ -297,9 +297,30 @@ BEGIN
  END IF;
 END $$;
 REVOKE ALL ON FUNCTION fin_mc_private.reverse_composite_candidate(uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
-CREATE FUNCTION public.fin_mc_reverse_composite_candidate(p_context uuid,p_kind text,p_group uuid,p_reason text)
+CREATE FUNCTION public.fin_mc_reverse_composite_v1(p_context uuid,p_kind text,p_group uuid,p_reason text)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT fin_mc_private.reverse_composite_candidate(p_context,p_kind,p_group,p_reason)
 $$;
-REVOKE ALL ON FUNCTION public.fin_mc_reverse_composite_candidate(uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
-GRANT EXECUTE ON FUNCTION public.fin_mc_reverse_composite_candidate(uuid,text,uuid,text) TO authenticated;
+REVOKE ALL ON FUNCTION public.fin_mc_reverse_composite_v1(uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_reverse_composite_v1(uuid,text,uuid,text) TO authenticated;
+
+-- Read-only capability and evidence for the authorized personal UI.
+CREATE FUNCTION public.fin_mc_composite_status_v1(p_context uuid,p_group uuid DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE evidence jsonb;
+BEGIN
+ IF auth.uid() IS NULL OR nullif(auth.jwt()->>'client_id','') IS NOT NULL OR NOT public.fin_mc_can_access(p_context,true)
+ OR NOT EXISTS(SELECT 1 FROM public.financial_contexts WHERE id=p_context AND active AND model='personal' AND policy='standard')
+ THEN RAISE EXCEPTION 'Contexto não autorizado' USING ERRCODE='42501'; END IF;
+ IF p_group IS NULL THEN RETURN jsonb_build_object('contract','fin-mc-composite-v1','context_id',p_context,'enabled',true); END IF;
+ SELECT jsonb_build_object('kind','card','group_id',g.id,'bank_id',g.bank_id,'card_id',g.card_id,'external_id',g.external_id,'amount',g.amount::text,'date',g.movement_date,'allocation',g.allocation,'reversed',EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='card' AND z.group_id=g.id AND z.context_id=g.context_id AND z.completed_at IS NOT NULL))
+ INTO evidence FROM fin_mc_private.card_payment_groups g WHERE g.context_id=p_context AND g.id=p_group;
+ IF evidence IS NULL THEN
+ SELECT jsonb_build_object('kind','transfer','group_id',g.id,'from_id',g.from_id,'to_id',g.to_id,'debit_external',g.debit_external,'credit_external',g.credit_external,'amount',g.amount::text,'date',g.movement_date,'reversed',EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id AND z.completed_at IS NOT NULL))
+ INTO evidence FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=p_context AND g.id=p_group;
+ END IF;
+ IF evidence IS NULL THEN RAISE EXCEPTION 'Grupo indisponível' USING ERRCODE='42501'; END IF;
+ RETURN jsonb_build_object('contract','fin-mc-composite-v1','context_id',p_context,'enabled',true,'evidence',evidence);
+END $$;
+REVOKE ALL ON FUNCTION public.fin_mc_composite_status_v1(uuid,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_composite_status_v1(uuid,uuid) TO authenticated;
