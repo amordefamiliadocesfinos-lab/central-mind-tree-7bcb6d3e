@@ -29,6 +29,13 @@ CREATE TABLE fin_mc_private.own_transfer_groups (
  FOREIGN KEY(context_id,debit_entry) REFERENCES public.financial_entries(context_id,id),
  FOREIGN KEY(context_id,credit_entry) REFERENCES public.financial_entries(context_id,id)
 );
+CREATE TABLE fin_mc_private.composite_reversals (
+ kind text NOT NULL CHECK(kind IN ('card','transfer')), group_id uuid NOT NULL, context_id uuid NOT NULL REFERENCES public.financial_contexts(id),
+ actor_id uuid NOT NULL REFERENCES auth.users(id), reason text NOT NULL CHECK(length(btrim(reason)) BETWEEN 1 AND 1000),
+ original_snapshot jsonb NOT NULL, reversed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(kind,group_id)
+);
+ALTER TABLE fin_mc_private.composite_reversals ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON fin_mc_private.composite_reversals FROM PUBLIC,anon,authenticated;
 ALTER TABLE fin_mc_private.card_payment_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fin_mc_private.card_payment_parts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fin_mc_private.own_transfer_groups ENABLE ROW LEVEL SECURITY;
@@ -40,6 +47,7 @@ CREATE FUNCTION fin_mc_private.reject_composite_receipt() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  IF EXISTS(SELECT 1 FROM fin_mc_private.card_payment_groups g WHERE g.context_id=NEW.context_id AND g.bank_id=NEW.account_id AND (g.external_id=NEW.external_id OR g.canonical_hash=NEW.canonical_hash))
+ OR EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g JOIN fin_mc_private.composite_reversals z ON z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id WHERE g.context_id=NEW.context_id AND ((g.from_id=NEW.account_id AND g.debit_external=NEW.external_id) OR (g.to_id=NEW.account_id AND g.credit_external=NEW.external_id)))
  OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.movement_id=NEW.movement_id)
  OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_groups g JOIN public.financial_movements m ON m.id=NEW.movement_id AND m.context_id=NEW.context_id JOIN public.financial_entries e ON e.id=m.entry_id AND e.context_id=m.context_id WHERE g.context_id=NEW.context_id AND g.bank_id=NEW.account_id AND e.type='pagar' AND g.amount=m.value AND g.movement_date BETWEEN m.movement_date-7 AND m.movement_date+7)
  THEN RAISE EXCEPTION 'Fato já vinculado a quitação composta' USING ERRCODE='23505'; END IF;
@@ -56,6 +64,7 @@ BEGIN
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
  PERFORM fin_mc_private.import_scope(p_context,p_bank,'bank',NULL);
  PERFORM fin_mc_private.import_scope(p_context,p_card,'card',NULL);
+ IF NOT EXISTS(SELECT 1 FROM public.financial_contexts WHERE id=p_context AND model='personal' AND policy='standard' AND active) THEN RAISE EXCEPTION 'Contexto pessoal necessário' USING ERRCODE='42501'; END IF;
  IF p_file_name IS NULL OR length(btrim(p_file_name)) NOT BETWEEN 1 AND 255 OR p_file_type IS NULL OR p_file_type NOT IN('csv','ofx')
  OR p_digest IS NULL OR p_digest !~ '^[a-f0-9]{64}$' OR p_external IS NULL OR length(btrim(p_external)) NOT BETWEEN 1 AND 512 OR p_external<>btrim(p_external)
  OR p_description IS NULL OR length(btrim(p_description)) NOT BETWEEN 1 AND 1000 OR p_amount IS NULL OR p_amount::text IN ('NaN','Infinity','-Infinity') OR p_amount<=0 OR p_amount<>round(p_amount,2)
@@ -73,6 +82,7 @@ BEGIN
  h:=fin_e3_card_private.statement_hash(p_bank,p_date,p_amount,'pagar',p_description,p_external);
  SELECT * INTO old FROM fin_mc_private.card_payment_groups WHERE context_id=p_context AND bank_id=p_bank AND external_id=p_external;
  IF FOUND THEN
+  IF EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='card' AND z.group_id=old.id AND z.context_id=p_context) THEN RAISE EXCEPTION 'Quitação revertida; identidade reservada para revisão' USING ERRCODE='23505'; END IF;
   IF old.canonical_hash<>h OR old.card_id<>p_card OR old.allocation<>normalized OR (SELECT count(*) FROM fin_mc_private.card_payment_parts x JOIN public.financial_movements m ON m.id=x.movement_id AND m.context_id=x.context_id JOIN public.financial_entries z ON z.id=x.entry_id AND z.context_id=x.context_id WHERE x.group_id=old.id AND m.entry_id=x.entry_id AND m.account_id=p_bank AND m.value=x.amount AND m.movement_date=p_date AND z.account_id=p_card AND z.lifecycle_status='active')<>n THEN RAISE EXCEPTION 'Quitação anterior divergente' USING ERRCODE='23505'; END IF;
   RETURN jsonb_build_object('group_id',old.id,'replayed',true,'balance_after',b.current_balance);
  END IF;
@@ -117,6 +127,7 @@ BEGIN
  LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
  PERFORM fin_mc_private.import_scope(p_context,p_from,'bank',NULL);
  PERFORM fin_mc_private.import_scope(p_context,p_to,'bank',NULL);
+ IF NOT EXISTS(SELECT 1 FROM public.financial_contexts WHERE id=p_context AND model='personal' AND policy='standard' AND active) THEN RAISE EXCEPTION 'Contexto pessoal necessário' USING ERRCODE='42501'; END IF;
  IF p_from=p_to OR p_out IS NULL OR p_in IS NULL OR jsonb_typeof(p_out)<>'object' OR jsonb_typeof(p_in)<>'object'
  OR p_out->>'type' IS DISTINCT FROM 'pagar' OR p_in->>'type' IS DISTINCT FROM 'receber'
  OR p_out->>'value' IS NULL OR p_in->>'value' IS NULL OR (p_out->>'value')::numeric IS DISTINCT FROM (p_in->>'value')::numeric
@@ -125,7 +136,8 @@ BEGIN
  THEN RAISE EXCEPTION 'Par de transferência inválido' USING ERRCODE='22023'; END IF;
  amount:=(p_out->>'value')::numeric;d:=(p_out->>'movement_date')::date;
  SELECT * INTO old FROM fin_mc_private.own_transfer_groups WHERE context_id=p_context AND from_id=p_from AND debit_external=p_out->>'external_id';
- IF FOUND AND (old.to_id<>p_to OR old.credit_external IS DISTINCT FROM p_in->>'external_id' OR old.amount<>amount OR old.movement_date<>d) THEN RAISE EXCEPTION 'Par anterior divergente' USING ERRCODE='23505'; END IF;
+ IF old.id IS NOT NULL AND EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=old.id AND z.context_id=p_context) THEN RAISE EXCEPTION 'Transferência revertida; identidade reservada para revisão' USING ERRCODE='23505'; END IF;
+ IF old.id IS NOT NULL AND (old.to_id<>p_to OR old.credit_external IS DISTINCT FROM p_in->>'external_id' OR old.amount<>amount OR old.movement_date<>d) THEN RAISE EXCEPTION 'Par anterior divergente' USING ERRCODE='23505'; END IF;
  a:=fin_mc_private.import_new_facts(p_context,p_from,'bank',p_out_name,p_out_type,p_out_digest,jsonb_build_array(p_out),NULL);
  b:=fin_mc_private.import_new_facts(p_context,p_to,'bank',p_in_name,p_in_type,p_in_digest,jsonb_build_array(p_in),NULL);
  debit:=(a#>>'{rows,0,entry_id}')::uuid;credit:=(b#>>'{rows,0,entry_id}')::uuid;
@@ -143,16 +155,16 @@ END $$;
 REVOKE ALL ON FUNCTION fin_mc_private.own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 
 -- Do not allow individual deletion, relinking or re-evidencing of grouped
--- movements. Corrections must use a future explicit group reversal contract.
+-- movements. Corrections must use the explicit group reversal contract below.
 CREATE FUNCTION fin_mc_private.guard_composite_movement() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE ctx uuid; eid uuid; mid uuid;
 BEGIN
  IF TG_OP='INSERT' THEN ctx:=NEW.context_id; eid:=NEW.entry_id; mid:=NEW.id;
  ELSE ctx:=OLD.context_id; eid:=OLD.entry_id; mid:=OLD.id; END IF;
- IF EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=ctx AND eid IN(g.debit_entry,g.credit_entry))
+ IF EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=ctx AND eid IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id))
  OR EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.context_id=ctx AND p.movement_id=mid)
- OR (TG_OP='UPDATE' AND EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=NEW.context_id AND NEW.entry_id IN(g.debit_entry,g.credit_entry)))
+ OR (TG_OP='UPDATE' AND EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=NEW.context_id AND NEW.entry_id IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id)))
  THEN RAISE EXCEPTION 'Movimento composto: correção exige reversão do grupo' USING ERRCODE='23514'; END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW;
 END $$;
@@ -163,7 +175,7 @@ CREATE FUNCTION fin_mc_private.guard_composite_entry() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE paired boolean; allocated boolean;
 BEGIN
- SELECT EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=OLD.context_id AND OLD.id IN(g.debit_entry,g.credit_entry)) INTO paired;
+ SELECT EXISTS(SELECT 1 FROM fin_mc_private.own_transfer_groups g WHERE g.context_id=OLD.context_id AND OLD.id IN(g.debit_entry,g.credit_entry) AND NOT EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals z WHERE z.kind='transfer' AND z.group_id=g.id AND z.context_id=g.context_id)) INTO paired;
  SELECT EXISTS(SELECT 1 FROM fin_mc_private.card_payment_parts p WHERE p.context_id=OLD.context_id AND p.entry_id=OLD.id) INTO allocated;
  IF NOT paired AND NOT allocated THEN IF TG_OP='DELETE' THEN RETURN OLD; END IF; RETURN NEW; END IF;
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Lançamento composto: reversão do grupo necessária' USING ERRCODE='23514'; END IF;
@@ -212,3 +224,80 @@ RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp A
 $$;
 REVOKE ALL ON FUNCTION public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb) TO authenticated;
+
+-- Correction of bookkeeping only: no external bank transaction is initiated.
+-- Keep an immutable tombstone and original evidence; reject reuse of its identity.
+CREATE FUNCTION fin_mc_private.reverse_composite_candidate(p_context uuid,p_kind text,p_group uuid,p_reason text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE g fin_mc_private.card_payment_groups%ROWTYPE; t fin_mc_private.own_transfer_groups%ROWTYPE;
+ a public.financial_accounts%ROWTYPE; b public.financial_accounts%ROWTYPE; r record;
+ snapshot jsonb; n integer; total numeric; ids uuid[]; affected integer;
+BEGIN
+ LOCK TABLE public.financial_entries,public.financial_movements,public.financial_accounts IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+ IF p_kind IS NULL OR p_kind NOT IN ('card','transfer') OR p_group IS NULL OR p_reason IS NULL OR length(btrim(p_reason)) NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'Reversão inválida' USING ERRCODE='22023'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.financial_contexts WHERE id=p_context AND model='personal' AND policy='standard' AND active) THEN RAISE EXCEPTION 'Contexto pessoal necessário' USING ERRCODE='42501'; END IF;
+ IF p_kind='card' THEN
+  SELECT * INTO g FROM fin_mc_private.card_payment_groups WHERE id=p_group AND context_id=p_context FOR UPDATE;
+  IF g.id IS NULL THEN RAISE EXCEPTION 'Grupo indisponível' USING ERRCODE='42501'; END IF;
+  PERFORM fin_mc_private.import_scope(p_context,g.bank_id,'bank',NULL);
+  PERFORM fin_mc_private.import_scope(p_context,g.card_id,'card',NULL);
+  IF EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals WHERE kind=p_kind AND group_id=p_group AND context_id=p_context) THEN RETURN jsonb_build_object('group_id',p_group,'replayed',true,'reversed',true); END IF;
+  SELECT * INTO a FROM public.financial_accounts WHERE id=g.bank_id AND context_id=p_context FOR UPDATE;
+  SELECT * INTO b FROM public.financial_accounts WHERE id=g.card_id AND context_id=p_context FOR UPDATE;
+  IF a.balance_opening_date IS NULL OR g.movement_date<a.balance_opening_date THEN RAISE EXCEPTION 'Reversão anterior à abertura' USING ERRCODE='22023'; END IF;
+  SELECT count(*),coalesce(sum(p.amount),0),array_agg(p.movement_id),jsonb_agg(jsonb_build_object('part',to_jsonb(p),'movement',to_jsonb(m),'entry',to_jsonb(e)) ORDER BY p.entry_id)
+  INTO n,total,ids,snapshot FROM fin_mc_private.card_payment_parts p JOIN public.financial_movements m ON m.id=p.movement_id AND m.context_id=p.context_id JOIN public.financial_entries e ON e.id=p.entry_id AND e.context_id=p.context_id
+  WHERE p.group_id=g.id AND p.context_id=p_context AND m.entry_id=p.entry_id AND m.account_id=g.bank_id AND m.value=p.amount AND m.movement_date=g.movement_date
+  AND e.account_id=g.card_id AND e.type='pagar' AND e.lifecycle_status='active' AND e.import_source='extrato_cartao'
+  AND e.value_paid=p.amount AND e.value_supplier_credit=0 AND e.value_historical_settlement=0
+  AND (SELECT count(*) FROM public.financial_movements x WHERE x.context_id=p_context AND x.entry_id=e.id)=1;
+  IF n<>jsonb_array_length(g.allocation) OR total<>g.amount OR n=0 THEN RAISE EXCEPTION 'Grupo alterado ou com outras baixas; revisão necessária' USING ERRCODE='23514'; END IF;
+  INSERT INTO fin_mc_private.composite_reversals(kind,group_id,context_id,actor_id,reason,original_snapshot) VALUES(p_kind,p_group,p_context,auth.uid(),btrim(p_reason),jsonb_build_object('group',to_jsonb(g),'parts',snapshot));
+  DELETE FROM fin_mc_private.card_payment_parts WHERE group_id=g.id AND context_id=p_context;
+  DELETE FROM public.financial_movements WHERE context_id=p_context AND id=ANY(ids);
+  GET DIAGNOSTICS affected=ROW_COUNT;
+  IF affected<>n THEN RAISE EXCEPTION 'Quantidade de movimentos divergente'; END IF;
+  FOR r IN SELECT * FROM jsonb_to_recordset(g.allocation) x(entry_id uuid,amount numeric) LOOP
+   IF (SELECT value_paid FROM public.financial_entries WHERE context_id=p_context AND id=r.entry_id) IS DISTINCT FROM 0::numeric THEN RAISE EXCEPTION 'Contraprova da reabertura divergente'; END IF;
+   UPDATE public.financial_entries SET payment_date=NULL,is_conciliated=false WHERE context_id=p_context AND id=r.entry_id;
+  END LOOP;
+  IF (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=g.bank_id) IS DISTINCT FROM a.current_balance+g.amount OR (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=g.card_id) IS DISTINCT FROM b.current_balance THEN RAISE EXCEPTION 'Contraprova da reversão divergente'; END IF;
+  RETURN jsonb_build_object('group_id',p_group,'replayed',false,'reversed',true,'bank_balance',a.current_balance+g.amount);
+ ELSE
+  SELECT * INTO t FROM fin_mc_private.own_transfer_groups WHERE id=p_group AND context_id=p_context FOR UPDATE;
+  IF t.id IS NULL THEN RAISE EXCEPTION 'Grupo indisponível' USING ERRCODE='42501'; END IF;
+  PERFORM fin_mc_private.import_scope(p_context,t.from_id,'bank',NULL);
+  PERFORM fin_mc_private.import_scope(p_context,t.to_id,'bank',NULL);
+  IF EXISTS(SELECT 1 FROM fin_mc_private.composite_reversals WHERE kind=p_kind AND group_id=p_group AND context_id=p_context) THEN RETURN jsonb_build_object('group_id',p_group,'replayed',true,'reversed',true); END IF;
+  SELECT * INTO a FROM public.financial_accounts WHERE id=t.from_id AND context_id=p_context FOR UPDATE;
+  SELECT * INTO b FROM public.financial_accounts WHERE id=t.to_id AND context_id=p_context FOR UPDATE;
+  IF a.balance_opening_date IS NULL OR b.balance_opening_date IS NULL OR t.movement_date<a.balance_opening_date OR t.movement_date<b.balance_opening_date THEN RAISE EXCEPTION 'Reversão anterior à abertura' USING ERRCODE='22023'; END IF;
+  SELECT count(*),array_agg(m.id),jsonb_agg(jsonb_build_object('receipt',to_jsonb(f),'movement',to_jsonb(m),'entry',to_jsonb(e)) ORDER BY e.id)
+  INTO n,ids,snapshot FROM fin_mc_private.import_fact_receipts f JOIN public.financial_movements m ON m.id=f.movement_id AND m.context_id=f.context_id JOIN public.financial_entries e ON e.id=f.entry_id AND e.context_id=f.context_id
+  WHERE f.context_id=p_context AND f.kind='bank' AND f.mode='new' AND m.entry_id=e.id AND m.account_id=f.account_id AND m.value=t.amount AND m.movement_date=t.movement_date
+  AND e.account_id=f.account_id AND e.lifecycle_status='active' AND e.value=t.amount AND e.value_paid=t.amount AND e.value_supplier_credit=0 AND e.value_historical_settlement=0
+  AND ((f.entry_id=t.debit_entry AND f.account_id=t.from_id AND f.external_id=t.debit_external AND e.type='pagar') OR (f.entry_id=t.credit_entry AND f.account_id=t.to_id AND f.external_id=t.credit_external AND e.type='receber'))
+  AND (SELECT count(*) FROM public.financial_movements x WHERE x.context_id=p_context AND x.entry_id=e.id)=1;
+  IF n<>2 OR cardinality(ids)<>2 OR ids[1]=ids[2] THEN RAISE EXCEPTION 'Grupo divergente; revisão necessária' USING ERRCODE='23514'; END IF;
+  INSERT INTO fin_mc_private.composite_reversals(kind,group_id,context_id,actor_id,reason,original_snapshot) VALUES(p_kind,p_group,p_context,auth.uid(),btrim(p_reason),jsonb_build_object('group',to_jsonb(t),'legs',snapshot));
+  DELETE FROM fin_mc_private.import_fact_receipts WHERE context_id=p_context AND movement_id=ANY(ids);
+  GET DIAGNOSTICS affected=ROW_COUNT;
+  IF affected<>2 THEN RAISE EXCEPTION 'Recibos divergentes'; END IF;
+  DELETE FROM public.financial_movements WHERE context_id=p_context AND id=ANY(ids);
+  GET DIAGNOSTICS affected=ROW_COUNT;
+  IF affected<>2 THEN RAISE EXCEPTION 'Movimentos divergentes'; END IF;
+  IF EXISTS(SELECT 1 FROM public.financial_entries WHERE context_id=p_context AND id IN(t.debit_entry,t.credit_entry) AND value_paid<>0) THEN RAISE EXCEPTION 'Contraprova de baixa divergente'; END IF;
+  UPDATE public.financial_entries SET lifecycle_status='cancelled',cancelled_at=now(),cancelled_reason='Reversão FIN-MC: '||btrim(p_reason),payment_date=NULL,is_conciliated=false WHERE context_id=p_context AND id IN(t.debit_entry,t.credit_entry);
+  GET DIAGNOSTICS affected=ROW_COUNT;
+  IF affected<>2 THEN RAISE EXCEPTION 'Lançamentos divergentes'; END IF;
+  IF (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=t.from_id) IS DISTINCT FROM a.current_balance+t.amount OR (SELECT current_balance FROM public.financial_accounts WHERE context_id=p_context AND id=t.to_id) IS DISTINCT FROM b.current_balance-t.amount THEN RAISE EXCEPTION 'Contraprova de saldo divergente'; END IF;
+  RETURN jsonb_build_object('group_id',p_group,'replayed',false,'reversed',true,'from_balance',a.current_balance+t.amount,'to_balance',b.current_balance-t.amount);
+ END IF;
+END $$;
+REVOKE ALL ON FUNCTION fin_mc_private.reverse_composite_candidate(uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
+CREATE FUNCTION public.fin_mc_reverse_composite_candidate(p_context uuid,p_kind text,p_group uuid,p_reason text)
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT fin_mc_private.reverse_composite_candidate(p_context,p_kind,p_group,p_reason)
+$$;
+REVOKE ALL ON FUNCTION public.fin_mc_reverse_composite_candidate(uuid,text,uuid,text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_reverse_composite_candidate(uuid,text,uuid,text) TO authenticated;
