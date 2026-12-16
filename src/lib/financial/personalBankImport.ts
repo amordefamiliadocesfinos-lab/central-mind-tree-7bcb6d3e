@@ -40,6 +40,15 @@ function csvCells(text:string):string[][]{
  }
  if(quoted)throw Error('Aspas não fechadas no CSV.');endRow();return rows;
 }
+export function parseOfxRows(text:string):BankReview[]{
+  const count=(text.match(/<STMTTRN>/gi)||[]).length;
+  const blocks=text.match(/<STMTTRN>[\s\S]*?<\/STMTTRN>/gi)||[];
+  if(count!==blocks.length|| (text.match(/<BANKTRANLIST\b/gi)||[]).length!==1)throw Error('OFX incompleto ou com múltiplas contas.');
+  const tag=(s:string,t:string)=>s.match(new RegExp('<'+t+'>([^<\\r\\n]+)','i'))?.[1]?.trim()||'';
+  const rows=blocks.map(s=>{const d=tag(s,'DTPOSTED').slice(0,8);if(!/^\d{8}$/.test(d))throw Error('Data OFX inválida.');return row('ofx:'+tag(s,'FITID'),d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),tag(s,'MEMO')||tag(s,'NAME'),tag(s,'TRNAMT'));});
+  if(rows.some(r=>r.fact.external_id==='ofx:'))throw Error('OFX sem identificador bancário FITID.');
+ return rows;
+}
 export function parseBankPreview(text:string,fileType:'csv'|'ofx'):BankPreview{
  let rows:BankReview[];
  if(fileType==='csv'){
@@ -48,12 +57,7 @@ export function parseBankPreview(text:string,fileType:'csv'|'ofx'):BankPreview{
   rows=cells.map((c,i)=>{if(c.length!==4)throw Error('Colunas inválidas na linha '+(i+2));return row(c[0],c[1],c[2],c[3]);});
  }else{
   if(!/<BANKTRANLIST\b/i.test(text)||/<CCSTMTTRNRS\b/i.test(text))throw Error('Selecione um OFX bancário, não uma fatura.');
-  const count=(text.match(/<STMTTRN>/gi)||[]).length;
-  const blocks=text.match(/<STMTTRN>[\s\S]*?<\/STMTTRN>/gi)||[];
-  if(count!==blocks.length|| (text.match(/<BANKTRANLIST\b/gi)||[]).length!==1)throw Error('OFX incompleto ou com múltiplas contas.');
-  const tag=(s:string,t:string)=>s.match(new RegExp('<'+t+'>([^<\\r\\n]+)','i'))?.[1]?.trim()||'';
-  rows=blocks.map(s=>{const d=tag(s,'DTPOSTED').slice(0,8);if(!/^\d{8}$/.test(d))throw Error('Data OFX inválida.');return row('ofx:'+tag(s,'FITID'),d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),tag(s,'MEMO')||tag(s,'NAME'),tag(s,'TRNAMT'));});
-  if(rows.some(r=>r.fact.external_id==='ofx:'))throw Error('OFX sem identificador bancário FITID.');
+  rows=parseOfxRows(text);
  }
  if(!rows.length||rows.length>300)throw Error('O arquivo deve conter entre 1 e 300 movimentos.');
  if(new Set(rows.map(r=>r.fact.external_id)).size!==rows.length)throw Error('Identificadores repetidos: confira o documento.');
