@@ -21,7 +21,7 @@ export function PersonalTransferReview({contextId,accounts,refreshing,onDone}:{c
    const bytes=await file.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
    const p=parseBankPreview(new TextDecoder('utf-8',{fatal:true}).decode(bytes),ext);
    if(e!==epoch.current)return;
-   const source={account:side==='out'?from:to,name:file.name,fileType:ext,digest,rows:p.rows};if(side==='out')setOut(source);else setIncoming(source);
+   const source:Source={account:side==='out'?from:to,name:file.name,fileType:ext,digest,rows:p.rows};if(side==='out')setOut(source);else setIncoming(source);
   }catch(err){if(e===epoch.current)setNotice(err instanceof Error?err.message:'Arquivo inválido.');}finally{if(e===epoch.current){running.current=false;setBusy(false);}}
  }
  const ready=valid&&out?.account===from&&incoming?.account===to;
