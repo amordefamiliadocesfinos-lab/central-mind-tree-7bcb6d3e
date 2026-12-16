@@ -53,6 +53,7 @@ BEGIN
  BEGIN UPDATE public.financial_movements SET import_external_id='other' WHERE id=mid; RAISE EXCEPTION 'composite evidence mutable'; EXCEPTION WHEN check_violation THEN NULL; END;
  IF has_function_privilege('anon','public.fin_mc_personal_economic_totals_v1(uuid,date,date)','EXECUTE')
  OR has_function_privilege('anon','public.fin_mc_settle_card_invoice_v1(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb)','EXECUTE')
+ OR has_function_privilege('anon','public.fin_mc_composite_status_v1(uuid,uuid)','EXECUTE')
  OR has_function_privilege('anon','public.fin_mc_own_transfer_v1(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb)','EXECUTE')
  THEN RAISE EXCEPTION 'anonymous candidate exposed'; END IF;
 END $$;
@@ -97,11 +98,19 @@ BEGIN
  IF res->>'replayed'<>'true' OR res->>'group_id'<>cg::text THEN RAISE EXCEPTION 'authenticated card replay failed'; END IF;
  res:=public.fin_mc_own_transfer_v1(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y);
  IF res->>'replayed'<>'true' OR res->>'group_id'<>tg::text THEN RAISE EXCEPTION 'authenticated transfer replay failed'; END IF;
+ res:=public.fin_mc_composite_status_v1(ctx);
+ IF res->>'contract'<>'fin-mc-composite-v1' OR res->>'enabled'<>'true' OR res->>'context_id'<>ctx::text THEN RAISE EXCEPTION 'capability mismatch'; END IF;
+ res:=public.fin_mc_composite_status_v1(ctx,cg);
+ IF res#>>'{evidence,kind}'<>'card' OR res#>>'{evidence,bank_id}'<>bank::text OR res#>>'{evidence,reversed}'<>'false' OR (res#>>'{evidence,amount}')::numeric<>7 THEN RAISE EXCEPTION 'card evidence mismatch'; END IF;
+ res:=public.fin_mc_composite_status_v1(ctx,tg);
+ IF res#>>'{evidence,kind}'<>'transfer' OR res#>>'{evidence,to_id}'<>dest::text OR res#>>'{evidence,reversed}'<>'false' THEN RAISE EXCEPTION 'transfer evidence mismatch'; END IF;
  BEGIN PERFORM public.fin_mc_reverse_composite_v1(ctx,'card',cg,' '); RAISE EXCEPTION 'empty reversal reason accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  PERFORM set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000001"}',true);
+ BEGIN PERFORM public.fin_mc_composite_status_v1(ctx,cg); RAISE EXCEPTION 'OAuth evidence accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM public.fin_mc_reverse_composite_v1(ctx,'card',cg,'OAuth forbidden'); RAISE EXCEPTION 'OAuth reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  PERFORM set_config('fixture.jwt','{"role":"authenticated"}',true);
  PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
+ BEGIN PERFORM public.fin_mc_composite_status_v1(ctx,tg); RAISE EXCEPTION 'foreign evidence accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM public.fin_mc_reverse_composite_v1(ctx,'transfer',tg,'Foreign forbidden'); RAISE EXCEPTION 'foreign reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
  res:=public.fin_mc_reverse_composite_v1(ctx,'card',cg,'Fixture correction');
@@ -113,6 +122,7 @@ BEGIN
  IF res->>'reversed'<>'true' OR (res->>'from_balance')::numeric<>current_setting('fixture.bank_before')::numeric+9.50 OR (res->>'to_balance')::numeric<>10 THEN RAISE EXCEPTION 'transfer reversal failed: %',res; END IF;
  res:=public.fin_mc_reverse_composite_v1(ctx,'transfer',tg,'Fixture correction');
  IF res->>'replayed'<>'true' THEN RAISE EXCEPTION 'transfer reversal replay failed'; END IF;
+ IF public.fin_mc_composite_status_v1(ctx,cg)#>>'{evidence,reversed}'<>'true' OR public.fin_mc_composite_status_v1(ctx,tg)#>>'{evidence,reversed}'<>'true' THEN RAISE EXCEPTION 'reversal evidence mismatch'; END IF;
  BEGIN PERFORM public.fin_mc_own_transfer_v1(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y); RAISE EXCEPTION 'reversed transfer replay accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
  res:=public.fin_mc_personal_economic_totals_v1(ctx,current_date-2,current_date+2);
  IF (res->>'income')::numeric<>7.25 OR (res->>'expense')::numeric<>12 OR (res->>'count')::int<>4 THEN RAISE EXCEPTION 'economic neutrality after reversal failed: %',res; END IF;
