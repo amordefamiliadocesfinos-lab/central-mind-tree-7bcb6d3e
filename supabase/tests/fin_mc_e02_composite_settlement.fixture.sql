@@ -98,12 +98,12 @@ BEGIN
  res:=public.fin_mc_own_transfer_candidate(ctx,bank,dest,'out.csv','csv',repeat('c',64),'in.csv','csv',repeat('d',64),x,y);
  IF res->>'replayed'<>'true' OR res->>'group_id'<>tg::text THEN RAISE EXCEPTION 'authenticated transfer replay failed'; END IF;
  BEGIN PERFORM public.fin_mc_reverse_composite_candidate(ctx,'card',cg,' '); RAISE EXCEPTION 'empty reversal reason accepted'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
- SELECT set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000001"}',true);
+ PERFORM set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000001"}',true);
  BEGIN PERFORM public.fin_mc_reverse_composite_candidate(ctx,'card',cg,'OAuth forbidden'); RAISE EXCEPTION 'OAuth reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
- SELECT set_config('fixture.jwt','{"role":"authenticated"}',true);
- SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
+ PERFORM set_config('fixture.jwt','{"role":"authenticated"}',true);
+ PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
  BEGIN PERFORM public.fin_mc_reverse_composite_candidate(ctx,'transfer',tg,'Foreign forbidden'); RAISE EXCEPTION 'foreign reversal accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
- SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
+ PERFORM set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
  res:=public.fin_mc_reverse_composite_candidate(ctx,'card',cg,'Fixture correction');
  IF res->>'reversed'<>'true' OR res->>'replayed'<>'false' OR (res->>'bank_balance')::numeric<>current_setting('fixture.bank_before')::numeric+7 THEN RAISE EXCEPTION 'card reversal failed: %',res; END IF;
  res:=public.fin_mc_reverse_composite_candidate(ctx,'card',cg,'Fixture correction');
