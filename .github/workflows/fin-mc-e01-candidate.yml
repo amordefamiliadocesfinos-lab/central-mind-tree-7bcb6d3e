@@ -19,6 +19,7 @@ on:
       - 'drizzle/migrations/0082_fin_mc_family_consent.sql'
       - 'drizzle/migrations/0084_fin_mc_global_admin.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_GLOBAL_ADMIN_NAO_APLICAR.sql'
+      - 'docs/architecture/proposals/FIN_MC_E02_COMPOSITE_SETTLEMENT_NAO_APLICAR.sql'
       - 'docs/architecture/proposals/FIN_MC_E02_FAMILY_CONSENT_NAO_APLICAR.sql'
       - 'drizzle/migrations/meta/_journal.json'
       - 'docs/architecture/proposals/FIN_MC_E01_COMMERCIAL_RELATIONS_NAO_APLICAR.sql'
