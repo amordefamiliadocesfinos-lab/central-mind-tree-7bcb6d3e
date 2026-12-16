@@ -5,6 +5,7 @@ import { PersonalTransferReview } from './PersonalTransferReview';
 import { PersonalCompositeHistory } from './PersonalCompositeHistory';
 import { PersonalCatalogForm } from './PersonalCatalogForm';
 import { PersonalPeriodFlow } from './PersonalPeriodFlow';
+import { PersonalObligations } from './PersonalObligations';
 import { UserRound, Wallet, ArrowDownLeft, ArrowUpRight, CalendarClock, Landmark, CreditCard } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { readPersonalContexts, readSelectedContextPosition } from '@/lib/financial/contextPositionSource';
@@ -13,7 +14,7 @@ import { defaultPersonalContextId, type PersonalContext } from '@/lib/financial/
 const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const localDay=()=>{const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');};
 type Result=Awaited<ReturnType<typeof readSelectedContextPosition>>;
-export type PersonalFinanceSection = 'overview' | 'bank-import' | 'card-import' | 'transfers' | 'history' | 'catalog';
+export type PersonalFinanceSection = 'overview' | 'pagar' | 'receber' | 'bank-import' | 'card-import' | 'transfers' | 'history' | 'catalog';
 export function PersonalFinancialCard({contextId,section='overview',onContextNameResolved}:{contextId?:string;section?:PersonalFinanceSection;onContextNameResolved?:(name:string)=>void}={}){
  const [contexts,setContexts]=useState<PersonalContext[]|null>(null);
  const [selected,setSelected]=useState('');
@@ -54,7 +55,7 @@ export function PersonalFinancialCard({contextId,section='overview',onContextNam
  useEffect(()=>{
   onContextNameResolved?.(contextId && selectedAuthorized ? (contexts?.find(c=>c.id===selected)?.name || '') : '');
  },[contextId,selectedAuthorized,selected,contexts,onContextNameResolved]);
- const sectionTitles:Record<PersonalFinanceSection,string>={overview:'Visão geral pessoal','bank-import':'Importar e conciliar extratos','card-import':'Importar compras de cartão','transfers':'Conferir transferências','history':'Histórico e reversões','catalog':'Lançamentos e cadastros'};
+ const sectionTitles:Record<PersonalFinanceSection,string>={overview:'Visão geral pessoal',pagar:'Lançamentos a pagar',receber:'Lançamentos a receber','bank-import':'Importar e conciliar extratos','card-import':'Importar compras de cartão','transfers':'Conferir transferências','history':'Histórico e reversões','catalog':'Lançamentos e cadastros'};
  const visible=selectedAuthorized&&result?.contextId===selected?result.position:null;
  return <article className="min-w-0 rounded-[22px] border border-[#dce6f4] bg-white p-4 shadow-[0_9px_22px_-20px_rgba(23,78,166,.3)] sm:col-span-2">
   <div className="flex items-center gap-3">
@@ -105,6 +106,7 @@ export function PersonalFinancialCard({contextId,section='overview',onContextNam
       </li>)}</ul>}
    </div>
   </section>}
+  {visible&&!error&&(section==='pagar'||section==='receber')&&<PersonalObligations key={'obligations:'+selected+':'+section} contextId={selected} type={section} accounts={visible.accountDetails} refreshing={loading} onChanged={()=>setPositionRevision(v=>v+1)}/>}
   {visible&&!error&&(!contextId||section==='bank-import')&&<PersonalBankImport key={'bank-import:'+selected} contextId={selected} accounts={visible.accountDetails} refreshing={loading} onReconciled={r=>{setImportNotice('Conciliação confirmada: '+(r.replayed?'recibo existente':r.mode==='movement'?'evidência vinculada sem nova baixa':'baixa de obrigação existente')+'. Saldo registrado: '+money.format(r.balance/100)+'.');setPositionRevision(v=>v+1);}} onImported={r=>{setImportNotice('Recibo confirmado: '+r.newCount+' novos fatos. Saldo registrado: '+money.format(r.balance/100)+'.');setPositionRevision(v=>v+1);}}/>}
   {visible&&!error&&(!contextId||section==='card-import')&&<PersonalCardImport key={'card-import:'+selected} contextId={selected} accounts={visible.accountDetails} refreshing={loading} onImported={n=>{setImportNotice('Recibo confirmado: '+n+' compras novas de cartão. Caixa preservado.');setPositionRevision(v=>v+1);}}/>}
   {visible&&!error&&(!contextId||section==='transfers')&&<PersonalTransferReview key={'transfer-review:'+selected} contextId={selected} accounts={visible.accountDetails} refreshing={loading} onDone={id=>{setImportNotice('Transferência confirmada: '+id);setPositionRevision(v=>v+1);}}/>}
