@@ -41,4 +41,39 @@ BEGIN
  IF (SELECT current_balance FROM public.financial_accounts WHERE id=bank)<>before_bank-9.50 OR (SELECT current_balance FROM public.financial_accounts WHERE id=dest)<>12.50 THEN RAISE EXCEPTION 'atomic rollback failed'; END IF;
  IF has_function_privilege('authenticated','fin_mc_private.settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb)','EXECUTE') OR has_function_privilege('authenticated','fin_mc_private.own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'candidate exposed'; END IF;
 END $$;
+-- Verify grouped facts cannot be modified individually, including by an
+-- internal writer, and that ordinary ledger operations remain available.
+DO $
+DECLARE ctx uuid:='10000000-0000-4000-8000-000000000005'; g fin_mc_private.own_transfer_groups%ROWTYPE; mid uuid;
+BEGIN
+ SELECT * INTO g FROM fin_mc_private.own_transfer_groups WHERE context_id=ctx;
+ SELECT movement_id INTO mid FROM fin_mc_private.card_payment_parts WHERE context_id=ctx LIMIT 1;
+ BEGIN UPDATE public.financial_entries SET value=value+1 WHERE id=g.debit_entry; RAISE EXCEPTION 'transfer entry mutable'; EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN DELETE FROM public.financial_movements WHERE entry_id=g.credit_entry; RAISE EXCEPTION 'transfer leg deleted'; EXCEPTION WHEN check_violation THEN NULL; END;
+ BEGIN UPDATE public.financial_movements SET import_external_id='other' WHERE id=mid; RAISE EXCEPTION 'composite evidence mutable'; EXCEPTION WHEN check_violation THEN NULL; END;
+ IF has_function_privilege('anon','public.fin_mc_personal_economic_totals_candidate(uuid,date,date)','EXECUTE')
+ OR has_function_privilege('anon','public.fin_mc_settle_card_invoice_candidate(uuid,uuid,uuid,text,text,text,text,text,numeric,date,jsonb)','EXECUTE')
+ OR has_function_privilege('anon','public.fin_mc_own_transfer_candidate(uuid,uuid,uuid,text,text,text,text,text,text,jsonb,jsonb)','EXECUTE')
+ THEN RAISE EXCEPTION 'anonymous candidate exposed'; END IF;
+END $;
+SET LOCAL ROLE authenticated;
+DO $
+DECLARE ctx uuid:='10000000-0000-4000-8000-000000000005'; res jsonb; bank uuid:='30000000-0000-4000-8000-000000000006';
+BEGIN
+ res:=public.fin_mc_personal_economic_totals_candidate(ctx,current_date-2,current_date+2);
+ IF (res->>'income')::numeric<>7.25 OR (res->>'expense')::numeric<>12 OR (res->>'count')::int<>4 THEN RAISE EXCEPTION 'economic neutrality failed: %',res; END IF;
+ BEGIN PERFORM public.fin_mc_personal_economic_totals_candidate('10000000-0000-4000-8000-000000000001',current_date-2,current_date); RAISE EXCEPTION 'business economic bypass'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM public.fin_mc_own_transfer_candidate(ctx,bank,'30000000-0000-4000-8000-000000000001','a.csv','csv',repeat('a',64),'b.csv','csv',repeat('b',64),'{}','{}'); RAISE EXCEPTION 'cross-context accepted'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $;
+SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000002',true);
+DO $ BEGIN
+ BEGIN PERFORM public.fin_mc_personal_economic_totals_candidate('10000000-0000-4000-8000-000000000005',current_date-2,current_date); RAISE EXCEPTION 'foreign context exposed'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $;
+SELECT set_config('fixture.uid','20000000-0000-4000-8000-000000000003',true);
+SELECT set_config('fixture.jwt','{"client_id":"90000000-0000-4000-8000-000000000001"}',true);
+DO $ BEGIN
+ BEGIN PERFORM public.fin_mc_settle_card_invoice_candidate('10000000-0000-4000-8000-000000000005','30000000-0000-4000-8000-000000000006',gen_random_uuid(),'a.csv','csv',repeat('a',64),'test','Pagamento',1,current_date,'[]'); RAISE EXCEPTION 'OAuth inherited composite authority'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $;
+RESET ROLE;
+SELECT set_config('fixture.jwt','{"role":"authenticated"}',true);
 \echo FIN-MC E02.5.3.2 composite settlement candidate fixture passed
