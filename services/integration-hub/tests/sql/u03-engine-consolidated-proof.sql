@@ -734,6 +734,23 @@ SAVEPOINT f063_recovery;
 ROLLBACK TO SAVEPOINT f063_recovery;
 \echo SHO_F12_RESOLVED_UNCERTAIN_RECONCILIATION_PASS
 
+SAVEPOINT f064_probe;
+\ir ../../../../drizzle/migrations/0061_sho_f12_r111_terminal_candidate.sql
+\ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql
+\ir ../../../../drizzle/migrations/0067_sho_f12_r1133_ship_observation_window.sql
+\ir ../../../../drizzle/migrations/0069_sho_f12_prioridade_conclusao_etiquetas.sql
+\ir ../../../../drizzle/migrations/0070_sho_f12_jornada_continua.sql
+\ir ../../../../drizzle/migrations/0072_sho_f12_recovery.sql
+\ir ../../../../drizzle/migrations/0073_sho_f12_prioridade_comercial.sql
+\ir ../../../../drizzle/migrations/0075_sho_f12_espera_externa_justa.sql
+\ir ../../../../drizzle/migrations/0076_sho_f12_progressao_inteligente.sql
+\ir ../../../../drizzle/migrations/0078_sho_f12_recuperacao_evidencia_externa.sql
+\ir ../../../../drizzle/migrations/0086_sho_f12_resolved_uncertain_reconciliation.sql
+\ir ../../../../drizzle/migrations/0087_sho_f12_directed_blocked_probe.sql
+\ir sho12-directed-blocked-probe.sql
+ROLLBACK TO SAVEPOINT f064_probe;
+\echo SHO_F12_DIRECTED_BLOCKED_PROBE_PASS
+
 SAVEPOINT f062_fiscal;
 \ir ../../../../drizzle/migrations/0061_sho_f12_r111_terminal_candidate.sql
 \ir ../../../../drizzle/migrations/0065_sho_f12_r113_demand_selector.sql

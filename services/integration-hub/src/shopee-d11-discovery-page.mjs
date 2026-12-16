@@ -1,6 +1,7 @@
 // Candidate discovery uses the existing official signed reader and Raw writers.
 // No refresh, order writer, claim, label or scheduler.
 import {createShopeeLiveOrdersReader} from './shopee-live-orders.mjs';
+import {createD11BlockedProbe} from './shopee-d11-blocked-probe.mjs';
 import {createD11BridgeAdapters} from './shopee-d11-bridge-adapter.mjs';
 import {upsertLiveShopeeOrderListSnapshot,upsertLiveShopeeOrderSnapshot,sha256Hex} from './core-bridge.mjs';
 const SN=/^[A-Za-z0-9]{8,100}$/;
@@ -15,7 +16,8 @@ const requestId=v=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
 const scalar=(o,keys)=>Object.fromEntries(keys.filter(k=>['string','number','boolean'].includes(typeof o?.[k])).map(k=>[k,o[k]]));
 export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k=>process.env[k],
  adapters=createD11BridgeAdapters({enabled,call}),readerFactory=createShopeeLiveOrdersReader,
- persistList=upsertLiveShopeeOrderListSnapshot,persistDetail=upsertLiveShopeeOrderSnapshot,fetchImpl=globalThis.fetch}={}){
+ persistList=upsertLiveShopeeOrderListSnapshot,persistDetail=upsertLiveShopeeOrderSnapshot,fetchImpl=globalThis.fetch,
+ blockedProbe=createD11BlockedProbe({adapters,now,getEnv,fetchImpl})}={}){
  return async function discover({accountId,leaseId,revision,deadline:outerDeadline=Infinity}={}){
   if(enabled!==true)return fail('d11_discovery_disabled');
   if(!id(accountId)||(!universalAdmission()&&legacy.has(accountId.toLowerCase()))||!id(leaseId)||!cap(revision,2147483647))return fail('d11_discovery_scope_refused');
@@ -89,6 +91,8 @@ export function createD11DiscoveryPage({enabled=false,now=Date.now,call,getEnv=k
      ||read.listed_count!==listed.length||read.detailed_count!==listed.length||read.more!==more
      ||(more&&read.next_cursor!==next)||Object.keys(details).length!==listed.length||!listed.every(sn=>Object.hasOwn(details,sn))
      ||!await same())return fail('d11_discovery_page_unconfirmed');
+   // Normal page takes precedence; the optional probe never consumes the checkpoint reserve.
+   if(workDeadline-now()>=16000){try{await blockedProbe({...scope,deadline:workDeadline});}catch{}}
    // The SQL derives eligibility and cursor from the persisted page, not caller selection.
    try{
     const remainingMs=deadline-now();

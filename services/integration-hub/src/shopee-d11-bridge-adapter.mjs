@@ -19,6 +19,8 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
  return {
   selectAccount:(remainingMs=5000)=>scopedTimeout({remainingMs})===null?null:invoke('shopee.d11.account.select',{},scopedTimeout({remainingMs})),
   readRefreshScope:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.refresh.scope',scopeData(p),scopedTimeout(p)),
+  reserveBlocked:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.blocked.reserve',scopeData(p),scopedTimeout(p)),
+  finishBlocked:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.blocked.finish',{...scopeData(p),order_sn:p.orderSn,payload_hash:p.hash},scopedTimeout(p)),
   readDiscoveryScope:p=>scopedTimeout(p)===null?null:invoke('shopee.d11.discovery.scope',scopeData(p),scopedTimeout(p)),
   finishDiscovery:(p,listHash,detailHashes,remainingMs)=>scopedTimeout({remainingMs})===null?null:invoke('shopee.d11.discovery.finish',{...scopeData(p),list_hash:listHash,detail_hashes:detailHashes},scopedTimeout({remainingMs})),
   acquirePreflight:accountId=>invoke('shopee.d11.preflight.acquire',{channel_account_id:accountId}),
