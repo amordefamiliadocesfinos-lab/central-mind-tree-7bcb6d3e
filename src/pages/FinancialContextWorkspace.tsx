@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Wallet, TrendingUp, FileInput, CreditCard, ArrowRightLeft, History, FolderOpen, Users, ShieldCheck, BarChart3 } from 'lucide-react';
+import { ArrowLeft, Wallet, FileInput, CreditCard, ArrowRightLeft, History, FolderOpen, Users, ShieldCheck, BarChart3 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MobileHeader } from '@/components/ui/mobile-header';
 import { PersonalFinancialCard, type PersonalFinanceSection } from '@/components/financial/PersonalFinancialCard';
