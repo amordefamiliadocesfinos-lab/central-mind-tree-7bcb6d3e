@@ -10,6 +10,7 @@ import { FINANCE_CENTRAL_PATH, FINANCE_MANAGEMENT_PATH, type FinancialContextKin
 
 const personalSections = [
   {key:'overview',label:'Visão geral',icon:BarChart3,detail:'Posição registrada e contas'},
+  {key:'analysis',label:'Fluxo de caixa e análises',icon:BarChart3,detail:'Movimentos realizados e projeção de compromissos'},
   {key:'receber',label:'Lançamentos a receber',icon:TrendingUp,detail:'Consultar e registrar recebíveis'},
   {key:'pagar',label:'Lançamentos a pagar',icon:TrendingDown,detail:'Consultar e registrar compromissos'},
   {key:'bank-import',label:'Extratos e conciliação',icon:FileInput,detail:'CSV, OFX e PDF autorizados'},
