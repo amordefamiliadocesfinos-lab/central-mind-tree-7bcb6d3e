@@ -324,3 +324,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.fin_mc_composite_status_v1(uuid,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.fin_mc_composite_status_v1(uuid,uuid) TO authenticated;
+
+-- History uses the same scoped authorization as the evidence reader.
+CREATE FUNCTION public.fin_mc_composite_history_v1(p_context uuid,p_limit integer DEFAULT 50,p_offset integer DEFAULT 0)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE rows jsonb; total bigint;
+BEGIN
+ PERFORM public.fin_mc_composite_status_v1(p_context);
+ IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 OR p_offset IS NULL OR p_offset<0 THEN RAISE EXCEPTION 'Paginação inválida' USING ERRCODE='22023'; END IF;
+ SELECT (SELECT count(*) FROM fin_mc_private.card_payment_groups WHERE context_id=p_context)+(SELECT count(*) FROM fin_mc_private.own_transfer_groups WHERE context_id=p_context) INTO total;
+ SELECT coalesce(jsonb_agg(q.evidence ORDER BY q.d DESC,q.id DESC),'[]'::jsonb) INTO rows
+ FROM (
+ SELECT g.id,g.d,public.fin_mc_composite_status_v1(p_context,g.id)->'evidence' AS evidence
+ FROM (
+ SELECT id,movement_date AS d FROM fin_mc_private.card_payment_groups WHERE context_id=p_context
+ UNION ALL SELECT id,movement_date AS d FROM fin_mc_private.own_transfer_groups WHERE context_id=p_context
+ ) g ORDER BY g.d DESC,g.id DESC LIMIT p_limit OFFSET p_offset
+ ) q;
+ RETURN jsonb_build_object('contract','fin-mc-composite-v1','context_id',p_context,'enabled',true,'total',total,'offset',p_offset,'rows',rows);
+END $$;
+REVOKE ALL ON FUNCTION public.fin_mc_composite_history_v1(uuid,integer,integer) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.fin_mc_composite_history_v1(uuid,integer,integer) TO authenticated;
