@@ -10,7 +10,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-const MALTODExTRINA_PRODUCT_ID = '78fd74e2-1dc8-4c10-94a3-e661de6f8ba8';
+export const MALTODExTRINA_PRODUCT_ID = '78fd74e2-1dc8-4c10-94a3-e661de6f8ba8';
 
 type SealedRow = { storage_location_id: string; sacks: number };
 type GramRow = { location_id: string | null; quantity: number };
