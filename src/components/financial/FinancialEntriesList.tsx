@@ -122,7 +122,8 @@ export function FinancialEntriesList({
   const [isPartialPayment, setIsPartialPayment] = useState(false);
   const [routineEntry, setRoutineEntry] = useState<FinancialEntry | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [showFilters, setShowFilters] = useState(!isMobile);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showSupportPanel, setShowSupportPanel] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [channelFilter, setChannelFilter] = useState<string>('all');
@@ -343,7 +344,18 @@ export function FinancialEntriesList({
         </Button>
       </div>
 
-      <div className={cn("grid gap-4", isMobile ? "grid-cols-1" : "grid-cols-[220px_1fr_260px]")}>
+      {!isMobile && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e1e6ee] bg-[#f8fbff] px-3 py-2">
+        <span className="text-xs text-muted-foreground">Área de lançamentos · ampliar ou mostrar painéis conforme necessário</span>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant={showFilters ? 'secondary' : 'outline'} aria-pressed={showFilters} onClick={() => setShowFilters(v=>!v)}>
+            <Filter className="mr-1 h-3.5 w-3.5"/> {showFilters ? 'Recolher filtros' : 'Mostrar filtros'}
+          </Button>
+          <Button type="button" size="sm" variant={showSupportPanel ? 'secondary' : 'outline'} aria-pressed={showSupportPanel} onClick={() => setShowSupportPanel(v=>!v)}>
+            <FileText className="mr-1 h-3.5 w-3.5"/> {showSupportPanel ? 'Recolher apoio' : 'Ações e totais'}
+          </Button>
+        </div>
+      </div>}
+      <div className={cn("grid min-w-0 gap-3", isMobile ? "grid-cols-1" : showFilters && showSupportPanel ? "finux11-three" : showFilters ? "finux11-left" : showSupportPanel ? "finux11-right" : "grid-cols-[minmax(0,1fr)]")}>
         {/* Left Sidebar - Filters */}
         {showFilters && (
           <Card className="p-4 space-y-4 h-fit">
@@ -402,7 +414,7 @@ export function FinancialEntriesList({
         )}
 
         {/* Main Content */}
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {/* Search bar */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
@@ -460,8 +472,8 @@ export function FinancialEntriesList({
           )}
 
           {/* Table */}
-          <div className="rounded-lg border">
-            <Table>
+          <div className="min-w-0 overflow-x-auto rounded-lg border" role="region" aria-label="Tabela de lançamentos financeiros" tabIndex={0}>
+            <Table className="min-w-[780px]">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-10">
@@ -601,8 +613,8 @@ export function FinancialEntriesList({
         </div>
 
         {/* Right Sidebar */}
-        {!isMobile && (
-          <div className="space-y-4">
+        {!isMobile && showSupportPanel && (
+          <div className="min-w-0 space-y-4">
             {/* Actions */}
             <Card className="p-4 space-y-2">
               <Button 
