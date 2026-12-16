@@ -104,7 +104,7 @@ test('R1.12 keeps fiscal waiting pending and logs exact reason, without payload 
  const r=await f.run({accountId:A});
  assert.equal(r.queueOutcome,'pending');assert.equal(r.effects,0);assert.equal(r.code,'fiscal_not_confirmed_by_shopee');
  assert.deepEqual(f.diagnostics,[{event:'d11_effect_diagnostic',stage:'executor',code:'fiscal_not_confirmed_by_shopee',effect:'ship',observation_id:I,account_id:A,remaining_ms:48000}]);
- assert.deepEqual(f.calls,['acquire','preflight','ship','d11_effect_pending']);
+ assert.deepEqual(f.calls,['acquire','preflight','ship','fiscal_not_confirmed_by_shopee']);
  const g=fixture();g.effect=null;await g.run({accountId:A});
  assert.equal(g.diagnostics[0].code,'d11_round_effect_not_eligible');
  assert.deepEqual(g.calls,['acquire','preflight','d11_effect_pending']);
@@ -211,4 +211,13 @@ test('IP2.1 rejects mismatched reconciliation without logging foreign identifier
  await f.run({accountId:A});
  assert.deepEqual(f.diagnostics,[{event:'d11_effect_diagnostic',stage:'reconciliation',
   code:'d11_round_reconciliation_refused',effect:null,account_id:A,remaining_ms:48000}]);
+});
+
+test('F02 fiscal reason is retained only for definite no-effect ship outcomes',async()=>{
+ for(const code of ['invoice_pending_in_seller_center','fiscal_not_confirmed_by_shopee','fiscal_review_required','fiscal_profile_not_configured']){
+  const f=fixture();f.response={ok:false,code,effects:0,reconciliationRequired:false};
+  assert.equal((await f.run({accountId:A})).queueOutcome,'pending');assert.equal(f.calls.at(-1),code);
+  const g=fixture();g.response={ok:false,code,effects:1,reconciliationRequired:true};
+  assert.equal((await g.run({accountId:A})).queueOutcome,'blocked');assert.equal(g.calls.at(-1),'d11_effect_requires_review');
+ }
 });

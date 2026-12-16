@@ -696,7 +696,9 @@ SAVEPOINT f12_progression;
 \ir ../../../../drizzle/migrations/0075_sho_f12_espera_externa_justa.sql
 \ir ../../../../drizzle/migrations/0076_sho_f12_progressao_inteligente.sql
 \ir ../../../../drizzle/migrations/0081_sho_f12_historical_terminal_queue.sql
+\ir ../../../../drizzle/migrations/0083_sho_f12_fiscal_wait_reason.sql
 \ir sho12-intelligent-progression.sql
+\ir sho12-fiscal-wait-reason.sql
 \ir sho12-historical-terminal-queue.sql
 ROLLBACK TO SAVEPOINT f12_progression;
 \echo SHO_F12_INTELLIGENT_PROGRESSION_PASS
