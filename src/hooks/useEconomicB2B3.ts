@@ -6,6 +6,7 @@ import {
   type EconomicConfigurationLine,
 } from '@/lib/economic-engine/configuration';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
+import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 const db = supabase as any;
 
@@ -35,18 +36,7 @@ type ConfigurationComponentRow = {
   component_variant?: { id: string; variant_name: string; unit: string | null; cost_override: number | null } | null;
 };
 
-type PurchaseRow = {
-  id: string;
-  product_id: string;
-  variant_id: string | null;
-  unit_price: number | null;
-  conversion_factor: number | null;
-  order?: { status: string; ordered_at: string | null; created_at: string } | null;
-};
-
-function identityKey(productId: string, variantId: string | null) {
-  return productId + ':' + (variantId ?? 'base');
-}
+type PurchaseRow = Acquisition;
 
 function positive(value: unknown) {
   const n = Number(value);
@@ -149,8 +139,8 @@ export function useEconomicB2B3(
         const purchaseResult = await db
           .from('purchase_order_items')
           .select(`
-            id,product_id,variant_id,unit_price,conversion_factor,
-            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,ordered_at,created_at)
+            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,
+            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)
           `)
           .in('product_id', componentProductIds);
 
@@ -173,34 +163,6 @@ export function useEconomicB2B3(
     return () => { cancelled = true; };
   }, [productId, variantId, commercialPresentationId]);
 
-  const latestPurchases = useMemo(() => {
-    const map = new Map<string, { unitCost: number; occurredAt: string; sourceId: string }>();
-
-    for (const row of purchases) {
-      if (!row.order || row.order.status === 'rascunho' || row.order.status === 'cancelado') continue;
-      const price = positive(row.unit_price);
-      const factor = positive(row.conversion_factor);
-      if (price === null || factor === null) continue;
-
-      const occurredAt = row.order.ordered_at ?? row.order.created_at;
-      const timestamp = new Date(occurredAt).getTime();
-      if (!Number.isFinite(timestamp)) continue;
-
-      if (effectiveAt) {
-        const cutoff = new Date(effectiveAt.slice(0, 10) + 'T23:59:59.999Z').getTime();
-        if (Number.isFinite(cutoff) && timestamp > cutoff) continue;
-      }
-
-      const key = identityKey(row.product_id, row.variant_id);
-      const current = map.get(key);
-      if (!current || new Date(current.occurredAt).getTime() < timestamp) {
-        map.set(key, { unitCost: price / factor, occurredAt, sourceId: row.id });
-      }
-    }
-
-    return map;
-  }, [purchases, effectiveAt]);
-
   const resolved = useMemo(() => {
     const b2Configurations = configurations.filter((row) => row.block === 'B2').map(toConfiguration);
     const b3Configurations = configurations.filter((row) => row.block === 'B3').map(toConfiguration);
@@ -213,7 +175,9 @@ export function useEconomicB2B3(
       const lines: EconomicConfigurationLine[] = configurationComponents
         .filter((item) => item.configuration_id === row.id)
         .map((item) => {
-          const purchase = latestPurchases.get(identityKey(item.component_product_id, item.component_variant_id)) ?? null;
+          const unit = item.component_variant?.unit ?? item.component?.unit;
+          const reference = unit ? acquisitionReference(purchases, item.component_product_id, item.component_variant_id, unit, effectiveAt ? effectiveAt.slice(0, 10) + 'T23:59:59.999Z' : new Date().toISOString()) : null;
+          const purchase = reference ? { unitCost: reference.cost, sourceId: reference.sourceId, occurredAt: purchases.find(p => p.id === reference.sourceId)?.order?.billed_at ?? null } : null;
           const override = positive(item.component_variant?.cost_override);
           const stored = positive(item.component?.cost);
 
@@ -268,7 +232,8 @@ export function useEconomicB2B3(
   }, [
     configurations,
     configurationComponents,
-    latestPurchases,
+    purchases,
+    effectiveAt,
     b2ConfigurationId,
     b3ConfigurationId,
     commercialQuantityQ,
