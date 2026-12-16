@@ -186,5 +186,6 @@ END $$;
 
 \ir fin_mc_e02_personal_catalog.fixture.sql
 \ir fin_mc_e02_family_consent.fixture.sql
+\ir fin_mc_e02_global_admin.fixture.sql
 \echo FIN-MC representative integrated test passed
 ROLLBACK;

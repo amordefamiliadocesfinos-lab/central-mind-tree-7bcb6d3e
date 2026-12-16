@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FINANCE_BUSINESS_PATH } from '@/lib/financial/financialNavigation';
 import { Building2, TrendingUp, Coins, PlusCircle, Factory, LayoutDashboard, ArrowRight } from 'lucide-react';
+import { FinanceAdminCard } from '@/components/financial/FinanceAdminCard';
 import { FamilyFinancialCard } from '@/components/financial/FamilyFinancialCard';
 import { PersonalFinancialCard } from '@/components/financial/PersonalFinancialCard';
 import { MobileHeader } from '@/components/ui/mobile-header';
@@ -30,6 +31,7 @@ export default function FinancialContextCentral() {
      <span className="mt-4 inline-flex items-center gap-2 text-sm font-medium">Abrir Financeiro <ArrowRight className="h-4 w-4" aria-hidden="true"/></span>
     </Link>
     <PersonalFinancialCard key={personalRevision} />
+    <FinanceAdminCard onChanged={()=>setPersonalRevision(v=>v+1)} />
     <FamilyFinancialCard onContextChanged={()=>setPersonalRevision(v=>v+1)} />
     {models.map(({title,description,icon:Icon})=><article key={title} className="rounded-xl border bg-card p-5">
       <Icon className="mb-3 h-7 w-7 text-muted-foreground" aria-hidden="true"/>
