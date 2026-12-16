@@ -146,3 +146,79 @@
     padding: 14px;
   }
 }
+
+/* FIN-UX10: ferramentas secundárias reunidas na barra esquerda.
+ * Mantém paleta e dimensões canônicas desktop FIN-UX05.3; mobile não é modificado.
+ */
+@media (min-width: 768px) {
+  .financeiro-nucleo-tabs > .financeiro-nucleo-nav {
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #bed3ee transparent;
+  }
+  .finux10-nav-section,
+  .financeiro-nucleo-nav .financeiro-nucleo-all-areas {
+    min-width: 0;
+    border: 1px solid #dbe5f4;
+    border-radius: 13px;
+    background: #fafcff;
+    overflow: visible;
+  }
+  .finux10-nav-summary,
+  .financeiro-nucleo-nav .financeiro-nucleo-all-areas > summary {
+    cursor: pointer;
+    padding: 11px 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    font-weight: 650;
+    color: #174ea6;
+  }
+  .finux10-nav-summary:hover,
+  .financeiro-nucleo-nav .financeiro-nucleo-all-areas > summary:hover { background: #edf4ff; border-radius: 13px; }
+  .finux10-nav-summary:focus-visible,
+  .financeiro-nucleo-nav .financeiro-nucleo-all-areas > summary:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; }
+  .finux10-nav-section-body { padding: 9px; border-top: 1px solid #e0e9f6; min-width:0; }
+  .finux10-nav-subsection { border:1px solid #e0e9f6; border-radius:10px; background:#fff; }
+  .finux10-nav-section-body .finux10-nav-button {
+    width: 100%;
+    min-width: 0;
+    height: auto;
+    min-height: 39px;
+    white-space: normal;
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 8px 9px;
+    text-align: left;
+    line-height: 1.4;
+    font-size: 11px;
+    color: #174ea6;
+    border-color: #d7e4f5;
+    background: #ffffff;
+  }
+  .finux10-nav-section-body .finux10-nav-button:hover { background:#edf4ff; }
+  .finux10-nav-section-body > button,
+  .finux10-nav-section-body > div > button { max-width:100%; white-space:normal; }
+  .financeiro-nucleo-nav .financeiro-nucleo-all-areas [role="tablist"] {
+    flex-direction: column;
+    display: flex;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 3px;
+    background: transparent;
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-all-areas [role="tab"] {
+    width: 100%;
+    justify-content: flex-start;
+    white-space: normal;
+    font-size: 11px;
+    text-align: left;
+    line-height: 1.2;
+  }
+  .financeiro-nucleo-nav .financeiro-nucleo-all-areas [role="tab"][data-state="active"] {
+    background:#d2e3fc;
+    color:#174ea6;
+  }
+  #finux10-charts, #finux10-previous-analysis { scroll-margin-top:24px; }
+}
