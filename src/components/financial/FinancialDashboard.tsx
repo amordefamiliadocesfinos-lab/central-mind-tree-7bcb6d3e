@@ -129,7 +129,9 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'pagar' | 'receber'>('all');
   const [groupBy, setGroupBy] = useState<GroupBy>('category');
-  const [chartKind, setChartKind] = useState<ChartKind>('pie');
+  const [chartKind, setChartKind] = useState<ChartKind>('bar');
+  const [topLimit, setTopLimit] = useState<'10'|'20'|'all'>('10');
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const valueMode: ValueMode = 'value_paid';
 
   const filteredList = useMemo(() => {
@@ -183,6 +185,24 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
   }, [activeEntries, groupBy, valueMode]);
 
   const totalValue = chartData.reduce((s, d) => s + d.value, 0);
+  const displayLimit = topLimit === 'all' ? chartData.length : Number(topLimit);
+  const hiddenGroups = chartData.slice(displayLimit);
+  const chartVisible = hiddenGroups.length ? [
+    ...chartData.slice(0, displayLimit),
+    { name: 'Outros (agrupados)', count: hiddenGroups.reduce((sum, g) => sum + g.count, 0),
+      value: hiddenGroups.reduce((sum, g) => sum + g.value, 0) }
+  ] : chartData;
+  const groupName = (e: CashMovementRow & {entry: NonNullable<CashMovementRow['entry']>}) => groupKey(e);
+  const drilldown = filteredList.filter(e => selectedGroup === null
+    || (selectedGroup === '__others__'
+      ? hiddenGroups.some(g => g.name === groupName(e))
+      : groupName(e) === selectedGroup));
+  const drilldownValue = drilldown.reduce((sum, e) => sum + getValue(e), 0);
+  const selectBar = (name: string) => {
+    if (!name) return;
+    const key = name === 'Outros (agrupados)' ? '__others__' : name;
+    setSelectedGroup(previous => previous === key ? null : key);
+  };
 
   const toggle = (id: string) => {
     setSelected((prev) => {
@@ -192,10 +212,16 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
     });
   };
   const toggleAll = () => {
-    if (selected.size === filteredList.length) setSelected(new Set());
-    else setSelected(new Set(filteredList.map((e) => e.id)));
+    setSelected(previous => {
+      const next = new Set(previous);
+      for (const movement of drilldown) {
+        if (allSelected) next.delete(movement.id);
+        else next.add(movement.id);
+      }
+      return next;
+    });
   };
-  const allSelected = selected.size > 0 && selected.size === filteredList.length;
+  const allSelected = drilldown.length > 0 && drilldown.every(e => selected.has(e.id));
 
   return (
     <Card>
@@ -222,11 +248,11 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
             <Input
               placeholder="Buscar por descrição, categoria ou contato"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setSelectedGroup(null); setSelected(new Set()); }}
               className="pl-8"
             />
           </div>
-          <Select value={typeFilter} onValueChange={(v: 'all' | 'pagar' | 'receber') => setTypeFilter(v)}>
+          <Select value={typeFilter} onValueChange={(v: 'all' | 'pagar' | 'receber') => { setTypeFilter(v); setSelectedGroup(null); setSelected(new Set()); }}>
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">Todos os tipos</SelectItem>
@@ -234,12 +260,7 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
               <SelectItem value="receber">A Receber</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={valueMode} disabled>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="value_paid">Valor efetivado</SelectItem>
-            </SelectContent>
-          </Select>
+          <div className="flex items-center rounded-md border bg-muted/20 px-3 text-xs text-muted-foreground">Valor efetivado · caixa realizado</div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
