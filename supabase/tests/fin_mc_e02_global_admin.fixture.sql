@@ -1,5 +1,5 @@
 -- Candidate E02.4; synthetic identities only, rolled back by representative runner.
-\ir ../../docs/architecture/proposals/FIN_MC_E02_GLOBAL_ADMIN_NAO_APLICAR.sql
+\ir ../../drizzle/migrations/0084_fin_mc_global_admin.sql
 INSERT INTO fin_mc_private.global_finance_admin(actor_id) VALUES('20000000-0000-4000-8000-000000000001');
 INSERT INTO auth.users(id,is_anonymous) VALUES('20000000-0000-4000-8000-000000000003',false);
 INSERT INTO public.app_users(name,auth_user_id,is_active,access_model) VALUES('Managed fixture','20000000-0000-4000-8000-000000000003',true,'scoped');
