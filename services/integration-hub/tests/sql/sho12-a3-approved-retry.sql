@@ -6,7 +6,7 @@ DECLARE a uuid:='8a8ad166-0317-4597-8be6-e43fb46b4d1b'; sn text:='A3RETRYTEST001
 BEGIN
  p:=public.admit_shopee_cycle_policy(a,'intake'); rev:=(p->>'revision')::integer;
  cfg:=jsonb_build_object('capabilities',jsonb_build_object('discover',true,'intake',true,'ship',true,'label',true,'refresh',false),
- 'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',floor(extract(epoch FROM clock_timestamp()))::bigint-7200,
+ 'page_size',5,'max_actions_per_cycle',1,'work_budget_ms',48000,'history_cutoff',(p->>'history_cutoff')::bigint,
  'expires_at','infinity','fiscal_mode','pj_shopee_issuer','shipping_mode','simple_dropoff','shipping_evidence_ref','fixture/a3','document_type','NORMAL_AIR_WAYBILL');
  PERFORM set_config('request.jwt.claim.sub','cccccccc-cccc-4ccc-8ccc-cccccccccccc',true);
  SET LOCAL ROLE authenticated;
