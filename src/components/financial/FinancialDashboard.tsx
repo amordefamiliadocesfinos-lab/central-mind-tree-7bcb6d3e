@@ -463,6 +463,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
   const summary = props.summary ?? hook.getDashboardSummary();
   const cash = useRealizedCash(props.filters ?? hook.filters, entries);
   const [settlementTotals, setSettlementTotals] = useState({ gross: 0, fees: 0, net: 0 });
+  const [activeAnalysis, setActiveAnalysis] = useState<string | null>('cash');
   const entriesUnavailable=props.entriesUnavailable??(hook.loading||!!hook.readError);
   const sales = entries.filter(e => e.type === 'receber');
   const withoutChannel = sales.filter(e => !e.sales_channel).length;
@@ -510,12 +511,12 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
 
       </section>
       <div className="space-y-2" aria-label="Análises gerenciais por finalidade">
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Posição estratégica</summary>
+        <details open={activeAnalysis === 'strategic'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'strategic' ? null : 'strategic'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Posição estratégica</summary>
           <div className="border-t p-3"><StrategicPositionPanel refreshToken={entries}/></div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Marketplace e classificação</summary>
+        <details open={activeAnalysis === 'marketplace'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'marketplace' ? null : 'marketplace'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Marketplace e classificação</summary>
           <div className="space-y-3 border-t p-3">
       <div className="grid gap-2 grid-cols-3">
         <SummaryCard title="Marketplace bruto conciliado" value={settlementTotals.gross} icon={<TrendingUp />} />
@@ -530,8 +531,8 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       {entriesUnavailable&&<p role="status" className="text-sm text-muted-foreground">Indicadores de obrigações indisponíveis enquanto a leitura não é confirmada.</p>}
           </div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Análises estratégicas e evidências</summary>
+        <details open={activeAnalysis === 'evidence'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'evidence' ? null : 'evidence'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Análises estratégicas e evidências</summary>
           <div className="space-y-3 border-t p-3">
       <StrategicAnalysisPanel cash={cash}/>
       <IndustrialEvidencePanel/>
@@ -539,14 +540,14 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       <EconomicCoveragePanel/>
           </div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Caixa realizado — detalhamento</summary>
+        <details open={activeAnalysis === 'cash'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'cash' ? null : 'cash'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Caixa realizado — detalhamento</summary>
           <div className="border-t p-3">
       {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
           </div>
         </details>
-        <details className="rounded-lg border bg-card">
-          <summary className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Saldos registrados por conta</summary>
+        <details open={activeAnalysis === 'balances'} className="rounded-lg border bg-card">
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'balances' ? null : 'balances'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Saldos registrados por conta</summary>
           <div className="border-t p-3">
       <Card>
         <CardHeader className="p-3 pb-1.5">
