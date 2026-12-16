@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency } from '@/lib/utils';
+import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 const db = supabase as any;
 
@@ -48,13 +49,7 @@ interface BomRow {
   component_variant?: { id: string; variant_name: string; cost_override: number | null; unit: string | null } | null;
 }
 
-interface PurchaseHistoryRow {
-  product_id: string;
-  variant_id: string | null;
-  unit_price: number | null;
-  conversion_factor: number;
-  order?: { status: string; ordered_at: string | null; created_at: string } | null;
-}
+type PurchaseHistoryRow = Acquisition;
 
 interface ComponentCostLine {
   key: string;
@@ -63,6 +58,8 @@ interface ComponentCostLine {
   unitCost: number | null;
   totalCost: number | null;
   source: CostSource;
+  sourceId: string | null;
+  unit: string | null;
 }
 
 interface IdentityCost {
@@ -82,6 +79,8 @@ interface IdentityCost {
   markupPct: number | null;
   lines: ComponentCostLine[];
   directPurchaseSource: CostSource | null;
+  directPurchaseSourceId?: string | null;
+  referenceUnit?: string | null;
 }
 
 function numberOrNull(value: unknown) {
@@ -99,10 +98,15 @@ function identityKey(productId: string, variantId: string | null) {
 }
 
 function sourceLabel(source: CostSource) {
-  if (source === 'variant_override') return 'Override da variante';
-  if (source === 'latest_purchase') return 'Última compra';
-  if (source === 'product_cost') return 'Custo gravado';
+  if (source === 'variant_override') return 'Referência cadastrada da variante';
+  if (source === 'latest_purchase') return 'Compra recebida e faturada';
+  if (source === 'product_cost') return 'Referência cadastral histórica';
   return 'Sem custo';
+}
+
+function formatReferenceCost(value: number | null, unit?: string | null) {
+  if (value === null) return '—';
+  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 8 }) + (unit ? ` / ${unit}` : '');
 }
 
 function formatPercent(value: number | null) {
@@ -160,11 +164,8 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
       const historyResult = await db
         .from('purchase_order_items')
         .select(`
-          product_id,
-          variant_id,
-          unit_price,
-          conversion_factor,
-          order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,ordered_at,created_at)
+          id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,
+          order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)
         `)
         .in('product_id', componentIds);
 
@@ -188,24 +189,9 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
     return () => { cancelled = true; };
   }, [open, productId]);
 
-  const latestPurchaseCost = useMemo(() => {
-    const map = new Map<string, { cost: number; occurredAt: number }>();
-    for (const row of purchaseHistory) {
-      if (!row.order || row.order.status === 'rascunho' || row.order.status === 'cancelado') continue;
-      const price = positiveOrNull(row.unit_price);
-      const factor = positiveOrNull(row.conversion_factor);
-      if (price === null || factor === null) continue;
-      const occurredAt = new Date(row.order.ordered_at ?? row.order.created_at).getTime();
-      if (!Number.isFinite(occurredAt)) continue;
-      const key = identityKey(row.product_id, row.variant_id);
-      const current = map.get(key);
-      if (!current || occurredAt > current.occurredAt) map.set(key, { cost: price / factor, occurredAt });
-    }
-    return map;
-  }, [purchaseHistory]);
-
   const identities = useMemo<IdentityCost[]>(() => {
     if (!product) return [];
+    const cutoff = new Date().toISOString();
 
     const outputIdentities: Array<{ variantId: string | null; name: string; salePrice: number | null; storedCost: number | null }> =
       product.variation_mode === 'variacoes_fisicas' && variants.length
@@ -213,7 +199,7 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
             variantId: variant.id,
             name: variant.variant_name,
             salePrice: positiveOrNull(variant.price_override) ?? positiveOrNull(product.price),
-            storedCost: positiveOrNull(variant.cost_override) ?? positiveOrNull(product.cost),
+            storedCost: positiveOrNull(variant.cost_override) ?? ((variant.unit ?? product.unit) === product.unit ? positiveOrNull(product.cost) : null),
           }))
         : [{
             variantId: null,
@@ -226,13 +212,15 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
       if (!product.is_manufactured) {
         const variant = identity.variantId ? variants.find(row => row.id === identity.variantId) : null;
         const variantOverride = positiveOrNull(variant?.cost_override);
-        const purchaseCost = latestPurchaseCost.get(identityKey(product.id, identity.variantId))?.cost ?? null;
-        const productCost = positiveOrNull(product.cost);
-        const calculatedCost = variantOverride ?? purchaseCost ?? productCost ?? 0;
-        const source: CostSource = variantOverride !== null
-          ? 'variant_override'
-          : purchaseCost !== null
-            ? 'latest_purchase'
+        const unit = variant?.unit ?? product.unit;
+        const reference = unit ? acquisitionReference(purchaseHistory, product.id, identity.variantId, unit, cutoff) : null;
+        const purchaseCost = reference?.cost ?? null;
+        const productCost = unit && unit === product.unit ? positiveOrNull(product.cost) : null;
+        const calculatedCost = purchaseCost ?? variantOverride ?? productCost ?? 0;
+        const source: CostSource = purchaseCost !== null
+          ? 'latest_purchase'
+          : variantOverride !== null
+            ? 'variant_override'
             : productCost !== null
               ? 'product_cost'
               : 'missing';
@@ -255,19 +243,23 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
           markupPct: grossProfit !== null && calculatedCost > 0 ? (grossProfit / calculatedCost) * 100 : null,
           lines: [],
           directPurchaseSource: source,
+          directPurchaseSourceId: reference?.sourceId ?? null,
+          referenceUnit: unit,
         };
       }
 
       const relevantBom = bom.filter(line => identity.variantId ? line.product_variant_id === identity.variantId : line.product_variant_id === null);
       const lines = relevantBom.map<ComponentCostLine>(line => {
         const override = positiveOrNull(line.component_variant?.cost_override);
-        const purchaseCost = latestPurchaseCost.get(identityKey(line.component_id, line.variant_id))?.cost ?? null;
-        const fallbackCost = positiveOrNull(line.component?.cost);
-        const unitCost = override ?? purchaseCost ?? fallbackCost;
-        const source: CostSource = override !== null
-          ? 'variant_override'
-          : purchaseCost !== null
-            ? 'latest_purchase'
+        const unit = line.variant_id && !line.component_variant ? null : line.component_variant?.unit ?? line.component?.unit ?? null;
+        const reference = unit ? acquisitionReference(purchaseHistory, line.component_id, line.variant_id, unit, cutoff) : null;
+        const purchaseCost = reference?.cost ?? null;
+        const fallbackCost = unit && unit === line.component?.unit ? positiveOrNull(line.component?.cost) : null;
+        const unitCost = purchaseCost ?? override ?? fallbackCost;
+        const source: CostSource = purchaseCost !== null
+          ? 'latest_purchase'
+          : override !== null
+            ? 'variant_override'
             : fallbackCost !== null
               ? 'product_cost'
               : 'missing';
@@ -279,6 +271,8 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
           unitCost,
           totalCost: unitCost === null ? null : qty * unitCost,
           source,
+          sourceId: reference?.sourceId ?? null,
+          unit,
         };
       });
       const missingCount = lines.filter(line => line.source === 'missing').length + (relevantBom.length === 0 ? 1 : 0);
@@ -306,7 +300,7 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
         directPurchaseSource: null,
       };
     });
-  }, [product, variants, bom, latestPurchaseCost, processCost, optionalCost]);
+  }, [product, variants, bom, purchaseHistory, processCost, optionalCost]);
 
   const title = product ? `Custos e margens — ${product.name}` : 'Custos e margens';
 
@@ -316,7 +310,7 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
         <Alert>
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
-            O custo de referência usa, nesta ordem: override da variante do insumo, última compra comercial válida normalizada por unidade física e custo gravado no cadastro. Para produtos fabricados, soma BOM + processos + custos opcionais ativos. Frete de compra ainda não é rateado por item nesta V1.
+            O custo de referência prioriza a compra recebida e faturada, com identidade, unidade e data compatíveis (mesma regra do Motor Econômico e do Financeiro). Na ausência de evidência, usa referência cadastrada compatível, identificada como tal. Para fabricados, soma composição + processos + opcionais ativos; frete de compra ainda não é rateado. Não representa avaliação patrimonial nem custo realizado de um lote.
           </AlertDescription>
         </Alert>
 
@@ -336,11 +330,12 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
                       <p className="font-semibold">{identity.name}</p>
                       <div className="mt-1 flex flex-wrap gap-2">
                         {identity.isComplete ? (
-                          <Badge variant="secondary" className="gap-1"><CheckCircle2 className="h-3 w-3" />Custo completo</Badge>
+                          <Badge variant="secondary" className="gap-1"><CheckCircle2 className="h-3 w-3" />{identity.directPurchaseSource === 'product_cost' || identity.directPurchaseSource === 'variant_override' || identity.lines.some(line => line.source === 'product_cost' || line.source === 'variant_override') ? 'Com referências cadastrais' : 'Referências preenchidas'}</Badge>
                         ) : (
                           <Badge variant="destructive">Custo incompleto · {identity.missingCount} pendência(s)</Badge>
                         )}
                         {identity.directPurchaseSource && <Badge variant="outline">Fonte: {sourceLabel(identity.directPurchaseSource)}</Badge>}
+                        {identity.directPurchaseSourceId && <span className="text-xs text-muted-foreground break-all">Item de compra: {identity.directPurchaseSourceId}</span>}
                       </div>
                     </div>
                     <div className="text-right text-sm">
@@ -350,16 +345,16 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
                   </div>
 
                   <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                    <Metric label="Materiais" value={formatCurrency(identity.materials)} />
+                    <Metric label="Materiais" value={identity.directPurchaseSource === 'missing' ? '—' : formatReferenceCost(identity.materials, identity.referenceUnit)} />
                     <Metric label="Processos" value={formatCurrency(identity.processes)} />
                     <Metric label="Opcionais" value={formatCurrency(identity.optionals)} />
-                    <Metric label={identity.isComplete ? 'Custo referência' : 'Custo parcial'} value={formatCurrency(identity.calculatedCost)} />
+                    <Metric label={identity.isComplete ? 'Custo referência' : 'Custo parcial'} value={identity.directPurchaseSource === 'missing' ? '—' : formatReferenceCost(identity.calculatedCost, identity.referenceUnit)} />
                     <Metric label="Margem bruta" value={formatPercent(identity.grossMarginPct)} muted={!identity.isComplete} />
                     <Metric label="Lucro bruto/un" value={identity.grossProfit !== null ? formatCurrency(identity.grossProfit) : '—'} muted={!identity.isComplete} />
                   </div>
 
                   <div className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-3">
-                    <span>Custo gravado no cadastro: {identity.storedCost !== null ? formatCurrency(identity.storedCost) : '—'}</span>
+                    <span>Referência gravada no cadastro: {formatReferenceCost(identity.storedCost, identity.referenceUnit)}</span>
                     <span>Markup: {formatPercent(identity.markupPct)}</span>
                     <span>{identity.isComplete ? 'Margem calculável com a base atual.' : 'Margem não exibida porque a base de custo está incompleta.'}</span>
                   </div>
@@ -381,9 +376,9 @@ export function ProductCostMarginIntelligenceDialog({ productId, open, onOpenCha
                             <TableRow key={line.key}>
                               <TableCell>{line.name}</TableCell>
                               <TableCell className="text-right font-mono">{line.qty.toLocaleString('pt-BR', { maximumFractionDigits: 6 })}</TableCell>
-                              <TableCell className="text-right font-mono">{line.unitCost !== null ? formatCurrency(line.unitCost) : '—'}</TableCell>
+                              <TableCell className="text-right font-mono">{formatReferenceCost(line.unitCost, line.unit)}</TableCell>
                               <TableCell className="text-right font-mono">{line.totalCost !== null ? formatCurrency(line.totalCost) : '—'}</TableCell>
-                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{sourceLabel(line.source)}</Badge></TableCell>
+                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{sourceLabel(line.source)}</Badge>{line.sourceId && <p className="mt-1 text-xs text-muted-foreground break-all">Item: {line.sourceId}</p>}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
