@@ -31,6 +31,7 @@ import { runCelivioPilotCommitOne } from './shopee-celivio-commit-one.mjs';
 
 import { createD10Pilot } from './shopee-d10-pilot.mjs';
 import { createD11ScheduledCycle } from './shopee-d11-recurring-round.mjs';
+import { createD11PushEvent } from './shopee-d11-push-event.mjs';
 
 const JSON_HEADERS = Object.freeze({
   'cache-control': 'no-store',
@@ -52,6 +53,7 @@ export async function handleRequest(
     runMinimumCycle = runShopeeMinimumCycle,
     runD10 = null,
     runD11 = null,
+    runD11Push = null,
     runAdaoIntake = runAdaoAutomaticIntake,
     runAdaoAccountCycle = runAdaoCycle,
     syncAdaoLabel = syncAdaoReadyLabelOnce,
@@ -88,6 +90,21 @@ export async function handleRequest(
 
   const normalizedPath = String(request.path ?? '/');
   const normalizedMethod = String(request.method ?? 'GET').toUpperCase();
+
+  // Private Cloud Tasks invocation. IAM must remain enabled; only a persisted
+  // event key is accepted, never a caller-selected account/order/effect.
+  if(normalizedPath==='/internal/shopee/d11/push'){
+    if(normalizedMethod!=='POST')return json(405,{error:'method_not_allowed'});
+    const key=request.headers?.['x-shopee-push-event'];
+    if(Object.keys(request.query??{}).length||request.headers?.['transfer-encoding']
+      ||Number(request.headers?.['content-length']??0)!==0||(request.body!=null&&request.body!=='')
+      ||typeof key!=='string'||!/^[0-9a-f]{64}$/.test(key))return json(400,{error:'invalid_event'});
+    if(getEnv('SHOPEE_D11_PUSH_ENABLED')!=='true')return json(503,{status:'retry'});
+    try{
+      const r=await (runD11Push??createD11PushEvent({getEnv}))(key);
+      return ['done','ignored','fallback'].includes(r?.status)?json(200,{status:r.status}):json(503,{status:'retry'});
+    }catch{return json(503,{status:'retry'});}
+  }
 
   // Private IAM-protected shared recurrence. No caller-selected account,
   // order, package, cursor, effect or mode. Disabled by default.

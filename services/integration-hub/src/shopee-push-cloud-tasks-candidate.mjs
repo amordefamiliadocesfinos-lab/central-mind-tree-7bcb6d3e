@@ -9,23 +9,24 @@ const exactTask=t=>t&&typeof t==='object'&&!Array.isArray(t)&&Object.keys(t).len
 const bodyFor=t=>Buffer.from(JSON.stringify({taskId:t.taskId,eventKey:t.eventKey})).toString('base64');
 const reject=()=>{throw Error('push_queue_unconfirmed');};
 export function makeCloudTasksPushAdapter({enabled=false,project,region,queue,workerUrl,invokerEmail,
- getAccessToken,fetchImpl=globalThis.fetch,timeoutMs=4000}={}){
+ getAccessToken,fetchImpl=globalThis.fetch,timeoutMs=4000,d11Wake=false}={}){
  if(enabled!==true)return {enqueue:async()=>null,lookup:async()=>null};
  let target;
  try{target=new URL(workerUrl);}catch{throw Error('invalid_push_queue_config');}
  if(![project,region,queue].every(x=>typeof x==='string'&&segment.test(x))||
  target.protocol!=='https:'||!target.hostname.endsWith('.run.app')||target.port||
- target.username||target.password||target.search||target.hash||target.pathname!==path||target.href!==workerUrl||
+ target.username||target.password||target.search||target.hash||target.pathname!==(d11Wake?'/internal/shopee/d11/push':path)||target.href!==workerUrl||
  typeof invokerEmail!=='string'||!invokerEmail.endsWith('@'+project+'.iam.gserviceaccount.com')||
  !segment.test(invokerEmail.split('@')[0])||typeof getAccessToken!=='function'||typeof fetchImpl!=='function'||
  !Number.isSafeInteger(timeoutMs)||timeoutMs<100||timeoutMs>10000)throw Error('invalid_push_queue_config');
  const parent='projects/'+project+'/locations/'+region+'/queues/'+queue;
+ const targetId=t=>d11Wake?'sho-d11-v1-'+t.eventKey:t.taskId;
  const fullName=id=>parent+'/tasks/'+id;
  const oidcToken={serviceAccountEmail:invokerEmail,audience:target.origin};
  function verify(r,t){
   const h=r?.httpRequest;
-  if(r?.name!==fullName(t.taskId)||!h||h.httpMethod!=='POST'||h.url!==workerUrl||
-    h.body!==bodyFor(t)||h.oidcToken?.serviceAccountEmail!==oidcToken.serviceAccountEmail||
+  if(r?.name!==fullName(targetId(t))||!h||h.httpMethod!=='POST'||h.url!==workerUrl||
+    (d11Wake?((h.body??'')!==''||Object.entries(h.headers??{}).filter(([k,v])=>k.toLowerCase()==='x-shopee-push-event'&&v===t.eventKey).length!==1):h.body!==bodyFor(t))||h.oidcToken?.serviceAccountEmail!==oidcToken.serviceAccountEmail||
     h.oidcToken?.audience!==oidcToken.audience)return null;
   return {taskId:t.taskId,eventKey:t.eventKey,status:'accepted'};
  }
@@ -52,8 +53,8 @@ export function makeCloudTasksPushAdapter({enabled=false,project,region,queue,wo
   async enqueue(task){
    if(!exactTask(task))throw Error('invalid_push_task');
    const r=await request(api+parent+'/tasks','POST',{responseView:'FULL',task:{
-    name:fullName(task.taskId),dispatchDeadline:'20s',
-    httpRequest:{httpMethod:'POST',url:workerUrl,headers:{'Content-Type':'application/json'},body:bodyFor(task),oidcToken}
+    name:fullName(targetId(task)),dispatchDeadline:d11Wake?'90s':'20s',
+    httpRequest:{httpMethod:'POST',url:workerUrl,...(d11Wake?{headers:{'X-Shopee-Push-Event':task.eventKey}}:{headers:{'Content-Type':'application/json'},body:bodyFor(task)}),oidcToken}
    }});
    // 409 is not a receipt: task may have been deleted but its ID remains reserved.
    if(r.status===409)return null;
@@ -63,7 +64,7 @@ export function makeCloudTasksPushAdapter({enabled=false,project,region,queue,wo
   async lookup(taskId){
    const match=typeof taskId==='string'&&taskPattern.exec(taskId);
    if(!match)throw Error('invalid_push_task');
-   const r=await request(api+fullName(taskId)+'?responseView=FULL','GET');
+   const r=await request(api+fullName(d11Wake?'sho-d11-v1-'+match[1]:taskId)+'?responseView=FULL','GET');
    if(r.status===404)return null;
    if(r.status!==200)return reject();
    return verify(r.value,{taskId,eventKey:match[1]});
