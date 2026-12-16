@@ -1,5 +1,6 @@
 import { buildConfiguredBlockComponents } from './configuration';
 import { composeEconomicResult } from './composer';
+import { acquisitionReference, type Acquisition } from '../financial/industrialEvidence';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error('economic-engine/configuration.test: ' + message);
@@ -111,5 +112,34 @@ const missingCost = buildConfiguredBlockComponents({
 const missingResult = composeEconomicResult({ components: missingCost });
 equal(missingResult.blocks.B2.completeness, 'PARTIAL', 'componente sem custo deve ficar parcial');
 equal(missingResult.blocks.B2.knownNetAmount, 0, 'custo desconhecido não pode ser inventado');
+
+
+ // OPE-CAN01: same acquisition evidence as B1/Financeiro, not latest order regardless of unit/status.
+const boxPurchase: Acquisition = {
+  id: 'received-invoiced-box', product_id: 'box', variant_id: '24x16x8',
+  unit_price: 89, conversion_factor: 100, stock_unit_label: 'un',
+  order: { status: 'recebido', billing_status: 'invoiced', billed_at: '2026-11-06T15:00:00Z' },
+};
+const purchaseRows: Acquisition[] = [
+  boxPurchase,
+  { ...boxPurchase, id: 'new-order', unit_price: 100, order: { status: 'confirmado', billing_status: 'pending', billed_at: null } },
+  { ...boxPurchase, id: 'wrong-unit', stock_unit_label: 'cx', conversion_factor: 1, order: { status: 'recebido', billing_status: 'invoiced', billed_at: '2026-12-01T15:00:00Z' } },
+  { ...boxPurchase, id: 'future', unit_price: 120, order: { status: 'recebido', billing_status: 'invoiced', billed_at: '2026-12-20T15:00:00Z' } },
+];
+const acquisition = acquisitionReference(purchaseRows, 'box', '24x16x8', 'un', '2026-12-16T23:59:59Z');
+equal(acquisition?.sourceId, boxPurchase.id, 'B2/B3 deve compartilhar evidência de aquisição compatível');
+equal(acquisition?.cost, 0.89, 'preço deve ser convertido na unidade física');
+assert(acquisition, 'aquisição esperada');
+const reconciled = buildConfiguredBlockComponents({
+  configuration: { id: 'box-cfg', block: 'B3', code: 'BOX', name: 'Caixa', isZeroConfirmed: false, productId: 'alfajor', variantId: 'branco', commercialPresentationId: null },
+  lines: [{
+    id: 'box-line', componentProductId: 'box', componentVariantId: '24x16x8', componentName: 'Caixa', unit: 'un', quantity: 1, incidence: 'I-P',
+    latestPurchase: { source: 'latest_purchase', unitCost: acquisition.cost, sourceId: acquisition.sourceId },
+    variantOverride: { source: 'variant_override', unitCost: 1.02 },
+  }],
+});
+equal(composeEconomicResult({ components: reconciled }).blocks.B3.amount, 0.89, 'B3 usa aquisição comprovada em vez de cadastro anterior');
+equal(reconciled[0].sourceId, boxPurchase.id, 'preservar rastreabilidade do item de compra');
+equal(acquisitionReference([purchaseRows[1], purchaseRows[2]], 'box', '24x16x8', 'un', '2026-12-16T23:59:59Z'), null, 'pedido não recebido e unidade incompatível não são aquisição');
 
 console.log('economic-engine/configuration.test: OK');
