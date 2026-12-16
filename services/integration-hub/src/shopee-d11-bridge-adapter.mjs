@@ -64,6 +64,7 @@ export function createD11BridgeAdapters({call=callCoreBridgeAction,enabled=false
    const data={...scopeData(p),observation_id:p.observationId,effect:p.effect,
     attempt_id:p.attemptId,request_hash:p.requestHash,outcome:p.outcome};
    if(p.evidence)data.evidence=p.evidence;
+   if(p.shopeeErrorCode!==undefined)data.shopee_error_code=p.shopeeErrorCode;
    const start=performance.now(),budget=p.remainingMs===undefined?5000:p.remainingMs;
    if(!Number.isFinite(budget)||budget<1)return null;
    const action='shopee.d11.effect.resolve';

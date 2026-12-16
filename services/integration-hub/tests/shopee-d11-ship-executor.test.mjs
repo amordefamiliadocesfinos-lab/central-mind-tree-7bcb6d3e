@@ -18,14 +18,14 @@ function fixture(accountId=A, fiscalMode='cpf_no_invoice_step', universal=false)
   readEffectScope:async()=>{f.reads=(f.reads??0)+1;return f.effect},
   claimEffect:async p=>{f.calls.push('claim');assert.equal(p.observationId,I);assert.equal(p.packageNumber,'PKG1');f.hash=p.requestHash;
    if(f.pauseAfterClaim)f.effect=null;if(f.expireAfterClaim)f.time=N+48001;if(f.shortAfterClaim)f.time=N+41000;return f.claim;},
-  resolveEffect:async p=>{f.calls.push('resolve:'+p.outcome);assert.equal(p.attemptId,T);assert.equal(p.requestHash,f.hash);assert.equal(p.observationId,I);return f.resolveMissing?null:{status:'resolved',state:p.outcome};}
+  resolveEffect:async p=>{f.resolution=p;f.calls.push('resolve:'+p.outcome);assert.equal(p.attemptId,T);assert.equal(p.requestHash,f.hash);assert.equal(p.observationId,I);return f.resolveMissing?null:{status:'resolved',state:p.outcome};}
  },
  reconcile:async()=>{f.calls.push('reconcile');return f.reconciliation;},
  makePreflight:()=>async()=>{f.calls.push('preflight');if(f.shortBeforeClaim)f.time=N+34000;return f.proof;},
  readConnection:async()=>({ok:true,payload:{shop_id:123,partner_id:2047685,access_token_expires_at:iso(N+120000),access_token_ciphertext:'fixture'}}),
  guardOptions:{decryptToken:async()=> 'synthetic',logDiagnostic:e=>(f.logs??=[]).push(e),
  ship:async p=>{assert.equal(p.omitPackageNumber,!f.effect?.splitUp);const response=await p.fetchImpl('https://partner.shopeemobile.com/api/v2/logistics/ship_order',{method:'POST'});return {response,payload:await response.json()};}},
- fetchImpl:async()=>{f.calls.push('post');if(f.transportFailure)throw Error('fixture');return new Response(JSON.stringify({error:'',request_id:'synthetic'}),{status:200});}
+ fetchImpl:async()=>{f.calls.push('post');if(f.transportFailure)throw Error('fixture');return new Response(JSON.stringify({error:f.shopeeError??'',request_id:'synthetic'}),{status:200});}
  });
  return f;
 }
@@ -179,4 +179,14 @@ test('F06.1 refuses short transport window after durable claim without replay',a
  const f=fixture();f.shortAfterClaim=true;const r=await f.run(scope);
  assert.equal(r.reconciliationRequired,true);assert.deepEqual(f.calls,['reconcile','preflight','claim','resolve:uncertain']);
  assert.equal(f.logs.some(e=>e.phase==='fetch_invoked'),false);
+});
+
+test('F06.2 persists only explicit fiscal rejection; still blocks and never repeats POST',async()=>{
+ for(const error of ['logistics.lack_of_invoice_data','logistics.error_param']){
+  const f=fixture();f.shopeeError=error;const r=await f.run(scope);
+  assert.equal(r.reconciliationRequired,true);assert.equal(f.resolution.evidence,'negative_response');
+  assert.equal(f.resolution.shopeeErrorCode,error==='logistics.lack_of_invoice_data'?error:undefined);
+  assert.equal(r.code,error==='logistics.lack_of_invoice_data'?'ship_order_fiscal_rejected':'ship_order_uncertain_requires_reconciliation');
+  assert.deepEqual(f.calls,['reconcile','preflight','claim','post','resolve:uncertain']);
+ }
 });

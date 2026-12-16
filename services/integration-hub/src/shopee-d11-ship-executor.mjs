@@ -90,7 +90,7 @@ export function createD11ShipExecutor({enabled=false,now=Date.now,call,getEnv=k=
     resolve:async m=>{
      if(!attemptId||m.attempt_id!==attemptId||resolved!==null)return {ok:false};
      missing={attemptId,effect:'ship',evidence:m.evidence};
-     const r=await adapters.resolveEffect({...pin,remainingMs:deadline-now(),attemptId,requestHash:m.request_hash,outcome:m.outcome,evidence:m.evidence});
+     const r=await adapters.resolveEffect({...pin,remainingMs:deadline-now(),attemptId,requestHash:m.request_hash,outcome:m.outcome,evidence:m.evidence,...(m.shopee_error_code?{shopeeErrorCode:m.shopee_error_code}:{})});
      if(!['resolved','already_resolved'].includes(r?.status)||r.state!==m.outcome)return {ok:false};
      missing=null;resolved=r.state;return {ok:true,payload:r};
     },
