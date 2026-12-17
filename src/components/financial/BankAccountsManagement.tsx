@@ -1,9 +1,11 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {AlertCircle,ArrowRight,BarChart3,CheckCircle2,Clock3,FileWarning,Landmark,RefreshCw,Search,Upload} from 'lucide-react';
+import {AlertCircle,ArrowRight,BarChart3,CheckCircle2,CircleHelp,Clock3,FileWarning,Landmark,RefreshCw,Search,Upload} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
+import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
+import {bankMagnitudeBars,bankSparkline} from '@/lib/financial/bankCardVisuals';
 import {supabase} from '@/integrations/supabase/client';
 import {moneyCents} from '@/lib/financial/manualMoney';
 import {formatCurrency} from '@/lib/utils';
@@ -133,36 +135,66 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
     <p className="text-xs text-[#64748b]" role="status">Exibindo {shown.length} de {accounts.length} conta(s). Somente leitura até escolher Registrar posição.</p>
     {accounts.length===0&&<p className="rounded-xl border p-4 text-sm">Nenhuma conta bancária ativa encontrada.</p>}
     {accounts.length>0&&shown.length===0&&<p className="rounded-xl border p-4 text-sm">Nenhuma conta corresponde aos filtros escolhidos.</p>}
-    <div className="grid items-start gap-3 xl:grid-cols-2">{shown.map(a=>{
-     const status=classify(a),isComparable=comparable(a), bank=a.observation?.observed_balance??null,internal=a.internal_at_date;
-     const scale=isComparable?Math.max(Math.abs(Number(bank)),Math.abs(Number(internal)),1):1;
-     return <article key={a.id} className="min-w-0 space-y-3 rounded-2xl border border-[#dce6f3] bg-white p-4 shadow-[0_8px_24px_-22px_rgba(26,115,232,.55)]">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-       <h3 className="min-w-0 break-words text-sm font-semibold text-[#243d5a]">{a.name}</h3>
-       <span className={'rounded-full border px-2.5 py-1 text-[11px] font-semibold '+statusTone[status]}>{statusLabels[status]}</span>
-      </div>
-      <div className="grid gap-2 sm:grid-cols-2">
-       <div className="rounded-xl bg-[#f5f9ff] p-3"><p className="text-[11px] text-[#60758d]">Saldo registrado atual</p><strong className="text-base tabular-nums text-[#243d5a]">{money(a.current_balance)}</strong></div>
-       <div className="rounded-xl bg-[#f5f9ff] p-3"><p className="text-[11px] text-[#60758d]">Último saldo informado pelo banco</p><strong className="text-base tabular-nums text-[#243d5a]">{money(bank)}</strong></div>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5c718a]">
-       <span>Posição: {day(a.observation?.observed_on??null)} · {a.observation?.cutoff_kind==='end_of_day'?'Fim do dia':a.observation?'Parcial':'Não registrada'}</span>
-       <span>Abertura: {day(a.balance_opening_date)}</span>
-      </div>
-      {isComparable?<div className="rounded-xl border border-[#dce6f3] p-3">
-       <div className="mb-2 flex flex-wrap justify-between gap-2 text-xs font-medium text-[#3e5b80]"><span>Banco × Core na mesma data</span><span className={status==='difference'?'text-amber-800':'text-emerald-800'}>Diferença: {money(a.difference)}</span></div>
-       <div className="space-y-2">
-        {([{label:'Banco',value:bank,color:'#1a73e8'},{label:'Core',value:internal,color:'#68a7dd'}] as const).map(item=><div key={item.label} className="grid grid-cols-[50px_minmax(0,1fr)_auto] items-center gap-2 text-xs">
-         <span>{item.label}</span><div className="h-2.5 overflow-hidden rounded-full bg-[#e8f1fb]"><div className="h-full rounded-full" style={{backgroundColor:item.color,width:`${Math.abs(Number(item.value))/scale*100}%`}}/></div>
-         <span className="tabular-nums">{money(item.value)}</span>
-        </div>)}
+    <div className="space-y-2.5" aria-label="Contas bancárias">{shown.map(a=>{
+     const status=classify(a),isComparable=comparable(a),bank=a.observation?.observed_balance??null,internal=a.internal_at_date;
+     const spark=bankSparkline(a.history);
+     const bars=bankMagnitudeBars(a.current_balance,bank,internal,isComparable);
+     return <article key={a.id} className={`min-w-0 rounded-2xl border border-[#d7e4f5] border-l-4 ${status==='difference'?'border-l-amber-500':status==='partial'?'border-l-[#3987dc]':status==='ok'?'border-l-emerald-500':'border-l-[#95a9c2]'} bg-gradient-to-r from-white via-white to-[#f4f9ff] p-3 shadow-[0_8px_24px_-20px_rgba(26,115,232,.48)] sm:px-4`}>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+       <div className="flex min-w-0 items-center gap-2">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e8f2ff] text-[#1769cc]"><Landmark className="h-5 w-5" aria-hidden="true"/></span>
+        <h3 className="min-w-0 break-words text-lg font-extrabold tracking-tight text-[#183b67] sm:text-xl">{a.name}</h3>
        </div>
-       <p className="mt-2 text-[11px] text-[#64748b]">Barras proporcionais à magnitude; sinais e valores exatos aparecem ao lado.</p>
-      </div>:<div className="rounded-xl bg-[#f7f9fc] p-3 text-xs text-[#5c718a]">Saldo interno na data: {money(internal)}. {labels[a.comparison_status]??'Não há base suficiente para comparação.'}</div>}
-      {a.observation&&<p className="break-words text-[11px] text-[#677b92]">Fonte da posição: {a.observation.source}</p>}
-      <div className="flex flex-wrap gap-2">
-       <Button type="button" variant="outline" size="sm" disabled={saving} onClick={()=>{setSelected(a.id);setForm(empty());setSaveError('');}}>Registrar posição</Button>
-       {a.observation_count>0&&<span className="self-center text-xs text-[#60758e]">{a.observation_count} posição(ões) no histórico</span>}
+       <div className="flex items-center gap-2">
+        <span className={'rounded-full border px-2.5 py-1 text-[11px] font-semibold '+statusTone[status]}>{statusLabels[status]}</span>
+        <Popover>
+         <PopoverTrigger asChild><Button type="button" variant="outline" size="icon" className="h-8 w-8 shrink-0 rounded-full border-[#c9dcf4] text-[#174ea6] hover:bg-[#eaf3ff]" aria-label={`Explicação e origem dos dados de ${a.name}`} title="Entenda este card"><CircleHelp className="h-4 w-4" aria-hidden="true"/></Button></PopoverTrigger>
+         <PopoverContent align="end" className="max-h-[70vh] w-80 max-w-[90vw] space-y-2 overflow-y-auto text-xs text-[#425979]">
+          <h4 className="text-sm font-bold text-[#174ea6]">Entenda esta conta</h4>
+          <p><strong>Saldo registrado atual:</strong> posição armazenada no Painel Central; não significa saldo conciliado.</p>
+          <p><strong>Saldo informado pelo banco:</strong> última observação cadastrada de extrato ou fonte informada; pode ser parcial ou de outra data.</p>
+          <p><strong>Situação:</strong> {labels[a.comparison_status]??'A consulta não forneceu base completa de comparação.'}</p>
+          <p><strong>Data da última observação:</strong> {day(a.observation?.observed_on??null)} ({a.observation?.cutoff_kind==='end_of_day'?'final do dia':a.observation?'parcial':'não informada'}).</p>
+          <p><strong>Data de abertura:</strong> {day(a.balance_opening_date)}.</p>
+          <p><strong>Fonte:</strong> <span className="break-all">{a.observation?.source??'Não informada'}</span></p>
+          <p><strong>Saldo interno da mesma data:</strong> {money(a.internal_at_date)}.</p>
+          {isComparable&&<p><strong>Diferença (banco − Core):</strong> {money(a.difference)}. Mesmo sem diferença, isto não certifica conciliação dos movimentos.</p>}
+          <p><strong>Mini-histórico:</strong> até seis observações reais em sequência. A distância entre pontos não representa tempo uniforme.</p>
+          <p><strong>Barras:</strong> mostram magnitudes absolutas; confira os números e sinais. {isComparable?'Banco e Core são comparáveis na mesma data.':'Registrado atual e banco têm referências distintas; barras não demonstram conciliação nem diferença comprovada.'}</p>
+         </PopoverContent>
+        </Popover>
+       </div>
+      </div>
+      <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,.72fr)_minmax(0,1fr)]">
+       <div className="grid min-w-0 grid-cols-2 gap-2" aria-label={`Valores principais de ${a.name}`}>
+        <div className="min-w-0 rounded-xl border border-[#dfebfa] bg-[#eef6ff] px-3 py-2.5">
+         <p className="text-xs font-medium leading-tight text-[#486988]">Saldo registrado</p>
+         <strong className="mt-2 block break-words text-lg font-extrabold leading-tight tracking-tight text-[#173e78] tabular-nums sm:text-xl">{money(a.current_balance)}</strong>
+        </div>
+        <div className="min-w-0 rounded-xl border border-[#d9ebe8] bg-[#effaf7] px-3 py-2.5">
+         <p className="text-xs font-medium leading-tight text-[#406f70]">Saldo do banco</p>
+         <strong className="mt-2 block break-words text-lg font-extrabold leading-tight tracking-tight text-[#15695d] tabular-nums sm:text-xl">{money(bank)}</strong>
+        </div>
+       </div>
+       <div className="min-w-0 rounded-xl border border-[#e0e9f5] bg-white px-3 py-2" aria-label={`Mini-histórico da conta ${a.name}`}>
+        <p className="text-xs font-semibold text-[#496380]">Mini-histórico</p>
+        {spark?<svg viewBox="0 0 160 50" preserveAspectRatio="none" className="mt-1 h-12 w-full" role="img" aria-label={`Sequência de ${spark.points.length} posições bancárias reais; valores entre ${formatCurrency(spark.min)} e ${formatCurrency(spark.max)}`}>
+         <polyline points={spark.line} fill="none" stroke="#1a73e8" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"/>
+         {spark.points.map(point=><circle key={point.id} cx={point.x} cy={point.y} r="3" fill="#1a73e8" stroke="white" strokeWidth="1"/>)}
+        </svg>:<p className="flex h-12 items-center text-xs text-[#6a7b91]">Histórico insuficiente</p>}
+        <p className="text-[10px] text-[#6c7e91]">{spark?`${spark.points.length} últimas posições`:'Mínimo de 2 posições reais'}</p>
+       </div>
+       <div className="min-w-0 rounded-xl border border-[#e0e9f5] bg-white px-3 py-2">
+        <p className="text-xs font-semibold text-[#496380]">{bars.mode==='same-day'?'Barras · mesma data':'Barras · referência distinta'}</p>
+        <div className="mt-2 space-y-2">{bars.bars.map((bar,i)=><div key={bar.key}>
+         <div className="mb-0.5 flex justify-between gap-2 text-[10px] text-[#58708e]"><span>{bar.label}</span><strong className="tabular-nums text-[#243d60]">{money(bar.raw)}</strong></div>
+         <div className="h-2 overflow-hidden rounded-full bg-[#e9eff8]"><div className={`h-full rounded-full ${i===0?'bg-[#1a73e8]':'bg-[#27a7a0]'}`} style={{width:`${bar.width}%`}}/></div>
+        </div>)}</div>
+       </div>
+      </div>
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+       <span className="text-[11px] text-[#687d94]">Posição: {day(a.observation?.observed_on??null)} · {a.observation?.cutoff_kind==='end_of_day'?'Fim do dia':a.observation?'Parcial':'Não informada'}</span>
+       <Button type="button" variant="outline" size="sm" className="h-8 border-[#c9dbf3] text-[#174ea6]" disabled={saving} onClick={()=>{setSelected(a.id);setForm(empty());setSaveError('');}}>Registrar posição</Button>
       </div>
       {selected===a.id&&<form className="space-y-3 rounded-xl border border-[#b7d1f3] bg-[#f7fbff] p-3" onSubmit={e=>{e.preventDefault();void save();}}>
        <h4 className="text-sm font-semibold text-[#174ea6]">Registrar posição — {a.name}</h4>
@@ -176,9 +208,9 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
        {saveError&&<p role="alert" className="text-sm text-rose-700">{saveError}</p>}
        <div className="flex flex-wrap gap-2"><Button type="submit" disabled={saving}>{saving?'Registrando…':'Salvar posição'}</Button><Button type="button" variant="outline" disabled={saving} onClick={()=>setSelected(null)}>Cancelar</Button></div>
       </form>}
-      {a.observation_count>0&&<details className="rounded-xl border border-[#dce6f3] p-3"><summary className="cursor-pointer text-sm font-medium text-[#174ea6]">Histórico de posições ({a.observation_count})</summary>
+      {a.observation_count>0&&<details className="mt-2.5 rounded-xl border border-[#dce6f3] bg-[#f8fbff] p-2.5"><summary className="cursor-pointer text-xs font-semibold text-[#174ea6]">Histórico de posições ({a.observation_count})</summary>
        <p className="mt-2 text-xs text-[#64748b]">Até 30 registros mais recentes.</p>
-       <div className="mt-2 divide-y divide-[#e4ebf6]">{a.history.map(o=><div key={o.id} className="py-2 text-xs"><div className="flex justify-between gap-2"><span className="font-medium">{day(o.observed_on)}</span><strong className="tabular-nums">{money(o.observed_balance)}</strong></div><p className="mt-1 break-words text-[#60758e]">{o.source} · {o.cutoff_kind==='end_of_day'?'Fim do dia':'Parcial'}</p></div>)}</div>
+       <div className="mt-2 divide-y divide-[#e4ebf6]">{(a.history??[]).map(o=><div key={o.id} className="py-2 text-xs"><div className="flex justify-between gap-2"><span className="font-medium">{day(o.observed_on)}</span><strong className="tabular-nums">{money(o.observed_balance)}</strong></div><p className="mt-1 break-words text-[#60758e]">{o.source} · {o.cutoff_kind==='end_of_day'?'Fim do dia':'Parcial'}</p></div>)}</div>
       </details>}
      </article>;
     })}</div>
