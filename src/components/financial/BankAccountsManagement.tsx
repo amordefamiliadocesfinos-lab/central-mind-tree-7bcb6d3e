@@ -6,6 +6,7 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import {bankMagnitudeBars,bankSparkline} from '@/lib/financial/bankCardVisuals';
+import {BankMovementAnalytics} from './BankMovementAnalytics';
 import {supabase} from '@/integrations/supabase/client';
 import {moneyCents} from '@/lib/financial/manualMoney';
 import {formatCurrency} from '@/lib/utils';
@@ -41,11 +42,12 @@ const labels:Record<string,string>={
  comparable:'Saldos do banco e do Core avaliados até o fim do mesmo dia. Isto não certifica conciliação das movimentações.'
 };
 
-export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIntegrity,onMovements}:{
- openRequest?:number;inline?:boolean;onImport?:()=>void;onIntegrity?:()=>void;onMovements?:()=>void;
+export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIntegrity,onMovements,startDate,endDate}:{
+ openRequest?:number;inline?:boolean;onImport?:()=>void;onIntegrity?:()=>void;onMovements?:()=>void;startDate?:Date;endDate?:Date;
 }){
  const [open,setOpen]=useState(false),[accounts,setAccounts]=useState<BankAccount[]|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[selected,setSelected]=useState<string|null>(null),[form,setForm]=useState(empty),[saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
  const [filter,setFilter]=useState<Filter>('all'),[search,setSearch]=useState('');
+ const [chartAccount,setChartAccount]=useState('all');
  const generation=useRef(0),busy=useRef(false);
  const initialRequest=useRef(openRequest);
  useEffect(()=>{if(!inline&&openRequest!==initialRequest.current){initialRequest.current=openRequest;setOpen(true);}},[openRequest,inline]);
@@ -110,6 +112,7 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
       <p className="text-2xl font-bold tabular-nums text-[#233953]">{value}</p><p className="mt-1 text-[11px] text-[#64748b]">{sub}</p>
      </div>)}
     </div>
+    <BankMovementAnalytics accounts={accounts.map(a=>({id:a.id,name:a.name}))} selectedAccountId={chartAccount} onSelectAccount={setChartAccount} startDate={startDate} endDate={endDate}/>
     {accounts.length>0&&<div className="rounded-2xl border border-[#dbe5f4] bg-white p-4">
      <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-semibold text-[#233953]"><BarChart3 className="h-4 w-4 text-[#1a73e8]"/>Distribuição por situação</h3><span className="text-xs text-[#64748b]">Contas, não valores monetários</span></div>
      <div role="img" aria-label={`Distribuição de ${accounts.length} contas: ${grouped.ok} sem diferença, ${grouped.difference} com divergência, ${grouped.partial} parciais e ${grouped.unavailable} sem comparação`} className="flex h-3 w-full overflow-hidden rounded-full bg-[#eaf0f8]">
@@ -146,6 +149,7 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
         <h3 className="min-w-0 break-words text-lg font-extrabold tracking-tight text-[#183b67] sm:text-xl">{a.name}</h3>
        </div>
        <div className="flex items-center gap-2">
+        <Button type="button" variant="outline" size="sm" className="h-8 border-[#bdd4f4] px-2 text-[11px] font-semibold text-[#174ea6]" onClick={()=>{setChartAccount(a.id);requestAnimationFrame(()=>document.getElementById("finux14-2-analytics")?.scrollIntoView({behavior:"smooth",block:"start"}));}}>Analisar</Button>
         <span className={'rounded-full border px-2.5 py-1 text-[11px] font-semibold '+statusTone[status]}>{statusLabels[status]}</span>
         <Popover>
          <PopoverTrigger asChild><Button type="button" variant="outline" size="icon" className="h-8 w-8 shrink-0 rounded-full border-[#c9dcf4] text-[#174ea6] hover:bg-[#eaf3ff]" aria-label={`Explicação e origem dos dados de ${a.name}`} title="Entenda este card"><CircleHelp className="h-4 w-4" aria-hidden="true"/></Button></PopoverTrigger>
