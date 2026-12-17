@@ -6,6 +6,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ProductionFactMobile } from './ProductionFactMobile';
 import { IntermediateBatchProduction } from './IntermediateBatchProduction';
 import { ProductionRealHistory } from './ProductionRealHistory';
+import { IndustrialEvidencePanel } from '@/components/financial/IndustrialEvidencePanel';
+import { Button } from '@/components/ui/button';
 import { OperationsIncidentsPanel } from './OperationsIncidentsPanel';
 import { ProductionOrdersTab } from './ProductionOrdersTab';
 import { ProductProcessesManager } from './ProductProcessesManager';
@@ -16,14 +18,16 @@ import { LegacyProductionReport } from './LegacyProductionReport';
 interface ProductionTabProps {
   products: Product[];
   onRefetch?: () => void;
+  showEconomicEvidence?: boolean;
 }
 
-export function ProductionTab({ products }: ProductionTabProps) {
+export function ProductionTab({ products, showEconomicEvidence = false }: ProductionTabProps) {
   const [searchParams] = useSearchParams();
   const closingId=searchParams.get('closingId');
   const [activeSubTab, setActiveSubTab] = useState(closingId ? 'closing' : 'produce');
   useEffect(()=>{if(closingId)setActiveSubTab('closing');},[closingId]);
   const [intermediateProductId, setIntermediateProductId] = useState<string | null>(null);
+  const [economicEvidenceOpen, setEconomicEvidenceOpen] = useState(false);
 
   return (
     <div className="space-y-4">
@@ -82,7 +86,18 @@ export function ProductionTab({ products }: ProductionTabProps) {
             />
           )}
         </TabsContent>
-        <TabsContent value="real" className="mt-4"><ProductionRealHistory /></TabsContent>
+        <TabsContent value="real" className="mt-4 space-y-4">
+          <ProductionRealHistory />
+          {showEconomicEvidence && (
+            <section className="rounded-md border p-3 space-y-2">
+              <Button type="button" size="sm" variant="outline" aria-expanded={economicEvidenceOpen} onClick={() => setEconomicEvidenceOpen(value => !value)}>
+                <DollarSign className="h-4 w-4 mr-1" /> {economicEvidenceOpen ? 'Recolher' : 'Consultar'} evidências econômicas da produção
+              </Button>
+              <p className="text-xs text-muted-foreground">Mesmas evidências industriais do Financeiro: consumos aplicados, processos apontados e referências de aquisição na data do fato. Consulta analítica, sem gerar movimentos ou fechar custo real de lote.</p>
+              {economicEvidenceOpen && activeSubTab === 'real' && <IndustrialEvidencePanel />}
+            </section>
+          )}
+        </TabsContent>
         <TabsContent value="orders"><ProductionOrdersTab products={products} /></TabsContent>
         <TabsContent value="closing"><ProductionClosingTab /></TabsContent>
 
