@@ -5,6 +5,8 @@ on:
     paths:
       - 'drizzle/migrations/0094_sho_f12_a3_retry_fresh_receipt.sql'
       - 'drizzle/migrations/0095_sho_f12_a3_push_blocked_label_continuity.sql'
+      - 'drizzle/migrations/0098_sho_f12_a3_fiscal_wait_cap.sql'
+      - 'services/integration-hub/tests/sql/sho12-a3-fiscal-wait-cap.sql'
       - 'services/integration-hub/tests/sql/sho12-a3-push-blocked-label.sql'
       - 'services/integration-hub/tests/sql/sho12-a3-approved-retry.sql'
       - '.github/workflows/shopee-a3-native-postgres-proof.yml'
@@ -40,3 +42,5 @@ jobs:
           grep -Fx 'SHO_F12_A3_FRESH_RECEIPT_PASS' "$RUNNER_TEMP/a3-native-proof.log"
           grep -Fx 'SHO_F12_A2_PUSH_D11_PASS' "$RUNNER_TEMP/a3-native-proof.log"
           grep -Fx 'SHO_F12_A3_PUSH_BLOCKED_LABEL_PASS' "$RUNNER_TEMP/a3-native-proof.log"
+
+          grep -Fx 'SHO_F12_A3_FISCAL_WAIT_CAP_PASS' "$RUNNER_TEMP/a3-native-proof.log"

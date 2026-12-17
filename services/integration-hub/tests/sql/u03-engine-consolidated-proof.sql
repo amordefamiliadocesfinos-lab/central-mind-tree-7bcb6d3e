@@ -699,6 +699,10 @@ SAVEPOINT f12_progression;
 \ir ../../../../drizzle/migrations/0083_sho_f12_fiscal_wait_reason.sql
 \ir sho12-intelligent-progression.sql
 \ir sho12-fiscal-wait-reason.sql
+SAVEPOINT a3_fiscal_cap;
+\ir ../../../../drizzle/migrations/0098_sho_f12_a3_fiscal_wait_cap.sql
+\ir sho12-a3-fiscal-wait-cap.sql
+ROLLBACK TO SAVEPOINT a3_fiscal_cap;
 \ir sho12-historical-terminal-queue.sql
 ROLLBACK TO SAVEPOINT f12_progression;
 \echo SHO_F12_INTELLIGENT_PROGRESSION_PASS

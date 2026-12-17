@@ -687,6 +687,13 @@
       "when": 1797379200017,
       "tag": "0097_fin_mc_ofx_same_day_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797379200018,
+      "tag": "0098_sho_f12_a3_fiscal_wait_cap",
+      "breakpoints": true
     }
   ]
 }
