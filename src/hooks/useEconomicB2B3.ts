@@ -5,7 +5,7 @@ import {
   type EconomicConfiguration,
   type EconomicConfigurationLine,
 } from '@/lib/economic-engine/configuration';
-import { PREPARATION_ESTIMATE_ID, buildPreparationEstimate, preparationEstimateConfiguration, type PreparationEstimateInput } from '@/lib/economic-engine/preparationEstimate';
+import { PREPARATION_ESTIMATE_ID, buildPreparationEstimate, preparationEstimateConfiguration, SHIPPING_RESOURCE_PRODUCTS, type PreparationResource, type PreparationEstimateInput } from '@/lib/economic-engine/preparationEstimate';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
@@ -75,6 +75,8 @@ export function useEconomicB2B3(
   const [error, setError] = useState<string | null>(null);
   const [configurations, setConfigurations] = useState<ConfigurationRow[]>([]);
   const [configurationComponents, setConfigurationComponents] = useState<ConfigurationComponentRow[]>([]);
+  const [shippingRows,setShippingRows] = useState<any[]>([]);
+  const [excludedResources,setExcludedResources] = useState<Set<string>>(new Set());
   const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
 
   useEffect(() => {
@@ -83,6 +85,8 @@ export function useEconomicB2B3(
       setConfigurations([]);
       setConfigurationComponents([]);
       setPurchases([]);
+      setShippingRows([]);
+      setExcludedResources(new Set());
       setError(null);
       return;
     }
@@ -139,7 +143,22 @@ export function useEconomicB2B3(
         componentRows = (componentsResult.data ?? []) as ConfigurationComponentRow[];
       }
 
-      const componentProductIds = Array.from(new Set(componentRows.map((row) => row.component_product_id)));
+      // Read canonical catalogue and the actual BOM before offering additional resources.
+      const [shipping,bom] = await Promise.all([
+        db.from('products').select('id,name,unit,cost,variation_mode,variants:product_variants(id,product_id,variant_name,unit,cost_override,is_active)').in('id',SHIPPING_RESOURCE_PRODUCTS).eq('is_active',true).eq('category','Embalagens').is('deleted_at',null),
+        db.from('product_components').select('component_id,variant_id,product_variant_id').eq('product_id',productId),
+      ]);
+      if(cancelled)return;
+      const resourceReadOk=!shipping.error&&!bom.error;
+      // A supplemental catalogue read must not disable the established B2/B3 configuration flow.
+      const verifiedShipping=resourceReadOk?(shipping.data??[]):[];
+      const identity=(id:string,v:string|null)=>id+':'+(v??'base');
+      const excluded=new Set<string>((bom.data??[]).filter((line:any)=>line.product_variant_id===variantId||line.product_variant_id===null).map((line:any)=>identity(line.component_id,line.variant_id)));
+      for(const row of componentRows)if(rows.some(c=>c.id===row.configuration_id&&c.block==='B2'))excluded.add(identity(row.component_product_id,row.component_variant_id));
+      excluded.add(identity(productId,variantId));
+      setShippingRows(verifiedShipping);
+      setExcludedResources(excluded);
+      const componentProductIds = Array.from(new Set([...componentRows.map((row) => row.component_product_id),...verifiedShipping.map((row:any)=>row.id)]));
       let purchaseRows: PurchaseRow[] = [];
 
       if (componentProductIds.length > 0) {
@@ -172,16 +191,31 @@ export function useEconomicB2B3(
   }, [productId, variantId, commercialPresentationId, identityKey]);
 
   const resolved = useMemo(() => {
-    if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], b2: null, b3: null };
+    if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], preparationResources: [] as PreparationResource[], b2: null, b3: null };
     const b2Configurations = configurations.filter((row) => row.block === 'B2').map(toConfiguration);
     const b3Configurations = configurations.filter((row) => row.block === 'B3').map(toConfiguration);
     if(productId && estimate) b3Configurations.push(preparationEstimateConfiguration(productId,variantId));
 
+    const preparationResources:PreparationResource[]=[];
+    const cutoff=effectiveAt?effectiveAt.slice(0,10)+'T23:59:59.999Z':new Date().toISOString();
+    for(const p of shippingRows){
+      const variants=p.variation_mode==='sem_variacao'?[null]:p.variation_mode==='variacoes_fisicas'?(p.variants??[]).filter((v:any)=>v.is_active&&v.product_id===p.id):[];
+      for(const v of variants){
+        const key=p.id+':'+(v?.id??'base'), unit=v?.unit??p.unit;
+        if(excludedResources.has(key)||unit!=='un')continue;
+        const ref=acquisitionReference(purchases,p.id,v?.id??null,unit,cutoff);
+        const override=v?positive(v.cost_override):null,stored=unit===p.unit?positive(p.cost):null;
+        preparationResources.push({key,id:key,componentProductId:p.id,componentVariantId:v?.id??null,componentName:p.name,componentVariantName:v?.variant_name??null,unit,
+          latestPurchase:ref?{source:'latest_purchase',unitCost:ref.cost,sourceId:ref.sourceId,occurredAt:purchases.find(x=>x.id===ref.sourceId)?.order?.billed_at??null}:null,
+          variantOverride:override!==null?{source:'variant_override',unitCost:override,sourceId:v.id}:null,
+          productCost:stored!==null?{source:'product_cost',unitCost:stored,sourceId:p.id}:null});
+      }
+    }
     const resolve = (configurationId: string | null, block: 'B2' | 'B3') => {
       if (!configurationId) return null;
       if(block==='B3' && configurationId===PREPARATION_ESTIMATE_ID && estimate && productId){
         const configuration=preparationEstimateConfiguration(productId,variantId);
-        const components=buildPreparationEstimate(estimate.input,estimate.physicalQty,productId,variantId);
+        const components=buildPreparationEstimate(estimate.input,estimate.physicalQty,productId,variantId,preparationResources);
         return {configuration,components,composition:composeEconomicResult({components})};
       }
       const row = configurations.find((item) => item.id === configurationId && item.block === block);
@@ -242,13 +276,14 @@ export function useEconomicB2B3(
     return {
       b2Configurations,
       b3Configurations,
+      preparationResources,
       b2: resolve(b2ConfigurationId, 'B2'),
       b3: resolve(b3ConfigurationId, 'B3'),
     };
   }, [
     configurations,
     configurationComponents,
-    purchases,
+    purchases, shippingRows, excludedResources,
     effectiveAt,
     b2ConfigurationId,
     b3ConfigurationId,
