@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, FlaskConical, Loader2 } from 'l
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { notifyInventoryChanged } from '@/hooks/useInventorySync';
+import { recipeReadiness, type RecipeItemEvidence } from '@/lib/economic-engine/recipeReadiness';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,13 +21,7 @@ type Recipe = {
   output_label: string;
 };
 
-type RecipeItem = {
-  id: string;
-  component_label: string;
-  qty: number | null;
-  unit: string | null;
-  mapping_status: string;
-};
+type RecipeItem = RecipeItemEvidence;
 
 type BatchResult = {
   success?: boolean;
@@ -54,6 +49,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [selectedRecipeId, setSelectedRecipeId] = useState('');
   const [items, setItems] = useState<RecipeItem[]>([]);
+  const [loadedRecipeId, setLoadedRecipeId] = useState<string | null>(null);
   const [outputQty, setOutputQty] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingItems, setLoadingItems] = useState(false);
@@ -68,8 +64,9 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
 
   const parsedOutputQty = Number(outputQty.replace(',', '.'));
   const validOutputQty = Number.isFinite(parsedOutputQty) && parsedOutputQty > 0;
-  const hasPendingMappings = items.some((item) => item.mapping_status !== 'mapeado');
-  const totalInput = items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+  const readiness = useMemo(() => recipeReadiness(items), [items]);
+  const hasPendingMappings = loadedRecipeId !== selectedRecipeId || !readiness.ready;
+  const totalInput = items.every(item => Number(item.qty) === 0 || item.unit === 'g') ? items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0) : null;
 
   useEffect(() => {
     let mounted = true;
@@ -158,6 +155,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
   useEffect(() => {
     let mounted = true;
     setItems([]);
+    setLoadedRecipeId(null);
     setLastResult(null);
     eventKey.current = null;
 
@@ -167,7 +165,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
       setLoadingItems(true);
       const { data, error } = await (supabase as any)
         .from('product_batch_recipe_items')
-        .select('id,component_label,qty,unit,mapping_status')
+        .select('id,component_label,qty,unit,mapping_status,relation,component_product_id,component_variant_id,component:products!product_batch_recipe_items_component_product_id_fkey(id,unit,is_active,variation_mode),variant:product_variants!product_batch_recipe_items_component_variant_id_fkey(id,product_id,unit,is_active)')
         .eq('recipe_id', selectedRecipeId)
         .order('created_at');
 
@@ -183,6 +181,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
         ...row,
         qty: row.qty == null ? null : Number(row.qty),
       })));
+      setLoadedRecipeId(selectedRecipeId);
       setLoadingItems(false);
     })();
 
@@ -192,7 +191,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
   }, [selectedRecipeId]);
 
   const submit = async () => {
-    if (!selectedRecipe || !validOutputQty || hasPendingMappings || submitting) return;
+    if (!selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting) return;
 
     if (!eventKey.current) {
       eventKey.current = `intermediate_batch:${crypto.randomUUID()}`;
@@ -289,7 +288,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                     Código: {selectedRecipe.code}
                   </div>
                   <div className="mt-2 grid gap-1 sm:grid-cols-2">
-                    <span>Entrada teórica da receita: <strong>{totalInput.toLocaleString('pt-BR')} g</strong></span>
+                    <span>Entrada teórica da receita: <strong>{totalInput === null ? 'Unidades distintas — não somar' : totalInput.toLocaleString('pt-BR') + ' g'}</strong></span>
                     <span>
                       Rendimento de referência:{' '}
                       <strong>
@@ -326,7 +325,9 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
               {hasPendingMappings && (
                 <div className="flex gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  Esta receita ainda possui item sem identidade física completa e não pode ser registrada.
+                  <div>Receita ainda não apta ao registro físico.
+                    {loadedRecipeId !== selectedRecipeId ? <p>Conferência dos ingredientes pendente.</p> : readiness.issues.map(issue => <p key={issue.id}>{issue.label}: {issue.reason}</p>)}
+                  </div>
                 </div>
               )}
 
@@ -344,13 +345,13 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                   className="h-14 text-lg font-semibold"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Informe o peso efetivamente obtido depois do preparo, não a soma teórica dos ingredientes.
+                  Informe o peso efetivamente obtido depois do preparo, não a soma teórica dos ingredientes. O fato de produção registra o rendimento real; não homologa automaticamente a receita nem o custo do lote.
                 </p>
               </div>
 
               <Button
                 className="h-12 w-full"
-                disabled={!selectedRecipe || !validOutputQty || hasPendingMappings || submitting}
+                disabled={!selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting}
                 onClick={submit}
               >
                 {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
