@@ -59,7 +59,7 @@ test('FIN-UX14 dashboard KPI controls have explicit destinations',()=>{
 test('FIN-UX14 bank workspace shares one destination, preserves RPCs and protects comparability',()=>{
  const view=readFileSync('src/components/financial/BankAccountsManagement.tsx','utf8');
  const page=readFileSync('src/pages/Financeiro.tsx','utf8');
- assert.ok(page.includes('<BankAccountsManagement inline onImport='));
+ assert.ok(page.includes('<BankAccountsManagement inline startDate={filters.startDate} endDate={filters.endDate}'));
  assert.ok(page.includes('id="finux14-existing-operations"'));
  assert.ok(page.includes('<AccountsManager'));
  assert.ok(!page.includes('bankManagementRequest'));
