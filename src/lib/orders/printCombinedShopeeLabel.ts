@@ -215,7 +215,8 @@ function asPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
  */
 export async function prepareCombinedShopeeLabel(order: Order, official: OrderDocument): Promise<Blob[]> {
   const bytes = await loadOfficialPdf(official, order);
-  const task = getDocument({ data: bytes, isEvalSupported: false });
+  const pdfOptions = { data: bytes, isEvalSupported: false };
+  const task = getDocument(pdfOptions);
   try {
     const pdf = await task.promise;
     if (pdf.numPages < 1 || pdf.numPages > (isMercadoLivrePdfOrder(order)?MAX_PAGES-1:4)) throw new Error('Formato de etiqueta não suportado para impressão combinada. Imprima o original separadamente.');
