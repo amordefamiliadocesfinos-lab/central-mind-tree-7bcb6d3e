@@ -1353,6 +1353,7 @@ export default function Operacoes() {
       case 'separation':
         return <OrderSeparationBoard
           orders={rawOrders}
+          showEconomicEvidence={appUser?.role?.trim().toLocaleUpperCase('pt-BR') === 'ADMINISTRADOR'}
           shopeeLogisticsSelection={shopeeLogisticsSelection}
           separationByOrderId={separation.separationByOrderId}
           documentsByOrderId={separation.documentsByOrderId}
