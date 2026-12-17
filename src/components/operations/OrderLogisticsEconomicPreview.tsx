@@ -1,10 +1,13 @@
 import {useState} from 'react';
+import {useOrderLogisticsEvidence} from '@/hooks/useOrderLogisticsEvidence';
 import type {Order} from '@/hooks/useOrders';
 import {buildB4Components,calculateB4FundingSummary,B4_LOGISTICS_MODES,B4_LOGISTICS_MODE_LABELS,type B4LogisticsMode} from '@/lib/economic-engine/b4';
 import {Input} from '@/components/ui/input';
 import {formatCurrency} from '@/lib/utils';
 function nonnegative(s:string){const n=Number(s);return s.trim()!==''&&Number.isFinite(n)&&n>=0?n:null;}
 export function OrderLogisticsEconomicPreview({order}:{order:Order}){
+ const recorded=useOrderLogisticsEvidence(order.id);
+ const evidence=recorded.data?.evidence;
  const destination=order.operational_destination;
  const mode=destination&&B4_LOGISTICS_MODES.includes(destination as B4LogisticsMode)?destination as B4LogisticsMode:null;
  const [cost,setCost]=useState(''),[customer,setCustomer]=useState(''),[subsidy,setSubsidy]=useState('');
@@ -18,6 +21,17 @@ export function OrderLogisticsEconomicPreview({order}:{order:Order}){
  <p>Destino registrado: {mode?B4_LOGISTICS_MODE_LABELS[mode]:'Não definido'}</p>
  {order.logistics_mode&&<p className="text-xs text-muted-foreground">Modalidade informada: {order.logistics_mode}</p>}
  <p className="text-xs text-muted-foreground">Frete no cadastro do pedido: {order.shipping_amount==null?'Não informado':formatCurrency(order.shipping_amount)}. Não comprova custo, pagamento ou financiador. A simulação abaixo não é somada às tarifas B5, nem gravada no Financeiro.</p>
+ <div className="rounded border p-2 space-y-1">
+ <strong>Financeiro — evidência logística registrada</strong>
+ {recorded.loading?<p>Consultando…</p>:recorded.error?<p role="alert" className="text-destructive">{recorded.error}</p>:!evidence?<p>Sem despesa logística FIN-F17 vinculada ao pedido. Não significa custo zero.</p>:<>
+ <p>Obrigações registradas: {evidence.cost===null?'Pendente':formatCurrency(evidence.cost)}</p>
+ <p>Baixas registradas: {evidence.paid===null?'Pendente':formatCurrency(evidence.paid)}</p>
+ <p>Movimentos vinculados conferidos: {evidence.movementTotal===null?'Pendente':formatCurrency(evidence.movementTotal)}</p>
+ <p>{evidence.conciliated??0}/{evidence.ids.length} obrigações conciliadas</p>
+ {evidence.issue&&<p className="text-destructive">{evidence.issue}</p>}
+ <p className="text-xs text-muted-foreground">Subtotal de despesas vinculadas, não custo integral do B4. Não adicionar à simulação abaixo; não comprova frete cliente ou subsídio.</p>
+ {evidence.ids.map(id=><p key={id} className="text-xs text-muted-foreground">Origem: {id}</p>)}</>}
+ </div>
  {mode?<><div className="grid gap-2 sm:grid-cols-3">
  <label>Custo logístico (R$)<Input type="number" min={0} step="any" value={cost} onChange={e=>setCost(e.target.value)} placeholder="Pendente"/></label>
  <label>Frete cliente (R$)<Input type="number" min={0} step="any" value={customer} onChange={e=>setCustomer(e.target.value)} placeholder="Pendente"/></label>
