@@ -101,6 +101,8 @@ import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealedP100';
 import { isManualMercadoLivreSale, validateMercadoLivreIdentity, MERCADO_LIVRE_PLATFORM_ID, type MercadoLivreAccount } from '@/lib/orders/manualMercadoLivre';
 
+import { readMercadoLivrePdf, shipmentRequestKey, type MercadoLivrePdf } from '@/lib/orders/mercadoLivrePdf';
+
 const VALID_TABS: OperationsTab[] = ['overview', 'orders', 'purchases', 'separation', 'products', 'inventory', 'production', 'mrp', 'calendar'];
 
 type NewSaleItem = {
@@ -384,12 +386,25 @@ export default function Operacoes() {
   const [mercadoLivreAccounts, setMercadoLivreAccounts] = useState<MercadoLivreAccount[]>([]);
   const [mercadoLivreLoading, setMercadoLivreLoading] = useState(false);
   const isMercadoLivre = isManualMercadoLivreSale(newSale);
+  const [mlPdf,setMlPdf] = useState<MercadoLivrePdf|null>(null);
+  const [mlPdfBusy,setMlPdfBusy] = useState(false);
+  const [mlPdfError,setMlPdfError] = useState('');
+  const [mlPdfUnmapped,setMlPdfUnmapped] = useState<string[]>([]);
+  const [mlPdfConflict,setMlPdfConflict] = useState('');
+  const [mlPdfPriceConfirmed,setMlPdfPriceConfirmed] = useState(false);
+  const [mlPdfFile,setMlPdfFile] = useState<File|null>(null);
+  const [mlPdfCreatedId,setMlPdfCreatedId] = useState<string|null>(null);
+  const mlPdfSubmit = useRef(false);
+  const mlPdfEpoch = useRef(0);
+  const resetMlPdf = () => {
+    mlPdfEpoch.current++; setMlPdf(null);setMlPdfFile(null);setMlPdfError('');setMlPdfUnmapped([]);setMlPdfConflict('');setMlPdfPriceConfirmed(false);setMlPdfBusy(false);setMlPdfCreatedId(null);
+  };
   useEffect(() => {
     if (!showSaleDialog) return;
     let active = true;
     setMercadoLivreLoading(true);
     setMercadoLivreAccounts([]);
-    supabase.from('channel_accounts').select('id,name,platform_id,is_active')
+    supabase.from('channel_accounts').select('id,name,platform_id,is_active,external_identifier')
       .eq('platform_id', MERCADO_LIVRE_PLATFORM_ID).eq('is_active', true).order('name')
       .then(({data,error}) => {
         if (!active) return;
@@ -548,7 +563,71 @@ export default function Operacoes() {
     setEditingProduct(null);
   };
 
+  const importMlPdf = async (file:File) => {
+    const epoch=++mlPdfEpoch.current;
+    setMlPdfBusy(true);setMlPdfError('');setMlPdfConflict('');setMlPdfUnmapped([]);setMlPdfPriceConfirmed(false);
+    setMlPdf(null);setMlPdfFile(null);setMlPdfCreatedId(null);
+    setPendingSaleDocuments(current=>current.filter(d=>d.documentType!=='order_pdf'));
+    try {
+      const parsed=await readMercadoLivrePdf(file);
+      const {data:accounts,error:accountsError}=await supabase.from('channel_accounts').select('id,name,platform_id,is_active,external_identifier').eq('platform_id',MERCADO_LIVRE_PLATFORM_ID).eq('is_active',true);
+      if(accountsError)throw Error('Não foi possível consultar as lojas.');
+      const account=accounts?.find(a=>a.external_identifier===parsed.sellerId);
+      const {data:existing,error:existingError}=await supabase.from('orders').select('id,internal_order_number,order_number,operational_status')
+        .is('deleted_at',null).or(`order_number.eq.ML-ENV-${parsed.shipmentId},marketplace_metadata->fin_op_marketplace_v1->>shipment_id.eq.${parsed.shipmentId},operational_destination_details->mercado_livre_pdf->>shipment_id.eq.${parsed.shipmentId}`).limit(10);
+      if(existingError)throw Error('Não foi possível verificar duplicidade do envio.');
+      const items:NewSaleItem[]=[]; const unmapped:string[]=[];
+      for(const item of parsed.items) {
+        const blank:NewSaleItem={product_id:'',variant_id:null,quantity:item.quantity,commercial_quantity:item.quantity,unit_price:0,commercial_presentation:null};
+        if(!account){items.push(blank);unmapped.push(item.sku);continue;}
+        const {data:mappings,error}=await supabase.from('marketplace_product_mappings')
+          .select('product_id,variant_id,physical_multiplier').eq('marketplace','mercado_livre').eq('channel_account_id',account.id).eq('external_item_key',item.sku);
+        if(error)throw Error('Não foi possível consultar o SKU '+item.sku);
+        const mapping=mappings?.length===1?mappings[0]:null;
+        const product=rawProducts.find(p=>p.id===mapping?.product_id);
+        if(!mapping||!product){items.push(blank);unmapped.push(item.sku);continue;}
+        const presentations=await commercialPresentations.listForProduct(product.id);
+        const candidates=presentations.filter(p=>p.is_active&&p.composition_mode!=='composite'&&Number(p.conversion_factor)===Number(mapping.physical_multiplier)&&p.variant_id===(mapping.variant_id??null));
+        const presentation=candidates.length===1?candidates[0]:null;
+        const variant=mapping.variant_id?saleVariants.find(v=>v.id===mapping.variant_id):null;
+        if(!presentation||(mapping.variant_id&&!variant)){items.push(blank);unmapped.push(item.sku);continue;}
+        const price=Math.round(getDefaultCommercialUnitPrice(product,variant,presentation)*100)/100;
+        items.push({product_id:product.id,variant_id:mapping.variant_id??null,quantity:item.quantity*Number(mapping.physical_multiplier),commercial_quantity:item.quantity,unit_price:price,commercial_presentation:presentation});
+      }
+      if(epoch!==mlPdfEpoch.current)return;
+      setMlPdf(parsed);setMlPdfFile(file);setMlPdfUnmapped(unmapped);
+      setMercadoLivreAccounts(accounts??[]);
+      if(existing?.length)setMlPdfConflict('Envio já associado a '+existing.map(o=>o.internal_order_number||o.order_number||o.id).join(', ')+'. Confira a origem; nenhum pedido duplicado será criado.');
+      setPendingSaleDocuments(current=>[...current.filter(d=>d.documentType!=='order_pdf'),{id:crypto.randomUUID(),documentType:'order_pdf',file}]);
+      setNewSale(current=>({...current,
+        customer_name:'MERCADO LIVRE',contact_id:'9b2048f9-17e1-4d93-a0e9-a48e75c2cab6',
+        channel:'mercado_livre',channel_account_id:account?.id??'',marketplace_account:account?.name??'',
+        order_number:'ML-ENV-'+parsed.shipmentId,order_type:'stock',due_date:parsed.dispatchDate,
+        payment_status:'pendente',payment_method:'marketplace',financial_account_id:'',
+        discount_amount:0,discount_text:'',shipping_amount:0,shipping_text:'',register_logistics_cost:false,
+        operational_destination:'marketplace_logistica',logistics_mode:'Mercado Livre',
+        operational_destination_details:{mercado_livre_pdf:{schema:'v1',shipment_id:parsed.shipmentId,seller_id:parsed.sellerId,sender:parsed.sender,
+          buyer:{name:parsed.buyer,city:parsed.city,address:parsed.address,postal_code:parsed.postalCode},
+          items:parsed.items,document_date:parsed.documentDate,dispatch_date:parsed.dispatchDate,
+          financial_state:'nominal_catalog_price_pending_marketplace_report'}},
+        items}));
+    }catch(error){if(epoch===mlPdfEpoch.current)setMlPdfError(error instanceof Error?error.message:'Não foi possível ler o PDF.');}
+    finally{if(epoch===mlPdfEpoch.current)setMlPdfBusy(false);}
+  };
+
   const handleCreateOrder = async () => {
+    if(mlPdfSubmit.current)return;
+    if(mlPdfCreatedId&&mlPdfFile){
+      mlPdfSubmit.current=true;
+      try{await uploadOrderDocument({orderId:mlPdfCreatedId,documentType:'order_pdf',file:mlPdfFile,source:'operacoes'});await separation.refreshDocumentsForOrder(mlPdfCreatedId);await refetch();toast.success('PDF anexado ao pedido existente.');resetMlPdf();setPendingSaleDocuments([]);setShowSaleDialog(false);}
+      catch{toast.error('O pedido já existe; tente novamente apenas o anexo.');}
+      finally{mlPdfSubmit.current=false;}
+      return;
+    }
+    if(mlPdfBusy||mlPdfError||mlPdfConflict){toast.error('Resolva a pendência do PDF antes de criar.');return;}
+    if(mlPdf&&(!mlPdfFile||!pendingSaleDocuments.some(d=>d.file===mlPdfFile&&d.documentType==='order_pdf')||!mlPdfPriceConfirmed||newSale.items.length!==mlPdf.items.length||newSale.items.some((i,n)=>!i.product_id||!i.commercial_presentation||i.commercial_quantity!==mlPdf.items[n].quantity||i.unit_price<=0)||newSale.channel!=='mercado_livre'||newSale.payment_status!=='pendente'||!newSale.operational_destination_details.mercado_livre_pdf)){
+      toast.error('Confira o PDF, os itens e o valor nominal antes de criar o pedido.');return;
+    }
     let mercadoLivreIdentity: ReturnType<typeof validateMercadoLivreIdentity> | undefined;
     if (isMercadoLivre) {
       try { mercadoLivreIdentity = validateMercadoLivreIdentity(newSale, mercadoLivreAccounts); }
@@ -596,11 +675,17 @@ export default function Operacoes() {
       if (!product) throw new Error('Produto não encontrado.');
       return expandCommercialOrderItem(product, variant, item.commercial_quantity || 0, price!.number, item.commercial_presentation, undefined, { products: rawProducts, variants: saleVariants });
     });
-    const result = await createOrder(
-      { ...saleData, ...(mercadoLivreIdentity ?? {}), contact_id: newSale.contact_id || undefined },
-      mappedItems as Partial<OrderItem>[]
-    );
-    if (!result) return;
+    mlPdfSubmit.current=true;
+    let result: Awaited<ReturnType<typeof createOrder>>;
+    try {
+      result=await createOrder(
+        { ...saleData, ...(mercadoLivreIdentity ?? {}), contact_id: newSale.contact_id || undefined,
+          ...(mlPdf?{sale_request_key:await shipmentRequestKey(mlPdf.shipmentId),notes:'Importado de PDF Mercado Livre. Valor nominal do catálogo, líquido e liberação aguardam relatório financeiro.'}:{}) },
+        mappedItems as Partial<OrderItem>[]
+      );
+      if (!result) return; 
+      if(mlPdf)setMlPdfCreatedId(result.id);
+    }finally{mlPdfSubmit.current=false;}
     if (register_logistics_cost) {
       try {
         await upsertOrderLogisticsExpense({
@@ -628,10 +713,14 @@ export default function Operacoes() {
     );
     if (documentResults.some(result => result.status === 'rejected')) {
       toast.error('Pedido criado, mas um documento não pôde ser anexado.');
+      if(mlPdf && pendingSaleDocuments.some((d,i)=>d.file===mlPdfFile&&documentResults[i].status==='rejected')){
+        setMlPdfCreatedId(result.id);await refetch();return;
+      }
     }
     await separation.refreshDocumentsForOrder(result.id);
     await refetch();
     setPendingSaleDocuments([]);
+    resetMlPdf();
     if (crmContactId && newSale.contact_id) {
       const orderNum = result.order_number || result.id.slice(0, 8);
       await addEntry(crmContactId, 'conversao', `🧾 Lead convertido em pedido #${orderNum}`, new Date().toISOString());
@@ -885,7 +974,7 @@ export default function Operacoes() {
               </div>
             </div>
 
-            <Dialog open={showSaleDialog} onOpenChange={open => { setShowSaleDialog(open); if (!open) setPendingSaleDocuments([]); }}>
+            <Dialog open={showSaleDialog} onOpenChange={open => { if(!open&&mlPdfCreatedId){toast.error('Finalize o anexo pendente antes de fechar.');return;} setShowSaleDialog(open); if (!open) {setPendingSaleDocuments([]);resetMlPdf();} }}>
               <DialogContent className="w-[calc(100vw-1rem)] max-w-3xl max-h-[calc(100dvh-1rem)] sm:max-h-[85vh] flex flex-col gap-0 overflow-hidden p-0">
                 <DialogHeader className="shrink-0 border-b bg-background px-4 py-4 sm:px-6">
                   <DialogTitle>Novo Pedido</DialogTitle>
@@ -893,6 +982,23 @@ export default function Operacoes() {
                 <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-4 sm:px-6">
                   <div className="space-y-5 pb-4">
                   <section className="space-y-4 rounded-xl border bg-muted/20 p-3 sm:p-4">
+                  <div className="space-y-2 rounded-lg border bg-background p-3">
+                    <Label htmlFor="ml-pdf-import">Importar PDF Mercado Livre</Label>
+                    <Input id="ml-pdf-import" type="file" accept="application/pdf,.pdf" disabled={mlPdfBusy||Boolean(mlPdfCreatedId)} onChange={e=>{const file=e.target.files?.[0];if(file)void importMlPdf(file);e.target.value='';}}/>
+                    <p className="text-xs text-muted-foreground">Etiqueta com folha de produtos. Leitura local; o PDF original segue para a Separação.</p>
+                    {mlPdfBusy&&<p role="status">Lendo documento e consultando catálogo…</p>}
+                    {mlPdfError&&<p role="alert" className="text-sm text-destructive">{mlPdfError}</p>}
+                    {mlPdfConflict&&<p role="alert" className="text-sm text-destructive">{mlPdfConflict}</p>}
+                    {mlPdf&&<div className="space-y-2 text-sm">
+                      <p><strong>Envio {mlPdf.shipmentId}</strong> · Vendedor {mlPdf.sellerId}</p>
+                      <p>{mlPdf.buyer||'Destinatário não identificado'} · {mlPdf.city} · {mlPdf.postalCode}</p>
+                      <p>{mlPdf.address}</p>
+                      {mlPdf.items.map((item,i)=><p key={i}>{item.quantity} × {item.title} · {item.sku}</p>)}
+                      {!!mlPdfUnmapped.length&&<p className="text-amber-700">Selecione produto e apresentação nas linhas não mapeadas: {mlPdfUnmapped.join(', ')}</p>}
+                      <label className="flex items-start gap-2"><input type="checkbox" checked={mlPdfPriceConfirmed} onChange={e=>setMlPdfPriceConfirmed(e.target.checked)}/> <span>Conferi os produtos, quantidades e valores nominais. O PDF não comprova líquido nem data de liberação.</span></label>
+                    </div>}
+                    {mlPdfCreatedId&&<p role="alert" className="text-amber-700">Pedido criado. Falta anexar o PDF; use o botão abaixo para tentar novamente sem recriar.</p>}
+                  </div>
                   <h3 className="text-sm font-semibold">Contexto do pedido</h3>
                   <div>
                     <div className="flex items-center justify-between mb-1">
@@ -1051,9 +1157,9 @@ export default function Operacoes() {
                       {!mercadoLivreLoading && !mercadoLivreAccounts.length && <p className="text-xs text-destructive">Não foi possível carregar lojas ativas. Reabra o formulário para tentar novamente.</p>}
                     </div>
                     <div>
-                      <Label>Número original da venda Mercado Livre (obrigatório)</Label>
+                      <Label>Número original da venda Mercado Livre (ou envio do PDF)</Label>
                       <Input className="h-12" inputMode="numeric" value={newSale.order_number} onChange={e => setNewSale(current => ({ ...current, order_number: e.target.value }))} placeholder="Número da venda no marketplace" />
-                      <p className="text-xs text-muted-foreground">Não use o número interno PED. O Core continua gerando o identificador interno.</p>
+                      <p className="text-xs text-muted-foreground">Não use o número interno PED. Quando ausente no PDF, ML-ENV identifica apenas o envio.</p>
                     </div>
                   </div>}
                   {!isMercadoLivre && (newSale.channel === 'marketplace' || newSale.payment_method === 'marketplace') && <div>
@@ -1343,8 +1449,8 @@ export default function Operacoes() {
                 </div>
                 </div>
                 <div className="shrink-0 border-t bg-background px-4 py-3 pb-safe-bottom sm:px-6">
-                  <Button onClick={handleCreateOrder} disabled={Boolean(missingSaleVariantProduct) || (isMercadoLivre && (mercadoLivreLoading || !newSale.channel_account_id || !/^\d{10,25}$/.test(newSale.order_number.trim().replace(/^#\s*/, ''))))} className="w-full h-12 text-base">
-                    Criar Pedido
+                  <Button onClick={handleCreateOrder} disabled={mlPdfBusy||Boolean(mlPdfError)||Boolean(mlPdfConflict)||(!mlPdfCreatedId&&(Boolean(missingSaleVariantProduct) || (isMercadoLivre && (mercadoLivreLoading || !newSale.channel_account_id || (!/^\d{10,25}$/.test(newSale.order_number.trim().replace(/^#\s*/, '')) && !(mlPdf&&newSale.order_number==='ML-ENV-'+mlPdf.shipmentId)))) || Boolean(mlPdf&&!mlPdfPriceConfirmed)))} className="w-full h-12 text-base">
+                    {mlPdfCreatedId?'Anexar PDF ao pedido criado':'Criar Pedido'}
                   </Button>
                 </div>
               </DialogContent>
