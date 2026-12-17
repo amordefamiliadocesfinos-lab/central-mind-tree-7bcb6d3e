@@ -165,6 +165,47 @@ function drawCompactFirstSheet(rows: PrintLine[], page: PrintPage, startY: numbe
   }
 }
 
+/** Full pixel scan: trim only white margins, never resize official artwork. */
+function inkBounds(page: PrintPage) {
+  const {width,height}=page.canvas;
+  const {data}=page.context.getImageData(0,0,width,height);
+  let top=height,bottom=-1;
+  for(let y=0;y<height;y++) {
+    for(let x=0;x<width;x++) {
+      const i=(y*width+x)*4;
+      if(data[i]<250||data[i+1]<250||data[i+2]<250) {
+        top=Math.min(top,y);bottom=y;break;
+      }
+    }
+  }
+  return bottom<0?null:{top:Math.max(0,top-4*SCALE),bottom:Math.min(height,bottom+1+4*SCALE)};
+}
+
+/** Pack complete horizontal bands at their rendered size, preserving every
+ * official page's content and order. If anything cannot fit, use normal pages. */
+function compactMercadoLivre(pages: PrintPage[], order: Order): PrintPage|null {
+  const bands=pages.map(inkBounds);
+  if(bands.some(b=>!b))return null;
+  const sheet=blankPage(A4_WIDTH,A4_HEIGHT);
+  const rows=buildTextRows(sheet.context,order,A4_WIDTH-2*MARGIN);
+  const textHeight=rows.reduce((sum,row)=>sum+row.before+row.height,0);
+  const first=bands[0]!;
+  let y=first.bottom;
+  for(const band of bands.slice(1))y+=BOTTOM_GAP+band!.bottom-band!.top;
+  if(y+BOTTOM_GAP+textHeight>A4_HEIGHT-MARGIN)return null;
+  sheet.context.drawImage(pages[0].canvas,0,0);
+  y=first.bottom;
+  for(let i=1;i<pages.length;i++){
+    const band=bands[i]!;
+    const height=band.bottom-band.top;
+    y+=BOTTOM_GAP;
+    sheet.context.drawImage(pages[i].canvas,0,band.top,A4_WIDTH,height,0,y,A4_WIDTH,height);
+    y+=height;
+  }
+  drawCompactFirstSheet(rows,sheet,y+BOTTOM_GAP);
+  return sheet;
+}
+
 async function loadOfficialPdf(documentRecord: OrderDocument, order: Order): Promise<Uint8Array> {
   const isMlPdf=isMercadoLivrePdfOrder(order);
   if(documentRecord.order_id!==order.id)throw Error('Documento não pertence ao pedido.');
@@ -241,6 +282,10 @@ export async function prepareCombinedShopeeLabel(order: Order, official: OrderDo
       pages.push(sheet);
     }
 
+    if(isMercadoLivrePdfOrder(order)){
+      const compact=compactMercadoLivre(pages,order);
+      if(compact)return [await asPngBlob(compact.canvas)];
+    }
     const rows = buildTextRows(pages[0].context, order, A4_WIDTH - 2 * MARGIN);
     const compositionStart = lastInk + BOTTOM_GAP;
     const plan = planCombinedCompositionPages({

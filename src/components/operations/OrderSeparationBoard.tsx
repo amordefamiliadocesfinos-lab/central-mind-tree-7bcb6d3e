@@ -35,7 +35,8 @@ function documentTypeLabel(type: OrderDocument['document_type']) {
 }
 
 function relevantDate(order: Order) {
-  return order.delivery_date || order.due_date || null;
+  const dispatch = (order.operational_destination_details?.mercado_livre_pdf as {dispatch_date?:unknown}|undefined)?.dispatch_date;
+  return isMercadoLivrePdfOrder(order) && typeof dispatch === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dispatch) ? dispatch : order.delivery_date || order.due_date || null;
 }
 
 function orderReference(order: Order) {

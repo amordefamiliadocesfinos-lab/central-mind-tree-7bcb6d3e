@@ -46,7 +46,7 @@ test('PDF importado: prioriza o original privado, nunca a composição interna o
  assert.equal(selectMercadoLivreOrderPdf(order,[invoice,another,original])?.id,'original');
  assert.equal(selectMercadoLivreOrderPdf(order,[invoice]),undefined);
  assert.equal(selectMercadoLivreOrderPdf(order,[{...original,storage_bucket:'public'}]),undefined);
- assert.equal(selectMercadoLivreOrderPdf(order,[another])?.id,'another'); // legacy, hash verified when opening
+ assert.equal(selectMercadoLivreOrderPdf(order,[another]),undefined);
  assert.equal(selectMercadoLivreOrderPdf(order,[another,{...another,id:'other'}]),undefined);
  assert.equal(selectMercadoLivreOrderPdf({order_number:'PED-123'},[original]),undefined);
  assert.equal(isMercadoLivrePdfOrder({order_number:'PED-123'}),false);
