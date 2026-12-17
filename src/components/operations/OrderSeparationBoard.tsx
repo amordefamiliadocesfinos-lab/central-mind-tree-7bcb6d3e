@@ -15,6 +15,7 @@ import { OPERATIONAL_DESTINATION_LABELS, getOperationalDestinationLabel } from '
 import { ORDER_DOCUMENT_TYPE_LABELS, SUPPORTED_ORDER_DOCUMENT_MIME_TYPES } from '@/lib/orders/orderDocuments';
 import { getOrderOperationalOrigin, getOrderPaymentPresentation } from './orderPresentation';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
+import { SeparationEconomicPreview } from './SeparationEconomicPreview';
 import type { Order } from '@/hooks/useOrders';
 import { presentShopeeLogistics } from '@/lib/orders/shopeeLogisticsPresentation.mjs';
 import type { ShopeeLogisticsSelection } from '@/lib/orders/shopeeLogisticsPresentation.mjs';
@@ -70,6 +71,7 @@ function printOrderSummary(order: Order) {
 
 interface Props {
   orders: Order[];
+  showEconomicEvidence?: boolean;
   /** Verified Hub selection, never populated from stale marketplace metadata. */
   shopeeLogisticsSelection?: ShopeeLogisticsSelection | null;
   separationByOrderId: Map<string, OrderSeparation>;
@@ -81,7 +83,9 @@ interface Props {
   onAttachDocument: (input: { orderId: string; documentType: OrderDocument['document_type']; file: File }) => Promise<void>;
 }
 
-export function OrderSeparationBoard({ orders, shopeeLogisticsSelection = null, separationByOrderId, documentsByOrderId, onPrint, onPrintCombined, onFinalize, onSetDestination, onAttachDocument }: Props) {
+export function OrderSeparationBoard({ orders, showEconomicEvidence = false, shopeeLogisticsSelection = null, separationByOrderId, documentsByOrderId, onPrint, onPrintCombined, onFinalize, onSetDestination, onAttachDocument }: Props) {
+  const [economicOrderId, setEconomicOrderId] = useState<string | null>(null);
+  const economicOrder = orders.find(order=>order.id===economicOrderId);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [documentOrder, setDocumentOrder] = useState<Order | null>(null);
   const [documentType, setDocumentType] = useState<OrderDocument['document_type']>('other');
@@ -221,11 +225,13 @@ export function OrderSeparationBoard({ orders, shopeeLogisticsSelection = null, 
               {(hasShippingLabel || isShopeeOrder) && <Button variant="ghost" size="sm" className="w-full text-xs" disabled={busy} onClick={() => void run(order.id, () => onPrint(order))}><Printer className="mr-1 h-3.5 w-3.5" />IMPRIMIR COMPOSIÇÃO INTERNA</Button>}
               {isShopeeOrder && hasShippingLabel && <Button variant="outline" size="sm" className="w-full text-xs" disabled={busy} onClick={() => { const label = documents.find(document => document.document_type === 'shipping_label'); if (label) void run(order.id, () => onPrintCombined(order, label)); }}><Printer className="mr-1 h-3.5 w-3.5" />IMPRIMIR ETIQUETA + COMPOSIÇÃO</Button>}
               {column.status === 'finalized' && <div className="space-y-1"><p className="text-xs text-emerald-700">Finalizado em {separation?.finalized_at ? new Date(separation.finalized_at).toLocaleString('pt-BR') : '—'} · Impressões: {separation?.print_count ?? 0}</p><div className="flex gap-2"><Button variant="outline" className="flex-1" size="sm" disabled={busy} onClick={() => requestPrint(order, documents)}><Printer className="mr-1 h-4 w-4" />REIMPRIMIR</Button><Button variant="outline" size="icon" aria-label="Anexar documento" disabled={busy} onClick={() => setDocumentOrder(order)}><Upload className="h-4 w-4" /></Button></div></div>}
+              {showEconomicEvidence && <Button type="button" size="sm" variant="ghost" className="w-full text-xs" onClick={()=>setEconomicOrderId(order.id)}>Consultar B2/B3</Button>}
             </CardContent></Card>;
           })}{columnOrders.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">Nenhum pedido</p>}</div>
         </section>;
       })}
     </div>
+    {showEconomicEvidence && <Dialog open={!!economicOrder} onOpenChange={open=>{if(!open)setEconomicOrderId(null);}}><DialogContent className="max-h-[85vh] overflow-y-auto"><DialogHeader><DialogTitle>Economia da preparação · {economicOrder?orderReference(economicOrder):''}</DialogTitle></DialogHeader>{economicOrder && <SeparationEconomicPreview key={economicOrder.id} order={economicOrder} separation={separationByOrderId.get(economicOrder.id)} />}</DialogContent></Dialog>}
     <Dialog open={Boolean(documentOrder)} onOpenChange={open => !open && resetDocumentDialog()}><DialogContent><DialogHeader><DialogTitle>Anexar documento do pedido</DialogTitle></DialogHeader><div className="space-y-3"><div><Label>Tipo do documento</Label><Select value={documentType} onValueChange={value => setDocumentType(value as OrderDocument['document_type'])}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="order_pdf">Pedido em PDF</SelectItem><SelectItem value="shipping_label">Etiqueta de envio</SelectItem><SelectItem value="invoice">Nota fiscal</SelectItem><SelectItem value="declaration">Declaração</SelectItem><SelectItem value="receipt">Comprovante</SelectItem><SelectItem value="other">Outro</SelectItem></SelectContent></Select></div><div className="space-y-2" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); selectDocumentFile(event.dataTransfer.files?.[0] ?? null); }}><Label htmlFor="order-document-file">Arquivo</Label><Input id="order-document-file" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" onChange={event => selectDocumentFile(event.target.files?.[0] ?? null)} /><p className="text-xs text-muted-foreground">Selecione ou arraste um PDF, JPG, PNG ou WebP. {documentFile ? `Selecionado: ${documentFile.name}` : ''}</p></div><div className="flex gap-2"><Button variant="outline" onClick={resetDocumentDialog}>Cancelar</Button><Button disabled={!documentOrder || !documentFile || Boolean(busyOrderId)} onClick={() => { if (!documentOrder || !documentFile) return; const order = documentOrder; const file = documentFile; void run(order.id, async () => { await onAttachDocument({ orderId: order.id, documentType, file }); resetDocumentDialog(); toast.success('Documento anexado ao pedido.'); }); }}>Anexar documento</Button></div></div></DialogContent></Dialog>
     <Dialog open={Boolean(printSelectionOrder)} onOpenChange={open => !open && setPrintSelectionOrder(null)}><DialogContent><DialogHeader><DialogTitle>Escolha o documento para imprimir</DialogTitle></DialogHeader><div className="space-y-2">{printSelectionOrder && (documentsByOrderId.get(printSelectionOrder.id) ?? []).map(document => <Button key={document.id} variant="outline" className="h-auto w-full justify-start whitespace-normal text-left" onClick={() => { const order = printSelectionOrder; setPrintSelectionOrder(null); void run(order.id, () => onPrint(order, document)); }}><FileText className="mr-2 h-4 w-4 shrink-0" />{documentTypeLabel(document.document_type)} · {document.file_name ?? 'Documento'}</Button>)}</div></DialogContent></Dialog>
     <Dialog open={Boolean(stockShortages)} onOpenChange={open => !open && setStockShortages(null)}><DialogContent><DialogHeader><DialogTitle>Estoque insuficiente para finalizar</DialogTitle></DialogHeader><div className="space-y-2 text-sm"><p className="text-muted-foreground">Nenhuma saída física foi registrada. Ajuste o estoque antes de tentar novamente.</p>{stockShortages?.shortages.map(shortage => <div key={`${shortage.product_id}:${shortage.variant_id ?? 'simple'}`} className="rounded-md border p-3"><p className="font-medium">{shortage.product_name ?? 'Produto'}{shortage.variant_name ? ` · ${shortage.variant_name}` : ''}</p><p className="text-muted-foreground">Necessário: {shortage.required_quantity} · Disponível: {shortage.available_quantity} · Faltam: {shortage.missing_quantity}</p></div>)}</div></DialogContent></Dialog>
