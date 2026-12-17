@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {bankHistoryVisual,bankSparkline,bankMagnitudeBars,finiteBankNumber} from './bankCardVisuals.ts';
+import {bankMovementAnalysis,bankMovementMoney,UNCATEGORIZED_BANK_MOVEMENT,type BankMovementRow} from './bankMovementAnalysis.ts';
 import {FINANCE_BUSINESS_PATH,FINANCE_CENTRAL_PATH,FINANCE_MANAGEMENT_PATH,financialContextPath,readFinancialContextRoute,financialGlobalDestination,isFinancialCentral} from './financialNavigation.ts';
 test('main Financeiro menu opens central without replacing legacy business deep links',()=>{
  assert.equal(financialGlobalDestination('/financeiro'),FINANCE_CENTRAL_PATH);
@@ -117,4 +118,53 @@ test('FIN-UX14.1 banking card is compact and keeps help, provenance and existing
  assert.ok(view.includes('Histórico de posições ('));
  assert.ok(view.includes('Registrar posição'));
  assert.ok(!view.includes('const scale=isComparable?'));
+});
+
+// FIN-UX14.2 — actual movements, categorical dynamics and fixed dashboard placement.
+test('FIN-UX14.2 category analysis only uses selected business bank accounts and controls',()=>{
+ const rows:BankMovementRow[]=[
+  {id:'1',account_id:'bank-a',movement_date:'2026-12-01',value:100,entry:{id:'a',type:'receber',category_id:'vendas',category:{id:'vendas',name:'Vendas'}}},
+  {id:'2',account_id:'bank-a',movement_date:'2026-12-02',value:40,entry:{id:'b',type:'pagar',category_id:'fornec',category:{id:'fornec',name:'Fornecedores'}}},
+  {id:'3',account_id:'bank-b',movement_date:'2026-12-04',value:80,entry:{id:'c',type:'receber',category_id:'vendas',category:{id:'vendas',name:'Vendas'}}},
+  {id:'4',account_id:'cash',movement_date:'2026-12-03',value:9999,entry:{id:'d',type:'receber',category_id:'vendas',category:{id:'vendas',name:'Vendas'}}},
+  {id:'5',account_id:'bank-a',movement_date:'2026-12-07',value:10,entry:{id:'e',type:'pagar',category_id:null,category:null}},
+ ];
+ const all=bankMovementAnalysis(rows,['bank-a','bank-b'],{accountId:'all',type:'all',categoryIds:[]});
+ assert.equal(all.entradas,180); assert.equal(all.saidas,50); assert.equal(all.total,230);assert.equal(all.movementCount,4);
+ assert.ok(all.categoryOptions.some(o=>o.id===UNCATEGORIZED_BANK_MOVEMENT&&o.name==='Sem categoria'));
+ const bank=bankMovementAnalysis(rows,['bank-a','bank-b'],{accountId:'bank-a',type:'pagar',categoryIds:[]});
+ assert.equal(bank.movementCount,2);assert.equal(bank.entradas,0);assert.equal(bank.saidas,50);
+ const chosen=bankMovementAnalysis(rows,['bank-a','bank-b'],{accountId:'bank-a',type:'all',categoryIds:['vendas',UNCATEGORIZED_BANK_MOVEMENT]});
+ assert.equal(chosen.total,110); assert.equal(chosen.movementCount,2);
+ const empty=bankMovementAnalysis(rows,['bank-a','bank-b'],{accountId:'bank-b',type:'pagar',categoryIds:[]});
+ assert.equal(empty.total,0);assert.equal(empty.movementCount,0);assert.equal(empty.categories.length,0);
+});
+test('FIN-UX14.2 rejects inconsistent linkage, invalid amounts and supports zero',()=>{
+ assert.equal(bankMovementMoney('0'),0);
+ assert.equal(bankMovementMoney('3.55'),3.55);
+ assert.throws(()=>bankMovementMoney(-2));
+ assert.throws(()=>bankMovementMoney('NaN'));
+ const rows:BankMovementRow[]=[{id:'broken',account_id:'bank-a',value:30,movement_date:'2026-12-01',entry:null}];
+ assert.throws(()=>bankMovementAnalysis(rows,['bank-a'],{accountId:'all',type:'all',categoryIds:[]}));
+});
+test('FIN-UX14.2 compact analytics is second block below bank KPIs and uses official scoped paginated read',()=>{
+ const view=readFileSync('src/components/financial/BankAccountsManagement.tsx','utf8');
+ const chart=readFileSync('src/components/financial/BankMovementAnalytics.tsx','utf8');
+ const page=readFileSync('src/pages/Financeiro.tsx','utf8');
+ const kpi=view.indexOf('aria-label="Indicadores de situação bancária"');
+ const chartPos=view.indexOf('<BankMovementAnalytics accounts=');
+ const distribution=view.indexOf('Distribuição por situação');
+ assert.ok(kpi>0&&chartPos>kpi&&distribution>chartPos,'placement must be KPIs -> analytics -> status');
+ assert.ok(view.includes('setChartAccount(a.id)'));
+ assert.ok(chart.includes('scopeBusinessQuery('));
+ assert.ok(chart.includes('readFinancialPages<BankMovementRow>'));
+ assert.ok(chart.includes(".gte('movement_date',start)"));
+ assert.ok(chart.includes(".lte('movement_date',end)"));
+ assert.ok(chart.includes('onSelectAccount'));
+ assert.ok(chart.includes('setCategories('));
+ assert.ok(chart.includes('setDisplay('));
+ assert.ok(chart.includes('<BarChart')&&chart.includes('<PieChart'));
+ assert.ok(chart.includes('Movimentações por categoria'));
+ assert.ok(page.includes('startDate={filters.startDate} endDate={filters.endDate}'));
+ assert.ok(!chart.includes('insert(')&&!chart.includes('update(')&&!chart.includes('delete('));
 });
