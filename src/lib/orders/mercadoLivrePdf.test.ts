@@ -51,3 +51,11 @@ test('PDF importado: prioriza o original privado, nunca a composição interna o
  assert.equal(selectMercadoLivreOrderPdf({order_number:'PED-123'},[original]),undefined);
  assert.equal(isMercadoLivrePdfOrder({order_number:'PED-123'}),false);
 });
+
+import { planCombinedCompositionPages } from './printCombinedShopeeLabelLayout.mjs';
+test('Mercado Livre: duas folhas originais preservadas e composição interna em folha adicional',()=>{
+ const plan=planCombinedCompositionPages({officialPageCount:2,rows:[{height:17,before:8},{height:14,before:0}],firstPageAvailableHeight:600,printableHeight:700,maxPages:16});
+ assert.equal(plan.compactScale,null);
+ assert.deepEqual(plan.compositionPages,[[0,1]]);
+ assert.equal(plan.totalPages,3);
+});
