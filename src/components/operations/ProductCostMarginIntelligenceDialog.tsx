@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency } from '@/lib/utils';
 import { acquisitionReference } from '@/lib/financial/industrialEvidence';
+import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@/lib/economic-engine/b1Evidence';
 import { StockIdentityEvidence } from './StockIdentityEvidence';
 import { openPurchaseEvidence, pendingPurchaseQuantity, purchaseEvidenceDateState, type PurchaseEvidence } from '@/lib/economic-engine/purchaseEvidence';
 
@@ -43,15 +44,7 @@ interface VariantRow {
   price_override: number | null;
 }
 
-interface BomRow {
-  id: string;
-  qty_per_unit: number;
-  product_variant_id: string | null;
-  component_id: string;
-  variant_id: string | null;
-  component?: { id: string; name: string; cost: number | null; unit: string | null } | null;
-  component_variant?: { id: string; variant_name: string; cost_override: number | null; unit: string | null } | null;
-}
+type BomRow = B1EvidenceBom;
 
 type PurchaseHistoryRow = PurchaseEvidence;
 
@@ -136,7 +129,8 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
   const [variants, setVariants] = useState<VariantRow[]>([]);
   const [bom, setBom] = useState<BomRow[]>([]);
   const [purchaseHistory, setPurchaseHistory] = useState<PurchaseHistoryRow[]>([]);
-  const [processCost, setProcessCost] = useState(0);
+  const [processes, setProcesses] = useState<B1EvidenceProcess[]>([]);
+  const [optionalCount, setOptionalCount] = useState(0);
   const [optionalCost, setOptionalCost] = useState(0);
 
   useEffect(() => {
@@ -156,10 +150,10 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
           product_variant_id,
           component_id,
           variant_id,
-          component:products!product_components_component_id_fkey(id,name,cost,unit),
+          component:products!product_components_component_id_fkey(id,name,category,cost,unit),
           component_variant:product_variants!product_components_variant_id_fkey(id,variant_name,cost_override,unit)
         `).eq('product_id', productId),
-        db.from('product_processes').select('cost_per_unit').eq('product_id', productId).eq('is_active', true),
+        db.from('product_processes').select('id,process_id,cost_per_unit,is_active,process:processes(id,name)').eq('product_id', productId).eq('is_active', true),
         db.from('product_optional_costs').select('cost_per_unit').eq('product_id', productId).eq('is_active', true),
       ]);
 
@@ -200,7 +194,8 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
       setVariants(loadedVariants);
       setBom(loadedBom);
       setPurchaseHistory((historyResult.data ?? []) as PurchaseHistoryRow[]);
-      setProcessCost((processResult.data ?? []).reduce((sum: number, row: any) => sum + (Number(row.cost_per_unit) || 0), 0));
+      setProcesses((processResult.data ?? []) as B1EvidenceProcess[]);
+      setOptionalCount((optionalResult.data ?? []).length);
       setOptionalCost((optionalResult.data ?? []).reduce((sum: number, row: any) => sum + (Number(row.cost_per_unit) || 0), 0));
       setLoading(false);
     };
@@ -268,39 +263,28 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         };
       }
 
-      const relevantBom = bom.filter(line => identity.variantId ? line.product_variant_id === identity.variantId : line.product_variant_id === null);
-      const lines = relevantBom.map<ComponentCostLine>(line => {
-        const override = positiveOrNull(line.component_variant?.cost_override);
-        const unit = line.variant_id && !line.component_variant ? null : line.component_variant?.unit ?? line.component?.unit ?? null;
-        const reference = unit ? acquisitionReference(purchaseHistory, line.component_id, line.variant_id, unit, cutoff) : null;
-        const purchaseCost = reference?.cost ?? null;
-        const fallbackCost = unit && unit === line.component?.unit ? positiveOrNull(line.component?.cost) : null;
-        const unitCost = purchaseCost ?? override ?? fallbackCost;
-        const source: CostSource = purchaseCost !== null
-          ? 'latest_purchase'
-          : override !== null
-            ? 'variant_override'
-            : fallbackCost !== null
-              ? 'product_cost'
-              : 'missing';
-        const qty = Number(line.qty_per_unit) || 0;
-        return {
-          key: line.id,
-          name: `${line.component?.name ?? 'Componente'}${line.component_variant ? ` · ${line.component_variant.variant_name}` : ''}`,
-          qty,
-          unitCost,
-          totalCost: unitCost === null ? null : qty * unitCost,
-          source,
-          sourceId: reference?.sourceId ?? null,
-          unit,
-          productId: line.component_id,
-          variantId: line.variant_id,
-        };
+      // Same B1 calculation and evidence mapping as Shopee V2. No local total writer.
+      const b1 = resolveB1Evidence({
+        productId: product.id, variantId: identity.variantId, bom, processes, purchases: purchaseHistory, cutoff,
+        lossMode: product.name.toLocaleLowerCase('pt-BR').includes('alfajor') ? 'provisional-zero-open' : 'unknown',
       });
-      const missingCount = lines.filter(line => line.source === 'missing').length + (relevantBom.length === 0 ? 1 : 0);
-      const materials = lines.reduce((sum, line) => sum + (line.totalCost ?? 0), 0);
-      const calculatedCost = materials + processCost + optionalCost;
-      const isComplete = missingCount === 0;
+      const summary = b1.composition.blocks.B1;
+      const lines = b1.lines.map<ComponentCostLine>(({ line, resolved, component, counted }) => ({
+        key: line.id,
+        name: line.componentName + (line.componentVariantName ? ' · ' + line.componentVariantName : ''),
+        qty: line.qtyPerUnit,
+        unitCost: resolved.unitCost,
+        totalCost: counted ? component?.amount ?? null : null,
+        source: resolved.source,
+        sourceId: resolved.source === 'latest_purchase' ? resolved.sourceId ?? null : null,
+        unit: line.unit ?? null,
+        productId: line.componentId,
+        variantId: line.componentVariantId,
+      }));
+      const missingCount = summary.pendingComponentIds.length + summary.blockedComponentIds.length + optionalCount;
+      const materials = b1.materials;
+      const calculatedCost = b1.operationalCfu;
+      const isComplete = summary.completeness === 'COMPLETE' && optionalCount === 0;
       const grossProfit = isComplete && identity.salePrice !== null ? identity.salePrice - calculatedCost : null;
 
       return {
@@ -310,7 +294,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         salePrice: identity.salePrice,
         storedCost: identity.storedCost,
         materials,
-        processes: processCost,
+        processes: b1.processes,
         optionals: optionalCost,
         calculatedCost,
         isComplete,
@@ -323,7 +307,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         referenceUnit: variants.find(row => row.id === identity.variantId)?.unit ?? product.unit,
       };
     });
-  }, [product, variants, bom, purchaseHistory, processCost, optionalCost, variantId]);
+  }, [product, variants, bom, purchaseHistory, processes, optionalCost, optionalCount, variantId]);
 
   const cutoff = new Date().toISOString();
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cutoff));
@@ -335,7 +319,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         <Alert>
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
-            O custo de referência prioriza a compra recebida e faturada, com identidade, unidade e data compatíveis (mesma regra do Motor Econômico e do Financeiro). Na ausência de evidência, usa referência cadastrada compatível, identificada como tal. Para fabricados, soma composição + processos + opcionais ativos; frete de compra ainda não é rateado. Não representa avaliação patrimonial nem custo realizado de um lote.
+            O custo de referência prioriza a compra recebida e faturada, com identidade, unidade e data compatíveis (mesma regra do Motor Econômico e do Financeiro). Na ausência de evidência, usa referência cadastrada compatível, identificada como tal. Para fabricados, utiliza o mesmo B1 do Motor Shopee V2: subtotal conhecido, com perdas e referências históricas pendentes. Opcionais cadastrados são exibidos separadamente até classificação econômica; não entram novamente no B1. Frete de compra ainda não é rateado. Não representa avaliação patrimonial nem custo realizado de um lote.
           </AlertDescription>
         </Alert>
 
@@ -373,7 +357,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                   <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
                     <Metric label="Materiais" value={identity.directPurchaseSource === 'missing' ? '—' : formatReferenceCost(identity.materials, identity.referenceUnit)} />
                     <Metric label="Processos" value={formatCurrency(identity.processes)} />
-                    <Metric label="Opcionais" value={formatCurrency(identity.optionals)} />
+                    <Metric label="Opcionais a classificar (fora do B1)" value={formatCurrency(identity.optionals)} />
                     <Metric label={identity.isComplete ? 'Custo referência' : 'Custo parcial'} value={identity.directPurchaseSource === 'missing' ? '—' : formatReferenceCost(identity.calculatedCost, identity.referenceUnit)} />
                     <Metric label="Margem bruta" value={formatPercent(identity.grossMarginPct)} muted={!identity.isComplete} />
                     <Metric label="Lucro bruto/un" value={identity.grossProfit !== null ? formatCurrency(identity.grossProfit) : '—'} muted={!identity.isComplete} />
@@ -422,7 +406,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         )}
 
         <p className="text-xs text-muted-foreground">
-          Esta visão é analítica e não sobrescreve automaticamente `products.cost`. Margem bruta V1 não inclui taxas de canal, impostos, frete de venda nem rateios gerais; esses elementos permanecem na camada de precificação/Financeiro até terem contrato próprio.
+          Esta visão é analítica e não sobrescreve automaticamente products.cost. Para fabricados, o subtotal B1 não é custo realizado de lote. B2–B9 não estão incluídos nesta visão. Margem não é resultado líquido do pedido.
         </p>
       </div>
   );
