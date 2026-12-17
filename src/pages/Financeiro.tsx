@@ -60,7 +60,6 @@ function BusinessFinanceiro() {
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [inspectionTarget, setInspectionTarget] = useState<FinancialEntry | null>(null);
-  const [bankManagementRequest, setBankManagementRequest] = useState(0);
   const [cardManagementRequest, setCardManagementRequest] = useState(0);
   const [showNominalCharts, setShowNominalCharts] = useState(false);
   const [showPreviousAnalysis, setShowPreviousAnalysis] = useState(false);
@@ -229,7 +228,7 @@ function BusinessFinanceiro() {
                 <summary className="finux10-nav-summary">Gestão e operações</summary>
                 <div className="finux10-nav-section-body space-y-2">
                   <CreditCardsManagement openRequest={cardManagementRequest}/>
-                  <BankAccountsManagement openRequest={bankManagementRequest}/>
+                  <Button type="button" variant="outline" className="finux10-nav-button" onClick={() => setActiveTab('contas')}><Wallet className="h-4 w-4 shrink-0"/> Gestão bancária</Button>
                   <Button variant="outline" className="finux10-nav-button" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 shrink-0"/> Preparar repasse</Button>
                   <Button variant="outline" className="finux10-nav-button" onClick={() => {setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 shrink-0"/> Recebimento Shopee</Button>
                   <Button variant="outline" className="finux10-nav-button" onClick={() => setPeriodCloseOpen(true)}><CalendarIcon className="h-4 w-4 shrink-0"/> Fechamento financeiro</Button>
@@ -312,7 +311,8 @@ function BusinessFinanceiro() {
               onIntegrity={() => setIntegrityOpen(true)}
               onEntries={(type) => setActiveTab(type)}
               onInspectEntry={(entry) => { setInspectionTarget(entry); setActiveTab(entry.type); }}
-              onBankManagement={() => setBankManagementRequest(v => v + 1)}
+              onBankManagement={() => setActiveTab('contas')}
+              onNominalAnalysis={() => {setShowNominalCharts(true); requestAnimationFrame(()=>requestAnimationFrame(()=>document.getElementById('finux10-charts')?.scrollIntoView({behavior:'smooth',block:'start'})));}}
               onCardManagement={() => setCardManagementRequest(v => v + 1)}
               onReviewUncategorized={() => setReviewImportedOpen(true)}
               showNominalCharts={showNominalCharts}
@@ -383,7 +383,13 @@ function BusinessFinanceiro() {
             />}
           </TabsContent>
 
-          <TabsContent value="contas">
+          <TabsContent value="contas" className="space-y-4">
+            <div className="rounded-[22px] border border-[#dce6f4] bg-[#f8fbff] p-4 sm:p-5">
+              <BankAccountsManagement inline onImport={() => setImporterOpen(true)} onIntegrity={() => setIntegrityOpen(true)} onMovements={() => document.getElementById('finux14-existing-operations')?.scrollIntoView({behavior:'smooth',block:'start'})}/>
+            </div>
+            <section id="finux14-existing-operations" className="scroll-mt-8 rounded-[22px] border border-[#dce6f4] bg-white p-3 sm:p-4" aria-label="Movimentações e operações financeiras existentes">
+              <h2 className="mb-2 text-base font-semibold text-[#233953]">Movimentações e operações de contas</h2>
+              <p className="mb-4 text-xs text-[#64748b]">Ferramentas originais de consulta, transferência, ajustes e cadastro, com seus próprios controles e autorizações.</p>
             <AccountsManager 
               quickTransfer={quickAction === 'contas'}
               onQuickTransferConsumed={() => setQuickAction(null)}
@@ -394,6 +400,7 @@ function BusinessFinanceiro() {
               endDate={filters.endDate}
               onPeriodChange={handleDateRangeChange}
             />
+            </section>
           </TabsContent>
 
           <TabsContent value="contatos">
