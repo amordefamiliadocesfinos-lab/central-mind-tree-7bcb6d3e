@@ -6,6 +6,7 @@ import { separationEconomicScope } from '@/lib/economic-engine/separationScope';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { Input } from '@/components/ui/input';
 import { formatCurrency } from '@/lib/utils';
+import { PreparationObservationPanel } from './PreparationObservationPanel';
 
 type Ready = Extract<ReturnType<typeof separationEconomicScope>,{ready:true}>;
 function Scenario({scope,order}: {scope:Ready;order:Order}) {
@@ -54,6 +55,7 @@ export function SeparationEconomicPreview({order,separation}:{order:Order;separa
     <p className="text-sm">Separação registrada: {separation?.separation_status??'Sem registro'}{separation?.finalized_at?' · '+new Date(separation.finalized_at).toLocaleString('pt-BR'):''}</p>
     <p className="text-xs text-muted-foreground">Finalização operacional não comprova embalagem, volumes ou horas efetivamente usados. Custo realizado permanece pendente.</p>
     {groups.map(g=><div key={g.key} className="border-b pb-1 text-sm"><strong>{g.productName}</strong> · {g.commercialSummary??'Apresentação não confirmada'}{g.composition?' · '+g.composition:''}</div>)}
+    <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'} />
     {scope.ready?<Scenario key={JSON.stringify(scope)} scope={scope} order={order}/>:<p className="text-sm text-muted-foreground">{scope.reason}</p>}
   </div>;
 }
