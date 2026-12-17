@@ -1,0 +1,25 @@
+import {orderChannelEvidence,type ChannelEvidenceOrder,type ChannelSettlement} from './orderChannelEvidence';
+function eq(a:unknown,b:unknown,label:string){if(!Object.is(a,b))throw Error(label+': '+String(a)+' != '+String(b));}
+const order:ChannelEvidenceOrder={id:'o',channel:'mercado_livre',channel_account_id:'account',total_value:79.96,marketplace_metadata:{fin_op_marketplace_v1:{schema:'fin_op_marketplace_pilot_v1',authority:'proprietario_confirmou_vinculo_2026-12-16',source_sales_sha256:'a'.repeat(64),source_payments_sha256:'b'.repeat(64),financial:{product_gross:95.6,ml_sale_fee:18.16,ml_shipping_fee:42,ml_shipping_revenue:0,ml_report_net:35.44,mp_report_net:35.44}}}};
+const link:ChannelSettlement={id:'l',settlement_id:'s',order_id:'o',gross_value:95.6,fee_value:60.16,net_value:35.44,settlement:{id:'s',marketplace:'Mercado Livre',channel_account_id:'account',status:'conciliado',gross_value:95.6,fee_value:60.16,net_value:35.44}};
+const e=orderChannelEvidence(order,[link],1);
+eq(e.b5Subtotal,18.16,'sale fee only');eq(e.documentary?.shippingFee,42,'freight separate');eq(e.settlement?.deductions,60.16,'aggregate not commission');eq(e.comparisonEligible,false,'gross divergence');
+eq(orderChannelEvidence({...order,marketplace_metadata:null},[link],1).b5Subtotal,null,'aggregate only');
+eq(orderChannelEvidence(order,[link,{...link,id:'l2'}],2).b5Subtotal,null,'ambiguous settlements');
+eq(orderChannelEvidence(order,[{...link,order_id:'other'}],1).settlement,null,'order mismatch');
+eq(orderChannelEvidence(order,[{...link,settlement:{...link.settlement,marketplace:'Shopee'}}],1).settlement,null,'channel mismatch');
+eq(orderChannelEvidence(order,[{...link,settlement:{...link.settlement,channel_account_id:'other'}}],1).settlement,null,'account mismatch');
+eq(orderChannelEvidence(order,[{...link,settlement:{...link.settlement,net_value:1}}],1).settlement,null,'aggregate mismatch');
+eq(orderChannelEvidence({...order,total_value:95.6},[link],1).comparisonEligible,true,'matching gross');
+eq(orderChannelEvidence(order,[],null).b5Subtotal,18.16,'source report without settlement, no cash claim');
+const bad=JSON.parse(JSON.stringify(order)) as any;bad.marketplace_metadata.fin_op_marketplace_v1.financial.ml_sale_fee=20;
+eq(orderChannelEvidence(bad,[],null).b5Subtotal,null,'unbalanced report');
+const conflict=JSON.parse(JSON.stringify(order)) as any;conflict.marketplace_metadata.fin_op_marketplace_v1.financial.mp_report_net=30.44;
+eq(orderChannelEvidence(conflict,[],null).documentary?.netDivergence,5,'document conflict retained');
+const source=JSON.parse(JSON.stringify(order)) as any;source.marketplace_metadata.fin_op_marketplace_v1.source_sales_sha256='invalid';
+eq(orderChannelEvidence(source,[],null).b5Subtotal,null,'missing source identity');
+const sho={...order,channel:'shopee',total_value:95.6};
+const shLink={...link,settlement:{...link.settlement,marketplace:'Shopee'}};
+eq(orderChannelEvidence(sho,[shLink],1).b5Subtotal,null,'Shopee aggregate is not commission');
+eq(orderChannelEvidence(sho,[shLink],1).comparisonEligible,true,'Shopee repasse comparable');
+console.log('orderChannelEvidence OK');
