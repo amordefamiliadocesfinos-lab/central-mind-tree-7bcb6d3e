@@ -10,6 +10,7 @@
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { supabase } from '@/integrations/supabase/client';
+import { isMercadoLivrePdfOrder, mercadoLivrePdfHash, selectMercadoLivreOrderPdf } from './mercadoLivrePdfSeparation';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { fitOfficialPdfPage, fitCompactCompositionScale, planCombinedCompositionPages } from './printCombinedShopeeLabelLayout.mjs';
 import type { Order } from '@/hooks/useOrders';
@@ -164,8 +165,12 @@ function drawCompactFirstSheet(rows: PrintLine[], page: PrintPage, startY: numbe
   }
 }
 
-async function loadOfficialPdf(documentRecord: OrderDocument): Promise<Uint8Array> {
-  if (documentRecord.document_type !== 'shipping_label'
+async function loadOfficialPdf(documentRecord: OrderDocument, order: Order): Promise<Uint8Array> {
+  const isMlPdf=isMercadoLivrePdfOrder(order);
+  if(documentRecord.order_id!==order.id)throw Error('Documento não pertence ao pedido.');
+  if(isMlPdf){
+    if(!selectMercadoLivreOrderPdf(order,[documentRecord]))throw Error('A impressão combinada requer o PDF original Mercado Livre.');
+  } else if (documentRecord.document_type !== 'shipping_label'
     || documentRecord.storage_bucket !== 'shopee-labels'
     || !documentRecord.storage_path
     || documentRecord.mime_type !== 'application/pdf') {
@@ -180,6 +185,12 @@ async function loadOfficialPdf(documentRecord: OrderDocument): Promise<Uint8Arra
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.byteLength > 5 * 1024 * 1024 || bytes.byteLength < 5) {
     throw new Error('Tamanho inesperado do documento de etiqueta.');
+  }
+  if(isMlPdf){
+    const expected=mercadoLivrePdfHash(order);
+    if(!expected)throw Error('Não foi possível confirmar a identidade do PDF original.');
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');
+    if(hash!==expected)throw Error('O PDF anexado não corresponde ao original importado.');
   }
   return bytes;
 }
@@ -203,11 +214,12 @@ function asPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
  * and explicitly requests a print tab after all pages are ready.
  */
 export async function prepareCombinedShopeeLabel(order: Order, official: OrderDocument): Promise<Blob[]> {
-  const bytes = await loadOfficialPdf(official);
-  const task = getDocument({ data: bytes });
+  const bytes = await loadOfficialPdf(official, order);
+  const pdfOptions = { data: bytes, isEvalSupported: false };
+  const task = getDocument(pdfOptions);
   try {
     const pdf = await task.promise;
-    if (pdf.numPages < 1 || pdf.numPages > 4) throw new Error('Formato de etiqueta não suportado.');
+    if (pdf.numPages < 1 || pdf.numPages > (isMercadoLivrePdfOrder(order)?MAX_PAGES-1:4)) throw new Error('Formato de etiqueta não suportado para impressão combinada. Imprima o original separadamente.');
 
     // Render EVERY official PDF page. Never discard DACE or extra official
     // pages just because the original PDF happens to have multiple sheets.
@@ -283,7 +295,7 @@ export async function prepareCombinedShopeeLabel(order: Order, official: OrderDo
  * existing official-label print flow and avoids relying on the background tab
  * to call React code after window.print() has returned.
  */
-export function openPreparedCombinedShopeeLabel(images: Blob[]): void {
+export function openPreparedCombinedShopeeLabel(images: Blob[], marketplace: 'Shopee'|'Mercado Livre'='Shopee'): void {
   if (!images.length || images.length > MAX_PAGES) throw new Error('Páginas de impressão inválidas.');
   const popup = window.open('about:blank', '_blank');
   if (!popup) throw new Error('Permita pop-ups para abrir a impressão combinada.');
@@ -293,7 +305,7 @@ export function openPreparedCombinedShopeeLabel(images: Blob[]): void {
   try {
     const doc = popup.document;
     doc.open();
-    doc.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiqueta Shopee + Composição</title><style>'
+    doc.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Etiqueta ' + marketplace + ' + Composição</title><style>'
       + '@page{size:A4 portrait;margin:0}'
       + 'html,body{margin:0;padding:0;font-family:Arial,sans-serif;background:#e5e7eb}'
       + '.controls{position:sticky;top:0;z-index:10;background:#fff;box-shadow:0 1px 5px #aaa;padding:12px 20px;display:flex;gap:12px;align-items:center;justify-content:center}'
@@ -315,7 +327,7 @@ export function openPreparedCombinedShopeeLabel(images: Blob[]): void {
       const sheet = doc.createElement('section');
       sheet.className = 'sheet';
       const img = doc.createElement('img');
-      img.alt = 'Etiqueta oficial Shopee e composição interna';
+      img.alt = 'Etiqueta oficial '+marketplace+' e composição interna';
       img.src = url;
       sheet.appendChild(img);
       list.appendChild(sheet);

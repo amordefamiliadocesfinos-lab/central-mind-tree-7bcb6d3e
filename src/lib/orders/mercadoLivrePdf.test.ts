@@ -32,3 +32,30 @@ test('PDF uses an explicit shipment reference, never a fabricated sale number',a
  assert.equal(await shipmentRequestKey('48796302530'),await shipmentRequestKey('48796302530'));
  assert.notEqual(await shipmentRequestKey('48796302530'),await shipmentRequestKey('48796302531'));
 });
+
+import { isMercadoLivrePdfOrder, mercadoLivrePdfHash, selectMercadoLivreOrderPdf } from './mercadoLivrePdfSeparation';
+test('PDF importado: prioriza o original privado, nunca a composição interna ou outro documento',()=>{
+ const hash='a'.repeat(64);
+ const order={order_number:'ML-ENV-48796302530',operational_destination_details:{mercado_livre_pdf:{document_sha256:hash}}};
+ const base={document_type:'order_pdf',storage_bucket:'order-documents',storage_path:'order/uuid-ml-pdf-'+hash+'.pdf',mime_type:'application/pdf',file_size:100};
+ const original={...base,id:'original'};
+ const invoice={...base,id:'invoice',document_type:'invoice'};
+ const another={...base,id:'another',storage_path:'order/other.pdf'};
+ assert.equal(isMercadoLivrePdfOrder(order),true);
+ assert.equal(mercadoLivrePdfHash(order),hash);
+ assert.equal(selectMercadoLivreOrderPdf(order,[invoice,another,original])?.id,'original');
+ assert.equal(selectMercadoLivreOrderPdf(order,[invoice]),undefined);
+ assert.equal(selectMercadoLivreOrderPdf(order,[{...original,storage_bucket:'public'}]),undefined);
+ assert.equal(selectMercadoLivreOrderPdf(order,[another])?.id,'another'); // legacy, hash verified when opening
+ assert.equal(selectMercadoLivreOrderPdf(order,[another,{...another,id:'other'}]),undefined);
+ assert.equal(selectMercadoLivreOrderPdf({order_number:'PED-123'},[original]),undefined);
+ assert.equal(isMercadoLivrePdfOrder({order_number:'PED-123'}),false);
+});
+
+import { planCombinedCompositionPages } from './printCombinedShopeeLabelLayout.mjs';
+test('Mercado Livre: duas folhas originais preservadas e composição interna em folha adicional',()=>{
+ const plan=planCombinedCompositionPages({officialPageCount:2,rows:[{height:17,before:8},{height:14,before:0}],firstPageAvailableHeight:600,printableHeight:700,maxPages:16});
+ assert.equal(plan.compactScale,null);
+ assert.deepEqual(plan.compositionPages,[[0,1]]);
+ assert.equal(plan.totalPages,3);
+});
