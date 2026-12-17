@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {bankHistoryVisual,bankSparkline,bankMagnitudeBars,finiteBankNumber} from './bankCardVisuals.ts';
+import {recordedBankBalances} from './recordedBankBalances.ts';
 import {bankMovementAnalysis,bankMovementMoney,UNCATEGORIZED_BANK_MOVEMENT,type BankMovementRow} from './bankMovementAnalysis.ts';
 import {FINANCE_BUSINESS_PATH,FINANCE_CENTRAL_PATH,FINANCE_MANAGEMENT_PATH,financialContextPath,readFinancialContextRoute,financialGlobalDestination,isFinancialCentral} from './financialNavigation.ts';
 test('main Financeiro menu opens central without replacing legacy business deep links',()=>{
@@ -178,4 +179,60 @@ test('FIN-UX14.2 solo rosca spreads legend across panel and bar labels adapt to 
  assert.ok(view.includes("limit=display==='both'?13:23"));
  assert.ok(view.includes('Entradas</span>')&&view.includes('Saídas</span>'));
  assert.ok(view.includes("display==='both'?'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]':'grid-cols-1'"));
+});
+
+// FIN-UX14.3: registered balance comes first and is never mislabeled as reconciled availability.
+test('FIN-UX14.3 summarizes authorized recorded balances including zero and negative values',()=>{
+ const rows=[
+  {id:'one',name:'Mercado Pago Adão',current_balance:'887.63'},
+  {id:'two',name:'Celivio',current_balance:'11.22'},
+  {id:'three',name:'Rafaela',current_balance:'0'},
+  {id:'four',name:'Sem informação',current_balance:null},
+  {id:'five',name:'Débito registrado',current_balance:'-30.50'}
+ ];
+ const all=recordedBankBalances(rows);
+ assert.equal(all.allTotal,868.35);
+ assert.equal(all.displayedTotal,868.35);
+ assert.equal(all.displayedKnown,4);
+ assert.equal(all.missing,1);
+ assert.equal(all.maxMagnitude,887.63);
+ const picked=recordedBankBalances(rows,'two');
+ assert.equal(picked.displayedTotal,11.22);
+ assert.equal(picked.displayedKnown,1);
+ assert.equal(picked.scopeLabel,'Celivio');
+ assert.equal(picked.allTotal,868.35);
+ const zero=recordedBankBalances(rows,'three');
+ assert.equal(zero.displayedTotal,0);
+ assert.equal(zero.displayedMissing,0);
+ const missing=recordedBankBalances(rows,'four');
+ assert.equal(missing.displayedTotal,null);
+ assert.equal(missing.displayedKnown,0);
+ assert.equal(missing.displayedMissing,1);
+});
+test('FIN-UX14.3 rejects unknown account selection and duplicate account ids',()=>{
+ assert.throws(()=>recordedBankBalances([{id:'a',name:'A',current_balance:'1'}],'missing'));
+ assert.throws(()=>recordedBankBalances([{id:'a',name:'A',current_balance:'1'},{id:'a',name:'A2',current_balance:'2'}]));
+ const incomplete=recordedBankBalances([{id:'a',name:'A',current_balance:'NaN'},{id:'b',name:'B',current_balance:''}]);
+ assert.equal(incomplete.allTotal,null);
+ assert.equal(incomplete.missing,2);
+ assert.equal(recordedBankBalances([]).allTotal,null);
+});
+test('FIN-UX14.3 registered balance appears before movement filters, with shared account controls',()=>{
+ const panel=readFileSync('src/components/financial/BankMovementAnalytics.tsx','utf8');
+ const view=readFileSync('src/components/financial/BankAccountsManagement.tsx','utf8');
+ const start=panel.indexOf('id="finux14-3-balance-first"');
+ const movements=panel.indexOf('Movimentações por categoria');
+ assert.ok(start>0&&movements>start);
+ assert.ok(panel.includes('Saldo atual registrado'));
+ assert.ok(panel.includes('Saldo registrado por conta'));
+ assert.ok(panel.includes('recordedBankBalances(accounts'));
+ assert.ok(view.includes('current_balance:a.current_balance'));
+ assert.ok(panel.includes('onSelectAccount(a.id)'));
+ assert.ok(panel.includes("onSelectAccount('all')"));
+ assert.ok(panel.includes("role=\"group\" aria-label=\"Filtrar gráficos pelas contas e seus saldos\""));
+ assert.ok(panel.includes("não é saldo bancário conciliado"));
+ assert.ok(panel.includes("Inclui negativos."));
+ assert.ok(panel.includes("Soma parcial: "));
+ assert.ok(panel.includes('readFinancialPages<BankMovementRow>'));
+ assert.ok(!panel.includes('insert(')&&!panel.includes('update(')&&!panel.includes('delete('));
 });
