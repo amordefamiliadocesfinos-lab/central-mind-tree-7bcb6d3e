@@ -28,7 +28,7 @@ export function FinancialContextWorkspace({kind,contextId}:{kind:FinancialContex
   return <div className="financeiro-nucleo min-h-screen bg-[#f6f9ff] text-[#202124]">
     <MobileHeader title={family?'Financeiro familiar':'Financeiro pessoal'} showBack backTo={FINANCE_CENTRAL_PATH}/>
     <main className="financeiro-nucleo-main mx-auto max-w-[1580px] space-y-4 px-4 py-5">
-      <header className="finux05-hero flex flex-wrap items-center justify-between gap-3 rounded-[24px] border border-[#e1e6ee] bg-gradient-to-r from-white via-[#f1f8ff] to-[#d8eaff] px-5 py-4 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]">
+      <header className="financeiro-nucleo-hero finux05-hero flex flex-wrap items-center justify-between gap-4 rounded-[24px] border border-[#e1e6ee] bg-white p-5 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.35)]">
         <div className="flex items-center gap-3">
           <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#e8f0fe] text-[#1a73e8]">{family?<Users className="h-5 w-5"/>:<Wallet className="h-5 w-5"/>}</span>
           <div>
@@ -41,16 +41,16 @@ export function FinancialContextWorkspace({kind,contextId}:{kind:FinancialContex
           <ArrowLeft className="h-4 w-4"/> Trocar operação
         </Link>
       </header>
-      <div className="grid items-start gap-4 md:grid-cols-[225px_minmax(0,1fr)]">
-        <nav aria-label="Áreas do contexto financeiro" className="space-y-3 rounded-[22px] border border-[#e1e6ee] bg-white p-4 shadow-sm">
+      <div className="financeiro-nucleo-tabs finux05-shell space-y-3">
+        <nav aria-label="Áreas do contexto financeiro" className="financeiro-nucleo-nav rounded-[22px] border border-[#e1e6ee] bg-white p-4 shadow-[0_10px_28px_-20px_rgba(60,64,67,0.22)] space-y-3">
           <h2 className="text-sm font-semibold text-[#244d86]">Áreas do Financeiro</h2>
           {family ? <div className="space-y-2">
             <div className="flex items-center gap-2 rounded-xl bg-[#1a73e8] px-3 py-3 text-sm font-medium text-white"><Users className="h-4 w-4"/> Posição familiar</div>
             <p className="text-xs text-muted-foreground">Somente saldos e contextos expressamente compartilhados. Outras operações familiares ainda não estão disponíveis.</p>
-          </div> : <div className="space-y-2">
+          </div> : <div className="financeiro-nucleo-nav-grid grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {personalSections.map(({key,label,icon:Icon})=><Button key={key} type="button" variant={active===key?'default':'outline'}
-              aria-current={active===key?'page':undefined}
-              className={`h-auto min-h-10 w-full justify-start gap-2 whitespace-normal rounded-xl px-3 py-2 text-left text-xs ${active===key?'bg-[#1a73e8] text-white hover:bg-[#1769d6]':'border-[#dbe5f4] bg-white text-[#174ea6] hover:bg-[#eff6ff]'}`} onClick={()=>setActive(key)}>
+              aria-current={active===key?'page':undefined} aria-pressed={active===key}
+              className="financeiro-nucleo-nav-action min-h-11 justify-start gap-2 whitespace-normal text-left" onClick={()=>setActive(key)}>
               <Icon className="h-4 w-4 shrink-0"/>{label}
             </Button>)}
           </div>}
