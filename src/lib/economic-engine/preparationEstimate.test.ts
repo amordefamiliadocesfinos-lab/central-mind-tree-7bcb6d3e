@@ -26,3 +26,13 @@ eq(excludeUnreconciledStructuralCost([b8],manual)[0].amount,null,'no duplicate s
 eq(b8.amount,20,'original preserved');
 eq(excludeUnreconciledStructuralCost([b8],[])[0].amount,20,'no change to other scenario');
 console.log('preparationEstimate OK');
+
+const box={key:'box:base',id:'box:base',componentProductId:'box',componentVariantId:null,componentName:'Caixa',unit:'un',productCost:{source:'product_cost' as const,unitCost:3.04}};
+const combined={...EMPTY_PREPARATION_ESTIMATE,laborPerOrder:'1',tapePerOrder:'0.0316',resources:[{key:box.key,quantity:'2'}]};
+const mixed=buildPreparationEstimate(combined,36,alf,'white',[box]);
+eq(composeEconomicResult({components:mixed}).blocks.B3.knownNetAmount,7.1116,'two boxes plus labor and tape once');
+eq(mixed.find(x=>x.economicKey==='b3:resource:box:base')?.quantity,2,'total order quantity not multiplied by product volume');
+eq(composeEconomicResult({components:buildPreparationEstimate({...combined,resources:[...combined.resources,...combined.resources]},36,alf,'white',[box])}).blocks.B3.completeness,'BLOCKED','duplicate resource');
+eq(buildPreparationEstimate(combined,36,alf,'white',[]).find(x=>x.id.includes('resource-pending'))?.amount,null,'unavailable identity not zero');
+eq(buildPreparationEstimate({...combined,resources:[{key:box.key,quantity:'0.5'}]},36,alf,'white',[box]).find(x=>x.id.includes('resource-pending'))?.amount,null,'invalid partial box');
+eq(buildPreparationEstimate({...historicalPreparationEstimate(isopor,25)!.value,resources:[{key:box.key,quantity:'1'}]},25,isopor,'brigadeiro',[box])[0].amount,null,'historical isopor not applied to cardboard');

@@ -6,6 +6,8 @@ on:
       - 'src/components/operations/SeparationEconomicPreview.tsx'
       - 'src/components/operations/PreparationObservationPanel.tsx'
       - 'src/components/operations/PreparationEstimateInputs.tsx'
+      - 'src/components/operations/PreparationMetricsPanel.tsx'
+      - 'src/components/operations/OrderLogisticsEconomicPreview.tsx'
       - 'src/components/financial/ShopeeEconomicMotor.tsx'
       - 'src/components/operations/OrderSeparationBoard.tsx'
       - 'src/lib/economic-engine/**'
@@ -58,5 +60,9 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-estimate" src/lib/economic-engine/preparationEstimate.test.ts
           node "$RUNNER_TEMP/ope-estimate/preparationEstimate.test.js"
+      - name: Verify sample preparation metrics
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-metrics" src/lib/economic-engine/preparationMetrics.test.ts
+          node "$RUNNER_TEMP/ope-metrics/economic-engine/preparationMetrics.test.js"
       - name: Build application including changed economic consumers
         run: npm run build
