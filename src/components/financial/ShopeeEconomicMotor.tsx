@@ -671,7 +671,7 @@ export function ShopeeEconomicMotor() {
           amount: generalEconomicSnapshot.blocks.B8.amount,
           knownNetAmount: generalEconomicSnapshot.blocks.B8.knownNetAmount,
         },
-        b8Components,
+        b8Components: excludeUnreconciledStructuralCost(b8Components,b3Result?.components??[]),
         b9: {
           completeness: generalEconomicSnapshot.blocks.B9.completeness,
           amount: generalEconomicSnapshot.blocks.B9.amount,
@@ -984,7 +984,7 @@ export function ShopeeEconomicMotor() {
                   </Select>
                   <p className="text-xs text-muted-foreground">
                     {b3Result
-                      ? 'Custo B3 conhecido no pedido: ' + money(b3KnownCost)
+                      ? (b3ConfigurationId===PREPARATION_ESTIMATE_ID?'Subtotal B3 aproximado no pedido: ':'Custo B3 conhecido no pedido: ') + money(b3KnownCost)
                       : b3Configurations.length === 0
                         ? 'Nenhuma configuração B3 cadastrada para esta identidade.'
                         : 'Escolha explicitamente como o pedido será preparado.'}
