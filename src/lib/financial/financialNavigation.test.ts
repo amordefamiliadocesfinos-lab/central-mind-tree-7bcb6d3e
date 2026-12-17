@@ -44,3 +44,29 @@ test('dedicated context routes preserve company entry and reject malformed conte
  assert.ok(!central.includes('<FamilyFinancialCard'));
  assert.ok(!central.includes('<FinanceAdminCard'));
 });
+
+// FIN-UX14 regression: navigation is a real action and bank comparison does not invent evidence.
+test('FIN-UX14 dashboard KPI controls have explicit destinations',()=>{
+ const view=readFileSync('src/components/financial/FinancialIllustratedOverview.tsx','utf8');
+ const page=readFileSync('src/pages/Financeiro.tsx','utf8');
+ assert.equal((view.match(/finux14-kpi-clickable/g)||[]).length,4);
+ for(const action of ['onClick={onBankManagement}',"onClick={() => onEntries('receber')}","onClick={() => onEntries('pagar')}",'onClick={onNominalAnalysis}'])assert.ok(view.includes(action));
+ assert.ok(page.includes("onBankManagement={() => setActiveTab('contas')}"));
+ assert.ok(page.includes("onNominalAnalysis={() => {setShowNominalCharts(true)"));
+});
+test('FIN-UX14 bank workspace shares one destination, preserves RPCs and protects comparability',()=>{
+ const view=readFileSync('src/components/financial/BankAccountsManagement.tsx','utf8');
+ const page=readFileSync('src/pages/Financeiro.tsx','utf8');
+ assert.ok(page.includes('<BankAccountsManagement inline onImport='));
+ assert.ok(page.includes('id="finux14-existing-operations"'));
+ assert.ok(page.includes('<AccountsManager'));
+ assert.ok(!page.includes('bankManagementRequest'));
+ assert.ok(view.includes("'list_fin_bank_account_management'"));
+ assert.ok(view.includes("'record_fin_bank_account_observation'"));
+ assert.ok(view.includes("a.comparison_status==='comparable'"));
+ assert.ok(view.includes("a.observation?.cutoff_kind==='end_of_day'"));
+ assert.ok(view.includes('Number.isFinite(Number(v))'));
+ assert.ok(view.includes('const [filter,setFilter]'));
+ assert.ok(view.includes("[search,setSearch]=useState('')"));
+ assert.ok(!view.includes('max-w-4xl max-h-[90dvh]'));
+});

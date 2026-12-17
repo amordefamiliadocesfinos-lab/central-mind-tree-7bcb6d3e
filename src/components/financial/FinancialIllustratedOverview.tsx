@@ -31,6 +31,7 @@ interface Props {
   onEntries: (type: 'receber' | 'pagar') => void;
   onInspectEntry: (entry: FinancialEntry) => void;
   onBankManagement: () => void;
+  onNominalAnalysis: () => void;
   onCardManagement: () => void;
   onReviewUncategorized: () => void;
   showNominalCharts: boolean;
@@ -98,7 +99,7 @@ function CommitmentDetails({ item, onInspectEntry }: { item: Commitment; onInspe
 }
 
 export function FinancialIllustratedOverview({
-  entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onCardManagement, onReviewUncategorized, showNominalCharts,
+  entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onNominalAnalysis, onCardManagement, onReviewUncategorized, showNominalCharts,
 }: Props) {
   const canShow = !loading && !readError;
   const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | null>(null);
@@ -211,32 +212,33 @@ export function FinancialIllustratedOverview({
   return (
     <div className="finux05 space-y-4">
       <section className="finux05-kpis" aria-label="Indicadores financeiros ilustrados">
-        <article className="finux05-kpi finux05-kpi-blue">
+        <button type="button" className="finux05-kpi finux05-kpi-blue finux14-kpi-clickable" onClick={onBankManagement} aria-label="Saldo registrado de caixas e bancos. Abrir gestão bancária">
           <span className="finux05-kpi-icon"><Wallet size={21} /></span>
-          <p className="finux05-kpi-label">Saldo registrado · caixas e bancos</p>
+          <span className="finux05-kpi-label">Saldo registrado · caixas e bancos</span>
           <strong>{money(registeredBalance)}</strong>
           <small>{accountBalances.length} conta(s) ativa(s) · não é disponibilidade conciliada</small>
-        </article>
-        <article className="finux05-kpi finux05-kpi-green">
+          <span className="finux14-kpi-cta">Abrir gestão bancária <ArrowRight size={13}/></span>
+        </button>
+        <button type="button" className="finux05-kpi finux05-kpi-green finux14-kpi-clickable" onClick={() => onEntries('receber')} aria-label="Consultar lançamentos a receber">
           <span className="finux05-kpi-icon"><ArrowUpRight size={21} /></span>
-          <p className="finux05-kpi-label">A receber · diferença nominal</p>
+          <span className="finux05-kpi-label">A receber · diferença nominal</span>
           <strong>{canShow ? money(summary.abertoEntradas) : '—'}</strong>
-          <button type="button" onClick={() => onEntries('receber')}>Consultar recebíveis <ArrowRight size={13} /></button>
-        </article>
-        <article className="finux05-kpi finux05-kpi-orange">
+          <span className="finux14-kpi-cta">Consultar recebíveis <ArrowRight size={13}/></span>
+        </button>
+        <button type="button" className="finux05-kpi finux05-kpi-orange finux14-kpi-clickable" onClick={() => onEntries('pagar')} aria-label="Consultar lançamentos a pagar">
           <span className="finux05-kpi-icon"><ArrowDownRight size={21} /></span>
-          <p className="finux05-kpi-label">A pagar · principal restante</p>
+          <span className="finux05-kpi-label">A pagar · principal restante</span>
           <strong>{canShow ? money(summary.abertoSaidas) : '—'}</strong>
-          <button type="button" onClick={() => onEntries('pagar')}>Consultar pagamentos <ArrowRight size={13} /></button>
-        </article>
-        <article className="finux05-kpi finux05-kpi-purple">
+          <span className="finux14-kpi-cta">Consultar pagamentos <ArrowRight size={13}/></span>
+        </button>
+        <button type="button" className="finux05-kpi finux05-kpi-purple finux14-kpi-clickable" onClick={onNominalAnalysis} aria-label="Ver gráficos e composição nominal do período">
           <span className="finux05-kpi-icon"><TrendingUp size={21} /></span>
-          <p className="finux05-kpi-label">Diferença nominal do período</p>
+          <span className="finux05-kpi-label">Diferença nominal do período</span>
           <strong>{canShow ? money(summary.previstoEntradas - summary.previstoSaidas) : '—'}</strong>
           <small>Previsto a receber menos previsto a pagar · não é lucro</small>
-        </article>
+          <span className="finux14-kpi-cta">Ver análise nominal <ArrowRight size={13}/></span>
+        </button>
       </section>
-
       {!canShow && (
         <div role={readError ? 'alert' : 'status'} className="finux05-notice">
           <AlertCircle size={17} /> {readError ? 'Indicadores de lançamentos indisponíveis. Confira a leitura antes de interpretar resultados.' : 'Carregando lançamentos financeiros…'}
