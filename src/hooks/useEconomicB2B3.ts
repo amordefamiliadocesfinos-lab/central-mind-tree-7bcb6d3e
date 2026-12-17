@@ -32,8 +32,8 @@ type ConfigurationComponentRow = {
   quantity: number;
   incidence: 'I-A' | 'I-P' | 'I-V' | 'I-H' | 'I-E' | 'I-Q';
   notes: string | null;
-  component?: { id: string; name: string; unit: string | null; cost: number | null } | null;
-  component_variant?: { id: string; variant_name: string; unit: string | null; cost_override: number | null } | null;
+  component?: { id: string; name: string; unit: string | null; cost: number | null; is_active: boolean; variation_mode: string } | null;
+  component_variant?: { id: string; variant_name: string; unit: string | null; cost_override: number | null; is_active: boolean; product_id: string } | null;
 };
 
 type PurchaseRow = Acquisition;
@@ -65,7 +65,10 @@ export function useEconomicB2B3(
   b2ConfigurationId: string | null,
   b3ConfigurationId: string | null,
   commercialQuantityQ: number,
+  volumeCount: number | null = null,
 ) {
+  const identityKey = JSON.stringify([productId, variantId, commercialPresentationId]);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [configurations, setConfigurations] = useState<ConfigurationRow[]>([]);
@@ -74,6 +77,7 @@ export function useEconomicB2B3(
 
   useEffect(() => {
     if (!productId) {
+      setLoadedKey(null);
       setConfigurations([]);
       setConfigurationComponents([]);
       setPurchases([]);
@@ -84,6 +88,7 @@ export function useEconomicB2B3(
     let cancelled = false;
 
     const load = async () => {
+      setLoadedKey(null);
       setLoading(true);
       setError(null);
 
@@ -117,8 +122,8 @@ export function useEconomicB2B3(
           .from('economic_cost_configuration_components')
           .select(`
             id,configuration_id,component_product_id,component_variant_id,subcategory,quantity,incidence,notes,
-            component:products!economic_cost_configuration_components_component_product_id_fkey(id,name,unit,cost),
-            component_variant:product_variants!economic_cost_configuration_components_component_variant_id_fkey(id,variant_name,unit,cost_override)
+            component:products!economic_cost_configuration_components_component_product_id_fkey(id,name,unit,cost,is_active,variation_mode),
+            component_variant:product_variants!economic_cost_configuration_components_component_variant_id_fkey(id,variant_name,unit,cost_override,is_active,product_id)
           `)
           .in('configuration_id', configurationIds)
           .order('sort_order');
@@ -156,14 +161,16 @@ export function useEconomicB2B3(
       setConfigurations(rows);
       setConfigurationComponents(componentRows);
       setPurchases(purchaseRows);
+      setLoadedKey(identityKey);
       setLoading(false);
     };
 
     void load();
     return () => { cancelled = true; };
-  }, [productId, variantId, commercialPresentationId]);
+  }, [productId, variantId, commercialPresentationId, identityKey]);
 
   const resolved = useMemo(() => {
+    if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], b2: null, b3: null };
     const b2Configurations = configurations.filter((row) => row.block === 'B2').map(toConfiguration);
     const b3Configurations = configurations.filter((row) => row.block === 'B3').map(toConfiguration);
 
@@ -175,11 +182,13 @@ export function useEconomicB2B3(
       const lines: EconomicConfigurationLine[] = configurationComponents
         .filter((item) => item.configuration_id === row.id)
         .map((item) => {
-          const unit = item.component_variant?.unit ?? item.component?.unit;
+          const p = item.component, v = item.component_variant;
+          const identityValid = p?.is_active && p.id === item.component_product_id && (item.component_variant_id ? p.variation_mode === 'variacoes_fisicas' && v?.is_active && v.id === item.component_variant_id && v.product_id === p.id : p.variation_mode === 'sem_variacao');
+          const unit = identityValid ? v?.unit ?? p?.unit ?? null : null;
           const reference = unit ? acquisitionReference(purchases, item.component_product_id, item.component_variant_id, unit, effectiveAt ? effectiveAt.slice(0, 10) + 'T23:59:59.999Z' : new Date().toISOString()) : null;
           const purchase = reference ? { unitCost: reference.cost, sourceId: reference.sourceId, occurredAt: purchases.find(p => p.id === reference.sourceId)?.order?.billed_at ?? null } : null;
-          const override = positive(item.component_variant?.cost_override);
-          const stored = positive(item.component?.cost);
+          const override = unit && item.component_variant_id ? positive(v?.cost_override) : null;
+          const stored = unit && unit === p?.unit ? positive(p?.cost) : null;
 
           return {
             id: item.id,
@@ -187,7 +196,7 @@ export function useEconomicB2B3(
             componentVariantId: item.component_variant_id,
             componentName: item.component?.name ?? 'Componente',
             componentVariantName: item.component_variant?.variant_name ?? null,
-            unit: item.component_variant?.unit ?? item.component?.unit ?? null,
+            unit,
             quantity: Number(item.quantity) || 0,
             incidence: item.incidence,
             subcategory: item.subcategory,
@@ -211,13 +220,12 @@ export function useEconomicB2B3(
         });
 
       const configuration = toConfiguration(row);
-      const occurrenceMultiplier = block === 'B2'
-        ? Math.max(1, Number.isFinite(commercialQuantityQ) ? commercialQuantityQ : 1)
-        : 1;
+      // One simulated order; volumes are not inferred from item quantity.
+      const occurrences = { presentations: commercialQuantityQ, orders: 1, volumes: volumeCount };
       const components = buildConfiguredBlockComponents({
         configuration,
         lines,
-        occurrenceMultiplier,
+        occurrences,
       });
       const composition = composeEconomicResult({ components });
       return { configuration, components, composition };
@@ -237,7 +245,8 @@ export function useEconomicB2B3(
     b2ConfigurationId,
     b3ConfigurationId,
     commercialQuantityQ,
+    volumeCount, loadedKey, identityKey,
   ]);
 
-  return { loading, error, ...resolved };
+  return { loading: loading || (!!productId && loadedKey !== identityKey && !error), error, ...resolved };
 }
