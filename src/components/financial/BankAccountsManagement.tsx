@@ -112,7 +112,7 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
       <p className="text-2xl font-bold tabular-nums text-[#233953]">{value}</p><p className="mt-1 text-[11px] text-[#64748b]">{sub}</p>
      </div>)}
     </div>
-    <BankMovementAnalytics accounts={accounts.map(a=>({id:a.id,name:a.name}))} selectedAccountId={chartAccount} onSelectAccount={setChartAccount} startDate={startDate} endDate={endDate}/>
+    <BankMovementAnalytics accounts={accounts.map(a=>({id:a.id,name:a.name,current_balance:a.current_balance}))} selectedAccountId={chartAccount} onSelectAccount={setChartAccount} startDate={startDate} endDate={endDate}/>
     {accounts.length>0&&<div className="rounded-2xl border border-[#dbe5f4] bg-white p-4">
      <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-semibold text-[#233953]"><BarChart3 className="h-4 w-4 text-[#1a73e8]"/>Distribuição por situação</h3><span className="text-xs text-[#64748b]">Contas, não valores monetários</span></div>
      <div role="img" aria-label={`Distribuição de ${accounts.length} contas: ${grouped.ok} sem diferença, ${grouped.difference} com divergência, ${grouped.partial} parciais e ${grouped.unavailable} sem comparação`} className="flex h-3 w-full overflow-hidden rounded-full bg-[#eaf0f8]">
