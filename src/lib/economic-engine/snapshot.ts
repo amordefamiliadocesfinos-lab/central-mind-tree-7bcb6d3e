@@ -1,7 +1,7 @@
 import { composeEconomicResult } from './composer';
 import type { EconomicBlock, EconomicComponent, EconomicCompleteness, EconomicRevenueInput } from './domain';
 
-export const GENERAL_ECONOMIC_SNAPSHOT_SCHEMA_VERSION = '2.2.0';
+export const GENERAL_ECONOMIC_SNAPSHOT_SCHEMA_VERSION = '2.3.0';
 
 export type EconomicBlockSnapshot = {
   block: EconomicBlock;
@@ -115,4 +115,19 @@ export function buildGeneralEconomicSnapshot(input: {
     pendingComponentIds: composition.pendingComponentIds,
     blockedComponentIds: composition.blockedComponentIds,
   };
+}
+
+/** B1 is produced per physical output; B2/B3 and channel adapters already
+ * return scenario totals. Normalize only this explicitly identified input once.
+ * Preserve source quantity, evidence, pending states and sub-cent precision. */
+export function normalizeB1ForOrder(components: EconomicComponent[], physicalVolume: number): EconomicComponent[] {
+  return components.map(row => {
+    if (row.block !== 'B1' || row.incidence !== 'I-U' || row.unit !== 'un_fisica_produto_final' || !Number.isFinite(physicalVolume) || physicalVolume <= 0) {
+      return { ...row, amount: null, costState: 'APPLICABLE_VALUE_PENDING', knowledgeState: 'UNKNOWN',
+        notes: [row.notes, 'Granularidade ou volume físico não verificável para composição do pedido.'].filter(Boolean).join(' ') };
+    }
+    const amount = row.amount === null ? null : row.amount * physicalVolume;
+    return { ...row, amount, unit: 'pedido_simulado', conversionFactor: physicalVolume,
+      notes: [row.notes, 'Referência B1 por unidade física × ' + physicalVolume + '; quantidade e incidência originais preservadas.'].filter(Boolean).join(' ') };
+  });
 }
