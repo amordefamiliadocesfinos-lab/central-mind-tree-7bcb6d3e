@@ -1,0 +1,28 @@
+import {buildPreparationEstimate, EMPTY_PREPARATION_ESTIMATE, historicalPreparationEstimate, excludeUnreconciledStructuralCost} from './preparationEstimate';
+import {composeEconomicResult} from './composer';
+import type {EconomicComponent} from './domain';
+function eq(a:unknown,b:unknown,label:string){if(!Object.is(a,b))throw Error(label+': '+String(a)+' != '+String(b));}
+const alf='62cf9f63-be04-4261-ad11-569028dd1125',trufa='183c7829-8537-439c-9a90-1a762766c089',isopor='141908ce-a550-47c6-b19a-095cd3ee18e7';
+const historic=historicalPreparationEstimate(alf,18)!;
+const a=buildPreparationEstimate(historic.value,18,alf,'white');
+eq(a[0].amount,1,'historical preparation');
+eq(a[0].numericNature,'ESTIMATED','not realized');
+eq(a[0].sourceId,historic.sourceId,'explicit source');
+eq(a[1].amount,null,'unknown tape not zero');
+eq(buildPreparationEstimate(historic.value,36,alf,'white')[0].amount,null,'do not extrapolate preset');
+eq(historicalPreparationEstimate(alf,36),null,'no preset');
+eq(historicalPreparationEstimate(trufa,30)?.value.laborPerOrder,'1.00','trufa historical');
+const iso=buildPreparationEstimate(historicalPreparationEstimate(isopor,25)!.value,25,isopor,'brigadeiro');
+eq(composeEconomicResult({components:iso}).blocks.B3.knownNetAmount,1.3316,'historical isopor only');
+eq(iso[1].sourceEntity,'historical_reference','tape source');
+const manual=buildPreparationEstimate({...EMPTY_PREPARATION_ESTIMATE,laborMode:'time',minutes:'4',hourlyCost:'15',tapeMode:'fraction',rollPrice:'12',rollMeters:'100',usedCm:'80'},36,alf,'white');
+eq(manual[0].amount,1,'time labor');eq(Math.round((manual[1].amount??0)*1e6)/1e6,0.096,'fraction tape');
+eq(composeEconomicResult({components:manual}).blocks.B3.knownNetAmount,1.096,'subtotal');
+eq(composeEconomicResult({components:manual}).blocks.B3.amount,null,'coverage still incomplete');
+eq(buildPreparationEstimate({...EMPTY_PREPARATION_ESTIMATE,laborPerOrder:'1'},18,alf,'white')[0].sourceEntity,'simulation_input','same number is not provenance');
+eq(buildPreparationEstimate({...EMPTY_PREPARATION_ESTIMATE,tapeMode:'fraction',rollPrice:'12',rollMeters:'0',usedCm:'80'},36,alf,'white')[1].amount,null,'no divide by zero');
+const b8:EconomicComponent={...manual[0],id:'pool',economicKey:'pool',block:'B8',amount:20};
+eq(excludeUnreconciledStructuralCost([b8],manual)[0].amount,null,'no duplicate structural salary');
+eq(b8.amount,20,'original preserved');
+eq(excludeUnreconciledStructuralCost([b8],[])[0].amount,20,'no change to other scenario');
+console.log('preparationEstimate OK');
