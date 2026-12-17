@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/hooks/useEconomic*.ts'
       - 'src/components/operations/SeparationEconomicPreview.tsx'
+      - 'src/components/operations/PreparationObservationPanel.tsx'
       - 'src/components/operations/OrderSeparationBoard.tsx'
       - 'src/lib/economic-engine/**'
       - 'src/lib/financial/industrialEvidence*'
@@ -47,5 +48,9 @@ jobs:
           node "$RUNNER_TEMP/ope-grain/snapshotGrain.test.js"
       - name: Verify separation economic scope
         run: node --experimental-strip-types --test src/lib/economic-engine/separationScope.test.ts
+      - name: Verify observed preparation economic evidence
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-preparation" src/lib/economic-engine/preparationEvidence.test.ts
+          node "$RUNNER_TEMP/ope-preparation/economic-engine/preparationEvidence.test.js"
       - name: Build application including changed economic consumers
         run: npm run build
