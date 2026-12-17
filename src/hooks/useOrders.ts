@@ -75,6 +75,7 @@ export interface Order {
   order_number: string | null;
   internal_order_number?: string | null;
   sale_origin?: string | null;
+  sale_request_key?: string | null;
   operational_status?: 'todo' | 'preparing' | 'finalized' | 'cancelled';
   operational_destination?: OperationalDestination | null;
   logistics_mode?: string | null;
@@ -341,6 +342,7 @@ export function useOrders() {
         logistics_mode: order.logistics_mode,
         operational_destination_details: order.operational_destination_details,
         sale_origin: 'operacoes',
+        sale_request_key: order.sale_request_key,
       }, items.map(item => ({
         product_id: item.product_id || '', quantity: item.quantity || 1,
         variant_id: item.variant_id || null,
