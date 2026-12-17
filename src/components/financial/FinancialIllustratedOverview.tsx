@@ -40,6 +40,63 @@ const money = (value: number) => formatCurrency(value);
 const compact = (value: number) => new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 const colors = ['#25c777', '#ffb463'];
 
+type Commitment = {
+  id: string;
+  type: FinancialEntry['type'];
+  due_date: string;
+  description: string;
+  remaining: number;
+  entries: FinancialEntry[];
+  isCard: boolean;
+};
+
+// Presentation only: a card invoice is one commitment per account and due date.
+// The source entries remain intact and are individually inspectable.
+function groupCommitments(entries: FinancialEntry[], accounts: FinancialAccount[]): Commitment[] {
+  const byAccount = new Map(accounts.map(account => [account.id, account]));
+  const invoices = new Map<string, Commitment>();
+  const rows: Commitment[] = [];
+  for (const entry of entries) {
+    const account = entry.account_id
+      ? byAccount.get(entry.account_id) ?? (entry.account?.id === entry.account_id ? entry.account : undefined)
+      : undefined;
+    const remaining = remainingPrincipal(entry);
+    if (entry.type === 'pagar' && account?.type === 'cartao') {
+      const key = `card:${account.id}:${entry.due_date}`;
+      const invoice = invoices.get(key);
+      if (invoice) {
+        invoice.entries.push(entry);
+        invoice.remaining += remaining;
+      } else {
+        const row: Commitment = { id: key, type: entry.type, due_date: entry.due_date, description: account.name, remaining, entries: [entry], isCard: true };
+        invoices.set(key, row);
+        rows.push(row);
+      }
+    } else {
+      rows.push({ id: `entry:${entry.id}`, type: entry.type, due_date: entry.due_date, description: entry.description || (entry.type === 'pagar' ? 'Conta a pagar' : 'Conta a receber'), remaining, entries: [entry], isCard: false });
+    }
+  }
+  return rows;
+}
+
+function CommitmentDetails({ item, onInspectEntry }: { item: Commitment; onInspectEntry: Props['onInspectEntry'] }) {
+  return (
+    <ul className="mt-1 space-y-1 border-l border-[#dbe5f4] pl-2" aria-label={`Lançamentos de ${item.description}`}>
+      {item.entries.map(entry => (
+        <li key={entry.id}>
+          <button type="button" className="finux09-priority-row" onClick={() => onInspectEntry(entry)}>
+            <span className="finux09-priority-row-main">
+              <strong>{entry.description || 'Conta a pagar'}</strong>
+              {entry.category?.name && <small>{entry.category.name}</small>}
+            </span>
+            <span className="finux09-priority-row-value">{money(remainingPrincipal(entry))} <ArrowRight size={14} aria-hidden="true"/></span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function FinancialIllustratedOverview({
   entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onCardManagement, onReviewUncategorized, showNominalCharts,
 }: Props) {
@@ -47,6 +104,8 @@ export function FinancialIllustratedOverview({
   const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | null>(null);
   const [selectedType, setSelectedType] = useState<'all' | 'receber' | 'pagar'>('all');
   const [visibleCount, setVisibleCount] = useState(12);
+  const [expandedPriority, setExpandedPriority] = useState<string | null>(null);
+  const [expandedQueue, setExpandedQueue] = useState<string | null>(null);
   // Registered account balances are distinct from realized cash and exclude credit cards.
   // Their sum is NOT a verified cash availability or historical bank balance.
   const accountBalances = accounts.filter(a => a.is_active && a.type !== 'cartao');
@@ -99,11 +158,13 @@ export function FinancialIllustratedOverview({
     const groups = { overdue: [] as FinancialEntry[], today: [] as FinancialEntry[], next: [] as FinancialEntry[], later: [] as FinancialEntry[] };
     let unreliable = 0;
     for (const entry of entries) {
-      if (!entry.due_date) continue;
+      if (!entry.due_date || entry.lifecycle_status === 'cancelled') continue;
       const due = parseISO(entry.due_date);
       if (!isValid(due)) { unreliable += 1; continue; }
       try {
-        if (remainingPrincipal(entry) <= 0) continue;
+        const remaining = remainingPrincipal(entry);
+        if (!Number.isFinite(remaining)) { unreliable += 1; continue; }
+        if (remaining <= 0) continue;
       } catch {
         unreliable += 1;
         continue;
@@ -115,8 +176,14 @@ export function FinancialIllustratedOverview({
       else groups.later.push(entry);
     }
     for (const list of Object.values(groups)) list.sort((a,b) => a.due_date.localeCompare(b.due_date));
-    return { ...groups, unreliable, queue: [...groups.overdue, ...groups.today, ...groups.next, ...groups.later].slice(0, 6) };
-  }, [entries]);
+    const commitments = {
+      overdue: groupCommitments(groups.overdue, accounts),
+      today: groupCommitments(groups.today, accounts),
+      next: groupCommitments(groups.next, accounts),
+      later: groupCommitments(groups.later, accounts),
+    };
+    return { ...commitments, unreliable, queue: [...commitments.overdue, ...commitments.today, ...commitments.next, ...commitments.later].slice(0, 6) };
+  }, [entries, accounts]);
   const activeBucket = selectedBucket ? workQueue[selectedBucket] : [];
   const typedBucket = selectedType === 'all' ? activeBucket : activeBucket.filter(entry => entry.type === selectedType);
   const visibleBucket = typedBucket.slice(0, visibleCount);
@@ -125,8 +192,9 @@ export function FinancialIllustratedOverview({
     setSelectedBucket(current => current === bucket ? null : bucket);
     setSelectedType('all');
     setVisibleCount(12);
+    setExpandedPriority(null);
   };
-  const statusFor = (entry: FinancialEntry) => {
+  const statusFor = (entry: Commitment) => {
     const days = differenceInCalendarDays(parseISO(entry.due_date), startOfDay(new Date()));
     return days < 0 ? 'Vencido' : days === 0 ? 'Hoje' : days <= 7 ? 'Próx. 7 dias' : 'Posterior';
   };
@@ -177,7 +245,7 @@ export function FinancialIllustratedOverview({
       <section className="finux09-priority finux05-surface" aria-label="Prioridades operacionais no período consultado">
         <div className="finux05-card-heading">
           <span className="finux05-card-symbol"><ListChecks size={19}/></span>
-          <div><h3>O que precisa de atenção</h3><p>Compromissos com saldo principal restante, por vencimento — somente no recorte carregado</p></div>
+          <div><h3>O que precisa de atenção</h3><p>Compromissos com saldo principal restante, por vencimento · cartões agrupados por fatura — somente no recorte carregado</p></div>
         </div>
         {canShow ? (
           <div className="finux09-priority-cards">
@@ -207,9 +275,9 @@ export function FinancialIllustratedOverview({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-sm font-semibold text-[#183d70]">{bucketLabel} — {activeBucket.length} compromisso(s)</h4>
-                <p className="text-xs text-[#687a93]">Clique em um lançamento para consultar seus detalhes, sem alterar valores ou situação.</p>
+                <p className="text-xs text-[#687a93]">Abra um compromisso para consultar os detalhes; faturas agrupam os lançamentos do recorte.</p>
               </div>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedBucket(null)}>Fechar relação</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => { setSelectedBucket(null); setExpandedPriority(null); }}>Fechar relação</Button>
             </div>
             <div className="finux09-priority-type-controls" role="group" aria-label="Filtrar por tipo de compromisso">
               {([
@@ -219,26 +287,29 @@ export function FinancialIllustratedOverview({
               ] as const).map(item => (
                 <Button key={item.key} type="button" size="sm" variant={selectedType === item.key ? 'default' : 'outline'}
                   aria-pressed={selectedType === item.key}
-                  onClick={() => { setSelectedType(item.key); setVisibleCount(12); }}>{item.label}</Button>
+                  onClick={() => { setSelectedType(item.key); setVisibleCount(12); setExpandedPriority(null); }}>{item.label}</Button>
               ))}
             </div>
             {visibleBucket.length ? <ol className="finux09-priority-results-list">
               {visibleBucket.map(entry => (
                 <li key={entry.id}>
-                  <button type="button" className="finux09-priority-row" onClick={() => onInspectEntry(entry)}>
+                  <button type="button" className="finux09-priority-row"
+                    aria-expanded={entry.isCard ? expandedPriority === entry.id : undefined}
+                    onClick={() => entry.isCard ? setExpandedPriority(current => current === entry.id ? null : entry.id) : onInspectEntry(entry.entries[0])}>
                     <span className="finux09-priority-row-main">
-                      <strong>{entry.description || (entry.type === 'pagar' ? 'Conta a pagar' : 'Conta a receber')}</strong>
-                      <small>{entry.type === 'pagar' ? 'A pagar' : 'A receber'} · vencimento {format(parseISO(entry.due_date), 'dd/MM/yyyy')}</small>
+                      <strong>{entry.isCard ? 'Fatura · ' : ''}{entry.description}</strong>
+                      <small>{entry.isCard ? `${entry.entries.length} lançamento(s)` : entry.type === 'pagar' ? 'A pagar' : 'A receber'} · vencimento {format(parseISO(entry.due_date), 'dd/MM/yyyy')}</small>
                     </span>
-                    <span className="finux09-priority-row-value">{money(remainingPrincipal(entry))} <ArrowRight size={14} aria-hidden="true"/></span>
+                    <span className="finux09-priority-row-value">{money(entry.remaining)} {entry.isCard ? (expandedPriority === entry.id ? <ChevronUp size={14} aria-hidden="true"/> : <ChevronDown size={14} aria-hidden="true"/>) : <ArrowRight size={14} aria-hidden="true"/>}</span>
                   </button>
+                  {entry.isCard && expandedPriority === entry.id && <CommitmentDetails item={entry} onInspectEntry={onInspectEntry}/>}
                 </li>
               ))}
             </ol> : <p className="py-3 text-xs text-[#687a93]">Nenhum compromisso desse tipo no grupo selecionado.</p>}
             {typedBucket.length > visibleCount && <Button type="button" variant="outline" size="sm" onClick={() => setVisibleCount(v => v + 12)}>
               Mostrar mais 12 ({typedBucket.length - visibleCount} restantes)
             </Button>}
-            <p className="mt-2 text-xs text-[#687a93]">Exibindo {visibleBucket.length} de {typedBucket.length} registros desta categoria, somente no período carregado.</p>
+            <p className="mt-2 text-xs text-[#687a93]">Exibindo {visibleBucket.length} de {typedBucket.length} compromissos desta categoria, somente no período carregado.</p>
           </div>
         )}
         {canShow && workQueue.unreliable > 0 && <p role="status" className="mt-2 text-xs text-amber-700">{workQueue.unreliable} registro(s) exigem conferência de data ou saldo e não foram classificados nesta fila.</p>}
@@ -249,18 +320,24 @@ export function FinancialIllustratedOverview({
         <article className="finux05-surface">
           <div className="finux05-card-heading">
             <span className="finux05-card-symbol"><CalendarClock size={19}/></span>
-            <div><h3>Fila de compromissos</h3><p>Abra o lançamento para consultar; nenhuma alteração automática</p></div>
+            <div><h3>Fila de compromissos</h3><p>Abra o compromisso para consultar; nenhuma alteração automática</p></div>
           </div>
           {canShow && workQueue.queue.length ? <ol className="finux05-timeline finux09-timeline">
             {workQueue.queue.map(entry => <li key={entry.id}>
               <span className={entry.type==='receber'?'finux05-dot green':'finux05-dot orange'} aria-hidden="true"/>
-              <button type="button" className="finux09-entry-link" onClick={() => onInspectEntry(entry)} aria-label={`Consultar ${entry.type === 'receber' ? 'recebível' : 'pagamento'}: ${entry.description}`}>
-                <strong>{entry.description || (entry.type === 'receber' ? 'Conta a receber' : 'Conta a pagar')}</strong>
-                <small>{statusFor(entry)} · {entry.type === 'receber' ? 'Receber' : 'Pagar'} · {money(remainingPrincipal(entry))} restante · {format(parseISO(entry.due_date),'dd/MM/yyyy')}</small>
-              </button>
+              <div className="min-w-0 flex-1">
+                <button type="button" className="finux09-entry-link"
+                  aria-expanded={entry.isCard ? expandedQueue === entry.id : undefined}
+                  onClick={() => entry.isCard ? setExpandedQueue(current => current === entry.id ? null : entry.id) : onInspectEntry(entry.entries[0])}
+                  aria-label={`Consultar ${entry.isCard ? 'fatura' : entry.type === 'receber' ? 'recebível' : 'pagamento'}: ${entry.description}`}>
+                  <strong>{entry.isCard ? 'Fatura · ' : ''}{entry.description} {entry.isCard && (expandedQueue === entry.id ? <ChevronUp className="inline" size={12} aria-hidden="true"/> : <ChevronDown className="inline" size={12} aria-hidden="true"/>)}</strong>
+                  <small>{statusFor(entry)} · {entry.isCard ? `${entry.entries.length} lançamento(s)` : entry.type === 'receber' ? 'Receber' : 'Pagar'} · {money(entry.remaining)} restante · {format(parseISO(entry.due_date),'dd/MM/yyyy')}</small>
+                </button>
+                {entry.isCard && expandedQueue === entry.id && <CommitmentDetails item={entry} onInspectEntry={onInspectEntry}/>}
+              </div>
             </li>)}
           </ol> : <p className="finux05-empty">{canShow ? 'Nenhum compromisso em aberto encontrado no recorte consultado.' : 'Fila indisponível.'}</p>}
-          <p className="mt-3 text-xs text-[#64788e]">Mostrando até 6 registros. Para a lista completa, utilize as áreas Receber e Pagar.</p>
+          <p className="mt-3 text-xs text-[#64788e]">Mostrando até 6 compromissos. Para a lista completa, utilize as áreas Receber e Pagar.</p>
         </article>
         <article className="finux05-surface">
           <div className="finux05-card-heading">
