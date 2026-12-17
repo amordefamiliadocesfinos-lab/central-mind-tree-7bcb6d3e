@@ -183,25 +183,17 @@ export function ProductCard({
                       setCostMarginOpen(true);
                     }}
                   >
-                    <Percent className="mr-1 h-3.5 w-3.5" />Custos e margem
+                    <Percent className="mr-1 h-3.5 w-3.5" />{showInventoryActions ? "Estoque e custos" : "Custos e margem"}
                   </Button>
                   <span className={cn(
                     'text-xs',
-                    isLow ? 'text-amber-500 font-bold' : 'text-muted-foreground'
+                    !showInventoryActions && isLow ? 'text-amber-500 font-bold' : 'text-muted-foreground'
                   )}>
-                    Est: {balance} {product.unit || 'un'}
+                    {showInventoryActions ? 'Saldo base:' : 'Est:'} {balance} {product.unit || 'un'}
                   </span>
                 </div>
               </div>
               
-              {showInventoryActions && balance > 0 && (product.cost || 0) > 0 && (
-                <div className="flex items-center justify-between mt-1 pt-1 border-t border-dashed border-muted">
-                  <span className="text-xs text-muted-foreground">Valor em estoque:</span>
-                  <span className="text-sm font-semibold text-primary">
-                    {formatCurrency(balance * (product.cost || 0))}
-                  </span>
-                </div>
-              )}
             </div>
           </div>
           
@@ -266,6 +258,8 @@ export function ProductCard({
         productId={costMarginOpen ? product.id : null}
         open={costMarginOpen}
         onOpenChange={setCostMarginOpen}
+        inventoryContext={showInventoryActions}
+        variantId={showInventoryActions ? null : undefined}
       />
     </>
   );

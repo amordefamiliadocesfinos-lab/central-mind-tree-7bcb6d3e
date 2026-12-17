@@ -29,3 +29,19 @@ test('process and optional editing remain in their source tables', () => {
   assert.match(hook, /\.from\('product_processes'\)/);
   assert.match(hook, /\.from\('product_optional_costs'\)/);
 });
+
+test('inventory opens the same identity-specific view without legacy stock valuation', () => {
+  const card = read('src/components/operations/ProductCard.tsx');
+  const page = read('src/pages/Operacoes.tsx');
+  const stock = read('src/components/operations/StockIdentityEvidence.tsx');
+  assert.match(card, /inventoryContext=\{showInventoryActions\}/);
+  assert.doesNotMatch(card, /balance \* \(product.cost/);
+  assert.match(page, /variantId=\{stockCostIdentity\?\.variantId\}/);
+  assert.match(page, /getPhysicalIdentityUnit\(product, variant\)/);
+  assert.match(view, /<StockIdentityEvidence productId=\{product.id\} variantId=\{identity.variantId\}/);
+  assert.match(stock, /\.eq\('product_id', productId\)/);
+  assert.match(stock, /\.eq\('variant_id', variantId\)/);
+  assert.match(stock, /\.is\('variant_id', null\)/);
+  for (const source of ['chocolate_sealed_stock','glucodry_sealed_stock','trufa_pack_sealed_stock','maltodextrina_sealed_stock','amendoim_sealed_stock','p2_four_sealed_stock']) assert.ok(stock.includes(source), source);
+  assert.doesNotMatch(stock, /\.(insert|update|upsert|delete|rpc)\(/);
+});

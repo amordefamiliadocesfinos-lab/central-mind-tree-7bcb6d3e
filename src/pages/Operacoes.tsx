@@ -49,6 +49,7 @@ import { ProductionTab } from '@/components/operations/ProductionTab';
 import { OperationsCalendarTab } from '@/components/operations/OperationsCalendarTab';
 import { MRPTab } from '@/components/operations/MRPTab';
 import { ProductCostEditor } from '@/components/operations/ProductCostEditor';
+import { ProductCostMarginIntelligenceDialog } from '@/components/operations/ProductCostMarginIntelligenceDialog';
 import { ProductVariantsPanel } from '@/components/operations/ProductVariantsPanel';
 import { ProductCatalogImportExport } from '@/components/operations/ProductCatalogImportExport';
 import { ContactAutocomplete } from '@/components/operations/ContactAutocomplete';
@@ -272,7 +273,8 @@ export default function Operacoes() {
   // Prevent duplicate print-count increments from rapid clicks before the RPC settles.
   const combinedPrintRecordingRef = useRef(false);
   const [movementProduct, setMovementProduct] = useState<{ id: string; name: string; variantId?: string | null } | null>(null);
-  const [masterVariants, setMasterVariants] = useState<Record<string, { id: string; variant_name: string; sku: string }[]>>({});
+  const [stockCostIdentity, setStockCostIdentity] = useState<{ productId: string; variantId: string } | null>(null);
+  const [masterVariants, setMasterVariants] = useState<Record<string, { id: string; variant_name: string; sku: string; unit: string | null }[]>>({});
   const storeInventory = useAppStore((s) => s.inventory);
 
   // Load active variants of master products shown in the inventory list.
@@ -287,11 +289,11 @@ export default function Operacoes() {
     }
     supabase
       .from('product_variants')
-      .select('id, product_id, variant_name, sku')
+      .select('id, product_id, variant_name, sku, unit')
       .in('product_id', masterIds)
       .eq('is_active', true)
       .then(({ data }) => {
-        const map: Record<string, { id: string; variant_name: string; sku: string }[]> = {};
+        const map: Record<string, { id: string; variant_name: string; sku: string; unit: string | null }[]> = {};
         (data || []).forEach((v: any) => {
           (map[v.product_id] ||= []).push(v);
         });
@@ -1645,10 +1647,13 @@ export default function Operacoes() {
                                 </p>
                                 <p className="text-xs text-muted-foreground truncate">{variant.sku}</p>
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <Badge variant={vBalance <= (product as any).min_stock ? 'destructive' : 'secondary'}>
-                                  {vBalance} {(product as any).unit || 'un'}
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                <Badge title="Saldo da identidade na unidade física, sem somar outros estados" variant="secondary">
+                                  Base: {vBalance} {getPhysicalIdentityUnit(product, variant)}
                                 </Badge>
+                                <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => setStockCostIdentity({ productId: product.id, variantId: variant.id })}>
+                                  Estoque e custos
+                                </Button>
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -1674,7 +1679,7 @@ export default function Operacoes() {
                   <ProductCard
                     key={product.id}
                     product={product as Product}
-                    balance={getProductBalance(product.id)}
+                    balance={getInventoryBalanceByIdentity(storeInventory, product.id, null)}
                     onEdit={setEditingProduct}
                     onMovement={(p) => setMovementProduct({ id: p.id, name: p.name })}
                     onHistory={setHistoryProductId}
@@ -1685,6 +1690,13 @@ export default function Operacoes() {
                 );
               })}
             </div>
+            <ProductCostMarginIntelligenceDialog
+              productId={stockCostIdentity?.productId ?? null}
+              variantId={stockCostIdentity?.variantId}
+              open={stockCostIdentity !== null}
+              onOpenChange={open => { if (!open) setStockCostIdentity(null); }}
+              inventoryContext
+            />
           </div>
         );
 

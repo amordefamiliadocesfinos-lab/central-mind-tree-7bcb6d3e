@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PURCHASE_STATUS_LABEL, type PurchaseItem, type PurchaseOrder } from '@/hooks/usePurchases';
 import { formatDisplayDate } from '@/lib/dateUtils';
+import { getConfirmedPurchaseQuantity } from '@/lib/purchases/receiptQuantity';
 import { getPurchaseCommercialTotal } from '@/lib/purchases/purchaseFinancialCondition';
 import { formatCurrency } from '@/lib/utils';
 import { PurchaseDocumentsDialog } from './PurchaseDocumentsDialog';
@@ -42,13 +43,7 @@ interface PurchaseOrderCardProps {
   onRefresh: () => Promise<void>;
 }
 
-export function getConfirmedPurchaseQuantity(order: PurchaseOrder, itemId: string) {
-  return (order.receipts ?? [])
-    .filter(receipt => receipt.status === 'confirmed')
-    .flatMap(receipt => receipt.items ?? [])
-    .filter(item => item.purchase_order_item_id === itemId)
-    .reduce((total, item) => total + Number(item.received_purchase_qty), 0);
-}
+export { getConfirmedPurchaseQuantity } from '@/lib/purchases/receiptQuantity';
 
 function hasConfirmedReceiptForItem(order: PurchaseOrder, itemId: string) {
   return (order.receipts ?? [])

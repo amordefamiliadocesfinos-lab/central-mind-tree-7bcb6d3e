@@ -1,4 +1,5 @@
 import type { Acquisition } from '../financial/industrialEvidence';
+import { getConfirmedPurchaseQuantity, type ReceiptQuantityEvidence } from '../purchases/receiptQuantity.ts';
 
 export type PurchaseEvidence = Omit<Acquisition, 'order'> & {
   purchase_presentation_id: string | null;
@@ -12,6 +13,7 @@ export type PurchaseEvidence = Omit<Acquisition, 'order'> & {
     expected_at: string | null;
     supplier_contact_id: string;
     supplier: { name: string } | null;
+    receipts?: ReceiptQuantityEvidence['receipts'];
   }) | null;
 };
 
@@ -39,4 +41,13 @@ export function openPurchaseEvidence(rows: PurchaseEvidence[], productId: string
 export function purchaseEvidenceDateState(expectedAt: string | null, today: string) {
   if (!expectedAt || !/^\d{4}-\d{2}-\d{2}$/.test(expectedAt)) return 'sem_previsao';
   return expectedAt < today ? 'previsao_vencida' : 'previsao_registrada';
+}
+
+/** Pending commercial quantity uses the same confirmed-receipt evidence as Purchases. */
+export function pendingPurchaseQuantity(row: PurchaseEvidence): number | null {
+  if (!Array.isArray(row.order?.receipts)) return null;
+  if (row.order.receipts.some(r => r.status === 'confirmed' && (!Array.isArray(r.items) || r.items.some(i => i.purchase_order_item_id === row.id && (i.received_purchase_qty == null || !Number.isFinite(Number(i.received_purchase_qty)) || Number(i.received_purchase_qty) < 0))))) return null;
+  const ordered = Number(row.ordered_purchase_qty);
+  const received = getConfirmedPurchaseQuantity(row.order, row.id);
+  return Number.isFinite(ordered) && ordered >= 0 && Number.isFinite(received) && received >= 0 ? Math.max(0, ordered - received) : null;
 }
