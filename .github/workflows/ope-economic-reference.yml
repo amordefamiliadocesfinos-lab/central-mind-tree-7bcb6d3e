@@ -37,5 +37,7 @@ jobs:
         run: node --test tests/operations/shared-product-cost-view.test.mjs
       - name: Verify negotiated purchase evidence is separate from acquisition
         run: node --experimental-strip-types --test src/lib/economic-engine/purchaseEvidence.test.ts
+      - name: Verify recipe physical readiness
+        run: node --experimental-strip-types --test src/lib/economic-engine/recipeReadiness.test.ts
       - name: Build application including changed economic consumers
         run: npm run build
