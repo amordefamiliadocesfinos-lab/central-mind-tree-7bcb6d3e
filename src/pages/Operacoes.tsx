@@ -575,7 +575,7 @@ export default function Operacoes() {
       const {data:accounts,error:accountsError}=await supabase.from('channel_accounts').select('id,name,platform_id,is_active,external_identifier').eq('platform_id',MERCADO_LIVRE_PLATFORM_ID).eq('is_active',true);
       if(accountsError)throw Error('Não foi possível consultar as lojas.');
       const account=accounts?.find(a=>a.external_identifier===parsed.sellerId);
-      const {data:existing,error:existingError}=await supabase.from('orders').select('id,internal_order_number,order_number,operational_status')
+      const {data:existing,error:existingError}=await supabase.from('orders').select('id,internal_order_number,order_number,operational_status,channel,channel_account_id,operational_destination_details')
         .is('deleted_at',null).or(`order_number.eq.ML-ENV-${parsed.shipmentId},marketplace_metadata->fin_op_marketplace_v1->>shipment_id.eq.${parsed.shipmentId},operational_destination_details->mercado_livre_pdf->>shipment_id.eq.${parsed.shipmentId}`).limit(10);
       if(existingError)throw Error('Não foi possível verificar duplicidade do envio.');
       const items:NewSaleItem[]=[]; const unmapped:string[]=[];
@@ -599,7 +599,15 @@ export default function Operacoes() {
       if(epoch!==mlPdfEpoch.current)return;
       setMlPdf(parsed);setMlPdfFile(file);setMlPdfUnmapped(unmapped);
       setMercadoLivreAccounts(accounts??[]);
-      if(existing?.length)setMlPdfConflict('Envio já associado a '+existing.map(o=>o.internal_order_number||o.order_number||o.id).join(', ')+'. Confira a origem; nenhum pedido duplicado será criado.');
+      // Only an explicitly authorized recovery of the same immutable PDF can
+      // enter the existing-order attachment path. Ordinary duplicates stay blocked.
+      const candidate=existing?.length===1?existing[0]:null;
+      const recovery=(candidate?.operational_destination_details as {mercado_livre_pdf_recovery?:{authorized?:boolean;shipment_id?:string;document_sha256?:string}}|null)?.mercado_livre_pdf_recovery;
+      const authorizedRecovery=Boolean(candidate&&account&&candidate.channel==='mercado_livre'&&candidate.channel_account_id===account.id
+        &&['todo','preparing'].includes(candidate.operational_status??'')&&recovery?.authorized===true
+        &&recovery.shipment_id===parsed.shipmentId&&recovery.document_sha256===parsed.documentSha256);
+      if(authorizedRecovery&&candidate)setMlPdfCreatedId(candidate.id);
+      else if(existing?.length)setMlPdfConflict('Envio já associado a '+existing.map(o=>o.internal_order_number||o.order_number||o.id).join(', ')+'. Confira a origem; nenhum pedido duplicado será criado.');
       setPendingSaleDocuments(current=>[...current.filter(d=>d.documentType!=='order_pdf'),{id:crypto.randomUUID(),documentType:'order_pdf',file}]);
       setNewSale(current=>({...current,
         customer_name:'MERCADO LIVRE',contact_id:'9b2048f9-17e1-4d93-a0e9-a48e75c2cab6',
@@ -1012,7 +1020,7 @@ export default function Operacoes() {
                       {!!mlPdfUnmapped.length&&<p className="text-amber-700">Selecione produto e apresentação nas linhas não mapeadas: {mlPdfUnmapped.join(', ')}</p>}
                       <label className="flex items-start gap-2"><input type="checkbox" checked={mlPdfPriceConfirmed} onChange={e=>setMlPdfPriceConfirmed(e.target.checked)}/> <span>Conferi a loja, produtos, quantidades, valor e vencimento provisórios do catálogo. O PDF não comprova líquido nem data de liberação.</span></label>
                     </div>}
-                    {mlPdfCreatedId&&<p role="alert" className="text-amber-700">Pedido criado. Falta anexar o PDF; use o botão abaixo para tentar novamente sem recriar.</p>}
+                    {mlPdfCreatedId&&<p role="alert" className="text-amber-700">Pedido existente. Anexe o PDF original pelo botão abaixo, sem criar outra venda.</p>}
                   </div>
                   <h3 className="text-sm font-semibold">Contexto do pedido</h3>
                   <div>
@@ -1465,7 +1473,7 @@ export default function Operacoes() {
                 </div>
                 <div className="shrink-0 border-t bg-background px-4 py-3 pb-safe-bottom sm:px-6">
                   <Button onClick={handleCreateOrder} disabled={creatingSale||mlPdfBusy||Boolean(mlPdfError)||Boolean(mlPdfConflict)||(!mlPdfCreatedId&&(Boolean(missingSaleVariantProduct) || (isMercadoLivre && (mercadoLivreLoading || !newSale.channel_account_id || (!/^\d{10,25}$/.test(newSale.order_number.trim().replace(/^#\s*/, '')) && !(mlPdf&&newSale.order_number==='ML-ENV-'+mlPdf.shipmentId)))) || Boolean(mlPdf&&!mlPdfPriceConfirmed)))} className="w-full h-12 text-base">
-                    {creatingSale?'Salvando…':mlPdfCreatedId?'Anexar PDF ao pedido criado':'Criar Pedido'}
+                    {creatingSale?'Salvando…':mlPdfCreatedId?'Anexar PDF ao pedido existente':'Criar Pedido'}
                   </Button>
                 </div>
               </DialogContent>
