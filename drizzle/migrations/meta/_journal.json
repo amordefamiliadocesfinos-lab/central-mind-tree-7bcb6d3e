@@ -708,6 +708,13 @@
       "when": 1797379200020,
       "tag": "0100_ope_preparation_observation",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797379200021,
+      "tag": "0101_fin_mc_personal_edit_opening",
+      "breakpoints": true
     }
   ]
 }
