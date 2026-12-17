@@ -21,7 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils';
 import { calculateShopeeAdapterScenario } from '@/lib/economic-engine/shopeeAdapter';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
-import { buildGeneralEconomicSnapshot } from '@/lib/economic-engine/snapshot';
+import { buildGeneralEconomicSnapshot, normalizeB1ForOrder, GENERAL_ECONOMIC_SNAPSHOT_SCHEMA_VERSION } from '@/lib/economic-engine/snapshot';
 import { noB7Occurrence } from '@/lib/economic-engine/b7';
 import { buildB8Components } from '@/lib/economic-engine/b8';
 import { buildB9Components } from '@/lib/economic-engine/b9';
@@ -411,9 +411,10 @@ export function ShopeeEconomicMotor() {
     },
   }), []);
 
+  const validSnapshotVolume = Number.isInteger(q) && q > 0 && Number.isFinite(presentationFactor) && presentationFactor > 0 && Number.isFinite(channelAdapter.scenario.volumePhysical) && channelAdapter.scenario.volumePhysical > 0;
   const generalEconomicSnapshot = useMemo(() => buildGeneralEconomicSnapshot({
     components: [
-      ...(b1Result?.components ?? []),
+      ...normalizeB1ForOrder(b1Result?.components ?? [], validSnapshotVolume ? channelAdapter.scenario.volumePhysical : NaN),
       ...(b2Result?.components ?? []),
       ...(b3Result?.components ?? []),
       ...b4Result.components,
@@ -430,7 +431,7 @@ export function ShopeeEconomicMotor() {
       sourceEntity: 'shopeeAdapter',
     },
     pendingBlocks: {
-      ...(!b1Result ? { B1: 'B1 ainda não resolvido.' } : {}),
+      ...(!b1Result?.components.length ? { B1: 'B1 ainda não resolvido.' } : {}),
       ...(!b2Result ? { B2: 'Configuração B2 não resolvida para a previsão.' } : {}),
       ...(!b3Result ? { B3: 'Configuração B3 não resolvida para a previsão.' } : {}),
       ...(!b4Mode ? { B4: 'Modalidade logística B4 não selecionada.' } : {}),
@@ -442,6 +443,9 @@ export function ShopeeEconomicMotor() {
     b3Result,
     b4Result.components,
     channelAdapter.components,
+    channelAdapter.scenario.volumePhysical,
+    channelAdapter.scenario.result.ticket,
+    validSnapshotVolume,
     b8Components,
     b9Components,
     b2ConfigurationId,
@@ -508,10 +512,10 @@ export function ShopeeEconomicMotor() {
   };
 
   const freezePrediction = async () => {
-    if (!accountId || !productId) return;
+    if (!accountId || !productId || !validSnapshotVolume || b1Loading || b2b3Loading || b1Error || b2b3Error) return;
 
     await createSnapshot({
-      snapshot_schema_version: '2.2.0',
+      snapshot_schema_version: GENERAL_ECONOMIC_SNAPSHOT_SCHEMA_VERSION,
       engine_key: 'shopee-economic-v2',
       engine_version: rreResolution.regime?.engineVersion ?? '2.0.0',
       rule_version_id: rreResolution.regime?.id ?? null,
@@ -569,6 +573,7 @@ export function ShopeeEconomicMotor() {
         retMBenefits,
         costPerUnit: effectiveCostPerUnit > 0 ? effectiveCostPerUnit : null,
         costSource: b1CostSource,
+        economicSnapshotBasis: { grain: 'pedido_simulado', physicalVolume: channelAdapter.scenario.volumePhysical, directCostBasis: 'automatic_reference', manualOverrideOnlyInCommercialScenario: costPerUnit > 0 },
         directCostComposition: {
           physicalVolume: physicalVolumeForCost,
           b1UnitCfu: b1OperationalCfu,
@@ -743,7 +748,7 @@ export function ShopeeEconomicMotor() {
                 variant="outline"
                 className="gap-1.5"
                 onClick={freezePrediction}
-                disabled={snapshotSaving || !accountId || !productId}
+                disabled={snapshotSaving || !accountId || !productId || !validSnapshotVolume || b1Loading || b2b3Loading || !!b1Error || !!b2b3Error}
               >
                 <Save className="h-3.5 w-3.5" />
                 {snapshotSaving ? 'Congelando...' : 'Congelar previsão'}
@@ -1116,6 +1121,7 @@ export function ShopeeEconomicMotor() {
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
+                  Resumo econômico automático por pedido simulado, sem substituir o custo por override manual. {costPerUnit > 0 && 'O override permanece somente no cenário comercial. '}
                   N6 contribuição conhecida: {generalEconomicSnapshot.contribution.knownContribution === null ? 'PENDENTE' : money(generalEconomicSnapshot.contribution.knownContribution)}
                   {' · '}N7 resultado estrutural: {generalEconomicSnapshot.structural.amount === null ? 'PENDENTE' : money(generalEconomicSnapshot.structural.amount)}
                 </p>
