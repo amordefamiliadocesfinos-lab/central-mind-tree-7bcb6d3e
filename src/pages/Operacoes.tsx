@@ -1709,7 +1709,7 @@ export default function Operacoes() {
               </Button>
             </Link>
           )}
-          <ProductionTab products={rawProducts} onRefetch={refetch} />
+          <ProductionTab products={rawProducts} onRefetch={refetch} showEconomicEvidence={appUser?.role?.trim().toLocaleUpperCase('pt-BR') === 'ADMINISTRADOR'} />
         </div>;
 
       case 'purchases':
