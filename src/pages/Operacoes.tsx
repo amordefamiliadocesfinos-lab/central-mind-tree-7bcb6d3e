@@ -394,6 +394,7 @@ export default function Operacoes() {
   const [mlPdfPriceConfirmed,setMlPdfPriceConfirmed] = useState(false);
   const [mlPdfFile,setMlPdfFile] = useState<File|null>(null);
   const [mlPdfCreatedId,setMlPdfCreatedId] = useState<string|null>(null);
+  const [creatingSale,setCreatingSale] = useState(false);
   const mlPdfSubmit = useRef(false);
   const mlPdfEpoch = useRef(0);
   const resetMlPdf = () => {
@@ -615,13 +616,10 @@ export default function Operacoes() {
     finally{if(epoch===mlPdfEpoch.current)setMlPdfBusy(false);}
   };
 
-  const handleCreateOrder = async () => {
-    if(mlPdfSubmit.current)return;
+  const performCreateOrder = async () => {
     if(mlPdfCreatedId&&mlPdfFile){
-      mlPdfSubmit.current=true;
       try{await uploadOrderDocument({orderId:mlPdfCreatedId,documentType:'order_pdf',file:mlPdfFile,source:'operacoes'});await separation.refreshDocumentsForOrder(mlPdfCreatedId);await refetch();toast.success('PDF anexado ao pedido existente.');resetMlPdf();setPendingSaleDocuments([]);setShowSaleDialog(false);}
       catch{toast.error('O pedido já existe; tente novamente apenas o anexo.');}
-      finally{mlPdfSubmit.current=false;}
       return;
     }
     if(mlPdfBusy||mlPdfError||mlPdfConflict){toast.error('Resolva a pendência do PDF antes de criar.');return;}
@@ -675,17 +673,13 @@ export default function Operacoes() {
       if (!product) throw new Error('Produto não encontrado.');
       return expandCommercialOrderItem(product, variant, item.commercial_quantity || 0, price!.number, item.commercial_presentation, undefined, { products: rawProducts, variants: saleVariants });
     });
-    mlPdfSubmit.current=true;
-    let result: Awaited<ReturnType<typeof createOrder>>;
-    try {
-      result=await createOrder(
+    const result=await createOrder(
         { ...saleData, ...(mercadoLivreIdentity ?? {}), contact_id: newSale.contact_id || undefined,
           ...(mlPdf?{sale_request_key:await shipmentRequestKey(mlPdf.shipmentId),notes:'Importado de PDF Mercado Livre. Valor nominal do catálogo, líquido e liberação aguardam relatório financeiro.'}:{}) },
         mappedItems as Partial<OrderItem>[]
       );
-      if (!result) return; 
-      if(mlPdf)setMlPdfCreatedId(result.id);
-    }finally{mlPdfSubmit.current=false;}
+    if (!result) return;
+    if(mlPdf)setMlPdfCreatedId(result.id);
     if (register_logistics_cost) {
       try {
         await upsertOrderLogisticsExpense({
@@ -755,6 +749,22 @@ export default function Operacoes() {
       operational_destination_details: {},
       items: [],
     });
+  };
+
+  const handleCreateOrder = async () => {
+    if(mlPdfSubmit.current)return;
+    mlPdfSubmit.current=true;setCreatingSale(true);
+    try{await performCreateOrder();}
+    catch(error){toast.error(error instanceof Error?error.message:'Não foi possível concluir o pedido. Confira a fila antes de tentar novamente.');}
+    finally{mlPdfSubmit.current=false;setCreatingSale(false);}
+  };
+  const discardMlPdfDraft = () => {
+    if(mlPdfCreatedId||mlPdfSubmit.current)return;
+    if(mlPdf||newSale.order_number.startsWith('ML-ENV-')||newSale.operational_destination_details.mercado_livre_pdf){
+      setNewSale(current=>({...current,customer_name:'',contact_id:null,channel:'direto',channel_account_id:'',marketplace_account:'',order_number:'',items:[],due_date:'',payment_method:'',operational_destination:null,logistics_mode:'',operational_destination_details:{}}));
+    }
+    setPendingSaleDocuments(current=>current.filter(d=>d.file!==mlPdfFile));
+    resetMlPdf();
   };
 
   const addItemToSale = () => {
@@ -974,7 +984,7 @@ export default function Operacoes() {
               </div>
             </div>
 
-            <Dialog open={showSaleDialog} onOpenChange={open => { if(!open&&mlPdfCreatedId){toast.error('Finalize o anexo pendente antes de fechar.');return;} setShowSaleDialog(open); if (!open) {setPendingSaleDocuments([]);resetMlPdf();} }}>
+            <Dialog open={showSaleDialog} onOpenChange={open => { if(!open&&(mlPdfCreatedId||mlPdfSubmit.current)){toast.error('Finalize o anexo pendente antes de fechar.');return;} setShowSaleDialog(open); if (!open) {setPendingSaleDocuments([]);discardMlPdfDraft();} }}>
               <DialogContent className="w-[calc(100vw-1rem)] max-w-3xl max-h-[calc(100dvh-1rem)] sm:max-h-[85vh] flex flex-col gap-0 overflow-hidden p-0">
                 <DialogHeader className="shrink-0 border-b bg-background px-4 py-4 sm:px-6">
                   <DialogTitle>Novo Pedido</DialogTitle>
@@ -984,18 +994,20 @@ export default function Operacoes() {
                   <section className="space-y-4 rounded-xl border bg-muted/20 p-3 sm:p-4">
                   <div className="space-y-2 rounded-lg border bg-background p-3">
                     <Label htmlFor="ml-pdf-import">Importar PDF Mercado Livre</Label>
-                    <Input id="ml-pdf-import" type="file" accept="application/pdf,.pdf" disabled={mlPdfBusy||Boolean(mlPdfCreatedId)} onChange={e=>{const file=e.target.files?.[0];if(file)void importMlPdf(file);e.target.value='';}}/>
+                    <Input id="ml-pdf-import" type="file" accept="application/pdf,.pdf" disabled={mlPdfBusy||creatingSale||Boolean(mlPdfCreatedId)} onChange={e=>{const file=e.target.files?.[0];if(file)void importMlPdf(file);e.target.value='';}}/>
                     <p className="text-xs text-muted-foreground">Etiqueta com folha de produtos. Leitura local; o PDF original segue para a Separação.</p>
+                    {(mlPdf||mlPdfError)&&!mlPdfCreatedId&&<Button type="button" variant="ghost" size="sm" disabled={creatingSale} onClick={discardMlPdfDraft}>Limpar importação e voltar ao cadastro manual</Button>}
                     {mlPdfBusy&&<p role="status">Lendo documento e consultando catálogo…</p>}
                     {mlPdfError&&<p role="alert" className="text-sm text-destructive">{mlPdfError}</p>}
                     {mlPdfConflict&&<p role="alert" className="text-sm text-destructive">{mlPdfConflict}</p>}
                     {mlPdf&&<div className="space-y-2 text-sm">
                       <p><strong>Envio {mlPdf.shipmentId}</strong> · Vendedor {mlPdf.sellerId}</p>
+                      {!newSale.channel_account_id&&<p className="text-amber-700">Vendedor ainda não mapeado: selecione a loja de origem.</p>}
                       <p>{mlPdf.buyer||'Destinatário não identificado'} · {mlPdf.city} · {mlPdf.postalCode}</p>
                       <p>{mlPdf.address}</p>
                       {mlPdf.items.map((item,i)=><p key={i}>{item.quantity} × {item.title} · {item.sku}</p>)}
                       {!!mlPdfUnmapped.length&&<p className="text-amber-700">Selecione produto e apresentação nas linhas não mapeadas: {mlPdfUnmapped.join(', ')}</p>}
-                      <label className="flex items-start gap-2"><input type="checkbox" checked={mlPdfPriceConfirmed} onChange={e=>setMlPdfPriceConfirmed(e.target.checked)}/> <span>Conferi os produtos, quantidades e valores nominais. O PDF não comprova líquido nem data de liberação.</span></label>
+                      <label className="flex items-start gap-2"><input type="checkbox" checked={mlPdfPriceConfirmed} onChange={e=>setMlPdfPriceConfirmed(e.target.checked)}/> <span>Conferi a loja, produtos, quantidades, valor e vencimento provisórios do catálogo. O PDF não comprova líquido nem data de liberação.</span></label>
                     </div>}
                     {mlPdfCreatedId&&<p role="alert" className="text-amber-700">Pedido criado. Falta anexar o PDF; use o botão abaixo para tentar novamente sem recriar.</p>}
                   </div>
@@ -1449,8 +1461,8 @@ export default function Operacoes() {
                 </div>
                 </div>
                 <div className="shrink-0 border-t bg-background px-4 py-3 pb-safe-bottom sm:px-6">
-                  <Button onClick={handleCreateOrder} disabled={mlPdfBusy||Boolean(mlPdfError)||Boolean(mlPdfConflict)||(!mlPdfCreatedId&&(Boolean(missingSaleVariantProduct) || (isMercadoLivre && (mercadoLivreLoading || !newSale.channel_account_id || (!/^\d{10,25}$/.test(newSale.order_number.trim().replace(/^#\s*/, '')) && !(mlPdf&&newSale.order_number==='ML-ENV-'+mlPdf.shipmentId)))) || Boolean(mlPdf&&!mlPdfPriceConfirmed)))} className="w-full h-12 text-base">
-                    {mlPdfCreatedId?'Anexar PDF ao pedido criado':'Criar Pedido'}
+                  <Button onClick={handleCreateOrder} disabled={creatingSale||mlPdfBusy||Boolean(mlPdfError)||Boolean(mlPdfConflict)||(!mlPdfCreatedId&&(Boolean(missingSaleVariantProduct) || (isMercadoLivre && (mercadoLivreLoading || !newSale.channel_account_id || (!/^\d{10,25}$/.test(newSale.order_number.trim().replace(/^#\s*/, '')) && !(mlPdf&&newSale.order_number==='ML-ENV-'+mlPdf.shipmentId)))) || Boolean(mlPdf&&!mlPdfPriceConfirmed)))} className="w-full h-12 text-base">
+                    {creatingSale?'Salvando…':mlPdfCreatedId?'Anexar PDF ao pedido criado':'Criar Pedido'}
                   </Button>
                 </div>
               </DialogContent>
