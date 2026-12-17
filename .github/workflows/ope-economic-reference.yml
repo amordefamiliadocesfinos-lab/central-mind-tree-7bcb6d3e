@@ -14,6 +14,9 @@ on:
       - 'src/lib/financial/industrialEvidence*'
       - 'src/lib/financial/orderLogisticsEvidence*'
       - 'src/hooks/useOrderLogisticsEvidence.ts'
+      - 'src/hooks/useOrderChannelEvidence.ts'
+      - 'src/lib/financial/orderChannelEvidence*'
+      - 'src/components/operations/OrderChannelEconomicPreview.tsx'
       - 'src/components/operations/ProductCostMarginIntelligenceDialog.tsx'
       - 'src/hooks/useProductCosts.ts'
       - 'src/components/operations/ProductCostEditor.tsx'
@@ -70,5 +73,9 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-logistics" src/lib/financial/orderLogisticsEvidence.test.ts
           node "$RUNNER_TEMP/ope-logistics/orderLogisticsEvidence.test.js"
+      - name: Verify channel documentary evidence and gross comparison
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-channel" src/lib/financial/orderChannelEvidence.test.ts
+          node "$RUNNER_TEMP/ope-channel/orderChannelEvidence.test.js"
       - name: Build application including changed economic consumers
         run: npm run build

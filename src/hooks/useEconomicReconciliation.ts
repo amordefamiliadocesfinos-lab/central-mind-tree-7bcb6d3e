@@ -2,11 +2,12 @@ import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useCallback, useState } from 'react';
 import {directOrderCash} from '@/lib/financial/economicCashEvidence';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
-import {attributedFee,attributedOrderCost,type CostAttribution} from '@/lib/financial/commercialEvidence';
+import {attributedOrderCost,type CostAttribution} from '@/lib/financial/commercialEvidence';
 import { supabase } from '@/integrations/supabase/client';
 import { reconcileEconomicPrediction } from '@/lib/economic-engine/reconciliation';
 import { reconcileGeneralEconomicSnapshot, type ObservedEconomicBlock } from '@/lib/economic-engine/generalReconciliation';
 import type { GeneralEconomicSnapshot } from '@/lib/economic-engine/snapshot';
+import { readOrderChannelEvidence } from './useOrderChannelEvidence';
 import { readOrderLogisticsEvidence } from './useOrderLogisticsEvidence';
 import { ORDER_LOGISTICS_EXPENSE_MARKER } from '@/lib/financial/orderLogisticsExpense';
 
@@ -151,23 +152,13 @@ export function useEconomicReconciliation() {
     setError(null);
 
     try {
-      const settlementLinks=await readFinancialPages<any>((from,to)=>db.from('marketplace_settlement_orders')
-        .select('id,settlement_id,order_id,gross_value,fee_value,net_value,created_at,settlement:marketplace_settlements(id,marketplace,marketplace_account,channel_account_id,settlement_date,gross_value,fee_value,net_value,status)',{count:'exact'})
-        .eq('order_id',order.id).order('id').range(from,to));
-
-      const normalizedLinks = (settlementLinks ?? []) as any[];
-      normalizedLinks.sort((a, b) => {
-        const dateA = a.settlement?.settlement_date ?? a.created_at ?? '';
-        const dateB = b.settlement?.settlement_date ?? b.created_at ?? '';
-        return dateB.localeCompare(dateA);
-      });
-      const settlementLink = normalizedLinks[0] ?? null;
-
-      let settlementOrderCount: number | null = null;
-      if (settlementLink?.settlement_id) {
-        const settlementOrders=await readFinancialPages<any>((from,to)=>db.from('marketplace_settlement_orders').select('id',{count:'exact'}).eq('settlement_id',settlementLink.settlement_id).order('id').range(from,to));
-        settlementOrderCount=settlementOrders.length;
-      }
+      const channelRead=await readOrderChannelEvidence(order.id);
+      if(channelRead.order.channel!=='shopee'||channelRead.order.channel_account_id!==order.channel_account_id||
+         numeric(channelRead.order.total_value)!==numeric(order.total_value))throw Error('Pedido ou base comercial alterada. Consulte novamente.');
+      const normalizedLinks=channelRead.links;
+      const settlementLink=normalizedLinks[0]??null;
+      const settlementOrderCount=channelRead.count;
+      const channelEvidence=channelRead.evidence;
 
       const directEntries=await readFinancialPages<any>((from,to)=>scopeBusinessQuery(db.from('financial_entries')
         .select('id,type,value,value_paid:value_paid::text,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status',{count:'exact'}))
@@ -215,18 +206,20 @@ export function useEconomicReconciliation() {
       const financialGrossRealized=null;
       const financialConciliated=financialAttributionComplete&&financialEntries.every(e=>e.is_conciliated===true);
       const settlement=settlementLink?.settlement??null;
-      const identifiedSettlement=Boolean(order.channel_account_id&&settlement?.channel_account_id===order.channel_account_id&&(!snapshot.channel_account_id||snapshot.channel_account_id===order.channel_account_id)&&normalizedLinks.length===1);
+      const identifiedSettlement=Boolean(channelEvidence.settlement&&(!snapshot.channel_account_id||snapshot.channel_account_id===order.channel_account_id));
+      const frozenTicket=numeric(snapshot.result_snapshot?.ticket);
+      const comparableSettlement=identifiedSettlement&&channelEvidence.comparisonEligible&&frozenTicket!==null&&channelEvidence.settlement?.gross===frozenTicket;
       const predictedRepasse = numeric(snapshot.result_snapshot?.repasse);
 
       const comparison = reconcileEconomicPrediction({
         predictedRepasse,
         orderGross: numeric(order.total_value),
-        settlementOrderGross: identifiedSettlement?numeric(settlementLink?.gross_value):null,
-        settlementOrderFee: identifiedSettlement?numeric(settlementLink?.fee_value):null,
-        settlementOrderNet: identifiedSettlement?numeric(settlementLink?.net_value):null,
-        settlementGross: identifiedSettlement?numeric(settlement?.gross_value):null,
-        settlementFee: identifiedSettlement?numeric(settlement?.fee_value):null,
-        settlementNet: identifiedSettlement?numeric(settlement?.net_value):null,
+        settlementOrderGross: comparableSettlement?numeric(settlementLink?.gross_value):null,
+        settlementOrderFee: comparableSettlement?numeric(settlementLink?.fee_value):null,
+        settlementOrderNet: comparableSettlement?numeric(settlementLink?.net_value):null,
+        settlementGross: comparableSettlement?numeric(settlement?.gross_value):null,
+        settlementFee: comparableSettlement?numeric(settlement?.fee_value):null,
+        settlementNet: comparableSettlement?numeric(settlement?.net_value):null,
         settlementOrderCount,
         financialGrossRealized,
         financialCashObserved:cash?.amount??null,
@@ -238,6 +231,7 @@ export function useEconomicReconciliation() {
       const pending = [...comparison.pending];
       if (normalizedLinks.length > 1) pending.push('multiple_settlements');
       if(settlement&&!identifiedSettlement)pending.push('settlement_identity');
+      if(identifiedSettlement&&!comparableSettlement)pending.push('settlement_gross_basis');
       const effectiveStatus = normalizedLinks.length > 1 && comparison.status === 'reconciled'
         ? 'partial'
         : comparison.status;
@@ -255,6 +249,7 @@ export function useEconomicReconciliation() {
         } : null,
         settlementOrder: settlementLink ? { id: settlementLink.id, grossValue: numeric(settlementLink.gross_value), feeValue: numeric(settlementLink.fee_value), netValue: numeric(settlementLink.net_value) } : null,
         settlementLinkCountForOrder: normalizedLinks.length,
+        channelEvidence,
       };
 
       const financialSnapshot = {
@@ -286,8 +281,7 @@ export function useEconomicReconciliation() {
 
       const logistics=logisticsRead.evidence;
       if(logistics) observedEconomicBlocks.push({block:'B4',amount:logistics.cost,complete:false,source:'financial_entries',sourceIds:logistics.ids,notes:['Subtotal de obrigação logística FIN-F17; baixa registrada: '+(logistics.paid??'pendente')+'; movimentos conferidos: '+(logistics.movementTotal??'pendente')+'. Não comprova custo integral do pedido.',...(logistics.issue?[logistics.issue]:[])]});
-      const fee=attributedFee(settlementLink,settlement,settlementOrderCount,order.channel_account_id,normalizedLinks.length>1);
-      if(fee!==null) observedEconomicBlocks.push({block:'B5',amount:fee,source:'marketplace_settlement',sourceIds:[settlementLink.id],notes:['Taxa registrada atribuível ao pedido e conta comercial; não comprova extrato bancário.']});
+      if(channelEvidence.b5Subtotal!==null) observedEconomicBlocks.push({block:'B5',amount:channelEvidence.b5Subtotal,complete:false,source:'orders.marketplace_metadata',sourceIds:[order.id],notes:['Subtotal documental de tarifa de venda; não equivale a todas as deduções, fretes ou caixa.']});
       const financial=attributedOrderCost(allAttributions,logisticsSourceIds,order.id,'B6');
       if(financial) observedEconomicBlocks.push({block:'B6',amount:financial.amount,source:'economic_financial_attributions',sourceIds:financial.ids,notes:['Subtotal financeiro atribuído; tributos fora deste ciclo.']});
       const incidents=attributedOrderCost(allAttributions,logisticsSourceIds,order.id,'B7');

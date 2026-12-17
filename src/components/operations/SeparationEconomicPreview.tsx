@@ -6,6 +6,7 @@ import { separationEconomicScope } from '@/lib/economic-engine/separationScope';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { Input } from '@/components/ui/input';
 import { formatCurrency } from '@/lib/utils';
+import { OrderChannelEconomicPreview } from './OrderChannelEconomicPreview';
 import { OrderLogisticsEconomicPreview } from './OrderLogisticsEconomicPreview';
 import { PreparationObservationPanel } from './PreparationObservationPanel';
 import { PreparationEstimateInputs } from './PreparationEstimateInputs';
@@ -62,6 +63,7 @@ export function SeparationEconomicPreview({order,separation}:{order:Order;separa
     {groups.map(g=><div key={g.key} className="border-b pb-1 text-sm"><strong>{g.productName}</strong> · {g.commercialSummary??'Apresentação não confirmada'}{g.composition?' · '+g.composition:''}</div>)}
     <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'} />
     <OrderLogisticsEconomicPreview key={'b4:'+order.id} order={order}/>
+    <OrderChannelEconomicPreview key={'b5:'+order.id} order={order}/>
     {scope.ready?<Scenario key={JSON.stringify(scope)} scope={scope} order={order}/>:<p className="text-sm text-muted-foreground">{scope.reason}</p>}
   </div>;
 }
