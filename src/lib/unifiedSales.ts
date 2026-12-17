@@ -5,6 +5,7 @@ import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
 import { confirmedUnifiedReceipt } from '@/lib/financial/paymentReadback';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
+import { isManualMercadoLivreSale, validateMercadoLivreIdentity, MERCADO_LIVRE_PLATFORM_ID } from '@/lib/orders/manualMercadoLivre';
 
 export type SalePaymentStatus = 'pendente' | 'pago' | 'parcial';
 
@@ -113,6 +114,29 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
 export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[], conversationId?:string|null, reconcileOrderResultId?: string | null) {
   const validItems = items.filter(item => item.product_id && item.quantity > 0);
   if (!validItems.length) throw new Error('Adicione ao menos um produto à venda.');
+  // Shared frontend guard: even an ML universal contact submitted as ecommerce/direto
+  // must resolve a live commercial account, never an inferred shop.
+  if (isManualMercadoLivreSale(order)) {
+    const { data: accounts, error: accountError } = await supabase.from('channel_accounts')
+      .select('id,name,platform_id,is_active,external_identifier').eq('platform_id', MERCADO_LIVRE_PLATFORM_ID).eq('is_active', true);
+    if (accountError) throw new Error('Não foi possível conferir as lojas Mercado Livre.');
+    const identity = validateMercadoLivreIdentity(order, accounts ?? []);
+    const pdf = order.operational_destination_details?.mercado_livre_pdf as {shipment_id?:string}|undefined;
+    const keys = [
+      `order_number.eq.${identity.order_number}`,
+      `marketplace_metadata->fin_op_marketplace_v1->>sale_report_order_id.eq.${identity.order_number}`,
+      `marketplace_metadata->fin_op_marketplace_v1->>mp_report_order_id.eq.${identity.order_number}`,
+    ];
+    if (pdf?.shipment_id && /^\d{9,15}$/.test(pdf.shipment_id)) keys.push(
+      `marketplace_metadata->fin_op_marketplace_v1->>shipment_id.eq.${pdf.shipment_id}`,
+      `operational_destination_details->mercado_livre_pdf->>shipment_id.eq.${pdf.shipment_id}`,
+    );
+    const { data: duplicate, error: duplicateError } = await supabase.from('orders').select('id,sale_request_key')
+      .is('deleted_at', null).or(keys.join(',')).limit(10);
+    if (duplicateError) throw new Error('Não foi possível conferir duplicidade da venda Mercado Livre.');
+    if (duplicate?.some(existing => !order.sale_request_key || existing.sale_request_key !== order.sale_request_key)) throw new Error('Venda ou envio já associado a outro pedido. Confira a identidade antes de criar.');
+    order = { ...order, ...identity };
+  }
   await Promise.all(validItems.map(item => resolvePhysicalIdentity(item.product_id, item.variant_id)));
 
   const { data, error } = await (supabase.rpc as any)('create_unified_sale', {
