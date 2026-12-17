@@ -237,3 +237,37 @@ test('FIN-UX14.3 registered balance appears before movement filters, with shared
  assert.ok(panel.includes('readFinancialPages<BankMovementRow>'));
  assert.ok(!panel.includes('insert(')&&!panel.includes('update(')&&!panel.includes('delete('));
 });
+
+// FIN-UX14.4: one visualization control drives bank balances and movement charts.
+test('FIN-UX14.4 unifies balance and flow within one visualization selector',()=>{
+ const panel=readFileSync('src/components/financial/BankMovementAnalytics.tsx','utf8');
+ const manager=readFileSync('src/components/financial/BankAccountsManagement.tsx','utf8');
+ const title=panel.indexOf('>Análise bancária</h2>');
+ const selector=panel.indexOf('aria-label="Escolher gráficos"');
+ const balance=panel.indexOf('id="finux14-3-balance-first"');
+ const movement=panel.indexOf('Movimentações por categoria');
+ const charts=panel.indexOf('<BarChart data={summary.categories}');
+ assert.ok(title>0&&selector>title&&balance>selector&&movement>balance&&charts>movement);
+ assert.equal((panel.match(/aria-label="Escolher gráficos"/g)||[]).length,1);
+ assert.equal((panel.match(/setDisplay\(value\)/g)||[]).length,1);
+ assert.equal((panel.match(/>Atualizar<\/Button>/g)||[]).length,1);
+ assert.ok(panel.includes("([['both','Ambos'],['bar','Barras'],['pie','Rosca']] as const)"));
+ assert.ok(panel.includes("{display!=='pie'&&<div") && panel.includes('aria-label="Barras dos saldos atuais por conta"'));
+ assert.ok(panel.includes("(display==='both'||display==='bar')&&<div"));
+ assert.ok(panel.includes("(display==='both'||display==='pie')&&<div"));
+ assert.ok(panel.includes("className={display==='pie'?'grid grid-cols-1 gap-2.5'"));
+ assert.ok(panel.includes('Saldo registrado nas contas'));
+ assert.ok(panel.includes('aria-label="Filtrar gráficos pelas contas e seus saldos"'));
+ assert.ok(!panel.includes('rounded-xl border border-[#c8dcf5] bg-white p-3'));
+ assert.ok(manager.includes('<BankMovementAnalytics accounts='));
+});
+test('FIN-UX14.4 selects an account without changing balances or writing financial data',()=>{
+ const panel=readFileSync('src/components/financial/BankMovementAnalytics.tsx','utf8');
+ assert.ok(panel.includes('recordedBankBalances(accounts'));
+ assert.ok(panel.includes('onSelectAccount(a.id)'));
+ assert.ok(panel.includes("onSelectAccount('all')"));
+ assert.ok(panel.includes('scopeBusinessQuery('));
+ assert.ok(panel.includes('readFinancialPages<BankMovementRow>'));
+ assert.ok(panel.includes("setDisplay(value)"));
+ for(const writer of ['insert(', 'update(', 'delete(', 'rpc(\'record_'])assert.ok(!panel.includes(writer));
+});
