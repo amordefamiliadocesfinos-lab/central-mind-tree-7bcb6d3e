@@ -541,9 +541,9 @@ export function FinancialEntriesList({
                         </TableCell>
                         <TableCell>
                           <Badge className={cn("text-xs", statusColors[status])}>
-                            {Number(entry.value_historical_settlement??0)>0?'Quitada por histórico':supplierCredit(entry)>0?'Liquidada por crédito':getStatusLabel(status)}
+                            {Number(entry.value_historical_settlement??0)>0?(entry.type==='receber'?'Quitada por histórico do marketplace':'Quitada por histórico'):supplierCredit(entry)>0?'Liquidada por crédito':getStatusLabel(status)}
                           </Badge>
-                          {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">Quitação histórica · sem nova movimentação</p>}
+                          {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">{entry.type==='receber'?'Liberação anterior ao corte · não conciliada no banco':'Quitação histórica · sem nova movimentação'}</p>}
                           {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
                           {entry.is_conciliated && (
                             <span className="ml-1 text-muted-foreground">🔄</span>
