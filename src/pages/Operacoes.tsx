@@ -89,6 +89,7 @@ import { getOperationalOrders, useKPIsSelector, useFilteredOrders, useFilteredPr
 import type { Order, OrderItem, Product } from '@/hooks/useOrders';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
 import { uploadOrderDocument } from '@/lib/orders/orderDocuments';
+import { isMercadoLivrePdfOrder, mercadoLivrePdfHash, selectMercadoLivreOrderPdf } from '@/lib/orders/mercadoLivrePdfSeparation';
 import type { PendingOrderDocument } from '@/lib/orders/orderDocuments';
 import { supabase } from '@/integrations/supabase/client';
 import { getInventoryBalanceByIdentity, useInventorySync } from '@/hooks/useInventorySync';
@@ -618,7 +619,7 @@ export default function Operacoes() {
 
   const performCreateOrder = async () => {
     if(mlPdfCreatedId&&mlPdfFile){
-      try{await uploadOrderDocument({orderId:mlPdfCreatedId,documentType:'order_pdf',file:mlPdfFile,source:'operacoes'});await separation.refreshDocumentsForOrder(mlPdfCreatedId);await refetch();toast.success('PDF anexado ao pedido existente.');resetMlPdf();setPendingSaleDocuments([]);setShowSaleDialog(false);}
+      try{await uploadOrderDocument({orderId:mlPdfCreatedId,documentType:'order_pdf',file:mlPdfFile,source:'operacoes',expectedSha256:mlPdf?.documentSha256});await separation.refreshDocumentsForOrder(mlPdfCreatedId);await refetch();toast.success('PDF anexado ao pedido existente.');resetMlPdf();setPendingSaleDocuments([]);setShowSaleDialog(false);}
       catch{toast.error('O pedido já existe; tente novamente apenas o anexo.');}
       return;
     }
@@ -703,6 +704,7 @@ export default function Operacoes() {
         documentType: document.documentType,
         file: document.file,
         source: 'operacoes',
+        expectedSha256: mlPdf && document.file===mlPdfFile?mlPdf.documentSha256:undefined,
       })),
     );
     if (documentResults.some(result => result.status === 'rejected')) {
@@ -1001,6 +1003,7 @@ export default function Operacoes() {
                     {mlPdfError&&<p role="alert" className="text-sm text-destructive">{mlPdfError}</p>}
                     {mlPdfConflict&&<p role="alert" className="text-sm text-destructive">{mlPdfConflict}</p>}
                     {mlPdf&&<div className="space-y-2 text-sm">
+                      {mlPdfFile&&<p className="font-medium text-emerald-700">PDF selecionado: {mlPdfFile.name} · seguirá para a Separação.</p>}
                       <p><strong>Envio {mlPdf.shipmentId}</strong> · Vendedor {mlPdf.sellerId}</p>
                       {!newSale.channel_account_id&&<p className="text-amber-700">Vendedor ainda não mapeado: selecione a loja de origem.</p>}
                       <p>{mlPdf.buyer||'Destinatário não identificado'} · {mlPdf.city} · {mlPdf.postalCode}</p>
@@ -1524,6 +1527,19 @@ export default function Operacoes() {
           separationByOrderId={separation.separationByOrderId}
           documentsByOrderId={separation.documentsByOrderId}
           onPrint={async (order, document) => {
+            if(isMercadoLivrePdfOrder(order)){
+              const original=selectMercadoLivreOrderPdf(order,separation.documentsByOrderId.get(order.id)??[]);
+              if(!document)throw Error('Imprima o PDF original do pedido.');
+              if(document.id!==original?.id){
+                await separation.openDocument(document);
+                toast.success('Documento complementar aberto; separação preservada.');
+                return;
+              }
+              await separation.openDocument(document,mercadoLivrePdfHash(order));
+              await separation.markPrinted(order.id);
+              toast.success('PDF original aberto para impressão.');
+              return;
+            }
             // Apenas a etiqueta oficial inicia a separação quando ela está disponível.
             const hasShippingLabel = (separation.documentsByOrderId.get(order.id) ?? [])
               .some(item => item.document_type === 'shipping_label');
@@ -1550,6 +1566,7 @@ export default function Operacoes() {
             }
           }}
           onFinalize={async order => {
+            if(isMercadoLivrePdfOrder(order)&&!selectMercadoLivreOrderPdf(order,separation.documentsByOrderId.get(order.id)??[]))throw Error('Anexe o PDF original antes de finalizar.');
             const result = await separation.finalize(order.id);
             toast.success(result.stock_result?.already_applied ? 'Separação finalizada; estoque já estava baixado.' : 'Separação finalizada e saída física registrada.');
             refetch();
