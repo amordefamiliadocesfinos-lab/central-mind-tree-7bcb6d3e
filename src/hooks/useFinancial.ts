@@ -541,7 +541,7 @@ export function useFinancial() {
       saldo: recebido - pago,
       previstoEntradas,
       previstoSaidas,
-      abertoEntradas: Math.max(0, previstoEntradas - recebido),
+      abertoEntradas: entries.filter(e=>e.type==='receber').reduce((sum,e)=>sum+remainingPrincipal(e),0),
       abertoSaidas: entries.filter(e=>e.type==='pagar').reduce((sum,e)=>sum+remainingPrincipal(e),0),
       totalAccountsBalance: accounts.reduce((sum, a) => sum + a.current_balance, 0),
     };

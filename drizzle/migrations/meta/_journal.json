@@ -694,6 +694,13 @@
       "when": 1797379200018,
       "tag": "0098_sho_f12_a3_fiscal_wait_cap",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797379200019,
+      "tag": "0099_fin_historical_marketplace_settlement",
+      "breakpoints": true
     }
   ]
 }

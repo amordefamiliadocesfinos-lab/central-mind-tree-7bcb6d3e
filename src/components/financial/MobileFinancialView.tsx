@@ -810,7 +810,7 @@ function EntryCard({
         <div className="flex-1 min-w-0" onClick={onEdit}>
           <div className="flex items-center gap-1.5 mb-0.5">
             <Badge className={cn('text-[9px] py-0 h-4 px-1.5', STATUS_COLORS[status])}>
-              {Number(entry.value_historical_settlement??0)>0?'Quitada por histórico':supplierCredit(entry)>0?'Liquidada por crédito':STATUS_LABELS[status]}
+              {Number(entry.value_historical_settlement??0)>0?(entry.type==='receber'?'Histórico marketplace':'Quitada por histórico'):supplierCredit(entry)>0?'Liquidada por crédito':STATUS_LABELS[status]}
             </Badge>
             <span className="text-[10px] text-muted-foreground">
               Vence {format(parseISO(entry.due_date), 'dd/MM', { locale: ptBR })}
@@ -827,7 +827,7 @@ function EntryCard({
           )}>
             {isReceber ? '+' : '−'} {formatCurrency(entry.value)}
           </div>
-          {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">Quitação histórica · sem nova movimentação</p>}
+          {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">{entry.type==='receber'?'Liberação anterior ao corte · não conciliada no banco':'Quitação histórica · sem nova movimentação'}</p>}
                           {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
           {entry.value_paid > 0 && status !== 'pago' && (
             <div className="text-[10px] text-muted-foreground">
