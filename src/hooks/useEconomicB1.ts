@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import {acquisitionReference} from '@/lib/financial/industrialEvidence';
+import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@/lib/economic-engine/b1Evidence';
 import { supabase } from '@/integrations/supabase/client';
-import { buildB1Components, type B1BomLine, type B1LossMode, type B1Process } from '@/lib/economic-engine/b1';
+import { type B1LossMode } from '@/lib/economic-engine/b1';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
 
 const db = supabase as any;
@@ -13,23 +13,8 @@ type ProductRow = {
   variation_mode: string;
 };
 
-type BomRow = {
-  id: string;
-  component_id: string;
-  variant_id: string | null;
-  product_variant_id: string | null;
-  qty_per_unit: number;
-  component?: { id: string; name: string; category: string | null; unit: string | null; cost: number | null } | null;
-  component_variant?: { id: string; variant_name: string; unit: string | null; cost_override: number | null } | null;
-};
-
-type ProcessRow = {
-  id: string;
-  process_id: string;
-  cost_per_unit: number | null;
-  is_active: boolean;
-  process?: { id: string; name: string } | null;
-};
+type BomRow = B1EvidenceBom;
+type ProcessRow = B1EvidenceProcess;
 
 type PurchaseRow = {
   id: string;
@@ -40,15 +25,6 @@ type PurchaseRow = {
   stock_unit_label: string;
   order: { status: string; billing_status:string; billed_at:string|null; ordered_at: string | null; created_at: string } | null;
 };
-
-function identityKey(productId: string, variantId: string | null) {
-  return productId + ':' + (variantId ?? 'base');
-}
-
-function positive(value: unknown) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : null;
-}
 
 export function useEconomicB1(
   productId: string | null,
@@ -137,37 +113,6 @@ export function useEconomicB1(
     return () => { cancelled = true; };
   }, [productId]);
 
-  const latestPurchases = useMemo(() => {
-    const result = new Map<string, { unitCost: number; occurredAt: string; sourceId: string }>();
-
-    for (const row of purchases) {
-      if (!row.order || row.order.status === 'rascunho' || row.order.status === 'cancelado') continue;
-      const price = positive(row.unit_price);
-      const factor = positive(row.conversion_factor);
-      if (price === null || factor === null) continue;
-
-      const occurredAt = row.order.ordered_at ?? row.order.created_at;
-      const timestamp = new Date(occurredAt).getTime();
-      if (!Number.isFinite(timestamp)) continue;
-      if (effectiveAt) {
-        const cutoff = new Date(effectiveAt.slice(0, 10) + 'T23:59:59.999Z').getTime();
-        if (Number.isFinite(cutoff) && timestamp > cutoff) continue;
-      }
-
-      const key = identityKey(row.product_id, row.variant_id);
-      const current = result.get(key);
-      if (!current || new Date(current.occurredAt).getTime() < timestamp) {
-        result.set(key, {
-          unitCost: price / factor,
-          occurredAt,
-          sourceId: row.id,
-        });
-      }
-    }
-
-    return result;
-  }, [purchases, effectiveAt]);
-
   const result = useMemo(() => {
     if (!productId || !product) return null;
 
@@ -181,74 +126,8 @@ export function useEconomicB1(
       };
     }
 
-    const relevantBom = bom.filter((line) =>
-      variantId ? line.product_variant_id === variantId : line.product_variant_id === null,
-    );
-
-    const bomLines: B1BomLine[] = relevantBom.map((line) => {
-      const unit=line.component_variant?.unit ?? line.component?.unit;
-      const reference=unit?acquisitionReference(purchases,line.component_id,line.variant_id,unit,effectiveAt?effectiveAt.slice(0,10)+'T23:59:59.999Z':new Date().toISOString()):null;
-      const purchase=reference?{unitCost:reference.cost,sourceId:reference.sourceId,occurredAt:purchases.find(p=>p.id===reference.sourceId)?.order?.billed_at??null}:null;
-      const override = positive(line.component_variant?.cost_override);
-      const stored = positive(line.component?.cost);
-
-      return {
-        id: line.id,
-        componentId: line.component_id,
-        componentVariantId: line.variant_id,
-        componentName: line.component?.name ?? 'Componente',
-        componentVariantName: line.component_variant?.variant_name ?? null,
-        category: line.component?.category ?? null,
-        unit: line.component_variant?.unit ?? line.component?.unit ?? null,
-        qtyPerUnit: Number(line.qty_per_unit) || 0,
-        latestPurchase: purchase ? {
-          source: 'latest_purchase',
-          unitCost: purchase.unitCost,
-          occurredAt: purchase.occurredAt,
-          sourceId: purchase.sourceId,
-        } : null,
-        variantOverride: override !== null ? {
-          source: 'variant_override',
-          unitCost: override,
-          sourceId: line.variant_id,
-        } : null,
-        productCost: stored !== null ? {
-          source: 'product_cost',
-          unitCost: stored,
-          sourceId: line.component_id,
-        } : null,
-      };
-    });
-
-    const processInputs: B1Process[] = processes.map((row) => ({
-      id: row.id,
-      processId: row.process_id,
-      processName: row.process?.name ?? 'Processo',
-      costPerUnit: row.cost_per_unit === null ? null : Number(row.cost_per_unit),
-      isActive: row.is_active,
-    }));
-
-    const components = buildB1Components({
-      productId,
-      variantId,
-      bomLines,
-      processes: processInputs,
-      lossMode,
-    });
-
-    const composition = composeEconomicResult({ components });
-    const b1 = composition.blocks.B1;
-
-    return {
-      components,
-      composition,
-      operationalCfu: b1.knownNetAmount,
-      completeCfu: b1.amount,
-      warning: b1.completeness === 'COMPLETE'
-        ? null
-        : 'CFU operacional usa somente componentes conhecidos; há pendências explícitas no B1.',
-    };
-  }, [productId, variantId, product, bom, processes, latestPurchases, purchases,effectiveAt,lossMode]);
+    return resolveB1Evidence({ productId, variantId, bom, processes, purchases, cutoff: effectiveAt ? effectiveAt.slice(0,10)+'T23:59:59.999Z' : new Date().toISOString(), lossMode });
+  }, [productId, variantId, product, bom, processes, purchases,effectiveAt,lossMode]);
 
   return { loading, error, product, result };
 }
