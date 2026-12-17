@@ -36,6 +36,8 @@ import { useEconomicRuleVersions } from '@/hooks/useEconomicRuleVersions';
 import { useEconomicPredictionSnapshots } from '@/hooks/useEconomicPredictionSnapshots';
 import { useEconomicB1 } from '@/hooks/useEconomicB1';
 import { useEconomicB2B3 } from '@/hooks/useEconomicB2B3';
+import { PREPARATION_ESTIMATE_ID, EMPTY_PREPARATION_ESTIMATE, excludeUnreconciledStructuralCost } from '@/lib/economic-engine/preparationEstimate';
+import { PreparationEstimateInputs } from '@/components/operations/PreparationEstimateInputs';
 import { useEconomicB4 } from '@/hooks/useEconomicB4';
 import { B4_LOGISTICS_MODE_LABELS, type B4LogisticsMode } from '@/lib/economic-engine/b4';
 import { EconomicReconciliationDialog } from '@/components/financial/EconomicReconciliationDialog';
@@ -148,6 +150,7 @@ export function ShopeeEconomicMotor() {
   const [costPerUnit, setCostPerUnit] = useState(0);
   const [b2ConfigurationId, setB2ConfigurationId] = useState<string | null>(null);
   const [b3ConfigurationId, setB3ConfigurationId] = useState<string | null>(null);
+  const [preparationEstimate,setPreparationEstimate] = useState({...EMPTY_PREPARATION_ESTIMATE});
   const [b4Mode, setB4Mode] = useState<B4LogisticsMode | null>(null);
   const [b4LogisticsCost, setB4LogisticsCost] = useState<number | null>(null);
   const [b4CustomerFreight, setB4CustomerFreight] = useState<number | null>(null);
@@ -270,6 +273,8 @@ export function ShopeeEconomicMotor() {
     b2ConfigurationId,
     b3ConfigurationId,
     q,
+    null,
+    {input:preparationEstimate,physicalQty:presentationFactor*q},
   );
 
   useEffect(() => {
@@ -278,6 +283,7 @@ export function ShopeeEconomicMotor() {
 
   useEffect(() => {
     setB3ConfigurationId(null);
+    setPreparationEstimate({...EMPTY_PREPARATION_ESTIMATE});
   }, [productId, variantId]);
 
   const { error: b4Error, result: b4Result } = useEconomicB4(null, {
@@ -420,7 +426,7 @@ export function ShopeeEconomicMotor() {
       ...b4Result.components,
       ...channelAdapter.components,
       ...noB7Occurrence(),
-      ...b8Components,
+      ...excludeUnreconciledStructuralCost(b8Components,b3Result?.components??[]),
       ...b9Components,
     ],
     revenue: {
@@ -644,6 +650,7 @@ export function ShopeeEconomicMotor() {
         } : null,
         b2Components: b2Result?.components ?? [],
         b3Components: b3Result?.components ?? [],
+        ...(b3ConfigurationId===PREPARATION_ESTIMATE_ID ? {preparationEstimate:{...preparationEstimate,physicalQty:presentationFactor*q,mode:'partial_estimate'}} : {}),
         b4: {
           mode: b4Result.mode,
           source: b4Result.source,
@@ -982,6 +989,8 @@ export function ShopeeEconomicMotor() {
                         ? 'Nenhuma configuração B3 cadastrada para esta identidade.'
                         : 'Escolha explicitamente como o pedido será preparado.'}
                   </p>
+                  {b3ConfigurationId===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={preparationEstimate} onChange={setPreparationEstimate} productId={productId} physicalQty={presentationFactor*q} />}
+                  {b3ConfigurationId===PREPARATION_ESTIMATE_ID && <p className="text-xs text-muted-foreground">Subtotal estimado parcial, sem apropriação financeira. B8 deve excluir a mão de obra atribuída antes de compor o resultado estrutural.</p>}
                   {b2b3Error && <p className="text-xs text-destructive">{b2b3Error}</p>}
                 </div>
 
