@@ -22,7 +22,7 @@ export function recordedBankBalances(rows:readonly RecordedBankBalance[],selecte
  const displayedKnown=selected.filter(a=>a.amount!==null).length;
  const displayedTotalCents=selected.reduce((sum,a)=>sum+(a.amount===null?0:Math.round(a.amount*100)),0);
  if(!Number.isSafeInteger(displayedTotalCents))throw Error('Saldo exibido fora da faixa monetária segura.');
- const maxMagnitude=Math.max(0,...selected.map(a=>Math.abs(a.amount??0)));
+ const maxMagnitude=Math.max(0,...balances.map(a=>Math.abs(a.amount??0)));
  return {
   balances,
   selected,
