@@ -128,6 +128,7 @@ const ORDER_STATUS = {
 const ORDER_CHANNELS = {
   direto: 'Venda Direta',
   marketplace: 'Marketplace',
+  mercado_livre: 'Mercado Livre',
   ecommerce: 'E-commerce',
   social: 'Redes Sociais',
 };
