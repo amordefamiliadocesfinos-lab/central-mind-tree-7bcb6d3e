@@ -275,7 +275,7 @@ export default function Operacoes() {
   const [showProductConversion, setShowProductConversion] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
-  const [combinedPrintPreview, setCombinedPrintPreview] = useState<{ orderId: string; pages: Blob[]; urls: string[] } | null>(null);
+  const [combinedPrintPreview, setCombinedPrintPreview] = useState<{ orderId: string; pages: Blob[]; urls: string[]; marketplace?: 'Mercado Livre'|'Shopee' } | null>(null);
   // Prevent duplicate print-count increments from rapid clicks before the RPC settles.
   const combinedPrintRecordingRef = useRef(false);
   const [movementProduct, setMovementProduct] = useState<{ id: string; name: string; variantId?: string | null } | null>(null);
@@ -1529,7 +1529,11 @@ export default function Operacoes() {
           onPrint={async (order, document) => {
             if(isMercadoLivrePdfOrder(order)){
               const original=selectMercadoLivreOrderPdf(order,separation.documentsByOrderId.get(order.id)??[]);
-              if(!document)throw Error('Imprima o PDF original do pedido.');
+              if(!document){
+                printOrderSummary(order);
+                toast.success('Composição interna aberta; separação preservada.');
+                return;
+              }
               if(document.id!==original?.id){
                 await separation.openDocument(document);
                 toast.success('Documento complementar aberto; separação preservada.');
@@ -1559,7 +1563,7 @@ export default function Operacoes() {
             try {
               const pages = await prepareCombinedShopeeLabel(order, label);
               const urls = pages.map(page => URL.createObjectURL(page));
-              setCombinedPrintPreview({ orderId: order.id, pages, urls });
+              setCombinedPrintPreview({ orderId: order.id, pages, urls, marketplace: isMercadoLivrePdfOrder(order)?'Mercado Livre':'Shopee' });
               toast.success('Etiqueta combinada pronta para conferência.');
             } finally {
               toast.dismiss(toastId);
@@ -2229,7 +2233,7 @@ export default function Operacoes() {
       >
         <DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Etiqueta Shopee + Composição Interna</DialogTitle>
+            <DialogTitle>Etiqueta {combinedPrintPreview?.marketplace ?? 'Shopee'} + Composição Interna</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
             Documento preparado em {combinedPrintPreview?.pages.length ?? 0} folha(s) A4. Confira todas as páginas oficiais e a composição antes de abrir a impressão.
@@ -2259,7 +2263,7 @@ export default function Operacoes() {
                 // Equivalent to the official IMPRIMIR action: only a successfully
                 // opened print document starts separation. Merely previewing does not.
                 // Open synchronously on this click to satisfy Chrome popup policy.
-                openPreparedCombinedShopeeLabel(preview.pages);
+                openPreparedCombinedShopeeLabel(preview.pages, preview.marketplace);
                 setCombinedPrintPreview(null);
                 preview.urls.forEach(url => URL.revokeObjectURL(url));
                 await separation.markPrinted(preview.orderId);
