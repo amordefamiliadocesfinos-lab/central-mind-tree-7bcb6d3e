@@ -609,7 +609,7 @@ export default function Operacoes() {
         operational_destination:'marketplace_logistica',logistics_mode:'Mercado Livre',
         operational_destination_details:{mercado_livre_pdf:{schema:'v1',shipment_id:parsed.shipmentId,seller_id:parsed.sellerId,sender:parsed.sender,
           buyer:{name:parsed.buyer,city:parsed.city,address:parsed.address,postal_code:parsed.postalCode},
-          items:parsed.items,document_date:parsed.documentDate,dispatch_date:parsed.dispatchDate,
+          items:parsed.items,document_date:parsed.documentDate,dispatch_date:parsed.dispatchDate,document_sha256:parsed.documentSha256, declaration:{number:parsed.declarationNumber,series:parsed.declarationSeries,access_key:parsed.declarationAccessKey},item_identifiers:parsed.itemIdentifiers,
           financial_state:'nominal_catalog_price_pending_marketplace_report'}},
         items}));
     }catch(error){if(epoch===mlPdfEpoch.current)setMlPdfError(error instanceof Error?error.message:'Não foi possível ler o PDF.');}
