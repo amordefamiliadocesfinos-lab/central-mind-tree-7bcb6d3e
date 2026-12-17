@@ -39,7 +39,9 @@ export type EconomicConfigurationLine = {
 export type BuildConfiguredBlockInput = {
   configuration: EconomicConfiguration;
   lines: EconomicConfigurationLine[];
+  /** Legacy caller: only the block-native incidence (B2 I-A / B3 I-P). */
   occurrenceMultiplier?: number;
+  occurrences?: { presentations?: number | null; orders?: number | null; volumes?: number | null };
 };
 
 function positive(value: unknown): value is number {
@@ -55,9 +57,18 @@ export function resolveConfiguredComponentCost(line: EconomicConfigurationLine) 
 export function buildConfiguredBlockComponents(
   input: BuildConfiguredBlockInput,
 ): EconomicComponent[] {
-  const multiplier = Number.isFinite(input.occurrenceMultiplier) && (input.occurrenceMultiplier ?? 0) > 0
-    ? Number(input.occurrenceMultiplier)
-    : 1;
+  const validCount = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
+  const nativeIncidence = input.configuration.block === 'B2' ? 'I-A' : 'I-P';
+  const occurrences = (incidence: EconomicIncidence): number | null => {
+    if (input.occurrences) {
+      if (incidence === 'I-A') return validCount(input.occurrences.presentations);
+      if (incidence === 'I-P') return validCount(input.occurrences.orders);
+      if (incidence === 'I-V') return validCount(input.occurrences.volumes);
+      return null; // Other drivers need an explicit measurement and contract.
+    }
+    return incidence === nativeIncidence ? validCount(input.occurrenceMultiplier === undefined ? 1 : input.occurrenceMultiplier) : null;
+  };
+  const multiplier = occurrences(nativeIncidence);
 
   if (input.configuration.isZeroConfirmed) {
     return [{
@@ -67,13 +78,13 @@ export function buildConfiguredBlockComponents(
       subcategory: input.configuration.block + '.0',
       itemCode: input.configuration.code,
       itemName: input.configuration.name,
-      amount: 0,
+      amount: multiplier !== null && input.lines.length === 0 ? 0 : null,
       currency: 'BRL',
       unit: input.configuration.block === 'B2' ? 'apresentacao' : 'pedido',
       effect: 'COST',
-      numericNature: 'HOMOLOGATED',
-      costState: 'PROVEN_ZERO',
-      knowledgeState: 'KNOWN',
+      numericNature: multiplier !== null && input.lines.length === 0 ? 'HOMOLOGATED' : 'FUTURE_UNDEFINED',
+      costState: multiplier !== null && input.lines.length === 0 ? 'PROVEN_ZERO' : 'METHODOLOGY_PENDING',
+      knowledgeState: multiplier !== null && input.lines.length === 0 ? 'KNOWN' : 'UNKNOWN',
       incidence: input.configuration.block === 'B2' ? 'I-A' : 'I-P',
       quantity: multiplier,
       sourceDomain: input.configuration.block === 'B2' ? 'Produto/Arquitetura Comercial' : 'Operações/Fulfillment',
@@ -108,11 +119,12 @@ export function buildConfiguredBlockComponents(
 
   return input.lines.map<EconomicComponent>((line) => {
     const resolved = resolveConfiguredComponentCost(line);
-    const known = resolved.source !== 'missing';
-    const lineQty = positive(line.quantity) ? line.quantity : 0;
-    const amount = known && resolved.unitCost !== null
-      ? resolved.unitCost * lineQty * multiplier
-      : null;
+    const count = occurrences(line.incidence);
+    const lineQty = positive(line.quantity) ? line.quantity : null;
+    const methodKnown = count !== null && lineQty !== null && !!line.unit;
+    const rawAmount = methodKnown && resolved.unitCost !== null ? resolved.unitCost * lineQty * count : null;
+    const amount = rawAmount !== null && Number.isFinite(rawAmount) ? rawAmount : null;
+    const known = amount !== null;
 
     return {
       id: 'cfg-line:' + line.id,
@@ -139,13 +151,13 @@ export function buildConfiguredBlockComponents(
           : resolved.source === 'product_cost'
             ? 'OBSERVED_CURRENT'
             : 'FUTURE_UNDEFINED',
-      costState: known ? 'APPLICABLE_WITH_VALUE' : 'APPLICABLE_VALUE_PENDING',
+      costState: known ? 'APPLICABLE_WITH_VALUE' : !methodKnown ? 'METHODOLOGY_PENDING' : 'APPLICABLE_VALUE_PENDING',
       knowledgeState: known ? 'KNOWN' : 'UNKNOWN',
       incidence: line.incidence,
       nativeGrain: line.unit ?? null,
       driver: input.configuration.block === 'B2' ? 'presentation_configuration' : 'fulfillment_configuration',
-      quantity: lineQty * multiplier,
-      conversionFactor: 1,
+      quantity: methodKnown ? lineQty * count : null,
+      conversionFactor: count,
       scope: input.configuration.id,
       applicability: input.configuration.name,
       sourceDomain: resolved.source === 'latest_purchase'
@@ -162,7 +174,7 @@ export function buildConfiguredBlockComponents(
             : 'economic_cost_configuration_components',
       sourceId: resolved.sourceId ?? line.id,
       observedAt: resolved.occurredAt ?? null,
-      notes: resolved.source === 'product_cost'
+      notes: !methodKnown ? 'Quantidade, unidade ou incidência sem driver comprovado no cenário.' : resolved.source === 'product_cost'
         ? 'Referência cadastral operacional usada até existir evidência de aquisição mais atual.'
         : known
           ? 'Custo resolvido para componente da configuração econômica.'
