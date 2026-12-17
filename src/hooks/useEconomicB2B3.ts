@@ -5,6 +5,7 @@ import {
   type EconomicConfiguration,
   type EconomicConfigurationLine,
 } from '@/lib/economic-engine/configuration';
+import { PREPARATION_ESTIMATE_ID, buildPreparationEstimate, preparationEstimateConfiguration, type PreparationEstimateInput } from '@/lib/economic-engine/preparationEstimate';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
@@ -66,6 +67,7 @@ export function useEconomicB2B3(
   b3ConfigurationId: string | null,
   commercialQuantityQ: number,
   volumeCount: number | null = null,
+  estimate?: {input:PreparationEstimateInput;physicalQty:number},
 ) {
   const identityKey = JSON.stringify([productId, variantId, commercialPresentationId]);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
@@ -173,9 +175,15 @@ export function useEconomicB2B3(
     if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], b2: null, b3: null };
     const b2Configurations = configurations.filter((row) => row.block === 'B2').map(toConfiguration);
     const b3Configurations = configurations.filter((row) => row.block === 'B3').map(toConfiguration);
+    if(productId && estimate) b3Configurations.push(preparationEstimateConfiguration(productId,variantId));
 
     const resolve = (configurationId: string | null, block: 'B2' | 'B3') => {
       if (!configurationId) return null;
+      if(block==='B3' && configurationId===PREPARATION_ESTIMATE_ID && estimate && productId){
+        const configuration=preparationEstimateConfiguration(productId,variantId);
+        const components=buildPreparationEstimate(estimate.input,estimate.physicalQty,productId,variantId);
+        return {configuration,components,composition:composeEconomicResult({components})};
+      }
       const row = configurations.find((item) => item.id === configurationId && item.block === block);
       if (!row) return null;
 
@@ -245,7 +253,7 @@ export function useEconomicB2B3(
     b2ConfigurationId,
     b3ConfigurationId,
     commercialQuantityQ,
-    volumeCount, loadedKey, identityKey,
+    volumeCount, loadedKey, identityKey, estimate, productId, variantId,
   ]);
 
   return { loading: loading || (!!productId && loadedKey !== identityKey && !error), error, ...resolved };
