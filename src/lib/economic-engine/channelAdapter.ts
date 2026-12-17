@@ -1,6 +1,6 @@
 import type { EconomicComponent } from './domain';
 
-export type ChannelAdapterKey = 'shopee';
+export type ChannelAdapterKey = 'shopee' | 'mercado_livre';
 
 export type ChannelRuleWindow = {
   engineVersion: string;
