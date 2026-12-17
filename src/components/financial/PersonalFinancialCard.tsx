@@ -4,6 +4,7 @@ import { PersonalCardImport } from './PersonalCardImport';
 import { PersonalTransferReview } from './PersonalTransferReview';
 import { PersonalCompositeHistory } from './PersonalCompositeHistory';
 import { PersonalCatalogForm } from './PersonalCatalogForm';
+import { PersonalOpeningEdit } from './PersonalOpeningEdit';
 import { PersonalPeriodFlow } from './PersonalPeriodFlow';
 import { PersonalCashProjection } from './PersonalCashCharts';
 import { PersonalObligations } from './PersonalObligations';
@@ -104,6 +105,7 @@ export function PersonalFinancialCard({contextId,section='overview',onContextNam
           <span className="break-words">{a.name} ({a.type})</span>
         </span>
         <span className="font-semibold tabular-nums text-[#233953]">{money.format(a.balance)}</span>
+        {(a.type==='banco'||a.type==='caixa')&&<PersonalOpeningEdit key={selected+':'+a.id} contextId={selected} accountId={a.id} accountName={a.name} refreshing={loading} onChanged={()=>setPositionRevision(v=>v+1)}/>}
       </li>)}</ul>}
    </div>
   </section>}
