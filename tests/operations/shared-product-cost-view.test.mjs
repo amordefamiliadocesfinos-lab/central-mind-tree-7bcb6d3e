@@ -45,3 +45,14 @@ test('inventory opens the same identity-specific view without legacy stock valua
   for (const source of ['chocolate_sealed_stock','glucodry_sealed_stock','trufa_pack_sealed_stock','maltodextrina_sealed_stock','amendoim_sealed_stock','p2_four_sealed_stock']) assert.ok(stock.includes(source), source);
   assert.doesNotMatch(stock, /\.(insert|update|upsert|delete|rpc)\(/);
 });
+
+test('Shopee V2 and manufactured product view use the same B1 authority', () => {
+  const b1Hook = read('src/hooks/useEconomicB1.ts');
+  const shopee = read('src/components/financial/ShopeeEconomicMotor.tsx');
+  assert.match(b1Hook, /return resolveB1Evidence\(/);
+  assert.match(shopee, /useEconomicB1\(/);
+  assert.match(view, /const b1 = resolveB1Evidence\(/);
+  assert.match(view, /const calculatedCost = b1\.operationalCfu/);
+  assert.doesNotMatch(view, /materials \+ processCost \+ optionalCost/);
+  assert.match(view, /summary\.completeness === 'COMPLETE' && optionalCount === 0/);
+});
