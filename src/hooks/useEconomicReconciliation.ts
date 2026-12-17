@@ -2,11 +2,12 @@ import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useCallback, useState } from 'react';
 import {directOrderCash} from '@/lib/financial/economicCashEvidence';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
-import {logisticsEvidence,attributedFee,attributedOrderCost,type CostAttribution} from '@/lib/financial/commercialEvidence';
+import {attributedFee,attributedOrderCost,type CostAttribution} from '@/lib/financial/commercialEvidence';
 import { supabase } from '@/integrations/supabase/client';
 import { reconcileEconomicPrediction } from '@/lib/economic-engine/reconciliation';
 import { reconcileGeneralEconomicSnapshot, type ObservedEconomicBlock } from '@/lib/economic-engine/generalReconciliation';
 import type { GeneralEconomicSnapshot } from '@/lib/economic-engine/snapshot';
+import { readOrderLogisticsEvidence } from './useOrderLogisticsEvidence';
 import { ORDER_LOGISTICS_EXPENSE_MARKER } from '@/lib/financial/orderLogisticsExpense';
 
 export type EconomicPredictionSnapshotRecord = {
@@ -171,7 +172,8 @@ export function useEconomicReconciliation() {
       const directEntries=await readFinancialPages<any>((from,to)=>scopeBusinessQuery(db.from('financial_entries')
         .select('id,type,value,value_paid:value_paid::text,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status',{count:'exact'}))
         .eq('type','receber').eq('order_id',order.id).order('id').range(from,to));
-      const logisticsEntries=await readFinancialPages<any>((from,to)=>scopeBusinessQuery(db.from('financial_entries').select('id,value,value_paid,is_conciliated,payment_date,created_at',{count:'exact'})).eq('type','pagar').eq('order_id',order.id).ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%').eq('lifecycle_status','active').order('id').range(from,to));
+      const logisticsRead=await readOrderLogisticsEvidence(order.id);
+      const logisticsEntries=logisticsRead.entries;
 
       const attributionColumns='id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id)';
       const economicAttributions=await readFinancialPages<CostAttribution>((from,to)=>db.from('economic_financial_attributions').select(attributionColumns,{count:'exact'}).eq('order_id',order.id).order('id').range(from,to));
@@ -274,6 +276,7 @@ export function useEconomicReconciliation() {
         financialNetEvidence:null,
         economicAttributions: economicAttributions ?? [],
         logisticsEntries: logisticsEntries ?? [],
+        logisticsEvidence: logisticsRead.evidence,
         attributionComplete: financialAttributionComplete,
         conciliated: financialConciliated,
       };
@@ -281,8 +284,8 @@ export function useEconomicReconciliation() {
       const predictedEconomic = snapshot.result_snapshot?.economic as GeneralEconomicSnapshot | undefined;
       const observedEconomicBlocks: ObservedEconomicBlock[] = [];
 
-      const logistics=logisticsEvidence(logisticsEntries??[]);
-      if(logistics) observedEconomicBlocks.push({block:'B4',amount:logistics.cost,source:'financial_entries',sourceIds:logistics.ids,notes:['Obrigação logística registrada; pago: '+logistics.paid+'. Não comprova custo integral do pedido.']});
+      const logistics=logisticsRead.evidence;
+      if(logistics) observedEconomicBlocks.push({block:'B4',amount:logistics.cost,complete:false,source:'financial_entries',sourceIds:logistics.ids,notes:['Subtotal de obrigação logística FIN-F17; baixa registrada: '+(logistics.paid??'pendente')+'; movimentos conferidos: '+(logistics.movementTotal??'pendente')+'. Não comprova custo integral do pedido.',...(logistics.issue?[logistics.issue]:[])]});
       const fee=attributedFee(settlementLink,settlement,settlementOrderCount,order.channel_account_id,normalizedLinks.length>1);
       if(fee!==null) observedEconomicBlocks.push({block:'B5',amount:fee,source:'marketplace_settlement',sourceIds:[settlementLink.id],notes:['Taxa registrada atribuível ao pedido e conta comercial; não comprova extrato bancário.']});
       const financial=attributedOrderCost(allAttributions,logisticsSourceIds,order.id,'B6');
