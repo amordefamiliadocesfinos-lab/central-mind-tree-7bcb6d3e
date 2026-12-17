@@ -99,6 +99,7 @@ import { expandCommercialOrderItem, getDefaultCommercialUnitPrice, getOrderItemL
 import { duplicateCommercialSaleLine, selectCommercialSaleLineVariant } from '@/lib/orders/commercialSaleDraft';
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealedP100';
+import { isManualMercadoLivreSale, validateMercadoLivreIdentity, MERCADO_LIVRE_PLATFORM_ID, type MercadoLivreAccount } from '@/lib/orders/manualMercadoLivre';
 
 const VALID_TABS: OperationsTab[] = ['overview', 'orders', 'purchases', 'separation', 'products', 'inventory', 'production', 'mrp', 'calendar'];
 
@@ -176,7 +177,7 @@ export default function Operacoes() {
       setNewSale({
         customer_name: contactName,
         contact_id: contactId,
-        channel: 'direto',
+        channel: isManualMercadoLivreSale({ customer_name: contactName, contact_id: contactId }) ? 'mercado_livre' : 'direto',
         order_type: 'production',
         due_date: '',
         financial_due_date: new Date().toISOString().slice(0, 10),
@@ -184,6 +185,8 @@ export default function Operacoes() {
         payment_method: '',
         financial_account_id: '',
         marketplace_account: '',
+      channel_account_id: '',
+      order_number: '',
         discount_amount: 0,
         shipping_amount: 0,
         discount_text: '',
@@ -352,6 +355,8 @@ export default function Operacoes() {
     payment_method: '',
     financial_account_id: '',
     marketplace_account: '',
+      channel_account_id: '',
+      order_number: '',
     discount_amount: 0,
     shipping_amount: 0,
     discount_text: '',
@@ -376,6 +381,23 @@ export default function Operacoes() {
     unit: string | null;
   }>>([]);
   const [financialAccounts, setFinancialAccounts] = useState<CommercialAccount[]>([]);
+  const [mercadoLivreAccounts, setMercadoLivreAccounts] = useState<MercadoLivreAccount[]>([]);
+  const [mercadoLivreLoading, setMercadoLivreLoading] = useState(false);
+  const isMercadoLivre = isManualMercadoLivreSale(newSale);
+  useEffect(() => {
+    if (!showSaleDialog) return;
+    let active = true;
+    setMercadoLivreLoading(true);
+    setMercadoLivreAccounts([]);
+    supabase.from('channel_accounts').select('id,name,platform_id,is_active')
+      .eq('platform_id', MERCADO_LIVRE_PLATFORM_ID).eq('is_active', true).order('name')
+      .then(({data,error}) => {
+        if (!active) return;
+        setMercadoLivreAccounts(error ? [] : (data ?? []));
+        setMercadoLivreLoading(false);
+      });
+    return () => { active = false; };
+  }, [showSaleDialog]);
   const [glucodrySealedSacks, setGlucodrySealedSacks] = useState<number | null>(null);
   const [chocolateSealedSacks, setChocolateSealedSacks] = useState<Record<string,number> | null>(null);
   const [amendoimSealedSacks, setAmendoimSealedSacks] = useState<number | null>(null);
@@ -527,6 +549,11 @@ export default function Operacoes() {
   };
 
   const handleCreateOrder = async () => {
+    let mercadoLivreIdentity: ReturnType<typeof validateMercadoLivreIdentity> | undefined;
+    if (isMercadoLivre) {
+      try { mercadoLivreIdentity = validateMercadoLivreIdentity(newSale, mercadoLivreAccounts); }
+      catch (error) { toast.error(error instanceof Error ? error.message : 'Confira a loja e o número da venda Mercado Livre.'); return; }
+    }
     if ((newSale.payment_status === 'pago' || newSale.financial_account_id) && !commercialCashAccounts(financialAccounts).some(a => a.id === newSale.financial_account_id)) {
       toast.error('Selecione uma conta bancária ou caixa válida para o recebimento.');
       return;
@@ -570,7 +597,7 @@ export default function Operacoes() {
       return expandCommercialOrderItem(product, variant, item.commercial_quantity || 0, price!.number, item.commercial_presentation, undefined, { products: rawProducts, variants: saleVariants });
     });
     const result = await createOrder(
-      { ...saleData, contact_id: newSale.contact_id || undefined },
+      { ...saleData, ...(mercadoLivreIdentity ?? {}), contact_id: newSale.contact_id || undefined },
       mappedItems as Partial<OrderItem>[]
     );
     if (!result) return;
@@ -622,6 +649,8 @@ export default function Operacoes() {
       payment_method: '',
       financial_account_id: '',
       marketplace_account: '',
+      channel_account_id: '',
+      order_number: '',
       discount_amount: 0,
       shipping_amount: 0,
       discount_text: '',
@@ -888,6 +917,7 @@ export default function Operacoes() {
                             ...newSale, 
                             customer_name: contact.name,
                             contact_id: contact.id,
+                            ...(isManualMercadoLivreSale({ customer_name: contact.name, contact_id: contact.id }) ? { channel: 'mercado_livre' } : {}),
                           });
                         } else {
                           setNewSale({ 
@@ -919,7 +949,7 @@ export default function Operacoes() {
                     <Label>Canal</Label>
                     <Select
                       value={newSale.channel}
-                      onValueChange={(v) => setNewSale({ ...newSale, channel: v })}
+                      onValueChange={(v) => setNewSale({ ...newSale, channel: v, marketplace_account: '', channel_account_id: '', order_number: '' })}
                     >
                       <SelectTrigger className="h-12">
                         <SelectValue />
@@ -1008,7 +1038,25 @@ export default function Operacoes() {
                     </div>
                   </div>
 
-                  {(newSale.channel === 'marketplace' || newSale.payment_method === 'marketplace') && <div>
+                  {isMercadoLivre && <div className="grid gap-3 rounded-md border p-3">
+                    <div>
+                      <Label>Loja Mercado Livre (obrigatória)</Label>
+                      <Select value={newSale.channel_account_id} onValueChange={id => {
+                        const account = mercadoLivreAccounts.find(a => a.id === id);
+                        setNewSale(current => ({ ...current, channel: 'mercado_livre', channel_account_id: id, marketplace_account: account?.name ?? '' }));
+                      }}>
+                        <SelectTrigger className="h-12"><SelectValue placeholder={mercadoLivreLoading ? 'Carregando lojas...' : 'Selecione a loja'} /></SelectTrigger>
+                        <SelectContent>{mercadoLivreAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name}</SelectItem>)}</SelectContent>
+                      </Select>
+                      {!mercadoLivreLoading && !mercadoLivreAccounts.length && <p className="text-xs text-destructive">Não foi possível carregar lojas ativas. Reabra o formulário para tentar novamente.</p>}
+                    </div>
+                    <div>
+                      <Label>Número original da venda Mercado Livre (obrigatório)</Label>
+                      <Input className="h-12" inputMode="numeric" value={newSale.order_number} onChange={e => setNewSale(current => ({ ...current, order_number: e.target.value }))} placeholder="Número da venda no marketplace" />
+                      <p className="text-xs text-muted-foreground">Não use o número interno PED. O Core continua gerando o identificador interno.</p>
+                    </div>
+                  </div>}
+                  {!isMercadoLivre && (newSale.channel === 'marketplace' || newSale.payment_method === 'marketplace') && <div>
                     <Label>Conta do Marketplace</Label>
                     <Input className="h-12" value={newSale.marketplace_account}
                       onChange={e => setNewSale({ ...newSale, marketplace_account: e.target.value })}
@@ -1295,7 +1343,7 @@ export default function Operacoes() {
                 </div>
                 </div>
                 <div className="shrink-0 border-t bg-background px-4 py-3 pb-safe-bottom sm:px-6">
-                  <Button onClick={handleCreateOrder} disabled={Boolean(missingSaleVariantProduct)} className="w-full h-12 text-base">
+                  <Button onClick={handleCreateOrder} disabled={Boolean(missingSaleVariantProduct) || (isMercadoLivre && (mercadoLivreLoading || !newSale.channel_account_id || !/^\d{10,25}$/.test(newSale.order_number.trim().replace(/^#\s*/, ''))))} className="w-full h-12 text-base">
                     Criar Pedido
                   </Button>
                 </div>
