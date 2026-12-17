@@ -5,6 +5,8 @@ on:
       - 'src/hooks/useEconomic*.ts'
       - 'src/components/operations/SeparationEconomicPreview.tsx'
       - 'src/components/operations/PreparationObservationPanel.tsx'
+      - 'src/components/operations/PreparationEstimateInputs.tsx'
+      - 'src/components/financial/ShopeeEconomicMotor.tsx'
       - 'src/components/operations/OrderSeparationBoard.tsx'
       - 'src/lib/economic-engine/**'
       - 'src/lib/financial/industrialEvidence*'
@@ -52,5 +54,9 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-preparation" src/lib/economic-engine/preparationEvidence.test.ts
           node "$RUNNER_TEMP/ope-preparation/economic-engine/preparationEvidence.test.js"
+      - name: Verify partial estimated preparation and structural overlap
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-estimate" src/lib/economic-engine/preparationEstimate.test.ts
+          node "$RUNNER_TEMP/ope-estimate/preparationEstimate.test.js"
       - name: Build application including changed economic consumers
         run: npm run build
