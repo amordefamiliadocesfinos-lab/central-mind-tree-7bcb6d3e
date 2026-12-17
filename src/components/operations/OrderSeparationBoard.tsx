@@ -16,6 +16,7 @@ import { ORDER_DOCUMENT_TYPE_LABELS, SUPPORTED_ORDER_DOCUMENT_MIME_TYPES } from 
 import { getOrderOperationalOrigin, getOrderPaymentPresentation } from './orderPresentation';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { SeparationEconomicPreview } from './SeparationEconomicPreview';
+import { PreparationMetricsPanel } from './PreparationMetricsPanel';
 import type { Order } from '@/hooks/useOrders';
 import { presentShopeeLogistics } from '@/lib/orders/shopeeLogisticsPresentation.mjs';
 import type { ShopeeLogisticsSelection } from '@/lib/orders/shopeeLogisticsPresentation.mjs';
@@ -84,6 +85,7 @@ interface Props {
 }
 
 export function OrderSeparationBoard({ orders, showEconomicEvidence = false, shopeeLogisticsSelection = null, separationByOrderId, documentsByOrderId, onPrint, onPrintCombined, onFinalize, onSetDestination, onAttachDocument }: Props) {
+  const [metricsOpen,setMetricsOpen] = useState(false);
   const [economicOrderId, setEconomicOrderId] = useState<string | null>(null);
   const economicOrder = orders.find(order=>order.id===economicOrderId);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
@@ -177,6 +179,7 @@ export function OrderSeparationBoard({ orders, showEconomicEvidence = false, sho
       {availableLogisticsModes.length > 0 && <div className="min-w-44 flex-1"><Label className="text-xs">Modalidade logística</Label><Select value={logisticsModeFilter} onValueChange={setLogisticsModeFilter}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todas</SelectItem>{availableLogisticsModes.map(mode => <SelectItem key={mode} value={mode}>{mode}</SelectItem>)}</SelectContent></Select></div>}
       {hasFilters && <Button variant="ghost" size="sm" onClick={() => { setChannelFilter('all'); setDestinationFilter('all'); setStatusFilter('all'); setLogisticsModeFilter('all'); }}>Limpar filtros</Button>}
     </div>
+    {showEconomicEvidence&&<div><Button type="button" variant="outline" size="sm" onClick={()=>setMetricsOpen(v=>!v)}>{metricsOpen?"Ocultar":"Consultar"} métricas da preparação</Button>{metricsOpen&&<PreparationMetricsPanel orders={filteredOrders.map(o=>({id:o.id,channel:o.channel}))}/>}</div>}
     <div className="grid gap-2.5 xl:grid-cols-3">
       {COLUMNS.map(column => {
         const columnOrders = filteredOrders.filter(order => (separationByOrderId.get(order.id)?.separation_status ?? 'todo') === column.status);
