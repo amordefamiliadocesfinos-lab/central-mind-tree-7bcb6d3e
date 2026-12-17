@@ -127,13 +127,13 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
    {empty?<div className="flex min-h-28 items-center rounded-xl border border-dashed border-[#cbdcf1] bg-white p-4 text-sm text-[#60748e]">Sem movimentações com valor neste recorte. Ajuste conta, tipo, categorias ou período.</div>:
     <div className={`grid gap-3 ${display==='both'?'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]':'grid-cols-1'}`}>
      {(display==='both'||display==='bar')&&<div className="min-w-0 rounded-xl border border-[#e0e9f5] bg-white p-2.5">
-      <h4 className="mb-1 text-xs font-semibold text-[#294969]">{barTitle}</h4>
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-2"><h4 className="text-xs font-semibold text-[#294969]">{barTitle}</h4><div className="flex gap-3 text-[10px] text-[#60748e]">{type!=='pagar'&&<span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500"/>Entradas</span>}{type!=='receber'&&<span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-500"/>Saídas</span>}</div></div>
       <div role="img" aria-label={`Gráfico de barras de ${summary.distinctCategories} categorias. ${summary.movementCount} movimentos; entradas ${formatCurrency(summary.entradas)}; saídas ${formatCurrency(summary.saidas)}`} className="h-[188px] w-full">
        <ResponsiveContainer width="100%" height="100%">
         <BarChart data={summary.categories} layout="vertical" margin={{top:2,right:12,bottom:2,left:0}} barGap={2}>
          <CartesianGrid horizontal={false} stroke="#ecf1f9"/>
          <XAxis type="number" tick={{fontSize:10,fill:'#61758d'}} tickFormatter={compact} axisLine={false} tickLine={false}/>
-         <YAxis type="category" dataKey="name" width={110} tick={{fontSize:10,fill:'#4a607e'}} tickFormatter={v=>String(v).length>19?String(v).slice(0,18)+'…':String(v)} axisLine={false} tickLine={false}/>
+         <YAxis type="category" dataKey="name" interval={0} width={display==='both'?116:176} tick={{fontSize:10,fill:'#4a607e'}} tickFormatter={v=>{const name=String(v),limit=display==='both'?13:23;return name.length>limit?name.slice(0,limit-1)+'…':name;}} axisLine={false} tickLine={false}/>
          <Tooltip formatter={(value,name)=>[formatCurrency(Number(value)),name==='entradas'?'Entradas':'Saídas']} labelFormatter={label=>String(label)}/>
          {type!=='pagar'&&<Bar dataKey="entradas" fill="#10b981" radius={[0,4,4,0]} maxBarSize={18}/>}
          {type!=='receber'&&<Bar dataKey="saidas" fill="#ef5454" radius={[0,4,4,0]} maxBarSize={18}/>}
@@ -143,8 +143,8 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
      </div>}
      {(display==='both'||display==='pie')&&<div className="min-w-0 rounded-xl border border-[#e0e9f5] bg-white p-2.5">
       <h4 className="text-xs font-semibold text-[#294969]">Composição por categoria</h4>
-      <div className="grid grid-cols-[minmax(120px,1fr)_minmax(130px,1fr)] items-center gap-1">
-       <div className="h-[180px] min-w-0" role="img" aria-label={`Gráfico de rosca: ${legendLabel}; ${summary.distinctCategories} categorias, total de ${formatCurrency(summary.total)}`}>
+      <div className={display==='pie'?'grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]':'grid grid-cols-[minmax(120px,1fr)_minmax(130px,1fr)] items-center gap-1'}>
+       <div className={display==='pie'?'mx-auto h-[190px] w-full max-w-[360px] min-w-0':'h-[180px] min-w-0'} role="img" aria-label={`Gráfico de rosca: ${legendLabel}; ${summary.distinctCategories} categorias, total de ${formatCurrency(summary.total)}`}>
         <ResponsiveContainer width="100%" height="100%">
          <PieChart>
           <Pie data={summary.categories.filter(c=>c.total>0)} dataKey="total" nameKey="name" innerRadius="48%" outerRadius="78%" paddingAngle={2} stroke="none">
@@ -154,7 +154,7 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
          </PieChart>
         </ResponsiveContainer>
        </div>
-       <div className="min-w-0 space-y-1 text-[10px] text-[#516b86]" aria-label="Legenda por categoria">
+       <div className={display==='pie'?'grid min-w-0 grid-cols-1 gap-x-4 gap-y-2 text-[11px] text-[#516b86] sm:grid-cols-2':'min-w-0 space-y-1 text-[10px] text-[#516b86]'} aria-label="Legenda por categoria">
         {summary.categories.filter(c=>c.total>0).map((c,i)=><div key={c.id} className="flex items-start gap-1.5"><span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{background:palette[i%palette.length]}}/><span className="min-w-0 break-words">{c.name} <strong className="whitespace-nowrap">{(c.total/summary.total*100).toFixed(1)}%</strong></span></div>)}
        </div>
       </div>
