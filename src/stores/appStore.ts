@@ -17,6 +17,7 @@ export const ORDER_STATUS = {
 export const ORDER_CHANNELS = {
   direto: 'Venda Direta',
   marketplace: 'Marketplace',
+  mercado_livre: 'Mercado Livre',
   ecommerce: 'E-commerce',
   social: 'Redes Sociais',
 } as const;
