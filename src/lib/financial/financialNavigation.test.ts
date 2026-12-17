@@ -168,3 +168,14 @@ test('FIN-UX14.2 compact analytics is second block below bank KPIs and uses offi
  assert.ok(page.includes('startDate={filters.startDate} endDate={filters.endDate}'));
  assert.ok(!chart.includes('insert(')&&!chart.includes('update(')&&!chart.includes('delete('));
 });
+
+// FIN-UX14.2 visual UAT from owner's 17/12 screenshots: no wasted space on single rosca.
+test('FIN-UX14.2 solo rosca spreads legend across panel and bar labels adapt to display width',()=>{
+ const view=readFileSync('src/components/financial/BankMovementAnalytics.tsx','utf8');
+ assert.ok(view.includes("display==='pie'?'grid grid-cols-1 items-center gap-2 sm:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]'"));
+ assert.ok(view.includes("display==='pie'?'grid min-w-0 grid-cols-1 gap-x-4 gap-y-2 text-[11px] text-[#516b86] sm:grid-cols-2'"));
+ assert.ok(view.includes("width={display==='both'?116:176}"));
+ assert.ok(view.includes("limit=display==='both'?13:23"));
+ assert.ok(view.includes('Entradas</span>')&&view.includes('Saídas</span>'));
+ assert.ok(view.includes("display==='both'?'lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]':'grid-cols-1'"));
+});
