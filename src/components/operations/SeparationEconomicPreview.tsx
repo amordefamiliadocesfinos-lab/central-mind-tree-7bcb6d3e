@@ -7,14 +7,17 @@ import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { Input } from '@/components/ui/input';
 import { formatCurrency } from '@/lib/utils';
 import { PreparationObservationPanel } from './PreparationObservationPanel';
+import { PreparationEstimateInputs } from './PreparationEstimateInputs';
+import { PREPARATION_ESTIMATE_ID, EMPTY_PREPARATION_ESTIMATE } from '@/lib/economic-engine/preparationEstimate';
 
 type Ready = Extract<ReturnType<typeof separationEconomicScope>,{ready:true}>;
 function Scenario({scope,order}: {scope:Ready;order:Order}) {
   const [b2,setB2]=useState('');
   const [b3,setB3]=useState('');
   const [volume,setVolume]=useState('');
+  const [estimate,setEstimate]=useState({...EMPTY_PREPARATION_ESTIMATE});
   const volumes=volume.trim() && Number.isSafeInteger(Number(volume)) && Number(volume)>0 ? Number(volume) : null;
-  const data=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,b2||null,b3||null,scope.commercialQuantity,volumes);
+  const data=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,b2||null,b3||null,scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity});
   if(data.loading) return <p className="text-xs text-muted-foreground">Consultando configurações existentes…</p>;
   if(data.error) return <p role="alert" className="text-sm text-destructive">{data.error}</p>;
   return <div className="space-y-3 text-sm">
@@ -32,6 +35,7 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
         {data.b3Configurations.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
     </label>
+    {b3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} />}
     <label className="block">Volumes simulados (opcional)
       <Input type="number" min={1} step={1} value={volume} onChange={e=>setVolume(e.target.value)} placeholder="Não informado" />
     </label>
