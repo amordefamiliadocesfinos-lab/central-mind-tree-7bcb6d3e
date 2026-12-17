@@ -5,6 +5,7 @@ import { refreshCrmLiveContext } from '@/lib/crm/liveContext';
 import { confirmedUnifiedReceipt } from '@/lib/financial/paymentReadback';
 import { executeExternalCrmFact } from '@/lib/crm/externalFactExecutor';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
+import { isManualMercadoLivreSale, validateMercadoLivreIdentity, MERCADO_LIVRE_PLATFORM_ID } from '@/lib/orders/manualMercadoLivre';
 
 export type SalePaymentStatus = 'pendente' | 'pago' | 'parcial';
 
@@ -113,6 +114,19 @@ async function emitCrmSaleFacts(order: UnifiedSaleInput, result: UnifiedSaleResu
 export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedSaleItem[], conversationId?:string|null, reconcileOrderResultId?: string | null) {
   const validItems = items.filter(item => item.product_id && item.quantity > 0);
   if (!validItems.length) throw new Error('Adicione ao menos um produto à venda.');
+  // Shared frontend guard: even an ML universal contact submitted as ecommerce/direto
+  // must resolve a live commercial account, never an inferred shop.
+  if (isManualMercadoLivreSale(order)) {
+    const { data: accounts, error: accountError } = await supabase.from('channel_accounts')
+      .select('id,name,platform_id,is_active').eq('platform_id', MERCADO_LIVRE_PLATFORM_ID).eq('is_active', true);
+    if (accountError) throw new Error('Não foi possível conferir as lojas Mercado Livre.');
+    const identity = validateMercadoLivreIdentity(order, accounts ?? []);
+    const { data: duplicate, error: duplicateError } = await supabase.from('orders').select('id')
+      .eq('channel_account_id', identity.channel_account_id).eq('order_number', identity.order_number).is('deleted_at', null).limit(1);
+    if (duplicateError) throw new Error('Não foi possível conferir duplicidade da venda Mercado Livre.');
+    if (duplicate?.length) throw new Error('Venda Mercado Livre já cadastrada nesta loja.');
+    order = { ...order, ...identity };
+  }
   await Promise.all(validItems.map(item => resolvePhysicalIdentity(item.product_id, item.variant_id)));
 
   const { data, error } = await (supabase.rpc as any)('create_unified_sale', {
