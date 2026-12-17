@@ -6,6 +6,7 @@ import { separationEconomicScope } from '@/lib/economic-engine/separationScope';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { Input } from '@/components/ui/input';
 import { formatCurrency } from '@/lib/utils';
+import { OrderLogisticsEconomicPreview } from './OrderLogisticsEconomicPreview';
 import { PreparationObservationPanel } from './PreparationObservationPanel';
 import { PreparationEstimateInputs } from './PreparationEstimateInputs';
 import { PREPARATION_ESTIMATE_ID, EMPTY_PREPARATION_ESTIMATE } from '@/lib/economic-engine/preparationEstimate';
@@ -35,7 +36,7 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
         {data.b3Configurations.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
     </label>
-    {b3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} />}
+    {b3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} resources={data.preparationResources} />}
     <label className="block">Volumes simulados (opcional)
       <Input type="number" min={1} step={1} value={volume} onChange={e=>setVolume(e.target.value)} placeholder="Não informado" />
     </label>
@@ -60,6 +61,7 @@ export function SeparationEconomicPreview({order,separation}:{order:Order;separa
     <p className="text-xs text-muted-foreground">Finalização operacional não comprova embalagem, volumes ou horas efetivamente usados. Custo realizado permanece pendente.</p>
     {groups.map(g=><div key={g.key} className="border-b pb-1 text-sm"><strong>{g.productName}</strong> · {g.commercialSummary??'Apresentação não confirmada'}{g.composition?' · '+g.composition:''}</div>)}
     <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'} />
+    <OrderLogisticsEconomicPreview key={'b4:'+order.id} order={order}/>
     {scope.ready?<Scenario key={JSON.stringify(scope)} scope={scope} order={order}/>:<p className="text-sm text-muted-foreground">{scope.reason}</p>}
   </div>;
 }
