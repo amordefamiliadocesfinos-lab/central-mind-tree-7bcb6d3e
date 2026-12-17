@@ -385,7 +385,7 @@ function BusinessFinanceiro() {
 
           <TabsContent value="contas" className="space-y-4">
             <div className="rounded-[22px] border border-[#dce6f4] bg-[#f8fbff] p-4 sm:p-5">
-              <BankAccountsManagement inline onImport={() => setImporterOpen(true)} onIntegrity={() => setIntegrityOpen(true)} onMovements={() => document.getElementById('finux14-existing-operations')?.scrollIntoView({behavior:'smooth',block:'start'})}/>
+              <BankAccountsManagement inline startDate={filters.startDate} endDate={filters.endDate} onImport={() => setImporterOpen(true)} onIntegrity={() => setIntegrityOpen(true)} onMovements={() => document.getElementById('finux14-existing-operations')?.scrollIntoView({behavior:'smooth',block:'start'})}/>
             </div>
             <section id="finux14-existing-operations" className="scroll-mt-8 rounded-[22px] border border-[#dce6f4] bg-white p-3 sm:p-4" aria-label="Movimentações e operações financeiras existentes">
               <h2 className="mb-2 text-base font-semibold text-[#233953]">Movimentações e operações de contas</h2>
