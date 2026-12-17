@@ -221,7 +221,7 @@ export function FinancialIllustratedOverview({
         </button>
         <button type="button" className="finux05-kpi finux05-kpi-green finux14-kpi-clickable" onClick={() => onEntries('receber')} aria-label="Consultar lançamentos a receber">
           <span className="finux05-kpi-icon"><ArrowUpRight size={21} /></span>
-          <span className="finux05-kpi-label">A receber · diferença nominal</span>
+          <span className="finux05-kpi-label">A receber · principal restante</span>
           <strong>{canShow ? money(summary.abertoEntradas) : '—'}</strong>
           <span className="finux14-kpi-cta">Consultar recebíveis <ArrowRight size={13}/></span>
         </button>
