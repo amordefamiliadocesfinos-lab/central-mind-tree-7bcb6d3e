@@ -118,13 +118,23 @@ export async function createUnifiedSale(order: UnifiedSaleInput, items: UnifiedS
   // must resolve a live commercial account, never an inferred shop.
   if (isManualMercadoLivreSale(order)) {
     const { data: accounts, error: accountError } = await supabase.from('channel_accounts')
-      .select('id,name,platform_id,is_active').eq('platform_id', MERCADO_LIVRE_PLATFORM_ID).eq('is_active', true);
+      .select('id,name,platform_id,is_active,external_identifier').eq('platform_id', MERCADO_LIVRE_PLATFORM_ID).eq('is_active', true);
     if (accountError) throw new Error('Não foi possível conferir as lojas Mercado Livre.');
     const identity = validateMercadoLivreIdentity(order, accounts ?? []);
-    const { data: duplicate, error: duplicateError } = await supabase.from('orders').select('id')
-      .eq('channel_account_id', identity.channel_account_id).eq('order_number', identity.order_number).is('deleted_at', null).limit(1);
+    const pdf = order.operational_destination_details?.mercado_livre_pdf as {shipment_id?:string}|undefined;
+    const keys = [
+      `order_number.eq.${identity.order_number}`,
+      `marketplace_metadata->fin_op_marketplace_v1->>sale_report_order_id.eq.${identity.order_number}`,
+      `marketplace_metadata->fin_op_marketplace_v1->>mp_report_order_id.eq.${identity.order_number}`,
+    ];
+    if (pdf?.shipment_id && /^\d{9,15}$/.test(pdf.shipment_id)) keys.push(
+      `marketplace_metadata->fin_op_marketplace_v1->>shipment_id.eq.${pdf.shipment_id}`,
+      `operational_destination_details->mercado_livre_pdf->>shipment_id.eq.${pdf.shipment_id}`,
+    );
+    const { data: duplicate, error: duplicateError } = await supabase.from('orders').select('id,sale_request_key')
+      .is('deleted_at', null).or(keys.join(',')).limit(10);
     if (duplicateError) throw new Error('Não foi possível conferir duplicidade da venda Mercado Livre.');
-    if (duplicate?.length) throw new Error('Venda Mercado Livre já cadastrada nesta loja.');
+    if (duplicate?.some(existing => !order.sale_request_key || existing.sale_request_key !== order.sale_request_key)) throw new Error('Venda ou envio já associado a outro pedido. Confira a identidade antes de criar.');
     order = { ...order, ...identity };
   }
   await Promise.all(validItems.map(item => resolvePhysicalIdentity(item.product_id, item.variant_id)));
