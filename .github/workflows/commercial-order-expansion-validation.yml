@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths:
       - 'src/lib/orders/commercialOrderItem.ts'
+      - 'src/lib/orders/mercadoLivrePdf.ts'
+      - 'src/lib/orders/mercadoLivrePdf.test.ts'
+      - 'src/lib/orders/manualMercadoLivre.ts'
+      - 'src/lib/unifiedSales.ts'
       - 'src/lib/orders/commercialOrderItem.test.ts'
       - 'src/lib/orders/commercialSaleDraft.ts'
       - 'src/lib/orders/commercialSaleDraft.test.ts'
@@ -43,3 +47,8 @@ jobs:
         run: |
           npx esbuild src/lib/orders/separationDisplay.test.ts --bundle --platform=node --format=esm --alias:@=./src --outfile=/tmp/separation-display-tests.mjs
           node --test /tmp/separation-display-tests.mjs
+
+      - name: Mercado Livre PDF reader and identity tests
+        run: |
+          npx esbuild src/lib/orders/mercadoLivrePdf.test.ts --bundle --platform=node --format=esm --alias:@=./src --external:pdfjs-dist --outfile=/tmp/mercado-livre-pdf-tests.mjs
+          node --test /tmp/mercado-livre-pdf-tests.mjs
