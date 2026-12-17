@@ -8,12 +8,13 @@ import {supabase} from '@/integrations/supabase/client';
 import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {bankMovementAnalysis,type BankMovementRow,type BankMovementType} from '@/lib/financial/bankMovementAnalysis';
+import {recordedBankBalances,type RecordedBankBalance} from '@/lib/financial/recordedBankBalances';
 import {formatCurrency} from '@/lib/utils';
 
 const palette=['#1a73e8','#0fb98f','#f59e0b','#8b5cf6','#e85a58','#18a5b9'];
 const compact=(value:number)=>new Intl.NumberFormat('pt-BR',{notation:'compact',maximumFractionDigits:1}).format(value);
 type Props={
- accounts:readonly {id:string;name:string}[];
+ accounts:readonly RecordedBankBalance[];
  selectedAccountId:string;
  onSelectAccount:(accountId:string)=>void;
  startDate?:Date;
@@ -71,6 +72,8 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
   }
  },[rows,accounts,selectedAccountId,type,categories]);
  const summary=model.summary;
+ const balances=useMemo(()=>recordedBankBalances(accounts,selectedAccountId==='all'||accounts.some(a=>a.id===selectedAccountId)?selectedAccountId:'all'),[accounts,selectedAccountId]);
+ useEffect(()=>{if(selectedAccountId!=='all'&&!accounts.some(a=>a.id===selectedAccountId))onSelectAccount('all');},[accounts,selectedAccountId,onSelectAccount]);
  const selectedAccount=selectedAccountId==='all'?'Todas as contas':accounts.find(a=>a.id===selectedAccountId)?.name??'Conta não localizada';
  const rowClass='flex min-w-0 flex-col gap-1 text-[11px] font-medium text-[#526a85]';
  const selectClass='h-8 max-w-full rounded-lg border border-[#cdddf0] bg-white px-2 text-xs font-medium text-[#254467] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1a73e8]';
@@ -78,6 +81,38 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
  const legendLabel=type==='all'?'Entradas + saídas (montante bruto)':type==='receber'?'Entradas realizadas':'Saídas realizadas';
  const empty=!summary||summary.total===0;
  return <section id="finux14-2-analytics" aria-label="Gráficos bancários interativos" className="scroll-mt-6 space-y-2.5 rounded-2xl border border-[#cddff6] bg-gradient-to-br from-white to-[#f4f9ff] p-3 shadow-[0_8px_24px_-22px_rgba(26,115,232,.45)] sm:p-4">
+  <div id="finux14-3-balance-first" className="space-y-2.5 rounded-xl border border-[#c8dcf5] bg-white p-3" aria-label="Resultado atual registrado nas contas">
+   <div className="flex flex-wrap items-center justify-between gap-1.5">
+    <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#174ea6]"><BarChart3 className="h-4 w-4"/>Saldo atual registrado</h3>
+    <span className="text-[10px] font-medium text-[#637993]">Posição no Painel · não é saldo bancário conciliado</span>
+   </div>
+   <div className="grid gap-2.5 lg:grid-cols-[minmax(0,.72fr)_minmax(0,1.28fr)]">
+    <div className="flex min-w-0 flex-col justify-center rounded-xl bg-gradient-to-r from-[#e8f2ff] to-[#f4f9ff] px-3 py-2.5">
+     <span className="text-[11px] font-medium text-[#45688d]">{selectedAccountId==='all'?'Saldo registrado nas contas':'Saldo registrado na conta'}</span>
+     <strong className="mt-0.5 break-words text-2xl font-extrabold tracking-tight text-[#153d79] tabular-nums">{balances.displayedTotal===null?'Não informado':formatCurrency(balances.displayedTotal)}</strong>
+     <span className="mt-1 text-[11px] text-[#526f91]">{selectedAccountId==='all'?String(balances.displayedKnown)+' de '+String(balances.selected.length)+' conta(s) com posição registrada':balances.scopeLabel}</span>
+     {balances.displayedMissing>0&&<span className="mt-1 text-[10px] font-semibold text-amber-800">{balances.displayedKnown>0?'Soma parcial: ':'Total indisponível: '}{balances.displayedMissing} conta(s) sem saldo registrado.</span>}
+     <span className="mt-1 text-[10px] text-[#607b9b]">Inclui negativos. Não representa dinheiro confirmado ou disponível para gastar.</span>
+    </div>
+    <div className="min-w-0 rounded-xl border border-[#e1eaf6] bg-[#fbfdff] px-3 py-2" aria-label="Barras dos saldos atuais por conta">
+     <h4 className="mb-1 text-[11px] font-semibold text-[#365c86]">Saldo registrado por conta · selecione para analisar</h4>
+     <div className="max-h-[144px] space-y-1 overflow-y-auto pr-1" role="group" aria-label="Selecionar conta pelo gráfico de saldos">
+      {balances.balances.map(a=><button type="button" key={a.id} title={a.name+' — '+(a.amount===null?'Não informado':formatCurrency(a.amount))} aria-label={'Analisar '+a.name+': saldo registrado '+(a.amount===null?'não informado':formatCurrency(a.amount))} aria-pressed={selectedAccountId===a.id} onClick={()=>onSelectAccount(a.id)} className={'grid w-full grid-cols-[minmax(70px,130px)_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1a73e8] '+(selectedAccountId===a.id?'bg-[#e5f0ff] ring-1 ring-[#a3c8fc]':'hover:bg-[#edf5ff]')}>
+       <span className="truncate text-[10px] font-semibold text-[#426080]">{a.name}</span>
+       <span className="h-2 overflow-hidden rounded-full bg-[#e7eef9]">
+        <span className={'block h-full rounded-full '+(a.amount===null?'bg-transparent':a.amount<0?'bg-[#dc765b]':'bg-[#287bd8]')} style={{width:a.amount===null||balances.maxMagnitude===0?'0%':String(Math.abs(a.amount)/balances.maxMagnitude*100)+'%'}}/>
+       </span>
+       <span className="min-w-[70px] text-right text-[10px] font-bold tabular-nums text-[#304f75]">{a.amount===null?'Sem dado':formatCurrency(a.amount)}</span>
+      </button>)}
+      {balances.balances.length===0&&<p className="text-xs text-[#617995]">Nenhuma conta bancária autorizada nesta consulta.</p>}
+     </div>
+    </div>
+   </div>
+   <div className="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filtrar gráficos pelas contas e seus saldos">
+    <button type="button" aria-pressed={selectedAccountId==='all'} onClick={()=>onSelectAccount('all')} className={'shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1a73e8] '+(selectedAccountId==='all'?'border-[#1a73e8] bg-[#1a73e8] text-white':'border-[#cbdcf3] bg-white text-[#3b5d85] hover:bg-[#edf5ff]')}>Todas · {balances.allTotal===null?'Sem dado':formatCurrency(balances.allTotal)}{balances.missing>0?'*':''}</button>
+    {balances.balances.map(a=><button type="button" key={a.id} title={a.name} aria-pressed={selectedAccountId===a.id} onClick={()=>onSelectAccount(a.id)} className={'shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1a73e8] '+(selectedAccountId===a.id?'border-[#1a73e8] bg-[#1a73e8] text-white':'border-[#cbdcf3] bg-white text-[#3b5d85] hover:bg-[#edf5ff]')}>{a.name} · {a.amount===null?'Sem dado':formatCurrency(a.amount)}</button>)}
+   </div>
+  </div>
   <div className="flex flex-wrap items-center justify-between gap-2">
    <div>
     <h3 className="flex items-center gap-2 text-sm font-bold text-[#174ea6]"><BarChart3 className="h-4 w-4"/>Movimentações por categoria</h3>
