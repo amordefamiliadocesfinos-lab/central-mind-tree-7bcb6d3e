@@ -67,6 +67,6 @@ test('FIN-UX14 bank workspace shares one destination, preserves RPCs and protect
  assert.ok(view.includes("a.observation?.cutoff_kind==='end_of_day'"));
  assert.ok(view.includes('Number.isFinite(Number(v))'));
  assert.ok(view.includes('const [filter,setFilter]'));
- assert.ok(view.includes('const [search,setSearch]'));
+ assert.ok(view.includes("[search,setSearch]=useState('')"));
  assert.ok(!view.includes('max-w-4xl max-h-[90dvh]'));
 });
