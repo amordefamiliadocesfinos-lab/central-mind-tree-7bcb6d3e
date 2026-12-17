@@ -191,6 +191,7 @@ END $$;
 \ir fin_mc_e02_personal_pdf.fixture.sql
 \ir fin_mc_e03_personal_classification.fixture.sql
 \ir fin_mc_e03_ofx_same_day_identity.fixture.sql
+\ir fin_mc_e03_personal_opening.fixture.sql
 \echo FIN-MC representative integrated test passed
 \if :{?FIN_MC_CONCURRENCY}
 COMMIT;
