@@ -29,16 +29,23 @@ export async function uploadOrderDocument({
   documentType,
   file,
   source,
+  expectedSha256,
 }: {
   orderId: string;
   documentType: OrderDocumentType;
   file: File;
   source: string;
+  expectedSha256?: string | null;
 }) {
   const db = supabase as any;
   const bucket = 'order-documents';
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const storagePath = `${orderId}/${crypto.randomUUID()}-${safeName}`;
+  if (expectedSha256) {
+    if(documentType!=='order_pdf'||file.type!=='application/pdf')throw Error('Anexe o PDF original do pedido.');
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
+    if(hash!==expectedSha256)throw Error('O arquivo não corresponde ao PDF original importado.');
+  }
+  const storagePath = `${orderId}/${crypto.randomUUID()}-${expectedSha256?'ml-pdf-'+expectedSha256+'.pdf':safeName}`;
   const { error: uploadError } = await db.storage.from(bucket).upload(storagePath, file, {
     contentType: file.type || undefined,
     upsert: false,
