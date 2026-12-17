@@ -37,6 +37,11 @@ const errorLabels: Record<string, string> = {
   invalid_intermediate_product: 'O produto de saída não está configurado como intermediário fabricado.',
   recipe_without_items: 'A receita não possui insumos com quantidade.',
   recipe_mapping_incomplete: 'A receita ainda possui insumos sem mapeamento físico completo.',
+  recipe_unit_incompatible: 'Unidade de ingrediente incompatível com o estoque. Confira a conversão da receita.',
+  recipe_output_unit_incompatible: 'Unidade do rendimento incompatível com a identidade do recheio.',
+  recipe_quantity_invalid: 'Receita possui quantidade ausente ou inválida.',
+  recipe_identity_incompatible: 'Ingrediente sem identidade física compatível.',
+  recipe_duplicate_identity: 'Receita repete a mesma identidade física em linhas positivas; confira a composição.',
   invalid_location: 'O local Fábrica não está disponível.',
 };
 
