@@ -201,6 +201,7 @@ test('FIN-UX14.3 summarizes authorized recorded balances including zero and nega
  assert.equal(picked.displayedKnown,1);
  assert.equal(picked.scopeLabel,'Celivio');
  assert.equal(picked.allTotal,868.35);
+ assert.equal(picked.maxMagnitude,887.63); // chart scale must not jump on account filter
  const zero=recordedBankBalances(rows,'three');
  assert.equal(zero.displayedTotal,0);
  assert.equal(zero.displayedMissing,0);
