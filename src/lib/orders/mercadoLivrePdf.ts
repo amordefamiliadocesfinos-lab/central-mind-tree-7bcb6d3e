@@ -3,6 +3,7 @@ export type PdfText = { str: string; x: number; y: number };
 export type MercadoLivrePdf = {
   shipmentId: string; sellerId: string; sender: string; buyer: string; city: string;
   address: string; postalCode: string; dispatchDate: string; documentDate: string;
+  declarationNumber: string; declarationSeries: string; declarationAccessKey: string; itemIdentifiers: string[]; documentSha256?: string;
   items: { sku: string; title: string; quantity: number }[];
 };
 const one = (values: string[], label: string) => {
@@ -49,7 +50,7 @@ export function parseMercadoLivrePdf(pages: PdfText[][]): MercadoLivrePdf {
   const pt=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
   const mi=Math.max(months.indexOf(month),pt.indexOf(month));
   const dispatchDate=documentDate&&dispatch&&mi>=0&&Number(dispatch)>0&&Number(dispatch)<=31?documentDate.slice(0,4)+'-'+String(mi+1).padStart(2,'0')+'-'+dispatch.padStart(2,'0'):'';
-  return {shipmentId,sellerId,sender:take(/NOME REMETENTE\s*:\s*(.*?)\s+CIDADE-UF REMETENTE/i),
+  return {shipmentId,sellerId,declarationNumber:take(/N[º°o]\s*(\d+)\s*S[ÉE]RIE/i),declarationSeries:take(/S[ÉE]RIE\s*(\d+)\b/i),declarationAccessKey:take(/Chave de Acesso DC-e\s*(\d{44})\b/i),itemIdentifiers:matches(text,/\b([A-Z0-9]{24,28})\b/g).filter(x=>/[A-Z]/.test(x)&&/\d/.test(x)),sender:take(/NOME REMETENTE\s*:\s*(.*?)\s+CIDADE-UF REMETENTE/i),
     buyer:take(/NOME DESTINAT[ÁA]RIO\s*:\s*(.*?)\s+CIDADE-UF DESTINAT[ÁA]RIO/i),
     city:take(/CIDADE-UF DESTINAT[ÁA]RIO\s*:\s*(.*?)\s+ENDERE[ÇC]O DESTINAT[ÁA]RIO/i),
     address:take(/ENDERE[ÇC]O DESTINAT[ÁA]RIO\s*:\s*(.*?)\s*-?\s*CEP\s*:/i),
@@ -71,7 +72,8 @@ export async function readMercadoLivrePdf(file:File) {
       pages.push(content.items.flatMap(item=>'str' in item&&'transform' in item?[{str:item.str,x:item.transform[4],y:item.transform[5]}]:[]));
       page.cleanup();
     }
-    return parseMercadoLivrePdf(pages);
+    const parsed=parseMercadoLivrePdf(pages);
+    return {...parsed,documentSha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(x=>x.toString(16).padStart(2,'0')).join('')};
   } finally { await task.destroy(); }
 }
 export async function shipmentRequestKey(shipmentId:string) {
