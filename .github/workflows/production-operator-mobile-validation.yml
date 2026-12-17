@@ -6,6 +6,9 @@ on:
       - 'src/pages/ProductionOperator.tsx'
       - 'src/pages/ProductionTeamAdmin.tsx'
       - 'src/pages/Operacoes.tsx'
+      - 'src/components/operations/ProductionTab.tsx'
+      - 'src/components/financial/IndustrialEvidencePanel.tsx'
+      - 'tests/operations/production-economic-evidence.test.mjs'
       - 'src/App.tsx'
       - 'src/components/operations/ProductionTeamSummary.tsx'
       - '.github/workflows/production-operator-mobile-validation.yml'
@@ -19,6 +22,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Verify shared economic evidence access
+        run: node --test tests/operations/production-economic-evidence.test.mjs
       - name: TypeScript
         run: npx tsc --noEmit -p tsconfig.app.json
       - name: Build
