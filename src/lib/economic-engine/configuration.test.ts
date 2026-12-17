@@ -143,3 +143,20 @@ equal(reconciled[0].sourceId, boxPurchase.id, 'preservar rastreabilidade do item
 equal(acquisitionReference([purchaseRows[1], purchaseRows[2]], 'box', '24x16x8', 'un', '2026-12-16T23:59:59Z'), null, 'pedido não recebido e unidade incompatível não são aquisição');
 
 console.log('economic-engine/configuration.test: OK');
+
+const config = { id:'mixed-drivers', block:'B3' as const, code:'BOX', name:'Expedição', isZeroConfirmed:false, productId:'alfajor', variantId:'branco', commercialPresentationId:null };
+const line = {id:'box',componentProductId:'box',componentVariantId:null,componentName:'Caixa',unit:'un',quantity:1,incidence:'I-V' as const,productCost:{source:'product_cost' as const,unitCost:2.5}};
+const drivers = buildConfiguredBlockComponents({configuration:config,lines:[line,{...line,id:'labor',componentProductId:'labor',incidence:'I-P',productCost:{source:'product_cost',unitCost:1.5}},{...line,id:'tray',componentProductId:'tray',incidence:'I-A',productCost:{source:'product_cost',unitCost:0.6}}],occurrences:{presentations:4,orders:1,volumes:2}});
+equal(composeEconomicResult({components:drivers}).blocks.B3.amount,8.9,'two volumes, one order, four presentations independently');
+equal(drivers[0].quantity,2,'volume count');
+equal(drivers[1].quantity,1,'order count');
+equal(drivers[2].quantity,4,'presentation count');
+for(const bad of [undefined,0,-1,1.5,NaN]){
+ const missing=buildConfiguredBlockComponents({configuration:config,lines:[line],occurrences:{presentations:4,orders:1,volumes:bad}});
+ equal(missing[0].amount,null,'unknown volume cannot become one');
+ equal(missing[0].costState,'METHODOLOGY_PENDING','missing volume driver');
+}
+equal(buildConfiguredBlockComponents({configuration:config,lines:[{...line,quantity:0}],occurrences:{volumes:1}})[0].amount,null,'zero quantity not proven zero');
+equal(buildConfiguredBlockComponents({configuration:config,lines:[{...line,unit:null}],occurrences:{volumes:1}})[0].amount,null,'unknown identity/unit cannot cost');
+equal(buildConfiguredBlockComponents({configuration:config,lines:[{...line,incidence:'I-H'}],occurrences:{orders:1}})[0].amount,null,'hours not inferred');
+equal(buildConfiguredBlockComponents({configuration:{...config,isZeroConfirmed:true},lines:[line],occurrences:{orders:1}})[0].amount,null,'zero config cannot conceal positive component');
