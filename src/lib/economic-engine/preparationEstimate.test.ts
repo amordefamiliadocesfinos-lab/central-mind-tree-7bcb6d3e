@@ -16,7 +16,7 @@ const iso=buildPreparationEstimate(historicalPreparationEstimate(isopor,25)!.val
 eq(composeEconomicResult({components:iso}).blocks.B3.knownNetAmount,1.3316,'historical isopor only');
 eq(iso[1].sourceEntity,'historical_reference','tape source');
 const manual=buildPreparationEstimate({...EMPTY_PREPARATION_ESTIMATE,laborMode:'time',minutes:'4',hourlyCost:'15',tapeMode:'fraction',rollPrice:'12',rollMeters:'100',usedCm:'80'},36,alf,'white');
-eq(manual[0].amount,1,'time labor');eq(manual[1].amount,0.096,'fraction tape');
+eq(manual[0].amount,1,'time labor');eq(Math.round((manual[1].amount??0)*1e6)/1e6,0.096,'fraction tape');
 eq(composeEconomicResult({components:manual}).blocks.B3.knownNetAmount,1.096,'subtotal');
 eq(composeEconomicResult({components:manual}).blocks.B3.amount,null,'coverage still incomplete');
 eq(buildPreparationEstimate({...EMPTY_PREPARATION_ESTIMATE,laborPerOrder:'1'},18,alf,'white')[0].sourceEntity,'simulation_input','same number is not provenance');
