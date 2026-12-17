@@ -44,6 +44,11 @@ export async function uploadOrderDocument({
     if(documentType!=='order_pdf'||file.type!=='application/pdf')throw Error('Anexe o PDF original do pedido.');
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
     if(hash!==expectedSha256)throw Error('O arquivo não corresponde ao PDF original importado.');
+    const {data:existing,error:existingError}=await db.from('order_documents').select('*')
+      .eq('order_id',orderId).eq('document_type','order_pdf').eq('storage_bucket',bucket)
+      .like('storage_path','%-ml-pdf-'+hash+'.pdf').limit(1);
+    if(existingError)throw existingError;
+    if(existing?.length)return existing[0];
   }
   const storagePath = `${orderId}/${crypto.randomUUID()}-${expectedSha256?'ml-pdf-'+expectedSha256+'.pdf':safeName}`;
   const { error: uploadError } = await db.storage.from(bucket).upload(storagePath, file, {
