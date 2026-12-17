@@ -81,12 +81,26 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
  const legendLabel=type==='all'?'Entradas + saídas (montante bruto)':type==='receber'?'Entradas realizadas':'Saídas realizadas';
  const empty=!summary||summary.total===0;
  return <section id="finux14-2-analytics" aria-label="Gráficos bancários interativos" className="scroll-mt-6 space-y-2.5 rounded-2xl border border-[#cddff6] bg-gradient-to-br from-white to-[#f4f9ff] p-3 shadow-[0_8px_24px_-22px_rgba(26,115,232,.45)] sm:p-4">
-  <div id="finux14-3-balance-first" className="space-y-2.5 rounded-xl border border-[#c8dcf5] bg-white p-3" aria-label="Resultado atual registrado nas contas">
+  <div className="flex flex-wrap items-end justify-between gap-2">
+   <div className="min-w-[190px]">
+    <h2 className="flex items-center gap-2 text-base font-extrabold text-[#174ea6]"><BarChart3 className="h-5 w-5"/>Análise bancária</h2>
+    <p className="text-[11px] text-[#64748b]">Saldo registrado e movimentações no mesmo painel · posição e fluxo são leituras diferentes.</p>
+   </div>
+   <div className="flex flex-wrap items-end gap-2">
+   <div className="min-w-[190px] flex flex-col gap-1 text-[11px] font-medium text-[#526a85]"><span>Visualização</span>
+    <div className="flex h-8 items-center rounded-lg border border-[#cdddf0] bg-white p-0.5" role="group" aria-label="Escolher gráficos">
+     {([['both','Ambos'],['bar','Barras'],['pie','Rosca']] as const).map(([value,label])=><button type="button" key={value} aria-pressed={display===value} onClick={()=>setDisplay(value)} className={`h-7 flex-1 rounded-md px-1 text-[11px] font-semibold ${display===value?'bg-[#1a73e8] text-white':'text-[#526a85] hover:bg-[#eaf3ff]'}`}>{label}</button>)}
+    </div>
+   </div>
+    <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={()=>setReload(x=>x+1)} disabled={loading}><RefreshCw className="mr-1 h-3.5 w-3.5"/>Atualizar</Button>
+   </div>
+  </div>
+  <div id="finux14-3-balance-first" className="space-y-2.5 bg-transparent px-0 pb-1 pt-0" aria-label="Resultado atual registrado nas contas">
    <div className="flex flex-wrap items-center justify-between gap-1.5">
     <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#174ea6]"><BarChart3 className="h-4 w-4"/>Saldo atual registrado</h3>
     <span className="text-[10px] font-medium text-[#637993]">Posição no Painel · não é saldo bancário conciliado</span>
    </div>
-   <div className="grid gap-2.5 lg:grid-cols-[minmax(0,.72fr)_minmax(0,1.28fr)]">
+   <div className={display==='pie'?'grid grid-cols-1 gap-2.5':'grid gap-2.5 lg:grid-cols-[minmax(0,.72fr)_minmax(0,1.28fr)]'}>
     <div className="flex min-w-0 flex-col justify-center rounded-xl bg-gradient-to-r from-[#e8f2ff] to-[#f4f9ff] px-3 py-2.5">
      <span className="text-[11px] font-medium text-[#45688d]">{selectedAccountId==='all'?'Saldo registrado nas contas':'Saldo registrado na conta'}</span>
      <strong className="mt-0.5 break-words text-2xl font-extrabold tracking-tight text-[#153d79] tabular-nums">{balances.displayedTotal===null?'Não informado':formatCurrency(balances.displayedTotal)}</strong>
@@ -94,7 +108,7 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
      {balances.displayedMissing>0&&<span className="mt-1 text-[10px] font-semibold text-amber-800">{balances.displayedKnown>0?'Soma parcial: ':'Total indisponível: '}{balances.displayedMissing} conta(s) sem saldo registrado.</span>}
      <span className="mt-1 text-[10px] text-[#607b9b]">Inclui negativos. Não representa dinheiro confirmado ou disponível para gastar.</span>
     </div>
-    <div className="min-w-0 rounded-xl border border-[#e1eaf6] bg-[#fbfdff] px-3 py-2" aria-label="Barras dos saldos atuais por conta">
+    {display!=='pie'&&<div className="min-w-0 rounded-xl border border-[#e1eaf6] bg-[#fbfdff] px-3 py-2" aria-label="Barras dos saldos atuais por conta">
      <h4 className="mb-1 text-[11px] font-semibold text-[#365c86]">Saldo registrado por conta · selecione para analisar</h4>
      <div className="max-h-[144px] space-y-1 overflow-y-auto pr-1" role="group" aria-label="Selecionar conta pelo gráfico de saldos">
       {balances.balances.map(a=><button type="button" key={a.id} title={a.name+' — '+(a.amount===null?'Não informado':formatCurrency(a.amount))} aria-label={'Analisar '+a.name+': saldo registrado '+(a.amount===null?'não informado':formatCurrency(a.amount))} aria-pressed={selectedAccountId===a.id} onClick={()=>onSelectAccount(a.id)} className={'grid w-full grid-cols-[minmax(70px,130px)_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1a73e8] '+(selectedAccountId===a.id?'bg-[#e5f0ff] ring-1 ring-[#a3c8fc]':'hover:bg-[#edf5ff]')}>
@@ -106,19 +120,17 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
       </button>)}
       {balances.balances.length===0&&<p className="text-xs text-[#617995]">Nenhuma conta bancária autorizada nesta consulta.</p>}
      </div>
-    </div>
+    </div>}
    </div>
    <div className="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filtrar gráficos pelas contas e seus saldos">
     <button type="button" aria-pressed={selectedAccountId==='all'} onClick={()=>onSelectAccount('all')} className={'shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1a73e8] '+(selectedAccountId==='all'?'border-[#1a73e8] bg-[#1a73e8] text-white':'border-[#cbdcf3] bg-white text-[#3b5d85] hover:bg-[#edf5ff]')}>Todas · {balances.allTotal===null?'Sem dado':formatCurrency(balances.allTotal)}{balances.missing>0?'*':''}</button>
     {balances.balances.map(a=><button type="button" key={a.id} title={a.name} aria-pressed={selectedAccountId===a.id} onClick={()=>onSelectAccount(a.id)} className={'shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1a73e8] '+(selectedAccountId===a.id?'border-[#1a73e8] bg-[#1a73e8] text-white':'border-[#cbdcf3] bg-white text-[#3b5d85] hover:bg-[#edf5ff]')}>{a.name} · {a.amount===null?'Sem dado':formatCurrency(a.amount)}</button>)}
    </div>
   </div>
+  <div className="h-px bg-[#d9e6f7]" aria-hidden="true"/>
   <div className="flex flex-wrap items-center justify-between gap-2">
-   <div>
-    <h3 className="flex items-center gap-2 text-sm font-bold text-[#174ea6]"><BarChart3 className="h-4 w-4"/>Movimentações por categoria</h3>
-    <p className="text-[11px] text-[#64748b]">{start&&end?`De ${start.split('-').reverse().join('/')} a ${end.split('-').reverse().join('/')}`:'Período consultado'} · movimentos registrados, não saldos bancários nem lucro.</p>
-   </div>
-   <Button type="button" variant="outline" size="sm" className="h-8 text-xs" onClick={()=>setReload(x=>x+1)} disabled={loading}><RefreshCw className="mr-1 h-3.5 w-3.5"/>Atualizar</Button>
+   <h3 className="text-xs font-bold text-[#335e8a]">Movimentações por categoria</h3>
+   <p className="text-[11px] text-[#64748b]">{start&&end?`De ${start.split('-').reverse().join('/')} a ${end.split('-').reverse().join('/')}`:'Período consultado'} · movimentos, não saldos.</p>
   </div>
   <div className="flex flex-wrap items-end gap-2">
    <label className={rowClass+' flex-[1_1_175px]'}><span>Conta</span>
@@ -145,11 +157,7 @@ export function BankMovementAnalytics({accounts,selectedAccountId,onSelectAccoun
      </PopoverContent>
     </Popover>
    </div>
-   <div className={rowClass+' flex-[0_1_190px]'}><span>Visualização</span>
-    <div className="flex h-8 items-center rounded-lg border border-[#cdddf0] bg-white p-0.5" role="group" aria-label="Escolher gráficos">
-     {([['both','Ambos'],['bar','Barras'],['pie','Rosca']] as const).map(([value,label])=><button type="button" key={value} aria-pressed={display===value} onClick={()=>setDisplay(value)} className={`h-7 flex-1 rounded-md px-1 text-[11px] font-semibold ${display===value?'bg-[#1a73e8] text-white':'text-[#526a85] hover:bg-[#eaf3ff]'}`}>{label}</button>)}
-    </div>
-   </div>
+
   </div>
   {(loading||error||model.dataError)&&<p role={error||model.dataError?'alert':'status'} className={`rounded-lg p-3 text-xs ${error||model.dataError?'border border-rose-200 bg-rose-50 text-rose-800':'bg-[#eaf3ff] text-[#174ea6]'}`}>{error||model.dataError||'Consultando movimentações para os gráficos…'}</p>}
   {!loading&&!error&&!model.dataError&&summary&&<>
