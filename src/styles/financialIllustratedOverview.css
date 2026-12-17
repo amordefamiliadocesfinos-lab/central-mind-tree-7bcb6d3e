@@ -172,3 +172,10 @@
 @media (min-width: 768px) and (max-width: 1080px) {
   .finux09-priority-results-list { grid-template-columns:1fr; }
 }
+
+/* FIN-UX14: KPI cards are complete accessible controls, not decorative tiles. */
+.finux05 .finux14-kpi-clickable { width:100%; text-align:left; cursor:pointer; appearance:none; font:inherit; transition:box-shadow .15s ease,transform .15s ease,border-color .15s ease; }
+.finux05 .finux14-kpi-clickable:hover { border-color:#91baf0; box-shadow:0 13px 28px -18px rgba(26,115,232,.45); transform:translateY(-1px); }
+.finux05 .finux14-kpi-clickable:focus-visible { outline:3px solid #1a73e8; outline-offset:3px; }
+.finux05 .finux14-kpi-cta { display:inline-flex; align-items:center; gap:4px; width:fit-content; margin-top:auto; font-size:11px; font-weight:700; color:#1459bd; }
+@media (prefers-reduced-motion:reduce) { .finux05 .finux14-kpi-clickable { transition:none; } .finux05 .finux14-kpi-clickable:hover { transform:none; } }
