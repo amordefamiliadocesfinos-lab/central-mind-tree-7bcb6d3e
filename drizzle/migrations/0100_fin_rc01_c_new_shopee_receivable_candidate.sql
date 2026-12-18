@@ -34,9 +34,9 @@ BEGIN
 
   -- An authorized Finance reviewer must attest a verifiable source and due date.
   -- Never treat Shopee pay_time, push status or shipping as bank-credit evidence.
-  IF p_evidence->>'source' <> 'shopee_order_detail_verified'
-    OR p_evidence->>'commercial_obligation_confirmed' <> 'true'
-    OR p_evidence->>'finance_approved' <> 'true'
+  IF p_evidence->>'source' IS DISTINCT FROM 'shopee_order_detail_verified'
+    OR p_evidence->>'commercial_obligation_confirmed' IS DISTINCT FROM 'true'
+    OR p_evidence->>'finance_approved' IS DISTINCT FROM 'true'
     OR NULLIF(btrim(p_evidence->>'source_reference'), '') IS NULL
     OR NULLIF(btrim(p_evidence->>'verified_at'), '') IS NULL
     OR p_evidence->>'order_id' IS DISTINCT FROM p_order_id::text
@@ -49,13 +49,13 @@ BEGIN
   SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'fin_rc01_c_order_not_found'; END IF;
 
-  IF v_order.channel <> 'shopee'
-    OR v_order.sale_origin <> 'shopee_open_platform'
+  IF v_order.channel IS DISTINCT FROM 'shopee'
+    OR v_order.sale_origin IS DISTINCT FROM 'shopee_open_platform'
     OR v_order.deleted_at IS NOT NULL
     OR v_order.channel_account_id IS NULL
     OR NULLIF(btrim(v_order.order_number), '') IS NULL
     OR v_order.status IN ('cancelado','cancelled','devolvido','refunded')
-    OR v_order.payment_status <> 'pendente'
+    OR v_order.payment_status IS DISTINCT FROM 'pendente'
     OR v_order.created_at < '2026-12-19 00:00:00+00'::timestamptz
   THEN
     RAISE EXCEPTION 'fin_rc01_c_order_not_eligible_or_historical';
@@ -76,7 +76,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'fin_rc01_c_marketplace_identity_invalid'; END IF;
 
   v_gross := v_order.total_value;
-  IF v_gross IS NULL OR v_gross <= 0 OR v_gross <> round(v_gross, 2)
+  IF v_gross IS NULL OR v_gross <= 0 OR v_gross IS DISTINCT FROM round(v_gross, 2)
   THEN RAISE EXCEPTION 'fin_rc01_c_gross_amount_invalid'; END IF;
 
   -- Explicit review if ANY receivable exists, including cancelled FIN14.
