@@ -103,6 +103,7 @@ import { isTrufaSealedP100, sumTrufaSealedStock } from '@/lib/orders/trufaSealed
 import { isManualMercadoLivreSale, validateMercadoLivreIdentity, MERCADO_LIVRE_PLATFORM_ID, type MercadoLivreAccount } from '@/lib/orders/manualMercadoLivre';
 
 import { readMercadoLivrePdf, shipmentRequestKey, type MercadoLivrePdf } from '@/lib/orders/mercadoLivrePdf';
+import { buildMercadoLivrePdfMapping } from '@/lib/orders/mercadoLivrePdfMapping';
 
 const VALID_TABS: OperationsTab[] = ['overview', 'orders', 'purchases', 'separation', 'products', 'inventory', 'production', 'mrp', 'calendar'];
 
@@ -391,6 +392,7 @@ export default function Operacoes() {
   const [mlPdfBusy,setMlPdfBusy] = useState(false);
   const [mlPdfError,setMlPdfError] = useState('');
   const [mlPdfUnmapped,setMlPdfUnmapped] = useState<string[]>([]);
+  const [mlPdfMappingBusy,setMlPdfMappingBusy] = useState(false);
   const [mlPdfConflict,setMlPdfConflict] = useState('');
   const [mlPdfPriceConfirmed,setMlPdfPriceConfirmed] = useState(false);
   const [mlPdfFile,setMlPdfFile] = useState<File|null>(null);
@@ -623,6 +625,54 @@ export default function Operacoes() {
         items}));
     }catch(error){if(epoch===mlPdfEpoch.current)setMlPdfError(error instanceof Error?error.message:'Não foi possível ler o PDF.');}
     finally{if(epoch===mlPdfEpoch.current)setMlPdfBusy(false);}
+  };
+
+  // OPE-ML02: persist only an explicitly reviewed Mercado Livre SKU.
+  const confirmMlPdfSkuMapping = async (index:number) => {
+    if(!mlPdf||!mlPdf.items[index]||mlPdfMappingBusy||mlPdfBusy||mlPdfConflict||mlPdfCreatedId)return;
+    const pdfItem=mlPdf.items[index];
+    setMlPdfMappingBusy(true);
+    try {
+      const {data:{user},error:authError}=await supabase.auth.getUser();
+      if(authError||!user||!appUser?.is_active||appUser.auth_user_id!==user.id
+        ||(appUser.role??'').trim().toUpperCase()!=='ADMINISTRADOR')
+        throw Error('Somente administrador autenticado pode confirmar um vínculo reutilizável.');
+      const account=mercadoLivreAccounts.find(a=>a.id===newSale.channel_account_id);
+      const selected=newSale.items[index];
+      if(!account||!selected)throw Error('Selecione a loja e o produto da linha do PDF.');
+      const presentations=await commercialPresentations.listForProduct(selected.product_id);
+      const presentation=presentations.find(p=>p.id===selected.commercial_presentation?.id);
+      const payload=buildMercadoLivrePdfMapping({
+        sku:pdfItem.sku,title:pdfItem.title,pdfQuantity:pdfItem.quantity,
+        sellerId:mlPdf.sellerId,accountId:account.id,accountName:account.name,
+        accountSellerId:account.external_identifier??null,
+        selectedProductId:selected.product_id,selectedVariantId:selected.variant_id,
+        selectedQuantity:selected.commercial_quantity,presentation,
+      });
+      if(!rawProducts.some(p=>p.id===payload.product_id))throw Error('Produto não encontrado no catálogo.');
+      const read=()=>supabase.from('marketplace_product_mappings')
+        .select('id,product_id,variant_id,physical_multiplier')
+        .eq('marketplace','mercado_livre').eq('channel_account_id',account.id)
+        .eq('external_item_key',pdfItem.sku);
+      const before=await read();
+      if(before.error)throw Error('Falha ao conferir vínculos existentes.');
+      if(before.data?.length)throw Error('SKU já cadastrado nesta loja. Reimporte o PDF; não sobrescrever.');
+      if(!window.confirm('Confirmar vínculo reutilizável de '+pdfItem.sku+' com o produto selecionado?'))return;
+      const {data:{user:again},error:recheckError}=await supabase.auth.getUser();
+      if(recheckError||again?.id!==user.id)throw Error('Sessão alterada. Repita a operação.');
+      const check=await read();
+      if(check.error||check.data?.length)throw Error('SKU alterado por outra operação. Reimporte o PDF.');
+      const inserted=await supabase.from('marketplace_product_mappings').insert(payload);
+      const after=await read();
+      const actual=after.data?.length===1?after.data[0]:null;
+      if(after.error||!actual||actual.product_id!==payload.product_id
+        ||(actual.variant_id??null)!==(payload.variant_id??null)
+        ||Number(actual.physical_multiplier)!==payload.physical_multiplier)
+        throw Error(inserted.error?'Gravação não confirmada: '+inserted.error.message:'Vínculo não comprovado após gravação.');
+      setMlPdfUnmapped(current=>current.filter(s=>s!==pdfItem.sku));
+      toast.success('SKU confirmado: os próximos PDFs desta loja reconhecerão o produto.');
+    }catch(error){toast.error(error instanceof Error?error.message:'Falha ao registrar SKU.');}
+    finally{setMlPdfMappingBusy(false);}
   };
 
   const performCreateOrder = async () => {
@@ -1017,7 +1067,18 @@ export default function Operacoes() {
                       <p>{mlPdf.buyer||'Destinatário não identificado'} · {mlPdf.city} · {mlPdf.postalCode}</p>
                       <p>{mlPdf.address}</p>
                       {mlPdf.items.map((item,i)=><p key={i}>{item.quantity} × {item.title} · {item.sku}</p>)}
-                      {!!mlPdfUnmapped.length&&<p className="text-amber-700">Selecione produto e apresentação nas linhas não mapeadas: {mlPdfUnmapped.join(', ')}</p>}
+                      {!!mlPdfUnmapped.length&&<div className="space-y-2 rounded border border-amber-500/40 p-2">
+                        <p className="text-amber-700">SKU não reconhecido: selecione produto e apresentação na linha abaixo.</p>
+                        {mlPdf.items.map((pdfItem,index)=>mlPdfUnmapped.includes(pdfItem.sku)&&<div key={index} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span>{pdfItem.quantity} × {pdfItem.title} · {pdfItem.sku}</span>
+                          {(appUser?.role??'').trim().toUpperCase()==='ADMINISTRADOR'&&<Button type="button" size="sm" variant="outline"
+                            disabled={mlPdfMappingBusy||creatingSale||!newSale.items[index]?.product_id||!newSale.items[index]?.commercial_presentation}
+                            onClick={()=>void confirmMlPdfSkuMapping(index)}>
+                            {mlPdfMappingBusy?'Conferindo…':'Confirmar e reutilizar SKU'}
+                          </Button>}
+                        </div>)}
+                        <p className="text-muted-foreground">Apenas o administrador confirma o vínculo. Não altera estoque, preços ou pedidos existentes.</p>
+                      </div>}
                       <label className="flex items-start gap-2"><input type="checkbox" checked={mlPdfPriceConfirmed} onChange={e=>setMlPdfPriceConfirmed(e.target.checked)}/> <span>Conferi a loja, produtos, quantidades, valor e vencimento provisórios do catálogo. O PDF não comprova líquido nem data de liberação.</span></label>
                     </div>}
                     {mlPdfCreatedId&&<p role="alert" className="text-amber-700">Pedido existente. Anexe o PDF original pelo botão abaixo, sem criar outra venda.</p>}
