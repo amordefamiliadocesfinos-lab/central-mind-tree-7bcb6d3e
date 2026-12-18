@@ -36,6 +36,12 @@ npm i
 npm run dev
 ```
 
+## Validação antes de abrir uma PR
+
+O projeto não possui um comando global `npm test`; os testes são organizados por domínio e frente. Para alterações de código, use `npm ci` e escolha os testes e verificações do workflow correspondente em `.github/workflows/`. Por exemplo, a validação do Núcleo executa testes direcionados como `node scripts/nucleo-ux-a2-navigation.test.cjs` e `npm run build`; alguns workflows também usam TypeScript, Vitest ou PostgreSQL descartável.
+
+Os comandos gerais disponíveis são `npm run build` e `npm run lint`. Para mudanças somente documentais, revise o diff e execute `git diff --check`; não é necessário rodar a suíte da aplicação.
+
 **Edit a file directly in GitHub**
 
 - Navigate to the desired file(s).
