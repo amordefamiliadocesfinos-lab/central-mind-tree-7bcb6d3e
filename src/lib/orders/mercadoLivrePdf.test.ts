@@ -59,3 +59,18 @@ test('Mercado Livre: duas folhas originais preservadas e composição interna em
  assert.deepEqual(plan.compositionPages,[[0,1]]);
  assert.equal(plan.totalPages,3);
 });
+
+import {buildMercadoLivrePdfMapping} from './mercadoLivrePdfMapping';
+test('PDF ML: SKU confirmado precisa de loja, apresentação física e quantidade exatas',()=>{
+ const input={sku:'ML-004-006',title:'Glucodry 1 kg',pdfQuantity:2,sellerId:'620666300',
+ accountId:'neto',accountName:'MERCADO LIVRE NETO',accountSellerId:'620666300',selectedProductId:'glucodry',
+ selectedVariantId:null,selectedQuantity:2,presentation:{id:'p',product_id:'glucodry',variant_id:null,
+ is_active:true,composition_mode:'simple',conversion_factor:1000}};
+ const mapping=buildMercadoLivrePdfMapping(input);
+ assert.equal(mapping.external_item_key,'ML-004-006');
+ assert.equal(mapping.physical_multiplier,1000);
+ assert.throws(()=>buildMercadoLivrePdfMapping({...input,accountSellerId:'incorrect'}),/Vendedor/);
+ assert.throws(()=>buildMercadoLivrePdfMapping({...input,selectedQuantity:1}),/Quantidade/);
+ assert.throws(()=>buildMercadoLivrePdfMapping({...input,presentation:{...input.presentation,composition_mode:'composite'}}),/apresentação/);
+ assert.throws(()=>buildMercadoLivrePdfMapping({...input,sku:'SH-002-001'}),/SKU/);
+});
