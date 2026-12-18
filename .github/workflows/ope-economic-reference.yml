@@ -77,5 +77,9 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-channel" src/lib/financial/orderChannelEvidence.test.ts
           node "$RUNNER_TEMP/ope-channel/orderChannelEvidence.test.js"
+      - name: Verify Mercado Livre adapter and partial estimates
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --rootDir src/lib --outDir "$RUNNER_TEMP/ope-ml" src/lib/economic-engine/mercadoLivreAdapter.test.ts
+          node "$RUNNER_TEMP/ope-ml/economic-engine/mercadoLivreAdapter.test.js"
       - name: Build application including changed economic consumers
         run: npm run build
