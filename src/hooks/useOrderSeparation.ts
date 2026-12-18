@@ -4,6 +4,7 @@ import { finalizeOrderSeparation } from '@/lib/orderStock';
 import { isSeparationEligible } from '@/lib/orders/operationalStatus';
 import { updateOrderOperationalDestination as persistOperationalDestination } from '@/lib/orders/operationalDestination';
 import { uploadOrderDocument } from '@/lib/orders/orderDocuments';
+import { mercadoLivrePdfHash, isMercadoLivrePdfOrder } from '@/lib/orders/mercadoLivrePdfSeparation';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
 import type { OrderDocumentType } from '@/lib/orders/orderDocuments';
 import type { Order } from '@/hooks/useOrders';
@@ -108,10 +109,12 @@ export function useOrderSeparation(orders: Order[]) {
     documentType: OrderDocument['document_type'];
     file: File;
   }) => {
-    const data = await uploadOrderDocument({ orderId, documentType, file, source: 'operacoes' });
+    const order=orders.find(o=>o.id===orderId);
+    const expectedSha256=order&&isMercadoLivrePdfOrder(order)&&documentType==='order_pdf'?mercadoLivrePdfHash(order):null;
+    const data = await uploadOrderDocument({ orderId, documentType, file, source: 'operacoes',expectedSha256 });
     await fetchSeparation();
     return data as OrderDocument;
-  }, [fetchSeparation]);
+  }, [fetchSeparation,orders]);
 
   /** Sincroniza o anexo de um pedido recém-criado sem depender do ciclo da lista. */
   const refreshDocumentsForOrder = useCallback(async (orderId: string) => {
@@ -127,12 +130,22 @@ export function useOrderSeparation(orders: Order[]) {
     ]);
   }, []);
 
-  const openDocument = useCallback(async (document: OrderDocument) => {
+  const openDocument = useCallback(async (document: OrderDocument, expectedSha256?: string|null) => {
     if (document.storage_bucket && document.storage_path) {
       const documentWindow = window.open('', '_blank');
       if (!documentWindow) throw new Error('O navegador bloqueou a abertura do documento.');
       documentWindow.opener = null;
       try {
+        if(expectedSha256) {
+          const {data:blob,error:downloadError}=await db.storage.from(document.storage_bucket).download(document.storage_path);
+          if(downloadError||!blob)throw new Error('Não foi possível carregar o PDF original.');
+          const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('');
+          if(hash!==expectedSha256)throw new Error('O documento anexado não corresponde ao PDF original. Anexe novamente o arquivo importado.');
+          const url=URL.createObjectURL(new Blob([blob],{type:'application/pdf'}));
+          documentWindow.location.assign(url);
+          window.setTimeout(()=>URL.revokeObjectURL(url),300000);
+          return;
+        }
         const { data, error } = await db.storage
           .from(document.storage_bucket)
           .createSignedUrl(document.storage_path, 60 * 5);
@@ -145,6 +158,7 @@ export function useOrderSeparation(orders: Order[]) {
       }
       return;
     }
+    if(expectedSha256)throw new Error('O PDF original deve estar no armazenamento privado.');
     if (!document.file_url) throw new Error('Documento sem local de arquivo disponível.');
     const documentWindow = window.open('', '_blank');
     if (!documentWindow) throw new Error('O navegador bloqueou a abertura do documento.');

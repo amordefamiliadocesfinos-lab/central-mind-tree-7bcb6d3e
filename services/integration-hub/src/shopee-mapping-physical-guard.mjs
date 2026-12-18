@@ -11,6 +11,7 @@ import { GLUCODRY_ADAO_MODELS, glucodryAdaoPhysicalBlocker } from './shopee-gluc
 import { DU_PORTO_ADAO_V12_MODELS } from './shopee-po-sorvete-adao-v12-contract.mjs';
 import { duPortoPhysicalBlocker, duPortoPackCompositionBlocker } from './shopee-po-sorvete-adao-v12-guard.mjs';
 import { DU_PORTO_VIVIANE_ACCOUNT_ID, DU_PORTO_VIVIANE_ITEM, DU_PORTO_VIVIANE_MODELS } from './shopee-po-sorvete-viviane-v40-contract.mjs';
+import { DU_PORTO_A4_ITEMS } from './shopee-po-sorvete-a4-multicontas-contract.mjs';
 const MASS_IN_GRAMS = { g: 1, kg: 1000, mg: 0.001 };
 
 // Accept only one explicit mass. Ranges/multiple sizes are deliberately not
@@ -143,6 +144,18 @@ export function mappingPhysicalBlocker(item, mapping, scope = {}) {
       return 'du_porto_account_unverified';
     if (!Object.hasOwn(DU_PORTO_VIVIANE_MODELS, String(item?.modelId))) return 'du_porto_model_unverified';
     return duPortoPackCompositionBlocker(item, components, DU_PORTO_VIVIANE_MODELS[String(item.modelId)]);
+  }
+  const duPortoItem = String(item?.itemId);
+  if (Object.hasOwn(DU_PORTO_A4_ITEMS, duPortoItem)) {
+    const contract = DU_PORTO_A4_ITEMS[duPortoItem];
+    if (scope?.channelAccountId !== contract.account || mapping?.channel_account_id !== contract.account)
+      return 'du_porto_account_unverified';
+    const model = String(item?.modelId);
+    if (!Object.hasOwn(contract.models, model)
+      || String(mapping?.external_item_id ?? '') !== duPortoItem
+      || String(mapping?.external_model_id ?? '') !== model)
+      return 'du_porto_model_unverified';
+    return duPortoPackCompositionBlocker(item, components, contract.models[model]);
   }
   if (Object.hasOwn(GLUCODRY_ADAO_MODELS, amendoimKey)) {
     return glucodryAdaoPhysicalBlocker(item, components, scope, GLUCODRY_ADAO_MODELS[amendoimKey]);

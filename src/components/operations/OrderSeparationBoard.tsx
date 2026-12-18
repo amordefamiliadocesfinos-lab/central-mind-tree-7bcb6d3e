@@ -14,6 +14,7 @@ import { isSeparationEligible } from '@/lib/orders/operationalStatus';
 import { OPERATIONAL_DESTINATION_LABELS, getOperationalDestinationLabel } from '@/lib/orders/operationalDestination';
 import { ORDER_DOCUMENT_TYPE_LABELS, SUPPORTED_ORDER_DOCUMENT_MIME_TYPES } from '@/lib/orders/orderDocuments';
 import { getOrderOperationalOrigin, getOrderPaymentPresentation } from './orderPresentation';
+import { isMercadoLivrePdfOrder, selectMercadoLivreOrderPdf } from '@/lib/orders/mercadoLivrePdfSeparation';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { SeparationEconomicPreview } from './SeparationEconomicPreview';
 import { PreparationMetricsPanel } from './PreparationMetricsPanel';
@@ -34,7 +35,8 @@ function documentTypeLabel(type: OrderDocument['document_type']) {
 }
 
 function relevantDate(order: Order) {
-  return order.delivery_date || order.due_date || null;
+  const dispatch = (order.operational_destination_details?.mercado_livre_pdf as {dispatch_date?:unknown}|undefined)?.dispatch_date;
+  return isMercadoLivrePdfOrder(order) && typeof dispatch === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dispatch) ? dispatch : order.delivery_date || order.due_date || null;
 }
 
 function orderReference(order: Order) {
@@ -130,6 +132,11 @@ export function OrderSeparationBoard({ orders, showEconomicEvidence = false, sho
   };
 
   const requestPrint = (order: Order, documents: OrderDocument[]) => {
+    if(isMercadoLivrePdfOrder(order)){
+      const original=selectMercadoLivreOrderPdf(order,documents);
+      if(!original){toast.error('PDF original pendente. Anexe o documento para imprimir.');return;}
+      void run(order.id,()=>onPrint(order,original));return;
+    }
     // A etiqueta oficial é o documento principal quando disponível.
     const shippingLabel = documents.find(document => document.document_type === 'shipping_label');
     if (shippingLabel) {
@@ -189,6 +196,9 @@ export function OrderSeparationBoard({ orders, showEconomicEvidence = false, sho
             const separation = separationByOrderId.get(order.id);
             const documents = documentsByOrderId.get(order.id) ?? [];
             const hasShippingLabel = documents.some(document => document.document_type === 'shipping_label');
+            const isMlPdf = isMercadoLivrePdfOrder(order);
+            const originalMlPdf = selectMercadoLivreOrderPdf(order,documents);
+            const mlPdfPending = isMlPdf && !originalMlPdf;
             const isShopeeOrder = order.sale_origin === 'shopee_open_platform';
             const isShopeeAdao = order.channel_account_id === 'b4027369-5abf-4ac1-ab24-862334fae892' && isShopeeOrder;
             const shopeeLogistics = isShopeeOrder
@@ -221,13 +231,15 @@ export function OrderSeparationBoard({ orders, showEconomicEvidence = false, sho
               {typeof order.marketplace_metadata?.buyer_message === 'string' && order.marketplace_metadata.buyer_message.trim() && <div className="rounded-md border border-blue-300/50 bg-blue-500/5 p-1.5 text-xs"><p className="mb-0.5 font-medium">Observação do comprador Shopee</p><p className="whitespace-pre-wrap text-muted-foreground">{order.marketplace_metadata.buyer_message}</p></div>}
               <div className="space-y-0.5 rounded-md border border-primary/20 bg-primary/5 px-2 py-1.5 text-xs"><div className="flex items-center gap-1 font-medium"><MapPin className="h-3.5 w-3.5" />{getOperationalDestinationLabel(order.operational_destination) ?? 'Destino operacional a definir'}</div><div className="flex items-center gap-1 text-muted-foreground"><Truck className="h-3.5 w-3.5" />{order.logistics_mode || 'Modalidade não informada'}</div>{relevantDate(order) && <div className="text-muted-foreground">Prazo: {new Date(`${relevantDate(order)}T00:00:00`).toLocaleDateString('pt-BR')}</div>}</div>
               {column.status !== 'finalized' && <Select value={order.operational_destination ?? ''} onValueChange={value => void run(order.id, () => onSetDestination(order.id, value as OperationalDestination))}><SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Definir destino" /></SelectTrigger><SelectContent>{Object.entries(OPERATIONAL_DESTINATION_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select>}
+              {isMlPdf && <div className={cn("rounded-md border p-1.5 text-xs",mlPdfPending?"text-amber-700":"text-emerald-700")} role="status">{mlPdfPending?'PDF original pendente — anexe para imprimir e finalizar.':'PDF original Mercado Livre disponível para impressão.'}</div>}
               {documents.length > 0 && <div className="space-y-0.5 rounded-md border p-1.5"><p className="text-xs font-medium">Documentos anexados</p>{documents.map(document => <div key={document.id} className="flex items-center justify-between gap-2 text-xs"><span className="min-w-0 truncate">{documentTypeLabel(document.document_type)} · {document.file_name ?? 'Documento'}{document.created_at ? ` · ${new Date(document.created_at).toLocaleDateString('pt-BR')}` : ''}</span><Button variant="link" className="h-auto p-0 text-xs" disabled={busy} onClick={() => void run(order.id, () => onPrint(order, document))}>Abrir / Imprimir</Button></div>)}</div>}
               {column.status === 'todo' && isShopeeOrder && !hasShippingLabel && <p className="text-xs text-amber-700">Etiqueta Shopee pendente. Aguarde a sincronização do documento oficial.</p>}
-              {column.status === 'todo' && <div className="flex gap-1.5"><Button className="flex-1" size="sm" disabled={busy || (isShopeeOrder && !hasShippingLabel)} onClick={() => requestPrint(order, documents)}><Printer className="mr-1 h-4 w-4" />{isShopeeOrder && !hasShippingLabel ? 'ETIQUETA PENDENTE' : 'IMPRIMIR'}</Button><Button variant="outline" size="icon" aria-label="Anexar documento" disabled={busy} onClick={() => setDocumentOrder(order)}><Upload className="h-4 w-4" /></Button></div>}
-              {column.status === 'preparing' && <div className="flex gap-1.5"><Button variant="outline" className="flex-1" size="sm" disabled={busy} onClick={() => requestPrint(order, documents)}><Printer className="mr-1 h-4 w-4" />IMPRIMIR</Button><Button className="flex-1" size="sm" disabled={busy} onClick={() => void run(order.id, () => onFinalize(order))}><PackageCheck className="mr-1 h-4 w-4" />FINALIZAR</Button><Button variant="outline" size="icon" aria-label="Anexar documento" disabled={busy} onClick={() => setDocumentOrder(order)}><Upload className="h-4 w-4" /></Button></div>}
-              {(hasShippingLabel || isShopeeOrder) && <Button variant="ghost" size="sm" className="w-full text-xs" disabled={busy} onClick={() => void run(order.id, () => onPrint(order))}><Printer className="mr-1 h-3.5 w-3.5" />IMPRIMIR COMPOSIÇÃO INTERNA</Button>}
+              {column.status === 'todo' && <div className="flex gap-1.5"><Button className="flex-1" size="sm" disabled={busy || mlPdfPending || (isShopeeOrder && !hasShippingLabel)} onClick={() => requestPrint(order, documents)}><Printer className="mr-1 h-4 w-4" />{mlPdfPending?'PDF PENDENTE':isMlPdf?'ETIQUETA ORIGINAL':isShopeeOrder && !hasShippingLabel ? 'ETIQUETA PENDENTE' : 'IMPRIMIR'}</Button><Button variant="outline" size="icon" aria-label="Anexar documento" disabled={busy} onClick={() => {setDocumentOrder(order);if(isMlPdf)setDocumentType('order_pdf');}}><Upload className="h-4 w-4" /></Button></div>}
+              {column.status === 'preparing' && <div className="flex gap-1.5"><Button variant="outline" className="flex-1" size="sm" disabled={busy||mlPdfPending} onClick={() => requestPrint(order, documents)}><Printer className="mr-1 h-4 w-4" />{isMlPdf?'IMPRIMIR PDF':'IMPRIMIR'}</Button><Button className="flex-1" size="sm" disabled={busy||mlPdfPending} onClick={() => void run(order.id, () => onFinalize(order))}><PackageCheck className="mr-1 h-4 w-4" />FINALIZAR</Button><Button variant="outline" size="icon" aria-label="Anexar documento" disabled={busy} onClick={() => {setDocumentOrder(order);if(isMlPdf)setDocumentType('order_pdf');}}><Upload className="h-4 w-4" /></Button></div>}
+              {(hasShippingLabel || isShopeeOrder || isMlPdf) && <Button variant="ghost" size="sm" className="w-full text-xs" disabled={busy} onClick={() => void run(order.id, () => onPrint(order))}><Printer className="mr-1 h-3.5 w-3.5" />IMPRIMIR COMPOSIÇÃO INTERNA</Button>}
+              {isMlPdf && <Button variant="outline" size="sm" className="w-full text-xs" disabled={busy||!originalMlPdf} onClick={()=>{if(originalMlPdf)void run(order.id,()=>onPrintCombined(order,originalMlPdf));}}><Printer className="mr-1 h-4 w-4" />IMPRIMIR ETIQUETA + COMPOSIÇÃO</Button>}
               {isShopeeOrder && hasShippingLabel && <Button variant="outline" size="sm" className="w-full text-xs" disabled={busy} onClick={() => { const label = documents.find(document => document.document_type === 'shipping_label'); if (label) void run(order.id, () => onPrintCombined(order, label)); }}><Printer className="mr-1 h-3.5 w-3.5" />IMPRIMIR ETIQUETA + COMPOSIÇÃO</Button>}
-              {column.status === 'finalized' && <div className="space-y-1"><p className="text-xs text-emerald-700">Finalizado em {separation?.finalized_at ? new Date(separation.finalized_at).toLocaleString('pt-BR') : '—'} · Impressões: {separation?.print_count ?? 0}</p><div className="flex gap-2"><Button variant="outline" className="flex-1" size="sm" disabled={busy} onClick={() => requestPrint(order, documents)}><Printer className="mr-1 h-4 w-4" />REIMPRIMIR</Button><Button variant="outline" size="icon" aria-label="Anexar documento" disabled={busy} onClick={() => setDocumentOrder(order)}><Upload className="h-4 w-4" /></Button></div></div>}
+              {column.status === 'finalized' && <div className="space-y-1"><p className="text-xs text-emerald-700">Finalizado em {separation?.finalized_at ? new Date(separation.finalized_at).toLocaleString('pt-BR') : '—'} · Impressões: {separation?.print_count ?? 0}</p><div className="flex gap-2"><Button variant="outline" className="flex-1" size="sm" disabled={busy||mlPdfPending} onClick={() => requestPrint(order, documents)}><Printer className="mr-1 h-4 w-4" />{isMlPdf?'REIMPRIMIR ETIQUETA':'REIMPRIMIR'}</Button><Button variant="outline" size="icon" aria-label="Anexar documento" disabled={busy} onClick={() => {setDocumentOrder(order);if(isMlPdf)setDocumentType('order_pdf');}}><Upload className="h-4 w-4" /></Button></div></div>}
               {showEconomicEvidence && <Button type="button" size="sm" variant="ghost" className="w-full text-xs" onClick={()=>setEconomicOrderId(order.id)}>Consultar B2/B3</Button>}
             </CardContent></Card>;
           })}{columnOrders.length === 0 && <p className="py-8 text-center text-sm text-muted-foreground">Nenhum pedido</p>}</div>
