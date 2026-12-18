@@ -84,7 +84,9 @@ BEGIN
    WHERE order_id = p_order_id AND type = 'receber' AND parent_entry_id IS NULL
    LIMIT 1;
   IF FOUND THEN
-    RETURN jsonb_build_object('status','already_registered','order_id',p_order_id,
+    RETURN jsonb_build_object('status',
+      CASE WHEN v_existing.lifecycle_status = 'cancelled' THEN 'blocked_existing_cancelled' ELSE 'already_registered' END,
+      'order_id',p_order_id,
       'financial_entry_id',v_existing.id,'lifecycle_status',v_existing.lifecycle_status);
   END IF;
 
