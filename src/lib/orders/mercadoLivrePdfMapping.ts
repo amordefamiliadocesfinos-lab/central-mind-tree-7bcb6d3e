@@ -1,6 +1,6 @@
 // OPE-ML02: approved physical identity for an existing Mercado Livre PDF SKU.
 // Reuses marketplace_product_mappings; does not touch Shopee Seller SKU state.
-type Presentation={id:string;product_id:string;variant_id:string|null;is_active:boolean;composition_mode:string;conversion_factor:number};
+type Presentation={id:string;product_id:string;variant_id:string|null;is_active:boolean;composition_mode?:'single'|'composite';conversion_factor:number};
 export type MlMappingInput={sku:string;title:string;pdfQuantity:number;sellerId:string;accountId:string;accountName:string;accountSellerId:string|null;selectedProductId:string;selectedVariantId:string|null;selectedQuantity:number;presentation:Presentation|undefined};
 export function buildMercadoLivrePdfMapping(input:MlMappingInput){
  const sku=input.sku.trim().toUpperCase();
