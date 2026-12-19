@@ -376,7 +376,8 @@ BEGIN
 END;
 $function$;
 REVOKE ALL ON FUNCTION public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz) TO authenticated;$canonical_0107$;
+GRANT EXECUTE ON FUNCTION public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz) TO authenticated;
+$canonical_0107$;
   v_hash text;
   v_stamp bigint := 1797681600003;
 BEGIN
