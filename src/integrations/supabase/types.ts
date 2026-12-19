@@ -17950,6 +17950,10 @@ export type Database = {
         Args: { p_id: string }
         Returns: Json
       }
+      fin_rc01_c_admit_new_shopee_receivable_v1: {
+        Args: { p_evidence: Json; p_order_id: string }
+        Returns: Json
+      }
       finalize_order_separation: { Args: { p_order_id: string }; Returns: Json }
       finalize_order_separation_unguarded_01b: {
         Args: { p_order_id: string }
