@@ -47,3 +47,15 @@ test('pending is commercial quantity minus confirmed receipts for the exact item
   assert.equal(pendingPurchaseQuantity({ ...partial, order: { ...partial.order!, receipts: [{ status: 'confirmed' }] } }), null);
   assert.equal(pendingPurchaseQuantity({ ...base, order: { ...base.order!, receipts: [] } }), 15);
 });
+
+test('open replenishment excludes only fully received lines of a partially received order', () => {
+  const partialOrder = { ...base.order!, status: 'parcialmente_recebido', expected_at: '2026-12-15',
+    receipts: [{ status: 'confirmed', items: [{ purchase_order_item_id: 'received', received_purchase_qty: 9 }] }] };
+  const completed: PurchaseEvidence = { ...base, id: 'received', ordered_purchase_qty: 9, order: partialOrder };
+  const outstanding: PurchaseEvidence = { ...base, id: 'pending', ordered_purchase_qty: 1, order: partialOrder };
+  const unknown: PurchaseEvidence = { ...base, id: 'unknown', order: { ...partialOrder, receipts: undefined } };
+  assert.equal(pendingPurchaseQuantity(completed), 0);
+  assert.equal(pendingPurchaseQuantity(outstanding), 1);
+  assert.equal(pendingPurchaseQuantity(unknown), null);
+  assert.deepEqual(openPurchaseEvidence([completed, outstanding, unknown], 'aurea', null, 'g', cutoff).map(row => row.id), ['pending', 'unknown']);
+});
