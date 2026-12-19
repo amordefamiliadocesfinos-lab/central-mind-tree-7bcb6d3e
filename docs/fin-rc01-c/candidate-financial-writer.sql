@@ -2,6 +2,10 @@
 -- Finance-only explicit admission of a new Shopee receivable.
 -- No changes to operational writer, bank movements, settlement or historical rows.
 -- Manual documentary verification is a required FINANCE approval, not a Shopee push event.
+-- SECURITY HOLD: this is a NON-DEPLOYABLE DESIGN CANDIDATE. Approval provenance
+-- must be verified against a separate, server-owned immutable approval record.
+-- Caller-provided JSON booleans and source strings are NOT proof of authorization.
+-- Do not grant EXECUTE to authenticated until independent authorization exists.
 CREATE OR REPLACE FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(
   p_order_id uuid,
   p_due_date date,
@@ -36,13 +40,17 @@ BEGIN
   -- Never treat Shopee pay_time, push status or shipping as bank-credit evidence.
   IF p_evidence->>'source' IS DISTINCT FROM 'shopee_order_detail_verified'
     OR p_evidence->>'commercial_obligation_confirmed' IS DISTINCT FROM 'true'
-    OR p_evidence->>'finance_approved' IS DISTINCT FROM 'true'
     OR NULLIF(btrim(p_evidence->>'source_reference'), '') IS NULL
     OR NULLIF(btrim(p_evidence->>'verified_at'), '') IS NULL
     OR p_evidence->>'order_id' IS DISTINCT FROM p_order_id::text
   THEN
     RAISE EXCEPTION 'fin_rc01_c_commercial_evidence_not_approved';
   END IF;
+
+  -- FAIL CLOSED pending an independent server-side approval registry and
+  -- reviewer authorization binding to order, due date, amount and source.
+  -- Never infer approval from caller-provided p_evidence alone.
+  RAISE EXCEPTION 'fin_rc01_c_independent_finance_approval_not_implemented';
 
   -- One order per transaction; UNIQUE index remains the ultimate concurrency guard.
   PERFORM pg_advisory_xact_lock(hashtextextended('fin_rc01_c:' || p_order_id::text, 0));
@@ -113,4 +121,5 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,date,jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,date,jsonb) FROM anon;
-GRANT EXECUTE ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,date,jsonb) TO authenticated;
+REVOKE ALL ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,date,jsonb) FROM authenticated;
+-- No grant until the independent finance approval registry and audit are homologated.
