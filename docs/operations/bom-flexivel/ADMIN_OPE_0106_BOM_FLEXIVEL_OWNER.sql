@@ -3,7 +3,7 @@
 -- Fonte canonica: drizzle/migrations/0106_ope_flexible_bom_production.sql (main).
 -- Metodo: issue GitHub #1037 comentario 7498568389. Nao usar construtor Lovable.
 -- SQL Editor administrativo, papel postgres, um unico Run. Coordenar ausencia de outros migradores.
--- Sha256 ORIGINAL UTF-8: 193b1a1f6ba3039a866f77e32a4259cfe73f81f2be7023f70a68f8961b87a3ab
+-- Sha256 ORIGINAL UTF-8: ea8426956684f161eb48ba0f3a15c9715b02ece9f5aad0382ff2cc77481863ea
 -- NENHUMA alteracao de pedido real ou movimentacao de estoque ocorre neste script.
 DO $administrativo_0106$
 DECLARE
@@ -433,6 +433,8 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) FROM PUBLIC;
+-- Default function privileges on this backend also grant EXECUTE directly to anon.
+REVOKE ALL ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) FROM anon;
 GRANT EXECUTE ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) TO authenticated;
 $arquivo_original_106$;
   v_ledger_when bigint;
@@ -463,7 +465,7 @@ BEGIN
      OR to_regclass('public.production_facts') IS NULL OR to_regclass('public.inventory') IS NULL THEN
     RAISE EXCEPTION 'BLOQUEADO: dependencias de fabricacao ausentes';
   END IF;
-  IF encode(sha256(convert_to(v_sql_106, 'UTF8')), 'hex') <> '193b1a1f6ba3039a866f77e32a4259cfe73f81f2be7023f70a68f8961b87a3ab' THEN
+  IF encode(sha256(convert_to(v_sql_106, 'UTF8')), 'hex') <> 'ea8426956684f161eb48ba0f3a15c9715b02ece9f5aad0382ff2cc77481863ea' THEN
     RAISE EXCEPTION 'BLOQUEADO: SHA-256 da migration 0106 diferente do arquivo GitHub main';
   END IF;
   -- SQL original 0106: cada instrucao executada individualmente no mesmo DO atomico.
@@ -473,20 +475,30 @@ BEGIN
   EXECUTE substring(v_sql_106 FROM 592 FOR 88); -- original 0106: instrucao 4
   EXECUTE substring(v_sql_106 FROM 680 FOR 17371); -- original 0106: instrucao 5
   EXECUTE substring(v_sql_106 FROM 18051 FOR 149); -- original 0106: instrucao 6
-  EXECUTE substring(v_sql_106 FROM 18200 FOR 156); -- original 0106: instrucao 7
+  EXECUTE substring(v_sql_106 FROM 18200 FOR 230); -- original 0106: instrucao 7
+  EXECUTE substring(v_sql_106 FROM 18430 FOR 156); -- original 0106: instrucao 8
   IF to_regclass('public.bom_supply_group_links') IS NULL
      OR to_regprocedure('public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz)') IS NULL THEN
     RAISE EXCEPTION 'BLOQUEADO: objetos obrigatorios nao foram criados';
   END IF;
-  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.bom_supply_group_links'::regclass)
-     OR NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='bom_supply_group_links' AND policyname='Authenticated users manage BOM group links')
-     OR NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz)'::regprocedure)
-     OR NOT has_function_privilege('authenticated','public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz)','EXECUTE')
-     OR has_function_privilege('anon','public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz)','EXECUTE') THEN
-    RAISE EXCEPTION 'BLOQUEADO: RLS, policy ou permissao da 0106 nao conferem';
+  -- Contraprova especifica para evitar mensagens genericas em falhas futuras.
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid='public.bom_supply_group_links'::regclass) THEN
+    RAISE EXCEPTION 'BLOQUEADO: RLS inativa na tabela de vinculos BOM';
   END IF;
-  INSERT INTO drizzle.__drizzle_migrations(hash,created_at) VALUES ('193b1a1f6ba3039a866f77e32a4259cfe73f81f2be7023f70a68f8961b87a3ab',1797681600002::bigint);
-  IF (SELECT count(*) FROM drizzle.__drizzle_migrations WHERE created_at=1797681600002::bigint AND hash='193b1a1f6ba3039a866f77e32a4259cfe73f81f2be7023f70a68f8961b87a3ab') <> 1 THEN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname='public' AND tablename='bom_supply_group_links' AND policyname='Authenticated users manage BOM group links') THEN
+    RAISE EXCEPTION 'BLOQUEADO: policy da tabela BOM ausente';
+  END IF;
+  IF NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz)'::regprocedure) THEN
+    RAISE EXCEPTION 'BLOQUEADO: SECURITY DEFINER divergente na funcao de fabricacao';
+  END IF;
+  IF NOT has_function_privilege('authenticated','public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz)','EXECUTE') THEN
+    RAISE EXCEPTION 'BLOQUEADO: authenticated sem EXECUTE na funcao de fabricacao';
+  END IF;
+  IF has_function_privilege('anon','public.register_production_fact_flexible(uuid,uuid,numeric,text,jsonb,text,uuid,text,uuid,timestamptz)','EXECUTE') THEN
+    RAISE EXCEPTION 'BLOQUEADO: anon permanece com EXECUTE na funcao de fabricacao';
+  END IF;
+  INSERT INTO drizzle.__drizzle_migrations(hash,created_at) VALUES ('ea8426956684f161eb48ba0f3a15c9715b02ece9f5aad0382ff2cc77481863ea',1797681600002::bigint);
+  IF (SELECT count(*) FROM drizzle.__drizzle_migrations WHERE created_at=1797681600002::bigint AND hash='ea8426956684f161eb48ba0f3a15c9715b02ece9f5aad0382ff2cc77481863ea') <> 1 THEN
     RAISE EXCEPTION 'BLOQUEADO: registro da 0106 inconsistente';
   END IF;
   RAISE NOTICE '0106 BOM Flexivel implantada e registrada atomicamente. Fazer contraprova independente.';
