@@ -37,7 +37,7 @@ export function AlfajorFlexibleSupplyPreview({ productId }: { productId: string 
     const load = async () => {
       setLoading(true);
       const [purchases, stock] = await Promise.all([
-        db.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)').in('product_id', [IVOTI, AUREA]),
+        db.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)').in('product_id', [IVOTI, AUREA]),
         db.from('inventory').select('product_id,variant_id,quantity').in('product_id', [IVOTI, AUREA]),
       ]);
       if (cancelled) return;

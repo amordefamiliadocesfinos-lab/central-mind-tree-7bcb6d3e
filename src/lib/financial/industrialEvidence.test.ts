@@ -92,3 +92,17 @@ test('intermediate candidates require prior confirmed exact identity and compati
  assert.equal(intermediateProductionCandidates(fact,line,[]).state,'no_prior_fact');
  assert.equal(intermediateProductionCandidates(fact,{...line,unit_snapshot:null},[prior]).state,'identity_review');
 });
+
+test('declared approximate conversion never becomes direct acquisition reference', () => {
+ const order={status:'recebido',billing_status:'invoiced',billed_at:'2026-12-18'};
+ const approximate={id:'box-to-un',product_id:'biscuit',variant_id:'loose',unit_price:144.56,conversion_factor:880,stock_unit_label:'un',presentation_snapshot:{is_approximate:true},order};
+ const exact={...approximate,id:'exact-un',unit_price:0.18,conversion_factor:1,presentation_snapshot:{is_approximate:false},order:{...order,billed_at:'2026-12-17'}};
+ const pending={...exact,id:'pending',order:{...order,billing_status:'pending'}};
+ const rows=[approximate,pending];
+ const cutoff='2026-12-19';
+ assert.equal(acquisitionReference(rows,'biscuit','loose','un',cutoff),null);
+ assert.deepEqual(acquisitionReference([...rows,exact],'biscuit','loose','un',cutoff),{cost:0.18,sourceId:'exact-un'});
+ const sealed={...exact,id:'sealed',variant_id:'sealed',stock_unit_label:'cx',unit_price:144.56};
+ assert.equal(acquisitionReference([sealed],'biscuit','loose','un',cutoff),null);
+ assert.equal(acquisitionReference([sealed],'biscuit','sealed','cx',cutoff)?.cost,144.56);
+});

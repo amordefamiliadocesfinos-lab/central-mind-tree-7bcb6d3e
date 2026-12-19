@@ -144,6 +144,15 @@ for (const at of [invoiced.billed_at, '2026-12-19T12:00:00Z']) {
   equal(direct.resolved.unitCost, 150 / 880, 'custo da compra direta');
   equal(direct.conversion.state, 'not_applicable', 'sem conversão quando a compra direta prevalece');
 }
+// Uma compra avulsa mais recente com fator aproximado não mascara a estimativa configurada.
+const approximate = { ...directAt('2026-12-19T12:00:00Z'), presentation_snapshot: { is_approximate: true } };
+const estimated = b1('white', { purchases: [...purchases, approximate] }).lines[0]!;
+equal(estimated.resolved.sourceId, 'pc74-trad', 'fator aproximado não substitui a caixa lacrada');
+equal(estimated.conversion.state, 'converted', 'conversão consultiva permanece disponível');
+if (!estimated.component?.notes?.includes('Estimativa de custo padrão')) throw Error('estimativa não identificada');
+const approximateOnly = b1('white', { purchases: [approximate] }).lines[0]!;
+equal(approximateOnly.resolved.source, 'variant_override', 'sem caixa elegível preserva fallback cadastral');
+
 // Outros produtos não mudam com o cadastro presente.
 const other = resolveB1Evidence({
   productId: 'x', variantId: null, processes: [], purchases, cutoff, lossMode: 'unknown', packCatalog: catalog,

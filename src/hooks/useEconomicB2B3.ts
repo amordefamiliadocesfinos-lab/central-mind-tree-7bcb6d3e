@@ -165,7 +165,7 @@ export function useEconomicB2B3(
         const purchaseResult = await db
           .from('purchase_order_items')
           .select(`
-            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,
+            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,
             order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)
           `)
           .in('product_id', componentProductIds);
