@@ -424,4 +424,6 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) FROM PUBLIC;
+-- Default function privileges on this backend also grant EXECUTE directly to anon.
+REVOKE ALL ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) FROM anon;
 GRANT EXECUTE ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) TO authenticated;
