@@ -10,6 +10,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency } from '@/lib/utils';
 import { acquisitionReference } from '@/lib/financial/industrialEvidence';
 import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@/lib/economic-engine/b1Evidence';
+import { packConversionPendingLabel, type PackCatalog, type PackConversion } from '@/lib/economic-engine/b1PackConversion';
 import { StockIdentityEvidence } from './StockIdentityEvidence';
 import { openPurchaseEvidence, pendingPurchaseQuantity, purchaseEvidenceDateState, type PurchaseEvidence } from '@/lib/economic-engine/purchaseEvidence';
 
@@ -57,6 +58,7 @@ interface ComponentCostLine {
   source: CostSource;
   sourceId: string | null;
   unit: string | null;
+  conversion: PackConversion;
   productId: string;
   variantId: string | null;
 }
@@ -130,6 +132,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
   const [bom, setBom] = useState<BomRow[]>([]);
   const [purchaseHistory, setPurchaseHistory] = useState<PurchaseHistoryRow[]>([]);
   const [processes, setProcesses] = useState<B1EvidenceProcess[]>([]);
+  const [packCatalog, setPackCatalog] = useState<PackCatalog | null>(null);
   const [optionalCount, setOptionalCount] = useState(0);
   const [optionalCost, setOptionalCost] = useState(0);
 
@@ -184,6 +187,19 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         .in('product_id', componentIds);
 
       if (cancelled) return;
+      // Cadastro existente para a conversão consultiva de caixa lacrada no B1; sem ele, vale a regra rigorosa.
+      const bomComponentIds = Array.from(new Set(loadedBom.map(line => line.component_id)));
+      let catalog: PackCatalog | null = null;
+      if (bomComponentIds.length > 0) {
+        const [catalogVariants, catalogPresentations] = await Promise.all([
+          db.from('product_variants').select('id,product_id,unit,is_active,attributes').in('product_id', bomComponentIds),
+          db.from('purchase_presentations').select('id,product_id,variant_id,conversion_factor,stock_unit_label,purchase_unit_label,is_active').in('product_id', bomComponentIds),
+        ]);
+        if (cancelled) return;
+        if (!catalogVariants.error && !catalogPresentations.error) {
+          catalog = { variants: catalogVariants.data ?? [], presentations: catalogPresentations.data ?? [] };
+        }
+      }
       if (historyResult.error) {
         setError(historyResult.error.message || 'Não foi possível carregar o histórico de compras para os custos.');
         setLoading(false);
@@ -195,6 +211,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
       setBom(loadedBom);
       setPurchaseHistory((historyResult.data ?? []) as PurchaseHistoryRow[]);
       setProcesses((processResult.data ?? []) as B1EvidenceProcess[]);
+      setPackCatalog(catalog);
       setOptionalCount((optionalResult.data ?? []).length);
       setOptionalCost((optionalResult.data ?? []).reduce((sum: number, row: any) => sum + (Number(row.cost_per_unit) || 0), 0));
       setLoading(false);
@@ -265,11 +282,11 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
 
       // Same B1 calculation and evidence mapping as Shopee V2. No local total writer.
       const b1 = resolveB1Evidence({
-        productId: product.id, variantId: identity.variantId, bom, processes, purchases: purchaseHistory, cutoff,
+        productId: product.id, variantId: identity.variantId, bom, processes, purchases: purchaseHistory, cutoff, packCatalog,
         lossMode: product.name.toLocaleLowerCase('pt-BR').includes('alfajor') ? 'provisional-zero-open' : 'unknown',
       });
       const summary = b1.composition.blocks.B1;
-      const lines = b1.lines.map<ComponentCostLine>(({ line, resolved, component, counted }) => ({
+      const lines = b1.lines.map<ComponentCostLine>(({ line, resolved, component, counted, conversion }) => ({
         key: line.id,
         name: line.componentName + (line.componentVariantName ? ' · ' + line.componentVariantName : ''),
         qty: line.qtyPerUnit,
@@ -278,6 +295,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         source: resolved.source,
         sourceId: resolved.source === 'latest_purchase' ? resolved.sourceId ?? null : null,
         unit: line.unit ?? null,
+        conversion,
         productId: line.componentId,
         variantId: line.componentVariantId,
       }));
@@ -307,7 +325,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         referenceUnit: variants.find(row => row.id === identity.variantId)?.unit ?? product.unit,
       };
     });
-  }, [product, variants, bom, purchaseHistory, processes, optionalCost, optionalCount, variantId]);
+  }, [product, variants, bom, purchaseHistory, processes, packCatalog, optionalCost, optionalCount, variantId]);
 
   const cutoff = new Date().toISOString();
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(cutoff));
@@ -392,7 +410,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                               <TableCell className="text-right font-mono">{line.qty.toLocaleString('pt-BR', { maximumFractionDigits: 6 })}</TableCell>
                               <TableCell className="text-right font-mono">{formatReferenceCost(line.unitCost, line.unit)}</TableCell>
                               <TableCell className="text-right font-mono">{line.totalCost !== null ? formatCurrency(line.totalCost) : '—'}</TableCell>
-                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{sourceLabel(line.source)}</Badge>{line.sourceId && <PurchaseOrigin row={evidenceById.get(line.sourceId)} />}{line.unit && openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff).length > 0 && <details className="mt-2"><summary className="cursor-pointer text-xs">Reposição negociada</summary><OpenPurchaseReferences rows={openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff)} today={today} /></details>}</TableCell>
+                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{sourceLabel(line.source)}</Badge>{line.sourceId && <PurchaseOrigin row={evidenceById.get(line.sourceId)} />}{line.conversion.state === 'converted' && line.source === 'latest_purchase' && <p className="mt-1 text-xs text-muted-foreground">Conversão padrão consultiva: caixa lacrada {formatReferenceCost(line.conversion.packCost, line.conversion.packUnit)} ÷ {line.conversion.unitsPerPack.toLocaleString('pt-BR')} {line.unit}. Não converte estoque nem consumo real.</p>}{line.conversion.state === 'pending' && <p className="mt-1 text-xs text-amber-600">Conversão de caixa pendente: {packConversionPendingLabel(line.conversion.reason)}. Mantida a referência anterior.</p>}{line.unit && openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff).length > 0 && <details className="mt-2"><summary className="cursor-pointer text-xs">Reposição negociada</summary><OpenPurchaseReferences rows={openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff)} today={today} /></details>}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>

@@ -2,6 +2,7 @@ import { acquisitionReference, type Acquisition } from '../financial/industrialE
 import { buildB1Components, resolveB1Cost, type B1BomLine, type B1LossMode, type B1Process } from './b1';
 import { composeEconomicResult } from './composer';
 import type { EconomicComponent } from './domain';
+import { packConversionReference, type PackCatalog, type PackConversion } from './b1PackConversion';
 
 export type B1EvidenceBom = {
   id: string;
@@ -27,13 +28,26 @@ export function resolveB1Evidence(input: {
   productId: string; variantId: string | null; bom: B1EvidenceBom[];
   processes: B1EvidenceProcess[]; purchases: Acquisition[];
   cutoff: string; lossMode: B1LossMode;
+  /** Cadastro de variantes/apresentações dos componentes. Ausente = comportamento rigoroso anterior. */
+  packCatalog?: PackCatalog | null;
 }) {
   const relevantBom = input.bom.filter(line => line.product_variant_id === input.variantId);
+  const conversions = new Map<string, PackConversion>();
   const bomLines: B1BomLine[] = relevantBom.map(line => {
     const identityValid = line.component?.id === line.component_id &&
       (!line.variant_id || line.component_variant?.id === line.variant_id);
     const unit = identityValid ? line.component_variant?.unit ?? line.component?.unit ?? null : null;
-    const reference = unit ? acquisitionReference(input.purchases, line.component_id, line.variant_id, unit, input.cutoff) : null;
+    const direct = unit ? acquisitionReference(input.purchases, line.component_id, line.variant_id, unit, input.cutoff) : null;
+    // Conversão de caixa lacrada é só consultiva. Vale a aquisição faturada mais recente;
+    // em empate de data, a compra direta na unidade do BOM prevalece.
+    const candidate: PackConversion = unit && input.packCatalog
+      ? packConversionReference({ purchases: input.purchases, catalog: input.packCatalog, componentId: line.component_id, unitVariantId: line.variant_id, unit, cutoff: input.cutoff })
+      : { state: 'not_applicable' };
+    const billedAt = (id: string) => Date.parse(input.purchases.find(p => p.id === id)?.order?.billed_at ?? '');
+    const useConversion = candidate.state === 'converted' && (!direct || billedAt(candidate.sourceId) > billedAt(direct.sourceId));
+    const conversion: PackConversion = candidate.state === 'converted' && !useConversion ? { state: 'not_applicable' } : candidate;
+    conversions.set(line.id, conversion);
+    const reference = conversion.state === 'converted' ? { cost: conversion.cost, sourceId: conversion.sourceId } : direct;
     const override = unit && line.variant_id ? positive(line.component_variant?.cost_override) : null;
     const stored = unit && unit === line.component?.unit ? positive(line.component?.cost) : null;
     return {
@@ -43,6 +57,9 @@ export function resolveB1Evidence(input: {
       category: line.component?.category ?? null, unit, qtyPerUnit: Number(line.qty_per_unit) || 0,
       latestPurchase: reference ? { source: 'latest_purchase', unitCost: reference.cost, sourceId: reference.sourceId,
         occurredAt: input.purchases.find(p => p.id === reference.sourceId)?.order?.billed_at ?? null } : null,
+      purchaseNote: conversion.state === 'converted'
+        ? 'Referência consultiva: compra de caixa lacrada (variante ' + conversion.packVariantId + ') convertida pela apresentação padrão ' + conversion.unitPresentationId + ' (1 caixa = ' + conversion.unitsPerPack + ' ' + unit + '). Não converte estoque nem consumo real.'
+        : null,
       variantOverride: override !== null ? { source: 'variant_override', unitCost: override, sourceId: line.variant_id } : null,
       productCost: stored !== null ? { source: 'product_cost', unitCost: stored, sourceId: line.component_id } : null,
     };
@@ -65,7 +82,8 @@ export function resolveB1Evidence(input: {
   const lines = bomLines.map(line => {
     const resolved = resolveB1Cost(line);
     const component = byId.get('b1:bom:' + line.id);
-    return { line, resolved, component, counted: !!component && counted.has(component.id) };
+    return { line, resolved, component, counted: !!component && counted.has(component.id),
+      conversion: conversions.get(line.id) ?? ({ state: 'not_applicable' } as PackConversion) };
   });
   const subtotal = (test: (row: EconomicComponent) => boolean) =>
     composeEconomicResult({ components: components.filter(row => counted.has(row.id) && test(row)) }).blocks.B1.knownNetAmount;

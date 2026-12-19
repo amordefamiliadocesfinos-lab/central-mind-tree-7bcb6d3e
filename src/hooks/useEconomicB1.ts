@@ -3,6 +3,7 @@ import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@
 import { supabase } from '@/integrations/supabase/client';
 import { type B1LossMode } from '@/lib/economic-engine/b1';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
+import type { PackCatalog } from '@/lib/economic-engine/b1PackConversion';
 
 const db = supabase as any;
 
@@ -38,6 +39,7 @@ export function useEconomicB1(
   const [bom, setBom] = useState<BomRow[]>([]);
   const [processes, setProcesses] = useState<ProcessRow[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
+  const [packCatalog, setPackCatalog] = useState<PackCatalog | null>(null);
 
   useEffect(() => {
     if (!productId) {
@@ -45,6 +47,7 @@ export function useEconomicB1(
       setBom([]);
       setProcesses([]);
       setPurchases([]);
+      setPackCatalog(null);
       setError(null);
       return;
     }
@@ -102,10 +105,25 @@ export function useEconomicB1(
         purchaseRows = (purchaseResult.data ?? []) as PurchaseRow[];
       }
 
+      // Cadastro existente para a conversão consultiva de caixa lacrada. Falha de leitura
+      // preserva o cálculo rigoroso anterior (sem conversão), nunca inventa vínculo.
+      let catalog: PackCatalog | null = null;
+      if (componentIds.length > 0) {
+        const [variantResult, presentationResult] = await Promise.all([
+          db.from('product_variants').select('id,product_id,unit,is_active,attributes').in('product_id', componentIds),
+          db.from('purchase_presentations').select('id,product_id,variant_id,conversion_factor,stock_unit_label,purchase_unit_label,is_active').in('product_id', componentIds),
+        ]);
+        if (cancelled) return;
+        if (!variantResult.error && !presentationResult.error) {
+          catalog = { variants: variantResult.data ?? [], presentations: presentationResult.data ?? [] };
+        }
+      }
+
       setProduct(productResult.data as ProductRow);
       setBom(loadedBom);
       setProcesses((processResult.data ?? []) as ProcessRow[]);
       setPurchases(purchaseRows);
+      setPackCatalog(catalog);
       setLoading(false);
     };
 
@@ -126,8 +144,8 @@ export function useEconomicB1(
       };
     }
 
-    return resolveB1Evidence({ productId, variantId, bom, processes, purchases, cutoff: effectiveAt ? effectiveAt.slice(0,10)+'T23:59:59.999Z' : new Date().toISOString(), lossMode });
-  }, [productId, variantId, product, bom, processes, purchases,effectiveAt,lossMode]);
+    return resolveB1Evidence({ productId, variantId, bom, processes, purchases, cutoff: effectiveAt ? effectiveAt.slice(0,10)+'T23:59:59.999Z' : new Date().toISOString(), lossMode, packCatalog });
+  }, [productId, variantId, product, bom, processes, purchases, packCatalog, effectiveAt, lossMode]);
 
   return { loading, error, product, result };
 }
