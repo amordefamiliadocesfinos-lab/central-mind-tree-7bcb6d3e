@@ -8,6 +8,7 @@ on:
       - 'src/components/operations/ProductionFlexibleMaterials.tsx'
       - 'src/components/operations/ProductionFactMobile.tsx'
       - 'drizzle/migrations/0106_ope_flexible_bom_production.sql'
+      - 'drizzle/migrations/0107_ope_production_actual_composition.sql'
       - '.github/workflows/ope-bom-flexible-ci.yml'
   push:
     branches: [main]
@@ -18,6 +19,7 @@ on:
       - 'src/components/operations/ProductionFlexibleMaterials.tsx'
       - 'src/components/operations/ProductionFactMobile.tsx'
       - 'drizzle/migrations/0106_ope_flexible_bom_production.sql'
+      - 'drizzle/migrations/0107_ope_production_actual_composition.sql'
       - '.github/workflows/ope-bom-flexible-ci.yml'
 jobs:
   build:
