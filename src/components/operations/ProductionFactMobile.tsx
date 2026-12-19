@@ -333,7 +333,7 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
     if (!pendingEventKey.current) pendingEventKey.current = `production_fact:${crypto.randomUUID()}`;
     setSubmitting(true);
 
-    const { data, error } = await (supabase as any).rpc('register_production_fact', {
+    const { data, error } = await (supabase as any).rpc(flexibleMaterials !== null ? 'register_production_fact_flexible' : 'register_production_fact', {
       p_product_id: product.id,
       p_variant_id: variant?.id ?? null,
       p_quantity: parsedQuantity,
