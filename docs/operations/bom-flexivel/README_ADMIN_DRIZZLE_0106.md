@@ -29,7 +29,7 @@ Cada arquivo SQL administrativo contém o **SQL original integral** das migratio
 | 0103 (predecessor) | 1797633443754 | `5fc1dbd6184ccab8f645fb98cdd4fcb407071d06447e82f0270bf5c042f13077` |
 | 0104 | 1797681600000 | `5a99b08454db254ddf1b98846695dee32fd304516c85972f27b6f1a1e428181f` |
 | 0105 | 1797681600001 | `d625067960817cdca62b8a3e33b3bc73181e60f1521bd729972f4f6127bf6f42` |
-| 0106 | 1797681600002 | `193b1a1f6ba3039a866f77e32a4259cfe73f81f2be7023f70a68f8961b87a3ab` |
+| 0106 | 1797681600002 | `ea8426956684f161eb48ba0f3a15c9715b02ece9f5aad0382ff2cc77481863ea` |
 
 ## Contraprova de leitura independente
 
@@ -50,4 +50,4 @@ WHERE schemaname='public' AND tablename='bom_supply_group_links';
 
 **Critério de parada:** divergência nos hashes, alterações novas no journal, registros preexistentes, estruturas parcialmente implantadas, indisponibilidade do papel administrativo ou erro do SQL Editor. Não editar/excluir ledger para forçar êxito. Sem contraprova real não declarar fabricação/estoque homologados.
 
-**Atenção à segurança:** a 0106 aprovada contém política de vínculos BOM para todo papel `authenticated` e RPC `SECURITY DEFINER`; a revisão pré-publicação deve confirmar o modelo de autorização do operador e os acessos efetivos antes de habilitar uso real.
+**Atenção à segurança:** a primeira aplicação da 0106 pelo proprietário foi revertida pelo controle final: no backend, privilégios padrão de funções dão EXECUTE explicitamente a `anon`, e a migration revogava apenas de `PUBLIC`. Na correção desta PR, o SQL original da 0106 (ainda não implantado) passa a revogar também de `anon` antes de conceder a `authenticated`; o SHA-256 administrativo foi recalculado. A função `SECURITY DEFINER` e a política RLS para usuários autenticados exigem contraprova e revisão do modelo de autorização antes da liberação operacional.
