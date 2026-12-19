@@ -729,6 +729,13 @@
       "when": 1797633443754,
       "tag": "0103_fin14_verify_0102",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797681600000,
+      "tag": "0104_fin_rc01_c_shopee_receivable",
+      "breakpoints": true
     }
   ]
 }
