@@ -54,6 +54,7 @@ import { ProductVariantsPanel } from '@/components/operations/ProductVariantsPan
 import { ProductCatalogImportExport } from '@/components/operations/ProductCatalogImportExport';
 import { ContactAutocomplete } from '@/components/operations/ContactAutocomplete';
 import { ProductCategoriesManager } from '@/components/operations/ProductCategoriesManager';
+import { SupplyGroupsManager } from '@/components/operations/SupplyGroupsManager';
 import { StockOverviewViewer } from '@/components/operations/StockOverviewViewer';
 import { ShopeeOrdersImportDialog } from '@/components/operations/ShopeeOrdersImportDialog';
 import { ProductConversionDialog } from '@/components/operations/ProductConversionDialog';
@@ -1671,6 +1672,11 @@ export default function Operacoes() {
               placeholder="Buscar produtos..."
               showStatusFilter={false}
             />
+
+            <details className="rounded-lg border p-3">
+              <summary className="cursor-pointer font-medium">Grupos de matérias-primas e substituições</summary>
+              <div className="mt-3"><SupplyGroupsManager /></div>
+            </details>
 
             <ProductsSubFilters
               value={productsSubFilter}
