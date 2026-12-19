@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/components/BOMEditor.tsx'
       - 'src/components/operations/BomGroupSelector.tsx'
+      - 'src/components/operations/SupplyGroupsManager.tsx'
       - 'src/components/operations/ProductionFlexibleMaterials.tsx'
       - 'src/components/operations/ProductionFactMobile.tsx'
       - 'drizzle/migrations/0106_ope_flexible_bom_production.sql'
@@ -13,6 +14,7 @@ on:
     paths:
       - 'src/components/BOMEditor.tsx'
       - 'src/components/operations/BomGroupSelector.tsx'
+      - 'src/components/operations/SupplyGroupsManager.tsx'
       - 'src/components/operations/ProductionFlexibleMaterials.tsx'
       - 'src/components/operations/ProductionFactMobile.tsx'
       - 'drizzle/migrations/0106_ope_flexible_bom_production.sql'
