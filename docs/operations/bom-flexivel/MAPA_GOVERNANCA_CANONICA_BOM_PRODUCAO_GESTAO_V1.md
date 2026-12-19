@@ -51,3 +51,32 @@ Não existe uma única tela soberana de tudo. Há **uma única identidade físic
 - **G5 — Homologação ponta a ponta:** operador e gestor conferem mesma BOM, prévia eventual, fato real, estoque, custos e projeções; cenário padrão, mistura, marca distinta, inclusão ocasional, remoção e quantidade zero; sem produção fictícia no banco oficial.
 
 **Limites:** não modificar estoque nem pedidos na fase de levantamento. Financeiro continua autoridade sobre contabilização/recebíveis; Operações governa produto/BOM/fato/estoque e suas interfaces de gestão. O gestor exerce soberania administrativa sobre padrões e correções; o fato físico histórico nunca é apagado silenciosamente.
+
+## Reavaliação executiva de sequência — 19/12/2026 (antes de qualquer nova implementação)
+
+**Decisão de escopo:** este achado NÃO abre uma frente paralela nem antecipa a Central Gerencial G1. A prioridade continua sendo concluir o que foi iniciado e seguir o mapa #1788 por dependência. G1–G5 são um **inventário de oportunidades integradas às etapas existentes**, não ordem de desenvolvimento.
+
+| Necessidade descoberta | Já coberta ou dependente de | Sequência recomendada |
+|---|---|---|
+| Gestor editar receita padrão sem lançar produção | BOMEditor em Produtos já altera product_components por variante | **Não construir nova área agora**; primeiro homologar acesso atual e identificar impedimento concreto. |
+| Gestor consultar consumo real, pendência ou corrigir lançamento | Produção Real + correção/reversão já existentes | Auditar capacidades e lacunas dentro de E05/E08 antes de criar nova UX. |
+| Misturar componentes, adicionar/remover em evento de fábrica | PR #1847 + migration 0107 aplicadas e UI visível | **Concluir E05 em andamento**: validar que seleção não salva até confirmar; consumo, variante, unidades, quantidade e rebase, sem fabricar estoque. |
+| Seletor inclui material de limpeza e apresentação comercial | Catálogo ativo amplo do componente recém-integrado | **Refinamento pontual de E05 se comprovado risco ou erro**, mostrar unidade e facilitar busca; não criar bloqueios novos ou eliminar autonomia. |
+| Custo parcial / divergências em compras | E02 divergências e E03 resolvedor de aquisição precedem apresentação E04/E06 | **Preservar sequência E02 → E03 → E04/E06**, sem segundo motor de custos. |
+| Simulador do Alfajor contém regras estáticas | Consumidor consultivo não altera estoque; convergência ao resolvedor E03/E05/E07 | **Diferir G3** até as fontes canônicas de aquisição e BOM terem cobertura; não iniciar outro motor. |
+| Central Gerencial de Composições com nova navegação | Duplicaria Produtos, Produção Real e Custo no estágio atual | **Postergar G1** até E05/E07 mostrarem necessidade não atendida por navegação/reuso. |
+| Corrigir consumo histórico já lançado | RPCs de correção/reversão já existem, mas ajuste de componentes não comprovado | **Investigar em E05/E08**; implementação somente com caso real, rastreabilidade e contrato existente estudado. |
+
+### Sequência de entregas preservada
+
+1. **Fechamento E05 atual:** homologação proporcional da composição excepcional já implantada, com leitura e teste controlado aprovado pelo proprietário; validar ramo padrão e ramo flexível, identidade/variante, aplicação/pendência de consumo, estoque e segurança de unidades. Não é autorização para registrar fabricação fictícia.
+2. **Retomar E02:** classificação das 21 divergências já mapeadas, sem reescrever custos por aproximação.
+3. **E03 como intervenção de maior impacto transversal:** convergir B2/B3 ao resolvedor canônico existente de aquisição, distinguindo reposição, preço de cadastro e evidência de compra recebida/faturada.
+4. **Prosseguir E04 e completar E05** com interfaces de Produtos/Compras/Estoque e produção; critérios de aceitação reais e auditáveis.
+5. **E06/E07/E08** conforme dependências, responsabilidades do Financeiro e comprovantes; revisitar G1–G5 apenas na etapa que naturalmente demande a convergência.
+
+### Critério para abrir trabalho novo
+
+Abrir desenvolvimento fora da sequência **somente** se (a) um uso real estiver bloqueado; (b) houver risco de lançamento/consumo incorreto sem controle suficiente; ou (c) uma mudança pequena e reutilizável eliminar retrabalho comprovado **agora**. Registrar evidência, impacto, solução mínima, dependência e o que deixará de ser duplicado antes de codar.
+
+**Observação:** PR #1848 é documental, aberta. Não deve ser tomada como autorização para implementar Central Gerencial nem para reordenar E02–E08. Sem mudanças de banco, produção, estoque ou UI durante esta revisão.
