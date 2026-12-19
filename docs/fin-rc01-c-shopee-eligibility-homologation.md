@@ -32,3 +32,6 @@
 **G5:** revisão PR, autorização explícita para merge/migration/publicação.
 
 Nenhum gate pode ser inferido como aprovado pela simples criação de código ou execução de testes estáticos.
+
+## Decisão do proprietário — vencimento automático (19/12/2026)
+**Homologada a modalidade de cálculo:** o vencimento será obtido automaticamente de informação verificável da Shopee, sem digitação pelo Financeiro. Não foi homologado nenhum número fixo de dias. A integração atual `shopee-order-writer.mjs` persiste `order_date`, mas não demonstra persistir previsão de repasse. A implementação deve capturar a data prevista de liberação/repasse quando disponibilizada pela fonte Shopee, registrar a proveniência e derivar `financial_entries.due_date` dessa data. `paidAt`, `order_date`, `created_at` e evento logístico não são substitutos. A ausência de previsão não autoriza criar vencimento fictício; requer obter informação adicional da fonte. A data de crédito efetivo pertence à conciliação posterior, sem lançamento de caixa no RC01-C.
