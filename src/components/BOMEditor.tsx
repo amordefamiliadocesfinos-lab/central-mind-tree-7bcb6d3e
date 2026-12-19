@@ -9,6 +9,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
 import { BOMImportDialog } from '@/components/operations/BOMImportDialog';
+import { BomGroupSelector } from '@/components/operations/BomGroupSelector';
 import { getPhysicalIdentityUnit } from '@/lib/productVariants';
 
 interface BOMEditorProps {
@@ -133,6 +134,7 @@ export function BOMEditor({ productId, productName, availableComponents }: BOMEd
             <TableRow>
               <TableHead>Componente físico</TableHead>
               <TableHead>SKU</TableHead>
+              <TableHead>Grupo substituível</TableHead>
               <TableHead>Unidade</TableHead>
               <TableHead className="w-40 text-right">Qtd. na unidade física</TableHead>
               <TableHead className="w-16"></TableHead>
@@ -146,6 +148,7 @@ export function BOMEditor({ productId, productName, availableComponents }: BOMEd
                   {comp.component_variant && <span className="text-xs text-muted-foreground ml-2">· {comp.component_variant.variant_name}</span>}
                 </TableCell>
                 <TableCell className="text-xs text-muted-foreground">{comp.component_variant?.sku || comp.component?.sku}</TableCell>
+                <TableCell><BomGroupSelector componentId={comp.id} /></TableCell>
                 <TableCell className="text-xs text-muted-foreground">{getPhysicalIdentityUnit(comp.component, comp.component_variant)}</TableCell>
                 <TableCell className="text-right">
                   <div className="flex items-center justify-end gap-2">
