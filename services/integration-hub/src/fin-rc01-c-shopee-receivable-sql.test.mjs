@@ -24,3 +24,12 @@ test('SQL candidate requires finance approval and rejects historical cutoff', ()
   assert.match(sql, /blocked_existing_cancelled/);
   assert.match(sql, /REVOKE ALL/);
 });
+
+test('managerial due date is D+21 calendar days from first Core registration', () => {
+  assert.match(sql, /created_at AT TIME ZONE 'America\/Sao_Paulo'/);
+  assert.match(sql, /::date \+ 21/);
+  assert.match(sql, /v_due_date/);
+  assert.doesNotMatch(sql, /p_due_date/);
+  assert.match(sql, /forecast_days',21/);
+  assert.match(sql, /fin_rc01_c_admit_new_shopee_receivable_v1\(uuid,jsonb\)/);
+});
