@@ -3209,12 +3209,56 @@ export type Database = {
           },
         ]
       }
+      fin_mc_manual_receipts: {
+        Row: {
+          actor_id: string
+          context_id: string
+          created_at: string
+          entry_id: string
+          payload: NonNullable<Json>
+          request_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          actor_id: string
+          context_id: string
+          created_at?: string
+          entry_id: string
+          payload: NonNullable<Json>
+          request_id: string
+        }
+        Update: {
+          actor_id?: string
+          context_id?: string
+          created_at?: string
+          entry_id?: string
+          payload?: NonNullable<Json>
+          request_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fin_mc_manual_receipts_context_id_entry_id_fkey"
+            columns: ["context_id", "entry_id"]
+            isOneToOne: false
+            referencedRelation: "financial_entries"
+            referencedColumns: ["context_id", "id"]
+          },
+          {
+            foreignKeyName: "fin_mc_manual_receipts_context_id_fkey"
+            columns: ["context_id"]
+            isOneToOne: false
+            referencedRelation: "financial_contexts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       financial_accounts: {
         Row: {
           account_number: string | null
           agency: string | null
           balance_opening_date: string | null
           bank_name: string | null
+          context_id: string
           created_at: string
           current_balance: number
           id: string
@@ -3230,6 +3274,7 @@ export type Database = {
           agency?: string | null
           balance_opening_date?: string | null
           bank_name?: string | null
+          context_id: string
           created_at?: string
           current_balance?: number
           id?: string
@@ -3244,6 +3289,7 @@ export type Database = {
           agency?: string | null
           balance_opening_date?: string | null
           bank_name?: string | null
+          context_id?: string
           created_at?: string
           current_balance?: number
           id?: string
@@ -3253,11 +3299,20 @@ export type Database = {
           type?: string
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "fin_mc_context_fk"
+            columns: ["context_id"]
+            isOneToOne: false
+            referencedRelation: "financial_contexts"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       financial_categories: {
         Row: {
           color: string | null
+          context_id: string
           created_at: string
           id: string
           is_active: boolean
@@ -3267,6 +3322,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           color?: string | null
+          context_id: string
           created_at?: string
           id?: string
           is_active?: boolean
@@ -3275,11 +3331,75 @@ export type Database = {
         }
         Update: {
           color?: string | null
+          context_id?: string
           created_at?: string
           id?: string
           is_active?: boolean
           name?: string
           type?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fin_mc_context_fk"
+            columns: ["context_id"]
+            isOneToOne: false
+            referencedRelation: "financial_contexts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      financial_context_members: {
+        Row: {
+          access_level: string
+          active: boolean
+          auth_user_id: string
+          context_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          access_level: string
+          active?: boolean
+          auth_user_id: string
+          context_id: string
+        }
+        Update: {
+          access_level?: string
+          active?: boolean
+          auth_user_id?: string
+          context_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "financial_context_members_context_id_fkey"
+            columns: ["context_id"]
+            isOneToOne: false
+            referencedRelation: "financial_contexts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      financial_contexts: {
+        Row: {
+          active: boolean
+          id: string
+          model: string
+          name: string
+          policy: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          id: string
+          model: string
+          name: string
+          policy: string
+        }
+        Update: {
+          active?: boolean
+          id?: string
+          model?: string
+          name?: string
+          policy?: string
         }
         Relationships: []
       }
@@ -3293,6 +3413,7 @@ export type Database = {
           competence_date: string | null
           conciliated_at: string | null
           contact_id: string | null
+          context_id: string
           created_at: string
           description: string
           document_number: string | null
@@ -3330,8 +3451,8 @@ export type Database = {
           type: string
           updated_at: string
           value: number
-          value_paid: number
           value_historical_settlement: number
+          value_paid: number
           value_supplier_credit: number
         }
         ComputedFields: never
@@ -3344,6 +3465,7 @@ export type Database = {
           competence_date?: string | null
           conciliated_at?: string | null
           contact_id?: string | null
+          context_id: string
           created_at?: string
           description: string
           document_number?: string | null
@@ -3381,8 +3503,8 @@ export type Database = {
           type: string
           updated_at?: string
           value: number
-          value_paid?: number
           value_historical_settlement?: number
+          value_paid?: number
           value_supplier_credit?: number
         }
         Update: {
@@ -3394,6 +3516,7 @@ export type Database = {
           competence_date?: string | null
           conciliated_at?: string | null
           contact_id?: string | null
+          context_id?: string
           created_at?: string
           description?: string
           document_number?: string | null
@@ -3431,11 +3554,39 @@ export type Database = {
           type?: string
           updated_at?: string
           value?: number
-          value_paid?: number
           value_historical_settlement?: number
+          value_paid?: number
           value_supplier_credit?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "fin_mc_context_fk"
+            columns: ["context_id"]
+            isOneToOne: false
+            referencedRelation: "financial_contexts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fin_mc_entry_account_fk"
+            columns: ["context_id", "account_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["context_id", "id"]
+          },
+          {
+            foreignKeyName: "fin_mc_entry_category_fk"
+            columns: ["context_id", "category_id"]
+            isOneToOne: false
+            referencedRelation: "financial_categories"
+            referencedColumns: ["context_id", "id"]
+          },
+          {
+            foreignKeyName: "fin_mc_entry_parent_fk"
+            columns: ["context_id", "parent_entry_id"]
+            isOneToOne: false
+            referencedRelation: "financial_entries"
+            referencedColumns: ["context_id", "id"]
+          },
           {
             foreignKeyName: "financial_entries_account_id_fkey"
             columns: ["account_id"]
@@ -3504,6 +3655,7 @@ export type Database = {
       financial_movements: {
         Row: {
           account_id: string | null
+          context_id: string
           created_at: string
           created_by: string | null
           entry_id: string
@@ -3522,6 +3674,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           account_id?: string | null
+          context_id: string
           created_at?: string
           created_by?: string | null
           entry_id: string
@@ -3539,6 +3692,7 @@ export type Database = {
         }
         Update: {
           account_id?: string | null
+          context_id?: string
           created_at?: string
           created_by?: string | null
           entry_id?: string
@@ -3555,6 +3709,27 @@ export type Database = {
           value?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "fin_mc_context_fk"
+            columns: ["context_id"]
+            isOneToOne: false
+            referencedRelation: "financial_contexts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "fin_mc_movement_account_fk"
+            columns: ["context_id", "account_id"]
+            isOneToOne: false
+            referencedRelation: "financial_accounts"
+            referencedColumns: ["context_id", "id"]
+          },
+          {
+            foreignKeyName: "fin_mc_movement_entry_fk"
+            columns: ["context_id", "entry_id"]
+            isOneToOne: false
+            referencedRelation: "financial_entries"
+            referencedColumns: ["context_id", "id"]
+          },
           {
             foreignKeyName: "financial_movements_account_id_fkey"
             columns: ["account_id"]
@@ -11426,6 +11601,77 @@ export type Database = {
           },
         ]
       }
+      order_preparation_observations: {
+        Row: {
+          created_at: string
+          created_by: string
+          id: string
+          materials: NonNullable<Json>
+          notes: string
+          observed_at: string
+          order_id: string
+          preparation_seconds: number | null
+          previous_id: string | null
+          request_key: string
+          revision: number
+          separation_id: string
+          volume_count: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by: string
+          id?: string
+          materials: NonNullable<Json>
+          notes: string
+          observed_at: string
+          order_id: string
+          preparation_seconds?: number | null
+          previous_id?: string | null
+          request_key: string
+          revision: number
+          separation_id: string
+          volume_count?: number | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          id?: string
+          materials?: NonNullable<Json>
+          notes?: string
+          observed_at?: string
+          order_id?: string
+          preparation_seconds?: number | null
+          previous_id?: string | null
+          request_key?: string
+          revision?: number
+          separation_id?: string
+          volume_count?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "order_preparation_observations_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_preparation_observations_previous_id_fkey"
+            columns: ["previous_id"]
+            isOneToOne: false
+            referencedRelation: "order_preparation_observations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "order_preparation_observations_separation_id_fkey"
+            columns: ["separation_id"]
+            isOneToOne: false
+            referencedRelation: "order_separation"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       order_separation: {
         Row: {
           created_at: string
@@ -12942,6 +13188,7 @@ export type Database = {
       }
       production_facts: {
         Row: {
+          batch_recipe_id: string | null
           correction_of_id: string | null
           created_at: string
           created_by: string | null
@@ -12952,6 +13199,7 @@ export type Database = {
           occurred_at: string
           operator_name: string | null
           operator_user_id: string | null
+          output_unit_snapshot: string | null
           product_id: string
           production_order_id: string | null
           quantity: number
@@ -12962,6 +13210,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          batch_recipe_id?: string | null
           correction_of_id?: string | null
           created_at?: string
           created_by?: string | null
@@ -12972,6 +13221,7 @@ export type Database = {
           occurred_at?: string
           operator_name?: string | null
           operator_user_id?: string | null
+          output_unit_snapshot?: string | null
           product_id: string
           production_order_id?: string | null
           quantity: number
@@ -12981,6 +13231,7 @@ export type Database = {
           variant_id?: string | null
         }
         Update: {
+          batch_recipe_id?: string | null
           correction_of_id?: string | null
           created_at?: string
           created_by?: string | null
@@ -12991,6 +13242,7 @@ export type Database = {
           occurred_at?: string
           operator_name?: string | null
           operator_user_id?: string | null
+          output_unit_snapshot?: string | null
           product_id?: string
           production_order_id?: string | null
           quantity?: number
@@ -13000,6 +13252,13 @@ export type Database = {
           variant_id?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "production_facts_batch_recipe_id_fkey"
+            columns: ["batch_recipe_id"]
+            isOneToOne: false
+            referencedRelation: "product_batch_recipes"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "production_facts_correction_of_id_fkey"
             columns: ["correction_of_id"]
@@ -15016,24 +15275,69 @@ export type Database = {
       shopee_cycle_orders: {
         Row: {
           channel_account_id: string
+          confirmation_missing_attempt: string | null
+          confirmation_missing_effect: string | null
+          confirmation_missing_evidence: string | null
+          d11_external_recovered_at: string | null
+          d11_external_recovery_raw_id: string | null
+          d11_next_check_at: string | null
+          d11_no_progress_count: number
+          d11_probe_last_at: string | null
+          d11_probe_lease_id: string | null
+          d11_probe_raw_id: string | null
+          d11_progress_hash: string | null
+          d11_progress_reason: string | null
           last_checked_at: string
           last_code: string
           order_sn: string
+          recovered_at: string | null
+          recovered_from: string | null
+          recovery_lease: string | null
           state: string
         }
         ComputedFields: never
         Insert: {
           channel_account_id: string
+          confirmation_missing_attempt?: string | null
+          confirmation_missing_effect?: string | null
+          confirmation_missing_evidence?: string | null
+          d11_external_recovered_at?: string | null
+          d11_external_recovery_raw_id?: string | null
+          d11_next_check_at?: string | null
+          d11_no_progress_count?: number
+          d11_probe_last_at?: string | null
+          d11_probe_lease_id?: string | null
+          d11_probe_raw_id?: string | null
+          d11_progress_hash?: string | null
+          d11_progress_reason?: string | null
           last_checked_at?: string
           last_code?: string
           order_sn: string
+          recovered_at?: string | null
+          recovered_from?: string | null
+          recovery_lease?: string | null
           state?: string
         }
         Update: {
           channel_account_id?: string
+          confirmation_missing_attempt?: string | null
+          confirmation_missing_effect?: string | null
+          confirmation_missing_evidence?: string | null
+          d11_external_recovered_at?: string | null
+          d11_external_recovery_raw_id?: string | null
+          d11_next_check_at?: string | null
+          d11_no_progress_count?: number
+          d11_probe_last_at?: string | null
+          d11_probe_lease_id?: string | null
+          d11_probe_raw_id?: string | null
+          d11_progress_hash?: string | null
+          d11_progress_reason?: string | null
           last_checked_at?: string
           last_code?: string
           order_sn?: string
+          recovered_at?: string | null
+          recovered_from?: string | null
+          recovery_lease?: string | null
           state?: string
         }
         Relationships: [
@@ -15556,9 +15860,11 @@ export type Database = {
           attempt_sequence: number
           channel_account_id: string
           claimed_at: string
+          d11_evidence: string | null
           d11_lease_id: string | null
           d11_observation_id: string | null
           d11_policy_revision: number | null
+          d11_shopee_error_code: string | null
           id: string
           operation: string
           order_id: string
@@ -15575,9 +15881,11 @@ export type Database = {
           attempt_sequence?: number
           channel_account_id: string
           claimed_at?: string
+          d11_evidence?: string | null
           d11_lease_id?: string | null
           d11_observation_id?: string | null
           d11_policy_revision?: number | null
+          d11_shopee_error_code?: string | null
           id?: string
           operation?: string
           order_id: string
@@ -15593,9 +15901,11 @@ export type Database = {
           attempt_sequence?: number
           channel_account_id?: string
           claimed_at?: string
+          d11_evidence?: string | null
           d11_lease_id?: string | null
           d11_observation_id?: string | null
           d11_policy_revision?: number | null
+          d11_shopee_error_code?: string | null
           id?: string
           operation?: string
           order_id?: string
@@ -15685,6 +15995,7 @@ export type Database = {
         Row: {
           channel_account_id: string
           claimed_at: string
+          d11_evidence: string | null
           d11_lease_id: string | null
           d11_observation_id: string | null
           d11_policy_revision: number | null
@@ -15704,6 +16015,7 @@ export type Database = {
         Insert: {
           channel_account_id: string
           claimed_at?: string
+          d11_evidence?: string | null
           d11_lease_id?: string | null
           d11_observation_id?: string | null
           d11_policy_revision?: number | null
@@ -15722,6 +16034,7 @@ export type Database = {
         Update: {
           channel_account_id?: string
           claimed_at?: string
+          d11_evidence?: string | null
           d11_lease_id?: string | null
           d11_observation_id?: string | null
           d11_policy_revision?: number | null
@@ -16671,6 +16984,10 @@ export type Database = {
         Args: { p_account: string }
         Returns: Json
       }
+      acquire_shopee_engine_recovering: {
+        Args: { p_account: string }
+        Returns: Json
+      }
       admin_replace_user_module_grants: {
         Args: {
           p_actor_auth_user_id: string
@@ -17380,6 +17697,251 @@ export type Database = {
         }
         Returns: Json
       }
+      fin_mc_admin_create_personal_v1: {
+        Args: { p_holder: string; p_id: string; p_name: string }
+        Returns: string
+      }
+      fin_mc_admin_grant_v1: {
+        Args: { p_context: string; p_enable: boolean }
+        Returns: undefined
+      }
+      fin_mc_admin_status_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      fin_mc_can_access: {
+        Args: { p_context: string; p_write: boolean }
+        Returns: boolean
+      }
+      fin_mc_composite_history_v1: {
+        Args: { p_context: string; p_limit?: number; p_offset?: number }
+        Returns: Json
+      }
+      fin_mc_composite_status_v1: {
+        Args: { p_context: string; p_group?: string }
+        Returns: Json
+      }
+      fin_mc_create_private_context_v1: {
+        Args: { p_id: string; p_model: string; p_name: string }
+        Returns: string
+      }
+      fin_mc_family_accept_v1: {
+        Args: { p_family: string }
+        Returns: undefined
+      }
+      fin_mc_family_access_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      fin_mc_family_cash_position_v1: {
+        Args: { p_family: string }
+        Returns: Json
+      }
+      fin_mc_family_invite_v1: {
+        Args: { p_family: string; p_recipient: string }
+        Returns: undefined
+      }
+      fin_mc_family_members_v1: {
+        Args: { p_family: string }
+        Returns: {
+          access_level: string
+          member_id: string
+          member_state: string
+        }[]
+      }
+      fin_mc_family_pending_invites_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          expires_at: string
+          family_id: string
+          family_name: string
+        }[]
+      }
+      fin_mc_family_remove_v1: {
+        Args: { p_family: string; p_member: string }
+        Returns: undefined
+      }
+      fin_mc_family_share_cash_v1: {
+        Args: { p_enable: boolean; p_family: string; p_personal: string }
+        Returns: undefined
+      }
+      fin_mc_import_new_facts_v1: {
+        Args: {
+          p_account: string
+          p_context: string
+          p_file_digest: string
+          p_file_name: string
+          p_file_type: string
+          p_kind: string
+          p_rows: Json
+        }
+        Returns: Json
+      }
+      fin_mc_import_scope_v1: {
+        Args: { p_account: string; p_context: string; p_kind: string }
+        Returns: Json
+      }
+      fin_mc_oauth_account_state_v1: {
+        Args: {
+          p_account: string
+          p_context: string
+          p_from: string
+          p_kind: string
+          p_limit?: number
+          p_offset?: number
+          p_to: string
+        }
+        Returns: Json
+      }
+      fin_mc_oauth_import_new_v1: {
+        Args: {
+          p_account: string
+          p_context: string
+          p_file_digest: string
+          p_file_name: string
+          p_file_type: string
+          p_kind: string
+          p_rows: Json
+        }
+        Returns: Json
+      }
+      fin_mc_oauth_reconcile_v1: {
+        Args: {
+          p_account: string
+          p_context: string
+          p_date: string
+          p_description: string
+          p_external: string
+          p_file_digest: string
+          p_file_name: string
+          p_file_type: string
+          p_mode: string
+          p_target: string
+          p_type: string
+          p_value: number
+        }
+        Returns: Json
+      }
+      fin_mc_oauth_references_v1: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      fin_mc_own_transfer_v1: {
+        Args: {
+          p_context: string
+          p_from: string
+          p_in: Json
+          p_in_digest: string
+          p_in_name: string
+          p_in_type: string
+          p_out: Json
+          p_out_digest: string
+          p_out_name: string
+          p_out_type: string
+          p_to: string
+        }
+        Returns: Json
+      }
+      fin_mc_personal_classify_entry_v1: {
+        Args: {
+          p_category: string
+          p_context: string
+          p_entry: string
+          p_expected_category: string
+        }
+        Returns: Json
+      }
+      fin_mc_personal_create_account_v1: {
+        Args: {
+          p_bank: string
+          p_context: string
+          p_id: string
+          p_initial: number
+          p_name: string
+          p_opening: string
+          p_type: string
+        }
+        Returns: Json
+      }
+      fin_mc_personal_create_category_v1: {
+        Args: {
+          p_context: string
+          p_id: string
+          p_name: string
+          p_type: string
+        }
+        Returns: Json
+      }
+      fin_mc_personal_economic_totals_v1: {
+        Args: { p_context: string; p_from: string; p_to: string }
+        Returns: Json
+      }
+      fin_mc_personal_edit_opening_v1: {
+        Args: {
+          p_account: string
+          p_context: string
+          p_expected_initial: number
+          p_expected_opening: string
+          p_initial: number
+          p_opening: string
+        }
+        Returns: Json
+      }
+      fin_mc_reconcile_bank_fact_v1: {
+        Args: {
+          p_account: string
+          p_context: string
+          p_date: string
+          p_description: string
+          p_external: string
+          p_file_digest: string
+          p_file_name: string
+          p_file_type: string
+          p_mode: string
+          p_target: string
+          p_type: string
+          p_value: number
+        }
+        Returns: Json
+      }
+      fin_mc_record_manual_obligation_v1: {
+        Args: {
+          p_account?: string
+          p_category?: string
+          p_context: string
+          p_description: string
+          p_due: string
+          p_request: string
+          p_type: string
+          p_value: number
+        }
+        Returns: Json
+      }
+      fin_mc_reverse_composite_v1: {
+        Args: {
+          p_context: string
+          p_group: string
+          p_kind: string
+          p_reason: string
+        }
+        Returns: Json
+      }
+      fin_mc_settle_card_invoice_v1: {
+        Args: {
+          p_allocations: Json
+          p_amount: number
+          p_bank: string
+          p_card: string
+          p_context: string
+          p_date: string
+          p_description: string
+          p_digest: string
+          p_external: string
+          p_file_name: string
+          p_file_type: string
+        }
+        Returns: Json
+      }
       fin_op02_apply_reviewed_residual_v1: {
         Args: { p_id: string }
         Returns: Json
@@ -17417,6 +17979,16 @@ export type Database = {
         }
         Returns: Json
       }
+      finish_shopee_d11_blocked_probe: {
+        Args: {
+          p_account: string
+          p_hash: string
+          p_lease: string
+          p_order: string
+          p_revision: number
+        }
+        Returns: Json
+      }
       finish_shopee_d11_discovery: {
         Args: {
           p_account: string
@@ -17432,6 +18004,18 @@ export type Database = {
           p_account: string
           p_candidate: string
           p_code: string
+          p_lease: string
+          p_revision: number
+        }
+        Returns: Json
+      }
+      finish_shopee_d11_unconfirmed: {
+        Args: {
+          p_account: string
+          p_attempt: string
+          p_candidate: string
+          p_effect: string
+          p_evidence: string
           p_lease: string
           p_revision: number
         }
@@ -18562,6 +19146,10 @@ export type Database = {
         }
         Returns: Json
       }
+      read_shopee_cycle_inspection: {
+        Args: { a: string; l: string; rev: number }
+        Returns: Json
+      }
       read_shopee_cycle_observation: {
         Args: {
           p_account: string
@@ -18672,6 +19260,19 @@ export type Database = {
         }
         Returns: Json
       }
+      record_order_preparation_observation: {
+        Args: {
+          p_materials: Json
+          p_notes: string
+          p_observed_at: string
+          p_order_id: string
+          p_preparation_seconds: number
+          p_previous_id: string
+          p_request_key: string
+          p_volume_count: number
+        }
+        Returns: string
+      }
       record_shopee_cycle_observation: {
         Args: {
           p_account: string
@@ -18704,6 +19305,28 @@ export type Database = {
           p_shop_id: number
         }
         Returns: boolean
+      }
+      register_historical_marketplace_settlement: {
+        Args: {
+          p_bank_id: string
+          p_entry_id: string
+          p_evidence: Json
+          p_expected_original: number
+          p_external_order_id: string
+          p_gross: number
+          p_operation_id: string
+          p_principal: number
+          p_release_date: string
+        }
+        Returns: Json
+      }
+      register_historical_purchase_settlement: {
+        Args: {
+          p_entry_id: string
+          p_reason: string
+          p_source_entry_id: string
+        }
+        Returns: Json
       }
       register_intermediate_batch_fact: {
         Args: {
@@ -18781,11 +19404,44 @@ export type Database = {
         }
         Returns: Json
       }
+      reserve_shopee_d11_blocked_probe: {
+        Args: { p_account: string; p_lease: string; p_revision: number }
+        Returns: Json
+      }
       resolve_shopee_d11_effect: {
         Args: {
           p_account: string
           p_attempt: string
           p_effect: string
+          p_hash: string
+          p_lease: string
+          p_observation: string
+          p_outcome: string
+          p_revision: number
+        }
+        Returns: Json
+      }
+      resolve_shopee_d11_evidenced: {
+        Args: {
+          p_account: string
+          p_attempt: string
+          p_effect: string
+          p_evidence: string
+          p_hash: string
+          p_lease: string
+          p_observation: string
+          p_outcome: string
+          p_revision: number
+        }
+        Returns: Json
+      }
+      resolve_shopee_d11_fiscal_rejection: {
+        Args: {
+          p_account: string
+          p_attempt: string
+          p_effect: string
+          p_error_code: string
+          p_evidence: string
           p_hash: string
           p_lease: string
           p_observation: string
@@ -18821,6 +19477,14 @@ export type Database = {
       }
       resume_shopee_adao_f12_staged: {
         Args: { p_channel_account_id: string }
+        Returns: Json
+      }
+      reverse_historical_marketplace_settlement: {
+        Args: { p_entry_id: string; p_reason: string }
+        Returns: Json
+      }
+      reverse_historical_purchase_settlement: {
+        Args: { p_entry_id: string; p_reason: string }
         Returns: Json
       }
       reverse_production_fact: {
@@ -18873,6 +19537,17 @@ export type Database = {
           p_process_ids: string[]
           p_product_id: string
           p_variant_id: string
+        }
+        Returns: Json
+      }
+      shopee_d11_push_event: {
+        Args: {
+          p_accounts: string[]
+          p_hash?: string
+          p_key: string
+          p_lease?: string
+          p_operation: string
+          p_since: string
         }
         Returns: Json
       }
