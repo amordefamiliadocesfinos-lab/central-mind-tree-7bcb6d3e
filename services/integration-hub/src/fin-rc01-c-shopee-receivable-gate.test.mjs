@@ -15,7 +15,7 @@ const evidence = {
   commercialObligationConfirmed: true, verifiedAt: '2026-12-18T18:00:00-03:00',
 };
 const evaluate = overrides => evaluateNewShopeeReceivable({
-  order, account, evidence, existingReceivables: [], financialWriterReady: true, ...overrides,
+  order, account, evidence, existingReceivables: [], ...overrides,
 });
 
 test('eligible new order creates only a receivable intent, not cash', () => {
@@ -46,6 +46,6 @@ test('reject historical or cancelled orders', () => {
   assert.ok(evaluate({ order: { ...order, sale_origin: 'operacoes' } }).blockers.includes('not_new_hub_order'));
   assert.ok(evaluate({ order: { ...order, status: 'cancelado' } }).blockers.includes('order_not_eligible'));
 });
-test('no implicit authorization to write', () => {
-  assert.ok(evaluate({ financialWriterReady: false }).blockers.includes('financial_writer_not_authorized'));
+test('eligibility does not depend on an artificial writer-ready switch', () => {
+  assert.equal(evaluate().eligible, true);
 });
