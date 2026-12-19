@@ -1673,6 +1673,11 @@ export default function Operacoes() {
               showStatusFilter={false}
             />
 
+            <details className="rounded-lg border p-3">
+              <summary className="cursor-pointer font-medium">Grupos de matérias-primas e substituições</summary>
+              <div className="mt-3"><SupplyGroupsManager /></div>
+            </details>
+
             <ProductsSubFilters
               value={productsSubFilter}
               onChange={setProductsSubFilter}
@@ -2360,9 +2365,6 @@ export default function Operacoes() {
         onDelete={deleteOrder}
       />
 
-      <section className="mt-4" aria-label="Cadastro canônico de insumos">
-        <SupplyGroupsManager />
-      </section>
       <ProductCategoriesManager
         open={showCategoriesManager}
         onOpenChange={setShowCategoriesManager}
