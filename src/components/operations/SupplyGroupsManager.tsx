@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent } from '@/components/ui/card';
 
 const db = supabase as any;
+type VariantRow = { id: string; product_id: string; variant_name: string; unit: string | null; is_active: boolean };
 type LinkRow = { id: string; supply_group_id: string; product_id: string; variant_id: string | null; is_active: boolean };
 /**
  * Cadastro canônico de grupos de insumos. Sem marcas ou IDs fixos no código.
@@ -14,6 +15,8 @@ type LinkRow = { id: string; supply_group_id: string; product_id: string; varian
 export function SupplyGroupsManager() {
   const [groups, setGroups] = useState<SupplyGroup[]>([]);
   const [products, setProducts] = useState<SupplyProduct[]>([]);
+  const [variants, setVariants] = useState<VariantRow[]>([]);
+  const [variantId, setVariantId] = useState('');
   const [links, setLinks] = useState<LinkRow[]>([]);
   const [selected, setSelected] = useState('');
   const [productId, setProductId] = useState('');
@@ -22,13 +25,14 @@ export function SupplyGroupsManager() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const refresh = useCallback(async () => {
-    const [g, p, l] = await Promise.all([
+    const [g, p, l, v] = await Promise.all([
       db.from('supply_groups').select('id,name,comparison_unit,is_active').order('name'),
       db.from('products').select('id,name,unit,is_active,deleted_at').eq('is_active', true).is('deleted_at', null).order('name'),
       db.from('supply_group_product_links').select('id,supply_group_id,product_id,variant_id,is_active'),
+      db.from('product_variants').select('id,product_id,variant_name,unit,is_active').eq('is_active', true),
     ]);
-    if (g.error || p.error || l.error) throw Error(g.error?.message || p.error?.message || l.error?.message);
-    setGroups(g.data ?? []); setProducts(p.data ?? []); setLinks(l.data ?? []);
+    if (g.error || p.error || l.error || v.error) throw Error(g.error?.message || p.error?.message || l.error?.message || v.error?.message);
+    setGroups(g.data ?? []); setProducts(p.data ?? []); setLinks(l.data ?? []); setVariants(v.data ?? []);
   }, []);
   useEffect(() => { void refresh().catch(e => setMessage(e.message)); }, [refresh]);
   const act = async (fn: () => Promise<void>) => {
@@ -54,20 +58,22 @@ export function SupplyGroupsManager() {
     if (!group) throw Error('Selecione um grupo.');
     const product = products.find(p => p.id === productId);
     if (!product) throw Error('Selecione uma matéria-prima.');
-    const invalid = validateSupplyGroupLink({ group, product });
+    const variant = variantId ? variants.find(v => v.id === variantId && v.product_id === product.id) : null;
+    if (variantId && !variant) throw Error('Variante indisponível para o produto.');
+    const invalid = validateSupplyGroupLink({ group, product, variant });
     if (invalid) throw Error(invalid);
-    const existing = links.find(l => l.supply_group_id === group.id && l.product_id === product.id && l.variant_id === null);
+    const existing = links.find(l => l.supply_group_id === group.id && l.product_id === product.id && l.variant_id === (variant?.id ?? null));
     if (existing) {
       if (existing.is_active) throw Error('Produto já vinculado.');
       const { error } = await db.from('supply_group_product_links').update({ is_active: true }).eq('id', existing.id);
       if (error) throw Error(error.message);
     } else {
       const { error } = await db.from('supply_group_product_links').insert({
-        supply_group_id: group.id, product_id: product.id, variant_id: null, is_active: true,
+        supply_group_id: group.id, product_id: product.id, variant_id: variant?.id ?? null, is_active: true,
       });
       if (error) throw Error(error.message);
     }
-    setProductId('');
+    setProductId(''); setVariantId('');
   });
   const toggleLink = (link: LinkRow) => act(async () => {
     const { error } = await db.from('supply_group_product_links').update({ is_active: !link.is_active }).eq('id', link.id);
@@ -89,14 +95,21 @@ export function SupplyGroupsManager() {
     {group && <section className="space-y-3 rounded border p-3">
       <h4 className="font-medium">Produtos do grupo: {group.name}</h4>
       <div className="flex flex-wrap gap-2">
-        <select aria-label="Produto para vincular" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={productId} onChange={e => setProductId(e.target.value)}>
+        <select aria-label="Produto para vincular" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={productId} onChange={e => { setProductId(e.target.value); setVariantId(''); }}>
           <option value="">Escolha um produto cadastrado</option>
-          {products.filter(p => p.unit === group.comparison_unit).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {products.filter(p => p.unit === group.comparison_unit || variants.some(v => v.product_id === p.id && v.unit === group.comparison_unit)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
+        {productId && variants.some(v => v.product_id === productId) && <select
+          aria-label="Variante da matéria-prima" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm"
+          value={variantId} onChange={e => setVariantId(e.target.value)}>
+          <option value="">Produto sem variante</option>
+          {variants.filter(v => v.product_id === productId && v.unit === group.comparison_unit).map(v =>
+            <option key={v.id} value={v.id}>{v.variant_name}</option>)}
+        </select>}
         <Button type="button" disabled={busy || !group.is_active || !productId} onClick={addLink}>Vincular produto</Button>
       </div>
       {links.filter(l => l.supply_group_id === group.id).map(l => <div key={l.id} className="flex items-center justify-between gap-2 border-t py-2 text-sm">
-        <span>{products.find(p => p.id === l.product_id)?.name ?? 'Produto indisponível'} {l.is_active ? '' : '(inativo)'}</span>
+        <span>{products.find(p => p.id === l.product_id)?.name ?? 'Produto indisponível'}{l.variant_id ? ' · ' + (variants.find(v => v.id === l.variant_id)?.variant_name ?? 'Variante indisponível') : ''} {l.is_active ? '' : '(inativo)'}</span>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => toggleLink(l)}>{l.is_active ? 'Desvincular' : 'Reativar'}</Button>
       </div>)}
     </section>}
