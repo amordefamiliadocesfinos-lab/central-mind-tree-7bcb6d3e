@@ -71,7 +71,12 @@ export function ProductionFlexibleMaterials({
   const split = (index: number) => {
     const row = selected[index], line = lines.find(l => l.id === row.bom_component_id);
     if (!line?.group_id) return;
-    publish([...selected, { ...row, quantity: 0 }]);
+    const alternative = (options[line.group_id] ?? []).find(option =>
+      !selected.some(existing => existing.bom_component_id === row.bom_component_id &&
+        existing.product_id === option.product_id && existing.variant_id === option.variant_id));
+    if (!alternative) { setError('Cadastre outra matéria-prima distinta no grupo antes de dividir o consumo.'); return; }
+    setError('');
+    publish([...selected, { ...row, product_id: alternative.product_id, variant_id: alternative.variant_id, quantity: 0 }]);
   };
   return <section className="rounded-xl border p-3 text-left space-y-3">
     <h3 className="font-semibold">Composição real de matérias-primas</h3>
@@ -85,7 +90,14 @@ export function ProductionFlexibleMaterials({
         const choices = line?.group_id ? options[line.group_id] ?? [] : [];
         return <div key={index} className="space-y-2 rounded border p-2">
           <select aria-label="Matéria-prima" className="w-full rounded border bg-background p-2" value={row.product_id + ':' + (row.variant_id ?? '')}
-            onChange={e => { const choice = choices.find(x => x.product_id + ':' + (x.variant_id ?? '') === e.target.value); if (choice) update(index, { product_id: choice.product_id, variant_id: choice.variant_id }); }}>
+            onChange={e => { const choice = choices.find(x => x.product_id + ':' + (x.variant_id ?? '') === e.target.value); if (choice) {
+              const duplicated = selected.some((other, otherIndex) => otherIndex !== index &&
+                other.bom_component_id === row.bom_component_id && other.product_id === choice.product_id &&
+                other.variant_id === choice.variant_id);
+              if (duplicated) { setError('Esta matéria-prima já está alocada nesta linha.'); return; }
+              setError('');
+              update(index, { product_id: choice.product_id, variant_id: choice.variant_id });
+            } }}>
             <option value={(line?.component_id ?? '') + ':' + (line?.variant_id ?? '')}>Receita padrão · {line?.component_id}</option>
             {choices.filter(x => x.product_id !== line?.component_id || x.variant_id !== line?.variant_id).map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name}</option>)}
           </select>
