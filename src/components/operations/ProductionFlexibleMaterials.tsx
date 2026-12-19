@@ -36,14 +36,21 @@ export function ProductionFlexibleMaterials({
         const { data: groupLinks, error: groupError } = await db.from('supply_group_product_links')
           .select('product_id,variant_id').eq('supply_group_id', id).eq('is_active', true);
         if (groupError) throw Error(groupError.message);
-        const ids = [...new Set((groupLinks ?? []).map((x: any) => x.product_id))];
+        const ids: string[] = [...new Set<string>((groupLinks ?? []).map((x: any) => String(x.product_id)))];
         if (!ids.length) continue;
         const { data: products, error: productsError } = await db.from('products')
           .select('id,name,unit,is_active').in('id', ids);
         if (productsError) throw Error(productsError.message);
+        const variantIds: string[] = (groupLinks ?? []).filter((x: any) => x.variant_id).map((x: any) => String(x.variant_id));
+        const variants = variantIds.length
+          ? await db.from('product_variants').select('id,product_id,variant_name,unit,is_active').in('id', variantIds)
+          : { data: [], error: null };
+        if (variants.error) throw Error(variants.error.message);
         next[id] = (groupLinks ?? []).flatMap((link: any) => {
-          const p = products?.find((item: any) => item.id === link.product_id && item.is_active);
-          return p && !link.variant_id ? [{ product_id: p.id, variant_id: null, name: p.name, unit: p.unit }] : [];
+          const product = products?.find((item: any) => item.id === link.product_id && item.is_active);
+          const variant = link.variant_id ? variants.data?.find((item: any) => item.id === link.variant_id && item.product_id === product?.id && item.is_active) : null;
+          if (!product || (link.variant_id && !variant)) return [];
+          return [{ product_id: product.id, variant_id: variant?.id ?? null, name: product.name + (variant ? ' · ' + variant.variant_name : ''), unit: variant?.unit ?? product.unit }];
         });
       }
       if (!active) return;
@@ -77,10 +84,10 @@ export function ProductionFlexibleMaterials({
         const line = lines.find(x => x.id === row.bom_component_id);
         const choices = line?.group_id ? options[line.group_id] ?? [] : [];
         return <div key={index} className="space-y-2 rounded border p-2">
-          <select aria-label="Matéria-prima" className="w-full rounded border bg-background p-2" value={row.product_id}
-            onChange={e => update(index, { product_id: e.target.value, variant_id: null })}>
-            <option value={line?.component_id}>{line?.component_id} (receita padrão)</option>
-            {choices.filter(x => x.product_id !== line?.component_id).map(x => <option key={x.product_id} value={x.product_id}>{x.name}</option>)}
+          <select aria-label="Matéria-prima" className="w-full rounded border bg-background p-2" value={row.product_id + ':' + (row.variant_id ?? '')}
+            onChange={e => { const choice = choices.find(x => x.product_id + ':' + (x.variant_id ?? '') === e.target.value); if (choice) update(index, { product_id: choice.product_id, variant_id: choice.variant_id }); }}>
+            <option value={(line?.component_id ?? '') + ':' + (line?.variant_id ?? '')}>Receita padrão · {line?.component_id}</option>
+            {choices.filter(x => x.product_id !== line?.component_id || x.variant_id !== line?.variant_id).map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name}</option>)}
           </select>
           <Input type="number" min={0} step="any" aria-label="Quantidade consumida" value={row.quantity}
             onChange={e => update(index, { quantity: Number(e.target.value) })} />
