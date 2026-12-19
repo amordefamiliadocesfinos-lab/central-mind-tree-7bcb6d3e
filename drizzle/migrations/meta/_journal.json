@@ -743,6 +743,13 @@
       "when": 1797681600001,
       "tag": "0105_fin_rc01_c_simple_auto_receivable",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797681600002,
+      "tag": "0106_ope_flexible_bom_production",
+      "breakpoints": true
     }
   ]
 }
