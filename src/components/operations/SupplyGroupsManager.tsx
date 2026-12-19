@@ -9,7 +9,7 @@ const db = supabase as any;
 type LinkRow = { id: string; supply_group_id: string; product_id: string; variant_id: string | null; is_active: boolean };
 /**
  * Cadastro canônico de grupos de insumos. Sem marcas ou IDs fixos no código.
- * A habilitação em produção depende de revisão de permissões RLS.
+ * Reutiliza autenticação e permissões já existentes; sem novos gates.
  */
 export function SupplyGroupsManager() {
   const [groups, setGroups] = useState<SupplyGroup[]>([]);
