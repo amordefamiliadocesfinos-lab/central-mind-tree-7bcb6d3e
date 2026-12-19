@@ -421,8 +421,7 @@ BEGIN
     'inventory_movement_count', v_movement_count
   );
 END;
-$function$
-
+$function$;
 
 REVOKE ALL ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) TO authenticated;
