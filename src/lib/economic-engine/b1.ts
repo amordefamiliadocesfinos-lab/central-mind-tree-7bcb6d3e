@@ -21,6 +21,8 @@ export type B1BomLine = {
   latestPurchase?: B1CostCandidate | null;
   variantOverride?: B1CostCandidate | null;
   productCost?: B1CostCandidate | null;
+  /** Nota auditável quando a compra foi convertida por apresentação padrão (consultivo). */
+  purchaseNote?: string | null;
 };
 
 export type B1Process = {
@@ -91,9 +93,11 @@ export function buildB1Components(input: BuildB1Input): EconomicComponent[] {
       observedAt: resolved.occurredAt ?? null,
       notes: fromLegacy
         ? 'Custo cadastral histórico preservado como fallback pendente de revalidação.'
-        : known
-          ? 'Custo unitário resolvido para o componente físico.'
-          : 'Componente aplicável sem custo atual resolvido.',
+        : fromPurchase && line.purchaseNote
+          ? line.purchaseNote
+          : known
+            ? 'Custo unitário resolvido para o componente físico.'
+            : 'Componente aplicável sem custo atual resolvido.',
     };
   });
 
