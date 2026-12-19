@@ -5,6 +5,9 @@ on:
     paths:
       - 'src/modules/health/components/HealthNutritionDiarySX01.tsx'
       - 'src/modules/health/pages/HealthNutritionPage.tsx'
+      - 'src/modules/health/components/HealthPlanStarterD03.tsx'
+      - 'src/modules/health/components/HealthMealPrescriptionF18.tsx'
+      - 'src/modules/health/hooks/useHealthMealPlanF18.ts'
       - 'src/modules/health/components/HealthHydrationD01H.tsx'
       - 'src/modules/health/hooks/useHealthHydration.ts'
       - 'src/modules/health/hooks/useHealthNutritionM5.ts'

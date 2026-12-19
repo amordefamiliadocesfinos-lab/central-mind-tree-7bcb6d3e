@@ -13,7 +13,7 @@ type LooseDatabase = {
   public: {
     Tables: Record<string, LooseTable>;
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: Record<string,{Args:Record<string,unknown>;Returns:unknown}>;
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
   };
@@ -231,6 +231,17 @@ export function useHealthMealPlanF18(
     },
     [reload],
   );
+
+  const startDay = useCallback(async (name:string,dayType:NutritionDayPatternF18["day_type"],mealTypes:NutritionPlannedMealF18["meal_type"][],request:string)=>{
+    if(!athleteId||!planVersionId)throw Error("Versão indisponível.");
+    const id=await run(()=>db.rpc("health_d03_start_day",{p_athlete:athleteId,p_version:planVersionId,p_request:request,p_name:name.trim(),p_day_type:dayType,p_meal_types:mealTypes}));
+    if(id!==request)throw Error("Estrutura não confirmada.");
+    const [pattern,meals]=await Promise.all([
+      db.from("health_nutrition_day_patterns").select("id,name,day_type,is_default").eq("id",request).eq("athlete_id",athleteId).eq("plan_version_id",planVersionId).maybeSingle(),
+      db.from("health_nutrition_planned_meals").select("meal_type,sequence_order",{count:"exact"}).eq("day_pattern_id",request).eq("athlete_id",athleteId).eq("plan_version_id",planVersionId).order("sequence_order")
+    ]);
+    if(pattern.error||meals.error||pattern.data?.id!==request||pattern.data.name!==name.trim()||pattern.data.day_type!==dayType||pattern.data.is_default!==true||meals.count!==mealTypes.length||meals.data?.length!==mealTypes.length||!mealTypes.every((m,i)=>meals.data?.[i]?.meal_type===m))throw Error("Estrutura não confirmada.");
+  },[athleteId,planVersionId,run]);
 
   const createDayPattern = useCallback(
     async (
@@ -625,6 +636,7 @@ export function useHealthMealPlanF18(
     saving,
     error,
     reload,
+    startDay,
     createDayPattern,
     updateDayPattern,
     deleteDayPattern,

@@ -1,5 +1,6 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
+import {HealthPlanStarterD03} from "../src/modules/health/components/HealthPlanStarterD03";
 import {HealthNutritionPlanSX02} from "../src/modules/health/components/HealthNutritionPlanSX02";
 import {RecipeReview} from "../src/modules/health/components/HealthNutritionRecipesSX02";
 import {HealthNutritionEvolutionSX02} from "../src/modules/health/components/HealthNutritionEvolutionSX02";
@@ -87,5 +88,35 @@ describe("SX02",()=>{
   expect(d.evaluate).not.toHaveBeenCalled();expect(s.refresh).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button",{name:"Avaliar execução nutricional"}));
   await waitFor(()=>expect(d.evaluate).toHaveBeenCalledTimes(1));
+ });
+});
+
+describe("D03-A guided planning",()=>{
+ it("opens meal planning from a draft without targets",()=>{
+  const n=nutrition();n.target=null;
+  const open=vi.fn();render(<HealthNutritionPlanSX02 nutrition={n} nutritionState={state()} athleteId="athlete-a" onOpenMeals={open}/>);
+  fireEvent.click(screen.getByRole("button",{name:"Montar minhas refeições"}));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(n.saveTargets).not.toHaveBeenCalled();expect(n.publishPlan).not.toHaveBeenCalled();
+ });
+ it("creates a flexible first draft without requiring strategy or macros",async()=>{
+  const n=nutrition();n.plan=null;n.version=null;n.target=null;n.createPlan=vi.fn(async()=>{});
+  render(<HealthNutritionPlanSX02 nutrition={n} nutritionState={state()} athleteId="athlete-a"/>);
+  fireEvent.click(screen.getByRole("button",{name:"Criar rascunho"}));
+  await waitFor(()=>expect(n.createPlan).toHaveBeenCalledWith("Minha alimentação","custom"));
+  expect(n.publishPlan).not.toHaveBeenCalled();
+ });
+ it("creates only chosen slots and blocks duplicate submission",async()=>{
+  let resolve!:()=>void;const start=vi.fn(()=>new Promise<void>(r=>{resolve=r}));
+  render(<HealthPlanStarterD03 saving={false} onStart={start}/>);
+  expect(start).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Dia de treino"}));
+  fireEvent.click(screen.getByRole("button",{name:"Café da manhã",exact:true}));
+  fireEvent.click(screen.getByRole("button",{name:"Pré-treino",exact:true}));
+  const btn=screen.getByRole("button",{name:"Criar estrutura de refeições"});
+  fireEvent.click(btn);fireEvent.click(btn);
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(start).toHaveBeenCalledWith("Meu dia alimentar","training",["lunch","pre_workout","dinner"],expect.any(String));
+  resolve();await waitFor(()=>expect(screen.getByRole("button",{name:"Estrutura criada"})).toBeTruthy());
  });
 });

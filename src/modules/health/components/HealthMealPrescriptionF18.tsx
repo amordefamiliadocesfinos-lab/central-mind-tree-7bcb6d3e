@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {HealthPlanStarterD03} from "./HealthPlanStarterD03";
 import { useToast } from "@/hooks/use-toast";
 import type {
   Food,
@@ -623,10 +624,11 @@ export function HealthMealPrescriptionF18({
         </CardContent>
       </Card>
 
-      {editable ? (
+      {editable && mealPlan.dayPatterns.length===0 ? <HealthPlanStarterD03 saving={mealPlan.saving} onStart={mealPlan.startDay}/> : null}
+      {editable && mealPlan.dayPatterns.length>0 ? (
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Estrutura do dia</CardTitle>
+            <CardTitle className="text-base">Adicionar outra rotina</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-[1fr_180px]">
@@ -846,7 +848,7 @@ export function HealthMealPrescriptionF18({
       ) : (
         <Card>
           <CardContent className="py-5 text-sm text-muted-foreground">
-            Crie a estrutura do dia antes das refeições.
+            Escolha as refeições na criação guiada acima. Nenhum alimento ou quantidade é obrigatório nesta etapa.
           </CardContent>
         </Card>
       )}
