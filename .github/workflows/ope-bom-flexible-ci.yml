@@ -1,0 +1,32 @@
+name: OPE BOM Flexible CI
+on:
+  pull_request:
+    paths:
+      - 'src/components/BOMEditor.tsx'
+      - 'src/components/operations/BomGroupSelector.tsx'
+      - 'src/components/operations/ProductionFlexibleMaterials.tsx'
+      - 'src/components/operations/ProductionFactMobile.tsx'
+      - 'drizzle/migrations/0106_ope_flexible_bom_production.sql'
+      - '.github/workflows/ope-bom-flexible-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/components/BOMEditor.tsx'
+      - 'src/components/operations/BomGroupSelector.tsx'
+      - 'src/components/operations/ProductionFlexibleMaterials.tsx'
+      - 'src/components/operations/ProductionFactMobile.tsx'
+      - 'drizzle/migrations/0106_ope_flexible_bom_production.sql'
+      - '.github/workflows/ope-bom-flexible-ci.yml'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
