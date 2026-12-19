@@ -8,7 +8,7 @@ const validMoney = value => typeof value === 'number' && Number.isFinite(value)
   && Math.abs(value * 100 - Math.round(value * 100)) < 1e-7;
 
 export function evaluateNewShopeeReceivable({
-  order, account, evidence, existingReceivables, financialWriterReady = false,
+  order, account, evidence, existingReceivables,
 } = {}) {
   const blockers = [];
   const fail = reason => blockers.push(reason);
@@ -33,7 +33,6 @@ export function evaluateNewShopeeReceivable({
   // including cancelled FIN14 entries. Never "repair" historical orders here.
   if (!Array.isArray(existingReceivables)) fail('ledger_read_unavailable');
   else if (existingReceivables.length > 0) fail('receivable_already_exists_review');
-  if (financialWriterReady !== true) fail('financial_writer_not_authorized');
   return Object.freeze({
     eligible: blockers.length === 0,
     blockers: Object.freeze(blockers),
