@@ -4,7 +4,6 @@
 -- Manual documentary verification is a required FINANCE approval, not a Shopee push event.
 CREATE OR REPLACE FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(
   p_order_id uuid,
-  p_due_date date,
   p_evidence jsonb
 ) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER
@@ -17,6 +16,7 @@ DECLARE
   v_existing public.financial_entries%ROWTYPE;
   v_id uuid;
   v_gross numeric;
+  v_due_date date;
   v_context uuid := '10000000-0000-4000-8000-000000000001'::uuid;
 BEGIN
   IF auth.role() <> 'authenticated'
@@ -26,7 +26,7 @@ BEGIN
     RAISE EXCEPTION 'fin_rc01_c_finance_approval_required';
   END IF;
 
-  IF p_order_id IS NULL OR p_due_date IS NULL
+  IF p_order_id IS NULL
     OR p_evidence IS NULL OR jsonb_typeof(p_evidence) <> 'object'
   THEN
     RAISE EXCEPTION 'fin_rc01_c_required_evidence_missing';
@@ -75,6 +75,10 @@ BEGIN
      AND group_type = 'marketplace' AND name ILIKE '%shopee%';
   IF NOT FOUND THEN RAISE EXCEPTION 'fin_rc01_c_marketplace_identity_invalid'; END IF;
 
+  -- Owner-approved managerial forecast: first Core registration + 21 calendar days.
+  -- This is NOT a Shopee contractual maximum or confirmed bank-credit date.
+  IF v_order.created_at IS NULL THEN RAISE EXCEPTION 'fin_rc01_c_registration_date_missing'; END IF;
+  v_due_date := (v_order.created_at AT TIME ZONE 'America/Sao_Paulo')::date + 21;
   v_gross := v_order.total_value;
   IF v_gross IS NULL OR v_gross <= 0 OR v_gross IS DISTINCT FROM round(v_gross, 2)
   THEN RAISE EXCEPTION 'fin_rc01_c_gross_amount_invalid'; END IF;
@@ -96,7 +100,7 @@ BEGIN
      lifecycle_status,notes,import_source)
   VALUES
     ('receber','Pedido Shopee ' || v_order.order_number || ' — recebível previsto',
-     v_gross,0,p_due_date,p_order_id,v_context,
+     v_gross,0,v_due_date,p_order_id,v_context,
      'shopee',v_account.id,v_platform.id,v_account.name,
      'active',
      'FIN-RC01-C | Evidência financeira aprovada: ' ||
@@ -107,10 +111,10 @@ BEGIN
 
   -- No financial_movements, no value_paid, no settlement, no cash reconciliation.
   RETURN jsonb_build_object('status','created','order_id',p_order_id,
-    'financial_entry_id',v_id,'gross_value',v_gross,'cash_movement_created',false);
+    'financial_entry_id',v_id,'gross_value',v_gross,'forecast_due_date',v_due_date,'forecast_days',21,'cash_movement_created',false);
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,date,jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,date,jsonb) FROM anon;
-GRANT EXECUTE ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,date,jsonb) TO authenticated;
+REVOKE ALL ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,jsonb) FROM anon;
+GRANT EXECUTE ON FUNCTION public.fin_rc01_c_admit_new_shopee_receivable_v1(uuid,jsonb) TO authenticated;
