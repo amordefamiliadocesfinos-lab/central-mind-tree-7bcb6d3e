@@ -1,0 +1,95 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+
+const db = supabase as any;
+export type SelectedMaterial = { bom_component_id: string; product_id: string; variant_id: string | null; quantity: number };
+type BomLine = { id: string; component_id: string; variant_id: string | null; qty_per_unit: number; group_id: string | null; unit: string };
+type Option = { product_id: string; variant_id: string | null; name: string; unit: string };
+
+export function ProductionFlexibleMaterials({
+  productId, variantId, outputQuantity, onChange,
+}: { productId: string; variantId: string | null; outputQuantity: number; onChange: (value: SelectedMaterial[] | null) => void }) {
+  const [lines, setLines] = useState<BomLine[]>([]);
+  const [options, setOptions] = useState<Record<string, Option[]>>({});
+  const [selected, setSelected] = useState<SelectedMaterial[]>([]);
+  const [error, setError] = useState('');
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setEnabled(false); setSelected([]); setLines([]); onChange(null);
+    void (async () => {
+      const [bom, links] = await Promise.all([
+        db.from('product_components').select('id,component_id,variant_id,qty_per_unit')
+          .eq('product_id', productId).is('product_variant_id', variantId),
+        db.from('bom_supply_group_links').select('bom_component_id,supply_group_id'),
+      ]);
+      if (bom.error || links.error) throw Error(bom.error?.message || links.error?.message);
+      const rows: BomLine[] = (bom.data ?? []).map((x: any) => ({
+        ...x, group_id: links.data?.find((l: any) => l.bom_component_id === x.id)?.supply_group_id ?? null,
+        unit: '',
+      }));
+      const groups = [...new Set(rows.map(x => x.group_id).filter(Boolean))] as string[];
+      const next: Record<string, Option[]> = {};
+      for (const id of groups) {
+        const { data: groupLinks, error: groupError } = await db.from('supply_group_product_links')
+          .select('product_id,variant_id').eq('supply_group_id', id).eq('is_active', true);
+        if (groupError) throw Error(groupError.message);
+        const ids = [...new Set((groupLinks ?? []).map((x: any) => x.product_id))];
+        if (!ids.length) continue;
+        const { data: products, error: productsError } = await db.from('products')
+          .select('id,name,unit,is_active').in('id', ids);
+        if (productsError) throw Error(productsError.message);
+        next[id] = (groupLinks ?? []).flatMap((link: any) => {
+          const p = products?.find((item: any) => item.id === link.product_id && item.is_active);
+          return p && !link.variant_id ? [{ product_id: p.id, variant_id: null, name: p.name, unit: p.unit }] : [];
+        });
+      }
+      if (!active) return;
+      setLines(rows); setOptions(next); setError('');
+    })().catch(e => { if (active) setError(e instanceof Error ? e.message : 'Erro ao consultar BOM'); });
+    return () => { active = false; };
+  }, [productId, variantId]);
+  const publish = (value: SelectedMaterial[]) => { setSelected(value); onChange(value); };
+  const activate = () => {
+    const value = lines.map(line => ({
+      bom_component_id: line.id, product_id: line.component_id, variant_id: line.variant_id,
+      quantity: Number(line.qty_per_unit) * outputQuantity,
+    }));
+    setEnabled(true); publish(value);
+  };
+  const update = (index: number, patch: Partial<SelectedMaterial>) =>
+    publish(selected.map((x, i) => i === index ? { ...x, ...patch } : x));
+  const split = (index: number) => {
+    const row = selected[index], line = lines.find(l => l.id === row.bom_component_id);
+    if (!line?.group_id) return;
+    publish([...selected, { ...row, quantity: 0 }]);
+  };
+  return <section className="rounded-xl border p-3 text-left space-y-3">
+    <h3 className="font-semibold">Composição real de matérias-primas</h3>
+    {error && <p className="text-sm text-destructive">{error}</p>}
+    {!enabled ? <Button type="button" variant="outline" onClick={activate} disabled={!lines.length || !!error}>
+      Personalizar consumo desta fabricação
+    </Button> : <>
+      <p className="text-xs text-muted-foreground">Edite a quantidade total consumida e selecione as alternativas cadastradas no grupo. A receita padrão não será modificada.</p>
+      {selected.map((row, index) => {
+        const line = lines.find(x => x.id === row.bom_component_id);
+        const choices = line?.group_id ? options[line.group_id] ?? [] : [];
+        return <div key={index} className="space-y-2 rounded border p-2">
+          <select aria-label="Matéria-prima" className="w-full rounded border bg-background p-2" value={row.product_id}
+            onChange={e => update(index, { product_id: e.target.value, variant_id: null })}>
+            <option value={line?.component_id}>{line?.component_id} (receita padrão)</option>
+            {choices.filter(x => x.product_id !== line?.component_id).map(x => <option key={x.product_id} value={x.product_id}>{x.name}</option>)}
+          </select>
+          <Input type="number" min={0} step="any" aria-label="Quantidade consumida" value={row.quantity}
+            onChange={e => update(index, { quantity: Number(e.target.value) })} />
+          {line?.group_id && <Button type="button" size="sm" variant="outline" onClick={() => split(index)}>Adicionar outra marca</Button>}
+          {selected.filter(x => x.bom_component_id === row.bom_component_id).length > 1 &&
+            <Button type="button" size="sm" variant="ghost" onClick={() => publish(selected.filter((_, i) => i !== index))}>Remover esta parcela</Button>}
+        </div>;
+      })}
+      <Button type="button" variant="ghost" onClick={() => { setEnabled(false); onChange(null); }}>Usar receita padrão</Button>
+    </>}
+  </section>;
+}
