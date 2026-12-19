@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS public.bom_supply_group_links (
 );
 -- Nova função distinta: a assinatura legada de register_production_fact permanece intacta.
 -- A interface chama esta função apenas quando há personalização explícita.
-CREATE OR REPLACE FUNCTION public.register_production_fact_flexible(p_product_id uuid, p_variant_id uuid, p_quantity numeric, p_event_key text, p_location text DEFAULT 'Fábrica'::text, p_operator_user_id uuid DEFAULT NULL::uuid, p_operator_name text DEFAULT NULL::text, p_production_order_id uuid DEFAULT NULL::uuid, p_occurred_at timestamp with time zone DEFAULT now(), p_flexible_consumptions jsonb)
+CREATE OR REPLACE FUNCTION public.register_production_fact_flexible(p_product_id uuid, p_variant_id uuid, p_quantity numeric, p_event_key text, p_flexible_consumptions jsonb, p_location text DEFAULT 'Fábrica'::text, p_operator_user_id uuid DEFAULT NULL::uuid, p_operator_name text DEFAULT NULL::text, p_production_order_id uuid DEFAULT NULL::uuid, p_occurred_at timestamp with time zone DEFAULT now())
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
@@ -420,3 +420,5 @@ BEGIN
 END;
 $function$
 
+
+GRANT EXECUTE ON FUNCTION public.register_production_fact_flexible(uuid, uuid, numeric, text, jsonb, text, uuid, text, uuid, timestamptz) TO authenticated;
