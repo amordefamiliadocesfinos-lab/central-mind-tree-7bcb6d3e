@@ -19,6 +19,7 @@ export function ProductionFlexibleMaterials({
   const [enabled, setEnabled] = useState(false);
   const [catalog, setCatalog] = useState<Option[]>([]);
   const [newProduct, setNewProduct] = useState('');
+  const [materialSearch, setMaterialSearch] = useState('');
   useEffect(() => {
     let active = true;
     setEnabled(false); setSelected([]); setLines([]); setStandardNames({}); onChange(null);
@@ -92,7 +93,9 @@ export function ProductionFlexibleMaterials({
       setLines(rows); setOptions(next); setStandardNames(labels); setError('');
     })().catch(e => { if (active) setError(e instanceof Error ? e.message : 'Erro ao consultar BOM'); });
     return () => { active = false; };
-  }, [productId, variantId]);
+  // Uma quantidade de produto diferente exige recompor o consumo padrão. Nunca
+  // reutilizar silenciosamente as quantidades de uma fabricação anterior.
+  }, [productId, variantId, outputQuantity]);
   const publish = (value: SelectedMaterial[]) => { setSelected(value); onChange(value); };
   const activate = () => {
     const value = lines.map(line => ({
@@ -123,6 +126,7 @@ export function ProductionFlexibleMaterials({
       {selected.map((row, index) => {
         const line = lines.find(x => x.id === row.bom_component_id);
         const choices = catalog;
+        const current = choices.find(option => option.product_id === row.product_id && option.variant_id === row.variant_id);
         return <div key={index} className="space-y-2 rounded border p-2">
           <select aria-label="Matéria-prima" className="w-full rounded border bg-background p-2" value={row.product_id + ':' + (row.variant_id ?? '')}
             onChange={e => { const choice = choices.find(x => x.product_id + ':' + (x.variant_id ?? '') === e.target.value); if (choice) {
@@ -132,13 +136,13 @@ export function ProductionFlexibleMaterials({
             {line && <option value={line.component_id + ':' + (line.variant_id ?? '')}>Receita padrão · {standardNames[line.id] ?? 'Matéria-prima cadastrada'}</option>}
             {choices.filter(x => !line || x.product_id !== line.component_id || x.variant_id !== line.variant_id).map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name} ({x.unit})</option>)}
           </select>
-          <Input type="number" min={0} step="any" aria-label="Quantidade consumida" value={row.quantity}
-            onChange={e => update(index, { quantity: Number(e.target.value) })} />
+          <div className="flex items-center gap-2"><Input type="number" min={0} step="any" aria-label="Quantidade consumida" value={row.quantity}
+            onChange={e => update(index, { quantity: Number(e.target.value) })} /><span className="min-w-8 text-sm font-semibold text-muted-foreground" aria-label="Unidade física">{current?.unit ?? '—'}</span></div>
           {line?.group_id && <Button type="button" size="sm" variant="outline" onClick={() => split(index)}>Adicionar outra marca</Button>}
           <Button type="button" size="sm" variant="ghost" onClick={() => publish(selected.filter((_, i) => i !== index))}>Remover componente</Button>
         </div>;
       })}
-      <div className="flex flex-wrap gap-2 items-center"><select aria-label="Adicionar insumo cadastrado" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={newProduct} onChange={e => setNewProduct(e.target.value)}><option value="">Escolha um insumo para adicionar</option>{catalog.map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name} ({x.unit})</option>)}</select><Button type="button" variant="outline" disabled={!newProduct} onClick={() => { const item = catalog.find(x => x.product_id + ':' + (x.variant_id ?? '') === newProduct); if (!item) return; publish([...selected, { bom_component_id: null, product_id: item.product_id, variant_id: item.variant_id, quantity: 0 }]); setNewProduct(''); }}>Adicionar componente</Button></div>
+      <div className="space-y-2"><Input aria-label="Pesquisar insumo cadastrado" placeholder="Pesquisar insumo pelo nome ou variante" value={materialSearch} onChange={e => setMaterialSearch(e.target.value)} /><div className="flex flex-wrap gap-2 items-center"><select aria-label="Adicionar insumo cadastrado" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={newProduct} onChange={e => setNewProduct(e.target.value)}><option value="">Escolha um insumo para adicionar</option>{catalog.filter(x => !materialSearch.trim() || x.name.toLocaleLowerCase('pt-BR').includes(materialSearch.trim().toLocaleLowerCase('pt-BR')) || x.product_id + ':' + (x.variant_id ?? '') === newProduct).map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name} ({x.unit})</option>)}</select><Button type="button" variant="outline" disabled={!newProduct} onClick={() => { const item = catalog.find(x => x.product_id + ':' + (x.variant_id ?? '') === newProduct); if (!item) return; publish([...selected, { bom_component_id: null, product_id: item.product_id, variant_id: item.variant_id, quantity: 0 }]); setNewProduct(''); setMaterialSearch(''); }}>Adicionar componente</Button></div></div>
       <Button type="button" variant="ghost" onClick={() => { setEnabled(false); setSelected([]); onChange(null); }}>Usar receita padrão</Button>
     </>}
   </section>;
