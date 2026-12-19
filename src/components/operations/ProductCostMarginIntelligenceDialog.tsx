@@ -12,6 +12,7 @@ import { acquisitionReference } from '@/lib/financial/industrialEvidence';
 import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@/lib/economic-engine/b1Evidence';
 import { packConversionPendingLabel, type PackCatalog, type PackConversion } from '@/lib/economic-engine/b1PackConversion';
 import { StockIdentityEvidence } from './StockIdentityEvidence';
+import { AlfajorFlexibleSupplyPreview } from './AlfajorFlexibleSupplyPreview';
 import { openPurchaseEvidence, pendingPurchaseQuantity, purchaseEvidenceDateState, type PurchaseEvidence } from '@/lib/economic-engine/purchaseEvidence';
 
 const db = supabase as any;
@@ -422,6 +423,8 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
             ))}
           </div>
         )}
+
+        {product?.is_manufactured && productId && <AlfajorFlexibleSupplyPreview productId={productId} />}
 
         <p className="text-xs text-muted-foreground">
           Esta visão é analítica e não sobrescreve automaticamente products.cost. Para fabricados, o subtotal B1 não é custo realizado de lote. B2–B9 não estão incluídos nesta visão. Margem não é resultado líquido do pedido.
