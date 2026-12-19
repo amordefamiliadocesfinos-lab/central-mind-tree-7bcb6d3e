@@ -1,6 +1,6 @@
 # FIN-RC01-C — Critérios de homologação comercial e vencimento (proposta)
 
-**Estado:** candidato técnico, não homologado por Financeiro/Operações. **Não executar migration 0100 nem conectar ao Hub.** Mapa V1.3, RC01-B/C, OPE-CAN01 #1788.
+**Estado:** candidato técnico, não homologado por Financeiro/Operações. **Não executar SQL candidato nem conectar ao Hub.** O SQL foi isolado em `docs/fin-rc01-c/candidate-financial-writer.sql`; não existe migration RC01-C válida no journal. A numeração 0100 pertence a Operações e o journal oficial já alcançou 0103. Uma futura migration deverá receber número sequencial disponível, após rebase/revisão do journal e autorização específica. Mapa V1.3, RC01-B/C, OPE-CAN01 #1788.
 
 ## Fato comercial e autorização
 - **Operações:** comprova existência e identidade física/comercial do pedido, loja e número externo; o writer de pedidos Shopee permanece inalterado, inclusive políticas de estoque, separação e F6-K.
