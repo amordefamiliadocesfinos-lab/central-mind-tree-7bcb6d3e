@@ -42,6 +42,7 @@ equal(planFlexibleSupply({ ...base, options: [{ ...ivoti, expiresAt: '2026-12-18
 equal(planFlexibleSupply({ ...base, options: [{ ...ivoti, availableQuantity: 0 }, aurea] }).allocations[0]?.productId, 'aurea', 'sem estoque excluído');
 equal(planFlexibleSupply({ ...base, options: [{ ...ivoti, unit: 'kg' }, aurea] }).allocations[0]?.productId, 'aurea', 'unidade incompatível excluída');
 equal(planFlexibleSupply({ ...base, options: [{ ...ivoti, availableQuantity: 300 }] }).unallocatedQuantity, 1900, 'insuficiência sinalizada');
+equal(planFlexibleSupply({ ...base, options: [{ ...ivoti, availableQuantity: 300 }] }).estimatedCost, null, 'não apresentar custo total incompleto');
 equal(planFlexibleSupply({ ...base, options: [{ ...ivoti, referenceUnitCost: null }] }).estimatedCost, null, 'não inventar custo');
 equal(planFlexibleSupply({ ...base, options: [{ ...ivoti, receivedAt: null, expiresAt: null }] }).warnings.some(w => w.includes('datas')), true, 'sem ordem comprovável');
 equal(planFlexibleSupply({ ...base, manualAllocations: [{ productId: 'ivoti', variantId: null, quantity: 1200 }] }).warnings.some(w => w.includes('saldo')), true, 'manual avisa saldo insuficiente');
