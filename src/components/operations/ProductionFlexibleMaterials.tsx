@@ -13,12 +13,13 @@ export function ProductionFlexibleMaterials({
 }: { productId: string; variantId: string | null; outputQuantity: number; onChange: (value: SelectedMaterial[] | null) => void }) {
   const [lines, setLines] = useState<BomLine[]>([]);
   const [options, setOptions] = useState<Record<string, Option[]>>({});
+  const [standardNames, setStandardNames] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<SelectedMaterial[]>([]);
   const [error, setError] = useState('');
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
     let active = true;
-    setEnabled(false); setSelected([]); setLines([]); onChange(null);
+    setEnabled(false); setSelected([]); setLines([]); setStandardNames({}); onChange(null);
     void (async () => {
       const bomQuery = db.from('product_components').select('id,component_id,variant_id,qty_per_unit').eq('product_id', productId);
       const [bom, links] = await Promise.all([
@@ -30,6 +31,30 @@ export function ProductionFlexibleMaterials({
         ...x, group_id: links.data?.find((l: any) => l.bom_component_id === x.id)?.supply_group_id ?? null,
         unit: '',
       }));
+      // Nome canônico da matéria-prima padrão: nunca exibir UUID como rótulo operacional.
+      const standardProductIds = [...new Set(rows.map(row => row.component_id))];
+      const standardVariantIds = [...new Set(rows.map(row => row.variant_id).filter(Boolean))] as string[];
+      const [standardProducts, standardVariants] = await Promise.all([
+        standardProductIds.length
+          ? db.from('products').select('id,name').in('id', standardProductIds)
+          : Promise.resolve({ data: [], error: null }),
+        standardVariantIds.length
+          ? db.from('product_variants').select('id,product_id,variant_name').in('id', standardVariantIds)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (standardProducts.error || standardVariants.error) {
+        throw Error(standardProducts.error?.message || standardVariants.error?.message);
+      }
+      const labels: Record<string, string> = {};
+      for (const row of rows) {
+        const product = standardProducts.data?.find((item: any) => item.id === row.component_id);
+        const variant = row.variant_id
+          ? standardVariants.data?.find((item: any) => item.id === row.variant_id && item.product_id === row.component_id)
+          : null;
+        labels[row.id] = product
+          ? product.name + (variant ? ' · ' + variant.variant_name : '')
+          : 'Matéria-prima padrão cadastrada';
+      }
       const groups = [...new Set(rows.map(x => x.group_id).filter(Boolean))] as string[];
       const next: Record<string, Option[]> = {};
       for (const id of groups) {
@@ -54,7 +79,7 @@ export function ProductionFlexibleMaterials({
         });
       }
       if (!active) return;
-      setLines(rows); setOptions(next); setError('');
+      setLines(rows); setOptions(next); setStandardNames(labels); setError('');
     })().catch(e => { if (active) setError(e instanceof Error ? e.message : 'Erro ao consultar BOM'); });
     return () => { active = false; };
   }, [productId, variantId]);
@@ -98,7 +123,7 @@ export function ProductionFlexibleMaterials({
               setError('');
               update(index, { product_id: choice.product_id, variant_id: choice.variant_id });
             } }}>
-            <option value={(line?.component_id ?? '') + ':' + (line?.variant_id ?? '')}>Receita padrão · {line?.component_id}</option>
+            <option value={(line?.component_id ?? '') + ':' + (line?.variant_id ?? '')}>Receita padrão · {standardNames[row.bom_component_id] ?? 'Matéria-prima cadastrada'}</option>
             {choices.filter(x => x.product_id !== line?.component_id || x.variant_id !== line?.variant_id).map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name}</option>)}
           </select>
           <Input type="number" min={0} step="any" aria-label="Quantidade consumida" value={row.quantity}
