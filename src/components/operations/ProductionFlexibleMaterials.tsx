@@ -20,9 +20,9 @@ export function ProductionFlexibleMaterials({
     let active = true;
     setEnabled(false); setSelected([]); setLines([]); onChange(null);
     void (async () => {
+      const bomQuery = db.from('product_components').select('id,component_id,variant_id,qty_per_unit').eq('product_id', productId);
       const [bom, links] = await Promise.all([
-        db.from('product_components').select('id,component_id,variant_id,qty_per_unit')
-          .eq('product_id', productId).is('product_variant_id', variantId),
+        variantId ? bomQuery.eq('product_variant_id', variantId) : bomQuery.is('product_variant_id', null),
         db.from('bom_supply_group_links').select('bom_component_id,supply_group_id'),
       ]);
       if (bom.error || links.error) throw Error(bom.error?.message || links.error?.message);
