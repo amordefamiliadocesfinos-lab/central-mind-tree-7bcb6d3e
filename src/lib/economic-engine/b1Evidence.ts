@@ -58,7 +58,7 @@ export function resolveB1Evidence(input: {
       latestPurchase: reference ? { source: 'latest_purchase', unitCost: reference.cost, sourceId: reference.sourceId,
         occurredAt: input.purchases.find(p => p.id === reference.sourceId)?.order?.billed_at ?? null } : null,
       purchaseNote: conversion.state === 'converted'
-        ? 'Referência consultiva: compra de caixa lacrada (variante ' + conversion.packVariantId + ') convertida pela apresentação padrão ' + conversion.unitPresentationId + ' (1 caixa = ' + conversion.unitsPerPack + ' ' + unit + '). Não converte estoque nem consumo real.'
+        ? 'Estimativa de custo padrão: compra de caixa lacrada (variante ' + conversion.packVariantId + ') convertida pela apresentação padrão ' + conversion.unitPresentationId + ' (1 caixa = ' + conversion.unitsPerPack + ' ' + unit + '). Não converte estoque nem consumo real.'
         : null,
       variantOverride: override !== null ? { source: 'variant_override', unitCost: override, sourceId: line.variant_id } : null,
       productCost: stored !== null ? { source: 'product_cost', unitCost: stored, sourceId: line.component_id } : null,

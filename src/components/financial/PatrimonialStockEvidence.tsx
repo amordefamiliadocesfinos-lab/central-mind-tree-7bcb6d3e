@@ -21,7 +21,7 @@ export function PatrimonialStockEvidence({refreshToken}:{refreshToken:unknown}){
     return {...response,data:response.data as unknown as StockEvidenceRow[]|null};
    },controller.signal),
    readFinancialPages<Acquisition>(async(from,to)=>{
-    const response=await supabase.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,order:purchase_orders!purchase_order_items_purchase_order_id_fkey!inner(status,billing_status,billed_at)',{count:'exact'}).eq('order.status','recebido').eq('order.billing_status','invoiced').lte('order.billed_at',cutoff).order('id').range(from,to).abortSignal(controller.signal);
+    const response=await supabase.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,order:purchase_orders!purchase_order_items_purchase_order_id_fkey!inner(status,billing_status,billed_at)',{count:'exact'}).eq('order.status','recebido').eq('order.billing_status','invoiced').lte('order.billed_at',cutoff).order('id').range(from,to).abortSignal(controller.signal);
     return {...response,data:response.data as unknown as Acquisition[]|null};
    },controller.signal),
    readFinancialPages<ProductionReference>(async(from,to)=>{

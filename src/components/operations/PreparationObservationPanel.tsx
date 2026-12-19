@@ -28,7 +28,7 @@ export function PreparationObservationPanel({orderId,canRecord}:{orderId:string;
    }
    const obs=(a.data?.[0]??null) as PreparationObservation|null;
    setLatest(obs);setChoices(c.sort((x,y)=>x.label.localeCompare(y.label)));
-   if(obs?.materials.length){const ids=[...new Set(obs.materials.map(m=>m.product_id))];const q=await db.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)').in('product_id',ids);if(q.error)throw q.error;if(alive)setPurchases(q.data??[]);}
+   if(obs?.materials.length){const ids=[...new Set(obs.materials.map(m=>m.product_id))];const q=await db.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)').in('product_id',ids);if(q.error)throw q.error;if(alive)setPurchases(q.data??[]);}
   }catch(e:any){if(alive)setError(e?.message??'Falha na consulta');}finally{if(alive)setLoading(false);}})();
   return()=>{alive=false};
  },[orderId,refresh]);
