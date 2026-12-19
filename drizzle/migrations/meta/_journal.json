@@ -715,6 +715,20 @@
       "when": 1797379200021,
       "tag": "0101_fin_mc_personal_edit_opening",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797379200022,
+      "tag": "0102_fin_purchase_billing_item_scope_fix",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797633443754,
+      "tag": "0103_fin14_verify_0102",
+      "breakpoints": true
     }
   ]
 }
