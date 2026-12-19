@@ -54,6 +54,7 @@ import { ProductVariantsPanel } from '@/components/operations/ProductVariantsPan
 import { ProductCatalogImportExport } from '@/components/operations/ProductCatalogImportExport';
 import { ContactAutocomplete } from '@/components/operations/ContactAutocomplete';
 import { ProductCategoriesManager } from '@/components/operations/ProductCategoriesManager';
+import { SupplyGroupsManager } from '@/components/operations/SupplyGroupsManager';
 import { StockOverviewViewer } from '@/components/operations/StockOverviewViewer';
 import { ShopeeOrdersImportDialog } from '@/components/operations/ShopeeOrdersImportDialog';
 import { ProductConversionDialog } from '@/components/operations/ProductConversionDialog';
@@ -2359,6 +2360,9 @@ export default function Operacoes() {
         onDelete={deleteOrder}
       />
 
+      <section className="mt-4" aria-label="Cadastro canônico de insumos">
+        <SupplyGroupsManager />
+      </section>
       <ProductCategoriesManager
         open={showCategoriesManager}
         onOpenChange={setShowCategoriesManager}
