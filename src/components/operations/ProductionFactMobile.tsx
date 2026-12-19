@@ -13,6 +13,7 @@ import {
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { notifyInventoryChanged } from '@/hooks/useInventorySync';
+import { ProductionFlexibleMaterials, type SelectedMaterial } from './ProductionFlexibleMaterials';
 import type { Product } from '@/hooks/useOrders';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -83,6 +84,7 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
   const [routedProcesses, setRoutedProcesses] = useState<RoutedProcess[]>([]);
   const [assignments, setAssignments] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ProductionFactResult | null>(null);
+  const [flexibleMaterials, setFlexibleMaterials] = useState<SelectedMaterial[] | null>(null);
   const [processWarning, setProcessWarning] = useState(false);
   const pendingEventKey = useRef<string | null>(null);
 
@@ -328,10 +330,11 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
   const confirm = async () => {
     if (!product || !canConfirm || submitting) return;
     if (product.variation_mode === 'variacoes_fisicas' && !variant) return;
+    if (flexibleMaterials !== null && (!flexibleMaterials.length || flexibleMaterials.some(item => !Number.isFinite(item.quantity) || item.quantity < 0))) { toast.error('Revise a composição real.'); return; }
     if (!pendingEventKey.current) pendingEventKey.current = `production_fact:${crypto.randomUUID()}`;
     setSubmitting(true);
 
-    const { data, error } = await (supabase as any).rpc('register_production_fact', {
+    const { data, error } = await (supabase as any).rpc(flexibleMaterials !== null ? 'register_production_fact_flexible' : 'register_production_fact', {
       p_product_id: product.id,
       p_variant_id: variant?.id ?? null,
       p_quantity: parsedQuantity,
@@ -341,6 +344,7 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
       p_operator_name: null,
       p_production_order_id: null,
       p_occurred_at: new Date().toISOString(),
+      ...(flexibleMaterials !== null ? { p_flexible_consumptions: flexibleMaterials } : {}),
     });
 
     if (error) {
@@ -504,6 +508,7 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
                   );
                 })}
               </div>
+              {product && parsedQuantity > 0 && <div className="mt-4 max-h-[35vh] overflow-y-auto"><ProductionFlexibleMaterials productId={product.id} variantId={variant?.id ?? null} outputQuantity={parsedQuantity} onChange={setFlexibleMaterials} /></div>}
               <Button className="mt-7 h-16 w-full max-w-sm bg-emerald-600 text-xl font-black hover:bg-emerald-700" disabled={!canConfirm || submitting} onClick={confirm}>
                 {submitting ? <Loader2 className="mr-2 h-6 w-6 animate-spin" /> : <PackageCheck className="mr-2 h-6 w-6" />} CONFIRMAR PRODUÇÃO
               </Button>
