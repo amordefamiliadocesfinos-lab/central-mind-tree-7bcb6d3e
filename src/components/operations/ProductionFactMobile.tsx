@@ -330,6 +330,10 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
   const confirm = async () => {
     if (!product || !canConfirm || submitting) return;
     if (product.variation_mode === 'variacoes_fisicas' && !variant) return;
+    if (flexibleMaterials !== null && (!flexibleMaterials.length || flexibleMaterials.some(item => !Number.isFinite(item.quantity) || item.quantity < 0))) {
+      toast.error('Revise a composição real antes de confirmar.');
+      return;
+    }
     if (!pendingEventKey.current) pendingEventKey.current = `production_fact:${crypto.randomUUID()}`;
     setSubmitting(true);
 
