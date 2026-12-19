@@ -202,7 +202,15 @@ BEGIN
       WHERE product_id = p_product_id AND product_variant_id IS NOT DISTINCT FROM p_variant_id;
     SELECT count(DISTINCT (entry->>'bom_component_id')) INTO v_requested_count
       FROM jsonb_array_elements(p_flexible_consumptions) entry;
-    IF v_requested_count <> v_expected_count THEN
+    IF v_requested_count <> v_expected_count OR EXISTS (
+      SELECT 1 FROM public.product_components pc
+      WHERE pc.product_id = p_product_id
+        AND pc.product_variant_id IS NOT DISTINCT FROM p_variant_id
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements(p_flexible_consumptions) entry
+          WHERE entry->>'bom_component_id' = pc.id::text
+        )
+    ) THEN
       RAISE EXCEPTION 'Composição não representa todas as linhas da BOM';
     END IF;
     FOR v_flexible IN
@@ -214,8 +222,8 @@ BEGIN
           AND pc.product_id = p_product_id
           AND pc.product_variant_id IS NOT DISTINCT FROM p_variant_id
       ) THEN RAISE EXCEPTION 'Linha não pertence à BOM deste produto'; END IF;
-      IF (v_flexible.item->>'quantity')::numeric < 0 OR
-         (v_flexible.item->>'quantity') IS NULL THEN
+      IF (v_flexible.item->>'quantity') IS NULL OR
+         (v_flexible.item->>'quantity')::numeric < 0 THEN
         RAISE EXCEPTION 'Quantidade de consumo inválida';
       END IF;
       IF NOT EXISTS (
@@ -241,7 +249,7 @@ BEGIN
         LEFT JOIN public.bom_supply_group_links bg ON bg.bom_component_id = pc.id
         LEFT JOIN public.supply_groups sg ON sg.id = bg.supply_group_id
         WHERE p.id = (v_flexible.item->>'product_id')::uuid AND p.is_active
-          AND (v_flexible.item->>'variant_id' IS NULL OR pv.id IS NOT NULL)
+          AND ((v_flexible.item->>'variant_id') IS NULL OR pv.id IS NOT NULL)
           AND COALESCE(pv.unit, p.unit) = COALESCE(sg.comparison_unit,
               (SELECT COALESCE(original_variant.unit, original_product.unit)
                FROM public.products original_product
@@ -249,6 +257,11 @@ BEGIN
                WHERE original_product.id = pc.component_id))
       ) THEN RAISE EXCEPTION 'Unidade ou identidade física incompatível'; END IF;
     END LOOP;
+    IF EXISTS (
+      SELECT 1 FROM jsonb_array_elements(p_flexible_consumptions) entry
+      GROUP BY entry->>'bom_component_id', entry->>'product_id', entry->>'variant_id'
+      HAVING count(*) > 1
+    ) THEN RAISE EXCEPTION 'Parcela de consumo duplicada'; END IF;
     INSERT INTO public.production_fact_consumptions(
       production_fact_id, component_id, variant_id,
       qty_per_unit_snapshot, quantity_consumed, quantity_applied,
