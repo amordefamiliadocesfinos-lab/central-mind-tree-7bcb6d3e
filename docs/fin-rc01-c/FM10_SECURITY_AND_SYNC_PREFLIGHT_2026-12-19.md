@@ -22,3 +22,6 @@
 4. Numeração sequencial após journal vigente e autorização de merge/implantação.
 
 **Proibido**: criar recebíveis, movimentações bancárias, alterar histórico ou ativar Hub/Push nesta etapa.
+
+## Decisão executiva posterior — 19/12/2026
+O proprietário determinou remover a trava temporária e não autoriza bloqueios adicionais nesta etapa. Commit `78320424b3b411f9d82f18f1d9540568981993cc` restaurou o SQL candidato anterior, inclusive sua lógica de evidência declarada e GRANT para `authenticated`. A contenção descrita acima é **histórica e não corresponde ao estado atual**. O SQL permanece somente em documentação, sem migration e sem implantação. A revisão de riscos e homologação funcional continuam necessárias; não interpretar a reversão como aprovação de segurança ou autorização de produção.
