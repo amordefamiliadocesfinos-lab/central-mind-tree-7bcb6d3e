@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const sql = readFileSync(fileURLToPath(new URL('../../../docs/fin-rc01-c/candidate-financial-writer.sql', import.meta.url)), 'utf8');
+const sql = readFileSync(fileURLToPath(new URL('../../../drizzle/migrations/0104_fin_rc01_c_shopee_receivable.sql', import.meta.url)), 'utf8');
 
 test('SQL candidate is a single transaction RPC with order lock and existing uniqueness', () => {
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.fin_rc01_c_admit_new_shopee_receivable_v1/);
