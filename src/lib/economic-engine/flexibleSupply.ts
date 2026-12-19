@@ -112,7 +112,7 @@ export function planFlexibleSupply(input: {
   const allocated = round(requested.reduce((sum, item) => sum + item.quantity, 0));
   const unallocatedQuantity = round(Math.max(0, requiredQuantity - allocated));
   if (unallocatedQuantity > 0) warnings.push('Quantidade não atendida pela sugestão/seleção');
-  const estimatedCost = allocations.every(a => a.referenceCost !== null)
+  const estimatedCost = allocations.length > 0 && unallocatedQuantity === 0 && allocations.every(a => a.referenceCost !== null)
     ? round(allocations.reduce((sum, a) => sum + a.referenceCost!, 0)) : null;
   return { requiredQuantity, allocations, unallocatedQuantity, estimatedCost, warnings };
 }
