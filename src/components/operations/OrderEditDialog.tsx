@@ -14,6 +14,7 @@ import { formatCurrency } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
 import { ContactAutocomplete } from './ContactAutocomplete';
 import { OperationalDestinationFields } from './OperationalDestinationFields';
+import { OrderDispatchCostPanel } from './OrderDispatchCostPanel';
 import { OrderFreightCostPanel } from './OrderFreightCostPanel';
 
 const asRecord = (value: unknown): Record<string, string> =>
@@ -354,6 +355,8 @@ export function OrderEditDialog({
               operational_destination_details: details,
             })}
           />
+
+          {open && <OrderDispatchCostPanel order={order} />}
 
           {/* Registro financeiro independente: não salva ou altera itens do pedido. */}
           {open && order.channel === 'direto' && order.status !== 'cancelado' && order.operational_status !== 'cancelled' && (

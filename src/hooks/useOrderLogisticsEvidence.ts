@@ -1,12 +1,18 @@
 import {useEffect,useState} from 'react';
 import {supabase} from '@/integrations/supabase/client';
 import {scopeBusinessQuery} from '@/lib/financial/businessContext';
+import {readDispatchCategoryIds} from './useOrderDispatchCost';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {ORDER_LOGISTICS_EXPENSE_MARKER} from '@/lib/financial/orderLogisticsExpense';
 import {orderLogisticsEvidence,type LogisticsEntry,type LogisticsMovement} from '@/lib/financial/orderLogisticsEvidence';
 const db=supabase as any;
 export async function readOrderLogisticsEvidence(orderId:string,signal?:AbortSignal){
- const entries=await readFinancialPages<LogisticsEntry>((from,to)=>scopeBusinessQuery(db.from('financial_entries').select('id,order_id,value,value_paid,is_conciliated,payment_date,created_at',{count:'exact'})).eq('type','pagar').eq('lifecycle_status','active').eq('order_id',orderId).ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%').order('id').range(from,to),signal);
+ const dispatchCategories=await readDispatchCategoryIds(signal);
+ const entries=await readFinancialPages<LogisticsEntry>((from,to)=>{
+  let query=scopeBusinessQuery(db.from('financial_entries').select('id,order_id,value,value_paid,is_conciliated,payment_date,created_at',{count:'exact'})).eq('type','pagar').eq('lifecycle_status','active').eq('order_id',orderId).ilike('notes','%'+ORDER_LOGISTICS_EXPENSE_MARKER+'%');
+  if(dispatchCategories.length) query=query.or('category_id.is.null,category_id.not.in.('+dispatchCategories.join(',')+')');
+  return query.order('id').range(from,to);
+ },signal);
  const movements:LogisticsMovement[]=[],shared:string[]=[];
  for(const e of entries){
   const [m,l,a]=await Promise.all([
