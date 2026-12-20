@@ -8,6 +8,7 @@ import { reconcileEconomicPrediction } from '@/lib/economic-engine/reconciliatio
 import { reconcileGeneralEconomicSnapshot, type ObservedEconomicBlock } from '@/lib/economic-engine/generalReconciliation';
 import type { GeneralEconomicSnapshot } from '@/lib/economic-engine/snapshot';
 import { readOrderChannelEvidence } from './useOrderChannelEvidence';
+import {readOrderDispatchCost} from './useOrderDispatchCost';
 import { readOrderLogisticsEvidence } from './useOrderLogisticsEvidence';
 import { ORDER_LOGISTICS_EXPENSE_MARKER } from '@/lib/financial/orderLogisticsExpense';
 
@@ -163,7 +164,7 @@ export function useEconomicReconciliation() {
       const directEntries=await readFinancialPages<any>((from,to)=>scopeBusinessQuery(db.from('financial_entries')
         .select('id,type,value,value_paid:value_paid::text,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status',{count:'exact'}))
         .eq('type','receber').eq('order_id',order.id).order('id').range(from,to));
-      const logisticsRead=await readOrderLogisticsEvidence(order.id);
+      const [logisticsRead,dispatchRead]=await Promise.all([readOrderLogisticsEvidence(order.id),readOrderDispatchCost(order.id,null)]);
       const logisticsEntries=logisticsRead.entries;
 
       const attributionColumns='id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id)';
@@ -174,7 +175,7 @@ export function useEconomicReconciliation() {
         allAttributions.push(...await readFinancialPages<CostAttribution>((from,to)=>db.from('economic_financial_attributions').select(attributionColumns,{count:'exact'}).in('financial_entry_id',sourceIds.slice(i,i+50)).order('id').range(from,to)));
       }
       if(economicAttributions.some(r=>!allAttributions.some(a=>a.id===r.id&&a.order_id===r.order_id&&String(a.allocated_value)===String(r.allocated_value))))throw Error('Atribuições alteradas durante a leitura; consulte novamente.');
-      const logisticsSourceIds=[...new Set([...logisticsEntries.map(e=>e.id),...allAttributions.filter(r=>r.financial_entry?.notes?.toLowerCase().includes(ORDER_LOGISTICS_EXPENSE_MARKER.toLowerCase())).map(r=>r.financial_entry_id)])];
+      const logisticsSourceIds=[...new Set([...logisticsEntries.map(e=>e.id),...dispatchRead.facts.map(f=>f.entryId),...allAttributions.filter(r=>r.financial_entry?.notes?.toLowerCase().includes(ORDER_LOGISTICS_EXPENSE_MARKER.toLowerCase())).map(r=>r.financial_entry_id)])];
 
       const linkedRows=await readFinancialPages<any>((from,to)=>db.from('financial_order_links')
         .select('id,allocated_value,financial_entry:financial_entries(id,type,value,value_paid,is_conciliated,conciliated_at,payment_date,order_id,lifecycle_status)',{count:'exact'})
@@ -272,6 +273,7 @@ export function useEconomicReconciliation() {
         economicAttributions: economicAttributions ?? [],
         logisticsEntries: logisticsEntries ?? [],
         logisticsEvidence: logisticsRead.evidence,
+        dispatchEvidence: {amount:dispatchRead.amount,facts:dispatchRead.facts,pending:dispatchRead.pending},
         attributionComplete: financialAttributionComplete,
         conciliated: financialConciliated,
       };
@@ -280,7 +282,17 @@ export function useEconomicReconciliation() {
       const observedEconomicBlocks: ObservedEconomicBlock[] = [];
 
       const logistics=logisticsRead.evidence;
-      if(logistics) observedEconomicBlocks.push({block:'B4',amount:logistics.cost,complete:false,source:'financial_entries',sourceIds:logistics.ids,notes:['Subtotal de obrigação logística FIN-F17; baixa registrada: '+(logistics.paid??'pendente')+'; movimentos conferidos: '+(logistics.movementTotal??'pendente')+'. Não comprova custo integral do pedido.',...(logistics.issue?[logistics.issue]:[])]});
+      if(logistics||dispatchRead.facts.length) {
+        const dispatchOverlap=dispatchRead.facts.some(f=>logisticsEntries.some(e=>e.id===f.entryId));
+        const known=logistics?.cost!=null||dispatchRead.amount!=null;
+        const amount=known&&!dispatchOverlap?Math.round((logistics?.cost??0)*100)/100+(dispatchRead.amount??0):null;
+        observedEconomicBlocks.push({block:'B4',amount:amount===null?null:Math.round(amount*100)/100,complete:false,source:'financial_entries',
+          sourceIds:[...new Set([...(logistics?.ids??[]),...dispatchRead.facts.map(f=>f.entryId)])],
+          notes:['Subtotal parcial: obrigação FIN-F17 e deslocamento pago vinculado, sem somar a referência mensal.',
+            ...(logistics?.issue?[logistics.issue]:[]),
+            ...(dispatchOverlap?['Origem repetida; conferir antes de totalizar.']:[]),
+            ...(dispatchRead.pending?['Há deslocamento sem baixa ou vínculo confirmado.']:[])]});
+      }
       if(channelEvidence.b5Subtotal!==null) observedEconomicBlocks.push({block:'B5',amount:channelEvidence.b5Subtotal,complete:false,source:'orders.marketplace_metadata',sourceIds:[order.id],notes:['Subtotal documental de tarifa de venda; não equivale a todas as deduções, fretes ou caixa.']});
       const financial=attributedOrderCost(allAttributions,logisticsSourceIds,order.id,'B6');
       if(financial) observedEconomicBlocks.push({block:'B6',amount:financial.amount,source:'economic_financial_attributions',sourceIds:financial.ids,notes:['Subtotal financeiro atribuído; tributos fora deste ciclo.']});

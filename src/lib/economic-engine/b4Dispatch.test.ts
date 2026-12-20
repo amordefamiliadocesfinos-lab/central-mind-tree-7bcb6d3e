@@ -1,0 +1,38 @@
+import { attributedDispatchPaid, dispatchEligibility, dispatchPeriodPaid, financialMonth,
+  type DispatchAllocation, type DispatchAttribution, type DispatchEntry, type DispatchMovement,
+} from './b4Dispatch';
+
+function eq(actual:unknown, expected:unknown, why:string) {
+  if (JSON.stringify(actual)!==JSON.stringify(expected)) throw Error(why+': '+JSON.stringify(actual));
+}
+const entry:DispatchEntry={id:'f',order_id:'a',value:'60.00',value_paid:'60'};
+const cash:DispatchMovement={id:'m',entry_id:'f',value:'60',movement_date:'2026-12-20'};
+const run=(entries:DispatchEntry[],movements:DispatchMovement[]=[cash],links:DispatchAllocation[]=[],a:DispatchAttribution[]=[]) =>
+  attributedDispatchPaid('a',entries,movements,links,a);
+eq(dispatchEligibility('retirada_fabrica'),'pickup','retirada prevista não sinaliza custo');
+eq(dispatchEligibility('academia_ponto_logistico'),'candidate','levar ao ponto sinaliza');
+eq(dispatchEligibility('transportadora'),'verify','transportadora não presume deslocamento próprio');
+eq(dispatchEligibility('marketplace_logistica'),'verify','canal não é prova da viagem');
+eq(dispatchEligibility('novo_destino'),'unknown','novo fluxo não trava nem presume custo');
+eq(run([entry]).amount,60,'despesa paga e exclusiva');
+eq(run([{...entry,order_id:null}]).amount,null,'mesma data sem vínculo não custa no pedido');
+eq(run([{...entry,value_paid:'30'}],[{...cash,value:'30'}]).pending,true,'pagamento parcial não vira custo comprovado integral');
+eq(run([entry],[{...cash,value:'59.99'}]).amount,null,'movimento divergente não apropria');
+eq(run([entry],[cash,cash]).amount,null,'movimento duplicado não apropria');
+eq(run([entry,entry]).amount,null,'despesa duplicada não apropria');
+eq(run([entry],[]).amount,null,'baixa sem movimento não se presume provada');
+const links=Array.from({length:30},(_,i)=>({id:'l'+i,financial_entry_id:'f',order_id:i===0?'a':'p'+i,allocated_value:'2.00'}));
+eq(run([{...entry,order_id:null}],[cash],links).amount,2,'30 pedidos com rateio documentado');
+eq(run([{...entry,order_id:null}],[cash],links.map((l,i)=>i===0?{...l,allocated_value:3}:l)).pending,true,'rejeita rateio acima do gasto');
+eq(run([{...entry,order_id:null}],[cash],links.map((l,i)=>i===1?{...l,order_id:'a'}:l)).amount,null,'rejeita pedido repetido');
+eq(run([entry],[cash],links).amount,null,'não mistura vínculo exclusivo e rota conflitante');
+const attributions=[{id:'other-block',financial_entry_id:'f'}];
+eq(run([entry],[cash],[],attributions).amount,null,'exclui obrigação já atribuída a outro bloco');
+eq(run([{...entry,order_id:null}],[cash],links,attributions).amount,null,'rejeita dupla apropriação da mesma origem');
+eq(run([{...entry,order_id:null}],[cash],[],attributions).amount,null,'B4 não consome apropriação de outro bloco sem vínculo direto');
+const period=financialMonth('2026-12-24T12:00:00Z')!;
+eq(period,{start:'2026-12-01',end:'2027-01-01'},'virada de mês com data civil');
+eq(dispatchPeriodPaid([cash],period),60,'real do mês sem rateio no pedido');
+eq(dispatchPeriodPaid([],period),null,'sem gasto apurado não é zero');
+eq(dispatchPeriodPaid([{...cash,movement_date:'2027-01-01'}],period),null,'outro período não integra');
+console.log('b4Dispatch.test: 23 verificações OK');
