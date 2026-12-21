@@ -1,6 +1,14 @@
 -- E06.7: candidate for the disposable proof. NOT a registered production migration.
 -- Keep the original legacy writer, immutable triggers and policies untouched.
 BEGIN;
+-- Default-deny switch for the one-order pilot. For an explicitly authorized
+-- deployment, review a separate administrative definition for the one new ID.
+-- The UI flag alone never grants access. Tests replace this only in disposable DB.
+CREATE FUNCTION public.ope_order_forecast_pilot_allows(p_order_id uuid)
+RETURNS boolean LANGUAGE sql IMMUTABLE SECURITY INVOKER
+SET search_path = pg_catalog
+AS $ SELECT false $;
+
 CREATE FUNCTION public.get_ope_order_forecast_revision(p_order_id uuid)
 RETURNS TABLE (revision text, order_basis jsonb)
 LANGUAGE sql STABLE SECURITY INVOKER
@@ -27,6 +35,7 @@ AS $$
       FROM public.order_items i WHERE i.order_id = o.id
     ) x
     WHERE o.id = p_order_id AND o.deleted_at IS NULL
+      AND public.ope_order_forecast_pilot_allows(o.id)
       AND nullif(btrim(o.channel), '') IS NOT NULL AND o.order_date IS NOT NULL
       AND lower(btrim(coalesce(o.status,''))) NOT IN ('cancelled','canceled','cancelado','cancelada')
       AND lower(btrim(coalesce(o.operational_status,''))) NOT IN ('cancelled','canceled','cancelado','cancelada')
@@ -120,6 +129,8 @@ CREATE POLICY "OPE forecast follows source order read access"
       THEN (input_snapshot->>'orderId')::uuid ELSE NULL END
   ));
 
+REVOKE ALL ON FUNCTION public.ope_order_forecast_pilot_allows(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.ope_order_forecast_pilot_allows(uuid) TO authenticated;
 REVOKE ALL ON FUNCTION public.get_ope_order_forecast_revision(uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.freeze_ope_order_forecast(uuid,text,jsonb,jsonb,jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_ope_order_forecast_revision(uuid) TO authenticated;
