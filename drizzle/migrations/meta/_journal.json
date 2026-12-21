@@ -754,6 +754,13 @@
     {
       "idx": 107,
       "version": "7",
+      "when": 1797681600003,
+      "tag": "0107_ope_production_actual_composition",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
       "when": 1797861600000,
       "tag": "0107_sho_can01_d11_cancelled_discovery",
       "breakpoints": true
