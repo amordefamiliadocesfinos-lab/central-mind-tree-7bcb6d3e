@@ -10,6 +10,8 @@ on:
       - 'src/components/operations/OrderLogisticsEconomicPreview.tsx'
       - 'src/components/financial/ShopeeEconomicMotor.tsx'
       - 'src/components/operations/OrderSeparationBoard.tsx'
+      - 'src/hooks/useOrderSeparation.ts'
+      - 'src/lib/orders/separationRead*'
       - 'src/lib/economic-engine/**'
       - 'src/lib/financial/industrialEvidence*'
       - 'src/lib/financial/orderLogisticsEvidence*'
@@ -86,5 +88,7 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --rootDir src/lib --outDir "$RUNNER_TEMP/ope-ml" src/lib/economic-engine/mercadoLivreAdapter.test.ts
           node "$RUNNER_TEMP/ope-ml/economic-engine/mercadoLivreAdapter.test.js"
+      - name: Verify complete Separation reads and safe columns
+        run: node --experimental-strip-types --test src/lib/orders/separationRead.test.ts
       - name: Build application including changed economic consumers
         run: npm run build

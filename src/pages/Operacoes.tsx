@@ -1592,6 +1592,9 @@ export default function Operacoes() {
       case 'separation':
         return <OrderSeparationBoard
           orders={rawOrders}
+          reading={separation.loading}
+          readError={separation.readError}
+          onRetryRead={separation.retryRead}
           showEconomicEvidence={appUser?.role?.trim().toLocaleUpperCase('pt-BR') === 'ADMINISTRADOR'}
           shopeeLogisticsSelection={shopeeLogisticsSelection}
           separationByOrderId={separation.separationByOrderId}
