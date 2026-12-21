@@ -1,3 +1,4 @@
+import { createShopeeFinanceOrderEvidenceRoute, SHOPEE_FINANCE_PATH } from './shopee-finance-order-evidence-route.mjs';
 import { previewAlfajorAdaoMappings } from './shopee-alfajor-adao-mapping-diagnostic.mjs';
 import { previewAdaoMappings70 } from './shopee-adao-70-mapping-diagnostic.mjs';
 import { previewPortoGelVivianeMappings } from './shopee-porto-gel-mapping-diagnostic.mjs';
@@ -85,6 +86,7 @@ export async function handleRequest(
     logEvent = (event) => console.log(JSON.stringify(event)),
   } = {},
 ) {
+  if (request.path === SHOPEE_FINANCE_PATH) return createShopeeFinanceOrderEvidenceRoute({ getEnv })(request);
   const shopeeLiveResponse = await handleShopeeLive(request);
   if (shopeeLiveResponse) return shopeeLiveResponse;
 
