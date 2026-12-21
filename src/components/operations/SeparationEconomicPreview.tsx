@@ -83,7 +83,7 @@ function EconomicScopePreview({order}:{order:Order}) {
   if (kitId && lookup?.id !== kitId) return <p role="status" className="text-sm text-muted-foreground">Conferindo a composição do kit…</p>;
   if (kitId && lookup?.failed) return <p role="alert" className="text-sm text-destructive">Não foi possível conferir a composição do kit. <button type="button" className="underline" onClick={() => { setLookup(null); setRetry(n=>n+1); }}>Tentar novamente</button></p>;
   const scope = separationEconomicScope(items,kitId ? lookup?.kit : null);
-  return scope.ready ? <Scenario key={JSON.stringify(scope)} scope={scope} order={order}/> : <p className="text-sm text-muted-foreground">{scope.reason}</p>;
+  return scope.ready === true ? <Scenario key={JSON.stringify(scope)} scope={scope} order={order}/> : <p className="text-sm text-muted-foreground">{scope.reason}</p>;
 }
 
 export function SeparationEconomicPreview({order,separation}:{order:Order;separation:OrderSeparation|undefined}) {
