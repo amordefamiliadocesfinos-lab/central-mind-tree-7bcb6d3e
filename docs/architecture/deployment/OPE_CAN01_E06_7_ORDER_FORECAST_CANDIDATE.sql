@@ -7,7 +7,7 @@ BEGIN;
 CREATE FUNCTION public.ope_order_forecast_pilot_allows(p_order_id uuid)
 RETURNS boolean LANGUAGE sql IMMUTABLE SECURITY INVOKER
 SET search_path = pg_catalog
-AS $ SELECT false $;
+AS $pilot$ SELECT false $pilot$;
 
 CREATE FUNCTION public.get_ope_order_forecast_revision(p_order_id uuid)
 RETURNS TABLE (revision text, order_basis jsonb)
