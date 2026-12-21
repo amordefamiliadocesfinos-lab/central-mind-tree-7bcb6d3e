@@ -1,0 +1,51 @@
+name: OPE order forecast disposable PostgreSQL
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ope-order-forecast-disposable.yml'
+      - 'docs/architecture/deployment/OPE_CAN01_E06_7_ORDER_FORECAST_CANDIDATE.sql'
+      - 'tests/operations/orderForecastDisposable*'
+      - 'supabase/migrations/20261009001000_economic_prediction_snapshots.sql'
+      - 'src/lib/economic-engine/orderForecastPreview*'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_DB: ope_e067_disposable
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ope_disposable_fixture_only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 55432
+      PGDATABASE: ope_e067_disposable
+      PGUSER: postgres
+      PGPASSWORD: ope_disposable_fixture_only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build preview and produce disposable fixture
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --rootDir src/lib --outDir "$RUNNER_TEMP/ope-forecast" src/lib/economic-engine/orderForecastPreview.test.ts
+          node "$RUNNER_TEMP/ope-forecast/economic-engine/orderForecastPreview.test.js"
+          node tests/operations/orderForecastDisposablePayload.cjs "$RUNNER_TEMP/ope-forecast" > "$RUNNER_TEMP/ope-forecast-payload.json"
+      - name: Verify immutable save, retries, and concurrent inserts
+        run: |
+          command -v psql || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+          FORECAST_FIXTURE_JSON="$RUNNER_TEMP/ope-forecast-payload.json" bash tests/operations/orderForecastDisposable.sh
