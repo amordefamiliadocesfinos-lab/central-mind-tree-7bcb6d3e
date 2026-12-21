@@ -6,7 +6,7 @@ O painel reaproveita a consulta B2/B3 e o leitor B1. Só após **Preparar prévi
 
 ## Desligado por padrão
 
-- Só é exibido quando `VITE_OPE_ORDER_FORECAST_PILOT_ORDER_ID` corresponde ao ID canônico exato do pedido não cancelado. A aplicação usual não define esse valor.
+- `VITE_OPE_ORDER_FORECAST_PILOT_ENABLED=true` habilita apenas a conferência de elegibilidade; a aplicação usual não define essa opção. A tela só exibe o piloto quando o servidor confirma a autorização do pedido. O ID real não entra no build.
 - O SQL candidato (não registrado no journal) também recusa todos os pedidos por padrão. Após aprovação, o método administrativo oficial deverá restringir `ope_order_forecast_pilot_allows` a **um único pedido novo elegível**. Alterar só a configuração de tela não libera gravações. Os testes alteram a função apenas em banco descartável. Não aplicar no banco oficial a preparação desta PR.
 - Verificar revisão/esquema/ACL do Core oficial, aplicação isolada com perfis operacionais, senha/sessão fora dos testes e método de rollback: desligar a entrada do piloto, sem excluir a previsão que já tiver sido confirmada. Merge/publicação e aplicação do SQL são operações separadas.
 

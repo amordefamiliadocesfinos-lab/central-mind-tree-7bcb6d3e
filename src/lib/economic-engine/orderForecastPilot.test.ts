@@ -21,11 +21,11 @@ const lines=[...items].reverse().map(i=>({
 const basis={orderId:id,channel:'whatsapp',channelAccountId:null,orderDate:'2026-12-21',deliveryDate:null,total:108,shipping:0,discount:0,
   destination:'entrega_propria',logisticsMode:null,lines};
 equal(orderForecastPilotEnabled(order,undefined),false,'disabled by default');
-equal(orderForecastPilotEnabled(order,'true'),false,'invalid flag');
-equal(orderForecastPilotEnabled(order,id.replace(/1$/,'2')),false,'other order');
-equal(orderForecastPilotEnabled(order,id),true,'single order chosen');
-equal(orderForecastPilotEnabled({...order,status:'cancelado'},id),false,'cancelled');
-equal(orderForecastPilotEnabled({...order,operational_status:'cancelled'},id),false,'cancelled operation');
+equal(orderForecastPilotEnabled(order,true),false,'invalid flag');
+equal(orderForecastPilotEnabled({...order,id:'other'},'true'),false,'invalid order identity');
+equal(orderForecastPilotEnabled(order,'true'),true,'client flag only enables an eligibility check');
+equal(orderForecastPilotEnabled({...order,status:'cancelado'},'true'),false,'cancelled');
+equal(orderForecastPilotEnabled({...order,operational_status:'cancelled'},'true'),false,'cancelled operation');
 equal(readMatchingOrderForecastRevision([{revision,order_basis:basis}],order),revision,'same basis, different row order');
 for(const b of [{...basis,channel:'shopee'},{...basis,channelAccountId:'other'},{...basis,shipping:1},
   {...basis,discount:1},{...basis,destination:'retirada_fabrica'},{...basis,orderId:'other'},

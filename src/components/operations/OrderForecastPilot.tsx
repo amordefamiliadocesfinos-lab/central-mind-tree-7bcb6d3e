@@ -148,3 +148,22 @@ export function OrderForecastPilot({order,orderComponents}:{
     {receipt&&<p role="status">Registro confirmado: <code>{receipt}</code></p>}
   </section>;
 }
+
+// Only the private server allowlist enables the pilot; do not embed a real order
+// identifier in the build or infer eligibility from client-side configuration.
+export function OrderForecastPilotGate({order,orderComponents}:{
+  order:PilotOrder; orderComponents:readonly EconomicComponent[];
+}) {
+  const [allowed,setAllowed]=useState<PilotOrder|null>(null);
+  useEffect(()=>{
+    let active=true;
+    void (async ()=>{
+      try {
+        const reply=await rpc.rpc('get_ope_order_forecast_revision',{p_order_id:order.id});
+        if (active) setAllowed(!reply.error&&readMatchingOrderForecastRevision(reply.data,order)?order:null);
+      } catch { if (active) setAllowed(null); }
+    })();
+    return ()=>{active=false;};
+  },[order]);
+  return allowed===order ? <OrderForecastPilot key={JSON.stringify(orderComponents)} order={order} orderComponents={orderComponents}/> : null;
+}

@@ -17,8 +17,8 @@ const nullish = (v:unknown) => v??null;
 const numberEqual = (a:unknown,b:unknown) => a==null && b==null
   || typeof a==='number' && typeof b==='number' && Number.isFinite(a) && a===b;
 
-export function orderForecastPilotEnabled(order:Pick<PilotOrder,'id'|'status'|'operational_status'>, configuredId:unknown) {
-  return typeof configuredId==='string' && uuid.test(configuredId) && order.id===configuredId
+export function orderForecastPilotEnabled(order:Pick<PilotOrder,'id'|'status'|'operational_status'>, enabled:unknown) {
+  return enabled==='true' && uuid.test(order.id)
     && !canceled.has(order.status.trim().toLowerCase()) && !canceled.has(order.operational_status?.trim().toLowerCase()??'');
 }
 
