@@ -96,6 +96,6 @@ export function SeparationEconomicPreview({order,separation}:{order:Order;separa
     <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'} />
     <OrderLogisticsEconomicPreview key={'b4:'+order.id} order={order}/>
     <OrderChannelEconomicPreview key={'b5:'+order.id} order={order}/>
-    <EconomicScopePreview key={order.id} order={order} />
+    <EconomicScopePreview key={'b2-b3:'+order.id} order={order} />
   </div>;
 }
