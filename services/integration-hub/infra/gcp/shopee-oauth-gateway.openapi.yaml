@@ -74,3 +74,30 @@ paths:
           description: Shopee upstream rejected or returned an incomplete response.
         '503':
           description: Integration Hub or Core persistence unavailable.
+  /finance/shopee/escrow:
+    get:
+      operationId: shopeeFinanceEscrowRead
+      summary: Read one order's Shopee escrow; end-user JWT and Finance access are verified by the private Hub.
+      produces:
+        - application/json
+      parameters:
+        - name: order_id
+          in: query
+          type: string
+          required: true
+      responses:
+        '200':
+          description: Observed Shopee escrow or explicitly unavailable.
+        '403':
+          description: End-user permission denied.
+        '404':
+          description: Disabled or order inaccessible.
+        '503':
+          description: Lookup unavailable.
+    options:
+      operationId: shopeeFinanceEscrowPreflight
+      responses:
+        '204':
+          description: Browser preflight for the permitted Painel origin.
+        '403':
+          description: Origin not allowed.
