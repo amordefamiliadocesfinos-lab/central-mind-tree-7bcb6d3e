@@ -1,8 +1,10 @@
-export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;order:{status:string;billing_status:string;billed_at:string|null}|null};
+export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;presentation_snapshot?:{is_approximate?:boolean}|null;order:{status:string;billing_status:string;billed_at:string|null}|null};
 export function acquisitionReference(rows:Acquisition[],component:string,variant:string|null,unit:string,cutoff:string){
  const at=Date.parse(cutoff);
  if(!Number.isFinite(at))return null;
- const eligible=rows.filter(r=>r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Number.isFinite(Date.parse(r.order.billed_at))&&Date.parse(r.order.billed_at)<=at&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
+ // Um fator declarado aproximado é estimativa, não referência direta da unidade.
+ // Snapshots legados sem o marcador preservam o comportamento existente.
+ const eligible=rows.filter(r=>r.presentation_snapshot?.is_approximate!==true&&r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Number.isFinite(Date.parse(r.order.billed_at))&&Date.parse(r.order.billed_at)<=at&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
  eligible.sort((a,b)=>Date.parse(b.order!.billed_at!)-Date.parse(a.order!.billed_at!)||a.id.localeCompare(b.id));
  if(!eligible.length)return null;
  const first=eligible[0];const cost=Number(first.unit_price)/Number(first.conversion_factor);

@@ -30,6 +30,9 @@ export function openPurchaseEvidence(rows: PurchaseEvidence[], productId: string
     if (!order || !OPEN_STATES.has(order.status) || row.product_id !== productId || row.variant_id !== variantId || row.stock_unit_label !== unit) return false;
     const price = Number(row.unit_price), factor = Number(row.conversion_factor), qty = Number(row.ordered_purchase_qty);
     if (!row.purchase_presentation_id || !row.purchase_unit_label || !Number.isFinite(price) || price <= 0 || !Number.isFinite(factor) || factor <= 0 || !Number.isFinite(price / factor) || !Number.isFinite(qty) || qty <= 0) return false;
+    // An open order may have fully received lines; those are not open replenishment.
+    // Missing receipt evidence stays visible as an unknown balance.
+    if (pendingPurchaseQuantity(row) === 0) return false;
     // Unknown dates are not invented from created_at. They are disclosed, not ranked as newest.
     return !order.ordered_at || (Number.isFinite(Date.parse(order.ordered_at)) && Date.parse(order.ordered_at) <= at);
   }).sort((a, b) => {

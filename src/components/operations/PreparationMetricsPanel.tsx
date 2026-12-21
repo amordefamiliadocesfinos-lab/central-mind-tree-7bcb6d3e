@@ -28,7 +28,7 @@ export function PreparationMetricsPanel({orders}:{orders:PreparationMetricOrder[
    const products=[...new Set([...latest.values()].flatMap(o=>o.materials.map(m=>m.product_id)))],purchases:Acquisition[]=[];
    for(let i=0;i<products.length;i+=50){
     for(let offset=0;;offset+=200){
-     const q=await db.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)').in('product_id',products.slice(i,i+50)).order('id').range(offset,offset+199);
+     const q=await db.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)').in('product_id',products.slice(i,i+50)).order('id').range(offset,offset+199);
      if(q.error)throw q.error;if(!Array.isArray(q.data))throw Error('Aquisições incompletas');
      purchases.push(...q.data);if(q.data.length<200)break;if(!alive)return;
     }

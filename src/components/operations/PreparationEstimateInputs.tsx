@@ -2,8 +2,8 @@ import {Input} from '@/components/ui/input';
 import {Button} from '@/components/ui/button';
 import {historicalPreparationEstimate,EMPTY_PREPARATION_ESTIMATE,type PreparationEstimateInput,type PreparationResource} from '@/lib/economic-engine/preparationEstimate';
 
-export function PreparationEstimateInputs({value,onChange,productId,physicalQty,resources}:{value:PreparationEstimateInput;onChange:(value:PreparationEstimateInput)=>void;productId:string;physicalQty:number;resources:PreparationResource[]}){
- const historical=historicalPreparationEstimate(productId,physicalQty);
+export function PreparationEstimateInputs({value,onChange,productId,physicalQty,resources,allowHistoricalPreset=true}:{value:PreparationEstimateInput;onChange:(value:PreparationEstimateInput)=>void;productId:string;physicalQty:number;resources:PreparationResource[];allowHistoricalPreset?:boolean}){
+ const historical=allowHistoricalPreset ? historicalPreparationEstimate(productId,physicalQty) : null;
  function patch(p:Partial<PreparationEstimateInput>){onChange({...value,...p,sourcePreset:Object.keys(p).every(k=>k==='resources')?value.sourcePreset:undefined});}
  const field=(key:'laborPerOrder'|'minutes'|'hourlyCost'|'tapePerOrder'|'rollPrice'|'rollMeters'|'usedCm',label:string)=><label className="block text-xs">{label}<Input type="number" min={0} step="any" value={value[key]} onChange={e=>patch({[key]:e.target.value})} placeholder="Não definido"/></label>;
  return <section className="space-y-2 rounded border p-2 text-sm">

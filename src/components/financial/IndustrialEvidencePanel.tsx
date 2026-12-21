@@ -36,7 +36,7 @@ export function IndustrialEvidencePanel(){
      return {...result,data:result.data as unknown as Process[]|null};
     },controller.signal)),
     readFinancialPages<Acquisition>(async(from,to)=>{
-     const result=await supabase.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,order:purchase_orders!purchase_order_items_purchase_order_id_fkey!inner(status,billing_status,billed_at)',{count:'exact'}).eq('order.status','recebido').eq('order.billing_status','invoiced').order('id').range(from,to).abortSignal(controller.signal);
+     const result=await supabase.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,order:purchase_orders!purchase_order_items_purchase_order_id_fkey!inner(status,billing_status,billed_at)',{count:'exact'}).eq('order.status','recebido').eq('order.billing_status','invoiced').order('id').range(from,to).abortSignal(controller.signal);
      return {...result,data:result.data as unknown as Acquisition[]|null};
     },controller.signal)
    ]);

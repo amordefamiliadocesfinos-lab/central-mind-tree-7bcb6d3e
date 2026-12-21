@@ -3,6 +3,7 @@ import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@
 import { supabase } from '@/integrations/supabase/client';
 import { type B1LossMode } from '@/lib/economic-engine/b1';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
+import type { Acquisition } from '@/lib/financial/industrialEvidence';
 import type { PackCatalog } from '@/lib/economic-engine/b1PackConversion';
 
 const db = supabase as any;
@@ -17,15 +18,7 @@ type ProductRow = {
 type BomRow = B1EvidenceBom;
 type ProcessRow = B1EvidenceProcess;
 
-type PurchaseRow = {
-  id: string;
-  product_id: string;
-  variant_id: string | null;
-  unit_price: number;
-  conversion_factor: number;
-  stock_unit_label: string;
-  order: { status: string; billing_status:string; billed_at:string|null; ordered_at: string | null; created_at: string } | null;
-};
+type PurchaseRow = Acquisition;
 
 export function useEconomicB1(
   productId: string | null,
@@ -91,8 +84,8 @@ export function useEconomicB1(
       if (componentIds.length > 0) {
         const purchaseResult = await db.from('purchase_order_items')
           .select(`
-            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,
-            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at,ordered_at,created_at)
+            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,
+            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)
           `)
           .in('product_id', componentIds);
 
