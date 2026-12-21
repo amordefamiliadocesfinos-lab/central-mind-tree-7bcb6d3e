@@ -68,8 +68,10 @@ export function useEconomicB2B3(
   commercialQuantityQ: number,
   volumeCount: number | null = null,
   estimate?: {input:PreparationEstimateInput;physicalQty:number},
+  kitComponentVariantIds?: readonly string[],
 ) {
-  const identityKey = JSON.stringify([productId, variantId, commercialPresentationId]);
+  const kitVariantKey = kitComponentVariantIds?.join(',') ?? null;
+  const identityKey = JSON.stringify([productId, variantId, commercialPresentationId, kitVariantKey]);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,7 +119,8 @@ export function useEconomicB2B3(
       const rows = ((configurationResult.data ?? []) as ConfigurationRow[]).filter((row) => {
         if (row.variant_id !== variantId) return false;
         if (row.block === 'B2') return row.commercial_presentation_id === commercialPresentationId;
-        return row.commercial_presentation_id === null;
+        // A composition must not inherit a generic no-extra/withdrawal configuration.
+        return kitVariantKey === null && row.commercial_presentation_id === null;
       });
 
       const configurationIds = rows.map((row) => row.id);
@@ -153,9 +156,10 @@ export function useEconomicB2B3(
       // A supplemental catalogue read must not disable the established B2/B3 configuration flow.
       const verifiedShipping=resourceReadOk?(shipping.data??[]):[];
       const identity=(id:string,v:string|null)=>id+':'+(v??'base');
-      const excluded=new Set<string>((bom.data??[]).filter((line:any)=>line.product_variant_id===variantId||line.product_variant_id===null).map((line:any)=>identity(line.component_id,line.variant_id)));
+      const relevantVariants = new Set([variantId, ...(kitVariantKey?.split(',') ?? [])]);
+      const excluded=new Set<string>((bom.data??[]).filter((line:any)=>line.product_variant_id===null||relevantVariants.has(line.product_variant_id)).map((line:any)=>identity(line.component_id,line.variant_id)));
       for(const row of componentRows)if(rows.some(c=>c.id===row.configuration_id&&c.block==='B2'))excluded.add(identity(row.component_product_id,row.component_variant_id));
-      excluded.add(identity(productId,variantId));
+      for (const relevantVariant of relevantVariants) excluded.add(identity(productId,relevantVariant));
       setShippingRows(verifiedShipping);
       setExcludedResources(excluded);
       const componentProductIds = Array.from(new Set([...componentRows.map((row) => row.component_product_id),...verifiedShipping.map((row:any)=>row.id)]));
@@ -188,7 +192,7 @@ export function useEconomicB2B3(
 
     void load();
     return () => { cancelled = true; };
-  }, [productId, variantId, commercialPresentationId, identityKey]);
+  }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey]);
 
   const resolved = useMemo(() => {
     if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], preparationResources: [] as PreparationResource[], b2: null, b3: null };
@@ -263,7 +267,8 @@ export function useEconomicB2B3(
 
       const configuration = toConfiguration(row);
       // One simulated order; volumes are not inferred from item quantity.
-      const occurrences = { presentations: commercialQuantityQ, orders: 1, volumes: volumeCount };
+      const kitB2 = kitVariantKey !== null && block === 'B2';
+      const occurrences = { presentations: commercialQuantityQ, orders: kitB2 ? null : 1, volumes: kitB2 ? null : volumeCount };
       const components = buildConfiguredBlockComponents({
         configuration,
         lines,
@@ -288,7 +293,7 @@ export function useEconomicB2B3(
     b2ConfigurationId,
     b3ConfigurationId,
     commercialQuantityQ,
-    volumeCount, loadedKey, identityKey, estimate, productId, variantId,
+    volumeCount, loadedKey, identityKey, estimate, productId, variantId, kitVariantKey,
   ]);
 
   return { loading: loading || (!!productId && loadedKey !== identityKey && !error), error, ...resolved };

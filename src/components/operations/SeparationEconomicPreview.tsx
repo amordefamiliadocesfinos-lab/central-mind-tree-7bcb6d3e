@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { supabase } from '@/integrations/supabase/client';
 import type { Order } from '@/hooks/useOrders';
 import type { OrderSeparation } from '@/hooks/useOrderSeparation';
 import { useEconomicB2B3 } from '@/hooks/useEconomicB2B3';
-import { separationEconomicScope } from '@/lib/economic-engine/separationScope';
+import { separationEconomicScope, separationEconomicKitId, type EconomicKitPresentation } from '@/lib/economic-engine/separationScope';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { Input } from '@/components/ui/input';
 import { formatCurrency } from '@/lib/utils';
@@ -19,10 +20,12 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
   const [volume,setVolume]=useState('');
   const [estimate,setEstimate]=useState({...EMPTY_PREPARATION_ESTIMATE});
   const volumes=volume.trim() && Number.isSafeInteger(Number(volume)) && Number(volume)>0 ? Number(volume) : null;
-  const data=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,b2||null,b3||null,scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity});
+  const isKit = scope.kind === 'kit';
+  const data=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,b2||null,b3||null,scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},isKit ? scope.componentVariantIds : undefined);
   if(data.loading) return <p className="text-xs text-muted-foreground">Consultando configurações existentes…</p>;
   if(data.error) return <p role="alert" className="text-sm text-destructive">{data.error}</p>;
   return <div className="space-y-3 text-sm">
+    {isKit && <p className="text-xs text-muted-foreground">Cada kit conta uma vez. As variantes detalham a composição, mas não multiplicam as apresentações.</p>}
     <p>Apresentações registradas: {scope.commercialQuantity} · Total físico: {scope.physicalQuantity} {scope.physicalUnit}</p>
     <p className="text-xs text-muted-foreground">Referências correntes, não custo histórico do pedido {order.internal_order_number??order.order_number??''}.</p>
     <label className="block">B2 — Apresentação comercial
@@ -37,25 +40,54 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
         {data.b3Configurations.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
     </label>
-    {b3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} resources={data.preparationResources} />}
-    <label className="block">Volumes simulados (opcional)
+    {b3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} resources={data.preparationResources} allowHistoricalPreset={!isKit} />}
+    {!isKit && <label className="block">Volumes simulados (opcional)
       <Input type="number" min={1} step={1} value={volume} onChange={e=>setVolume(e.target.value)} placeholder="Não informado" />
-    </label>
+    </label>}
+    {isKit && <p className="text-xs text-muted-foreground">Na estimativa do kit, informe o total de materiais do pedido. Use a observação de preparo para registrar volumes reais.</p>}
     {([['B2',data.b2],['B3',data.b3]] as const).map(([block,result])=>{
       const summary=result?.composition.blocks[block];
       return <section key={block} className="rounded border p-2">
         <strong>{block}: {summary?.amount!=null ? formatCurrency(summary.amount) : 'Pendente'}</strong>
         {summary && summary.amount===null && <p>Subtotal conhecido: {formatCurrency(summary.knownNetAmount)} (incompleto)</p>}
         {result?.components.map(c=><p className="text-xs text-muted-foreground" key={c.id}>{c.itemName} · {c.incidence} · {c.amount===null?'Pendente':formatCurrency(c.amount)} · {c.notes}</p>)}
-        {!result && <p className="text-xs text-muted-foreground">Selecione explicitamente uma configuração compatível; não presumir custo zero.</p>}
+        {!result && <p className="text-xs text-muted-foreground">{block==='B2' && isKit && data.b2Configurations.length===0
+          ? 'O kit não possui configuração B2 própria ativa. A configuração de uma bandeja simples não é aplicada.'
+          : 'Selecione explicitamente uma configuração compatível; não presumir custo zero.'}</p>}
       </section>;
     })}
     <p className="text-xs text-muted-foreground">Simulação local; não registra embalagem utilizada, não cria previsão congelada e não movimenta estoque.</p>
   </div>;
 }
+function EconomicScopePreview({order}:{order:Order}) {
+  const items = order.items ?? [];
+  const kitId = separationEconomicKitId(items);
+  const [lookup,setLookup] = useState<{id:string; kit:EconomicKitPresentation|null; failed:boolean} | null>(null);
+  const [retry,setRetry] = useState(0);
+  useEffect(() => {
+    if (!kitId) return;
+    let active = true;
+    setLookup(null);
+    void (async () => {
+      try {
+        const { data, error } = await supabase.from('commercial_presentations')
+          .select('id,product_id,variant_id,is_active,composition_mode,commercial_unit_label,conversion_factor,components:commercial_presentation_components(product_id,variant_id,quantity)')
+          .eq('id',kitId).maybeSingle();
+        if (active) setLookup({id:kitId,kit:error ? null : data,failed:!!error});
+      } catch {
+        if (active) setLookup({id:kitId,kit:null,failed:true});
+      }
+    })();
+    return () => { active = false; };
+  },[kitId,retry]);
+  if (kitId && lookup?.id !== kitId) return <p role="status" className="text-sm text-muted-foreground">Conferindo a composição do kit…</p>;
+  if (kitId && lookup?.failed) return <p role="alert" className="text-sm text-destructive">Não foi possível conferir a composição do kit. <button type="button" className="underline" onClick={() => { setLookup(null); setRetry(n=>n+1); }}>Tentar novamente</button></p>;
+  const scope = separationEconomicScope(items,kitId ? lookup?.kit : null);
+  return scope.ready ? <Scenario key={JSON.stringify(scope)} scope={scope} order={order}/> : <p className="text-sm text-muted-foreground">{scope.reason}</p>;
+}
+
 export function SeparationEconomicPreview({order,separation}:{order:Order;separation:OrderSeparation|undefined}) {
   const items=order.items??[];
-  const scope=separationEconomicScope(items);
   const groups=createSeparationDisplayEntries(items);
   return <div className="space-y-3">
     <p className="text-sm">Separação registrada: {separation?.separation_status??'Sem registro'}{separation?.finalized_at?' · '+new Date(separation.finalized_at).toLocaleString('pt-BR'):''}</p>
@@ -64,6 +96,6 @@ export function SeparationEconomicPreview({order,separation}:{order:Order;separa
     <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'} />
     <OrderLogisticsEconomicPreview key={'b4:'+order.id} order={order}/>
     <OrderChannelEconomicPreview key={'b5:'+order.id} order={order}/>
-    {scope.ready?<Scenario key={JSON.stringify(scope)} scope={scope} order={order}/>:<p className="text-sm text-muted-foreground">{scope.reason}</p>}
+    <EconomicScopePreview key={order.id} order={order} />
   </div>;
 }
