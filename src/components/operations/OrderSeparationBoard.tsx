@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { OrderStockShortageError } from '@/lib/orderStock';
+import { confirmedSeparationStatus } from '@/lib/orders/separationRead';
 import { isSeparationEligible } from '@/lib/orders/operationalStatus';
 import { OPERATIONAL_DESTINATION_LABELS, getOperationalDestinationLabel } from '@/lib/orders/operationalDestination';
 import { ORDER_DOCUMENT_TYPE_LABELS, SUPPORTED_ORDER_DOCUMENT_MIME_TYPES } from '@/lib/orders/orderDocuments';
@@ -74,6 +75,9 @@ function printOrderSummary(order: Order) {
 
 interface Props {
   orders: Order[];
+  reading: boolean;
+  readError: boolean;
+  onRetryRead: () => Promise<void>;
   showEconomicEvidence?: boolean;
   /** Verified Hub selection, never populated from stale marketplace metadata. */
   shopeeLogisticsSelection?: ShopeeLogisticsSelection | null;
@@ -86,7 +90,7 @@ interface Props {
   onAttachDocument: (input: { orderId: string; documentType: OrderDocument['document_type']; file: File }) => Promise<void>;
 }
 
-export function OrderSeparationBoard({ orders, showEconomicEvidence = false, shopeeLogisticsSelection = null, separationByOrderId, documentsByOrderId, onPrint, onPrintCombined, onFinalize, onSetDestination, onAttachDocument }: Props) {
+export function OrderSeparationBoard({ orders, reading, readError, onRetryRead, showEconomicEvidence = false, shopeeLogisticsSelection = null, separationByOrderId, documentsByOrderId, onPrint, onPrintCombined, onFinalize, onSetDestination, onAttachDocument }: Props) {
   const [metricsOpen,setMetricsOpen] = useState(false);
   const [economicOrderId, setEconomicOrderId] = useState<string | null>(null);
   const economicOrder = orders.find(order=>order.id===economicOrderId);
@@ -105,13 +109,18 @@ export function OrderSeparationBoard({ orders, showEconomicEvidence = false, sho
   const availableDestinations = useMemo(() => [...new Set(operationalOrders.map(order => order.operational_destination).filter(Boolean))] as OperationalDestination[], [operationalOrders]);
   const availableLogisticsModes = useMemo(() => [...new Set(operationalOrders.map(order => order.logistics_mode?.trim()).filter(Boolean))] as string[], [operationalOrders]);
   const hasFilters = channelFilter !== 'all' || destinationFilter !== 'all' || statusFilter !== 'all' || logisticsModeFilter !== 'all';
+  const columnStatusByOrderId = useMemo(() => new Map(operationalOrders.map(order => [
+    order.id, confirmedSeparationStatus(order.operational_status, separationByOrderId.get(order.id)?.separation_status),
+  ])), [operationalOrders, separationByOrderId]);
+  const unresolvedCount = operationalOrders.filter(order => columnStatusByOrderId.get(order.id) === null).length;
   const filteredOrders = useMemo(() => operationalOrders.filter(order => {
-    const separationStatus = separationByOrderId.get(order.id)?.separation_status ?? 'todo';
-    return (channelFilter === 'all' || order.channel === channelFilter)
+    const separationStatus = columnStatusByOrderId.get(order.id);
+    return separationStatus != null
+      && (channelFilter === 'all' || order.channel === channelFilter)
       && (destinationFilter === 'all' || order.operational_destination === destinationFilter)
       && (statusFilter === 'all' || separationStatus === statusFilter)
       && (logisticsModeFilter === 'all' || order.logistics_mode === logisticsModeFilter);
-  }), [channelFilter, destinationFilter, logisticsModeFilter, operationalOrders, separationByOrderId, statusFilter]);
+  }), [channelFilter, destinationFilter, logisticsModeFilter, operationalOrders, columnStatusByOrderId, statusFilter]);
 
   const resetDocumentDialog = () => {
     setDocumentOrder(null);
@@ -174,7 +183,16 @@ export function OrderSeparationBoard({ orders, showEconomicEvidence = false, sho
     }
   };
 
+  if (reading) return <p role="status" className="rounded-md border p-4 text-sm">Conferindo status e documentos da Separação…</p>;
+  if (readError) return <div role="alert" className="space-y-2 rounded-md border border-amber-500 p-4 text-sm">
+    <p>Não foi possível confirmar os status e documentos da Separação. Nenhum pedido foi movido por esta consulta.</p>
+    <Button variant="outline" size="sm" onClick={() => void onRetryRead()}>Tentar novamente</Button>
+  </div>;
+
   return <div className="space-y-4">
+    {unresolvedCount > 0 && <p role="status" className="rounded-md border border-amber-500 p-2 text-sm">
+      {unresolvedCount} {unresolvedCount === 1 ? 'pedido sem status confirmado está fora' : 'pedidos sem status confirmado estão fora'} das colunas.
+    </p>}
     <div>
       <h2 className="text-lg font-semibold">Central de Separação</h2>
       <p className="text-sm text-muted-foreground">A finalização encerra somente a responsabilidade física da separação — não conclui o pedido.</p>
@@ -189,7 +207,7 @@ export function OrderSeparationBoard({ orders, showEconomicEvidence = false, sho
     {showEconomicEvidence&&<div><Button type="button" variant="outline" size="sm" onClick={()=>setMetricsOpen(v=>!v)}>{metricsOpen?"Ocultar":"Consultar"} métricas da preparação</Button>{metricsOpen&&<PreparationMetricsPanel orders={filteredOrders.map(o=>({id:o.id,channel:o.channel}))}/>}</div>}
     <div className="grid gap-2.5 xl:grid-cols-3">
       {COLUMNS.map(column => {
-        const columnOrders = filteredOrders.filter(order => (separationByOrderId.get(order.id)?.separation_status ?? 'todo') === column.status);
+        const columnOrders = filteredOrders.filter(order => columnStatusByOrderId.get(order.id) === column.status);
         return <section key={column.status} className={cn('rounded-xl border p-2.5 min-h-48', column.color)}>
           <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold text-sm">{column.title}</h3><Badge variant="secondary">{columnOrders.length}</Badge></div>
           <div className="space-y-2">{columnOrders.map(order => {

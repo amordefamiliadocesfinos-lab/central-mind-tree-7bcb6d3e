@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { finalizeOrderSeparation } from '@/lib/orderStock';
 import { isSeparationEligible } from '@/lib/orders/operationalStatus';
@@ -8,10 +8,11 @@ import { mercadoLivrePdfHash, isMercadoLivrePdfOrder } from '@/lib/orders/mercad
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
 import type { OrderDocumentType } from '@/lib/orders/orderDocuments';
 import type { Order } from '@/hooks/useOrders';
+import { readSeparationBatches, type SeparationStatus } from '@/lib/orders/separationRead';
 
 const db = supabase as any;
 
-export type SeparationStatus = 'todo' | 'preparing' | 'finalized';
+export type { SeparationStatus } from '@/lib/orders/separationRead';
 
 export interface OrderSeparation {
   id: string;
@@ -40,33 +41,69 @@ export interface OrderDocument {
 export function useOrderSeparation(orders: Order[]) {
   const [separations, setSeparations] = useState<OrderSeparation[]>([]);
   const [documents, setDocuments] = useState<OrderDocument[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [readState, setReadState] = useState<{ key: string; error: boolean } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const activeKey = useMemo(() => [...new Set(orders.filter(isSeparationEligible).map(order => order.id))].sort().join(','), [orders]);
+
+  const latestKey = useRef(activeKey);
+  latestKey.current = activeKey;
 
   const fetchSeparation = useCallback(async () => {
-    const activeIds = orders.filter(isSeparationEligible).map(order => order.id);
-    if (activeIds.length === 0) {
-      setSeparations([]);
-      setDocuments([]);
-      setLoading(false);
-      return;
+    if (latestKey.current !== activeKey) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    const activeIds = activeKey ? activeKey.split(',') : [];
+    try {
+      const [nextSeparations, nextDocuments] = await Promise.all([
+        readSeparationBatches<OrderSeparation>(activeIds, (batch, from, to) =>
+          db.from('order_separation').select('*', { count: 'exact' }).in('order_id', batch)
+            .order('id').range(from, to).abortSignal(signal), signal),
+        readSeparationBatches<OrderDocument>(activeIds, (batch, from, to) =>
+          db.from('order_documents').select('*', { count: 'exact' }).in('order_id', batch)
+            .order('created_at', { ascending: false }).order('id').range(from, to).abortSignal(signal), signal),
+      ]);
+      if (signal.aborted || latestKey.current !== activeKey) return;
+      if (new Set(nextSeparations.map(row => row.order_id)).size !== nextSeparations.length) {
+        throw Error('Mais de um registro de separação para o mesmo pedido.');
+      }
+      setSeparations(nextSeparations);
+      setDocuments(nextDocuments);
+      setReadState({ key: activeKey, error: false });
+    } catch {
+      if (signal.aborted || latestKey.current !== activeKey) return;
+      controller.abort(); // do not allow the other read to complete a partial view
+      setReadState({ key: activeKey, error: true });
     }
-    const [separationResult, documentsResult] = await Promise.all([
-      db.from('order_separation').select('*').in('order_id', activeIds),
-      db.from('order_documents').select('*').in('order_id', activeIds).order('created_at', { ascending: false }),
-    ]);
-    if (!separationResult.error) setSeparations((separationResult.data ?? []) as OrderSeparation[]);
-    if (!documentsResult.error) setDocuments((documentsResult.data ?? []) as OrderDocument[]);
-    setLoading(false);
-  }, [orders]);
-
-  useEffect(() => { void fetchSeparation(); }, [fetchSeparation]);
+  }, [activeKey]);
 
   useEffect(() => {
+    void fetchSeparation();
+    let refresh: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    const queueRefresh = () => {
+      if (!active) return;
+      if (refresh !== undefined) clearTimeout(refresh);
+      refresh = setTimeout(() => void fetchSeparation(), 250);
+    };
     const channel = supabase.channel('order-separation-v1')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_separation' }, () => void fetchSeparation())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_documents' }, () => void fetchSeparation())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_separation' }, queueRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_documents' }, queueRefresh)
       .subscribe();
-    return () => { void supabase.removeChannel(channel); };
+    return () => {
+      active = false;
+      if (refresh !== undefined) clearTimeout(refresh);
+      request.current?.abort();
+      void supabase.removeChannel(channel);
+    };
+  }, [fetchSeparation]);
+
+  const loading = readState?.key !== activeKey;
+  const readError = !loading && readState?.error === true;
+  const retryRead = useCallback(() => {
+    setReadState(null);
+    return fetchSeparation();
   }, [fetchSeparation]);
 
   const separationByOrderId = useMemo(
@@ -171,5 +208,5 @@ export function useOrderSeparation(orders: Order[]) {
     }
   }, []);
 
-  return { loading, separationByOrderId, documentsByOrderId, markPrinted, finalize, updateOrderOperationalDestination, uploadDocument, refreshDocumentsForOrder, openDocument, refetch: fetchSeparation };
+  return { loading, readError, retryRead, separationByOrderId, documentsByOrderId, markPrinted, finalize, updateOrderOperationalDestination, uploadDocument, refreshDocumentsForOrder, openDocument, refetch: fetchSeparation };
 }
