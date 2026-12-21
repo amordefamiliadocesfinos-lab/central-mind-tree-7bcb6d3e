@@ -167,7 +167,7 @@ export function useEconomicReconciliation() {
       const [logisticsRead,dispatchRead]=await Promise.all([readOrderLogisticsEvidence(order.id),readOrderDispatchCost(order.id,null)]);
       const logisticsEntries=logisticsRead.entries;
 
-      const attributionColumns='id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id)';
+      const attributionColumns='id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,notes,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id,source_type,source_id)';
       const economicAttributions=await readFinancialPages<CostAttribution>((from,to)=>db.from('economic_financial_attributions').select(attributionColumns,{count:'exact'}).eq('order_id',order.id).order('id').range(from,to));
       const sourceIds=[...new Set(economicAttributions.map(r=>r.financial_entry_id))];
       const allAttributions:CostAttribution[]=[];

@@ -33,7 +33,7 @@ export function SalesCostCoveragePanel(){
     return {...r,data:r.data as unknown as SalesCostLink[]|null};
    },controller.signal),
    readFinancialPages<CostAttribution>(async(from,to)=>{
-    const r=await (supabase.from as any)('economic_financial_attributions').select('id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id)',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal);
+    const r=await (supabase.from as any)('economic_financial_attributions').select('id,order_id,block,subcategory,effect,allocated_value:allocated_value::text,financial_entry_id,incident_id,financial_entry:financial_entries(value:value::text,type,lifecycle_status,notes),incident:operational_incidents(id,source_type,source_id)',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal);
     return {...r,data:r.data as unknown as CostAttribution[]|null};
    },controller.signal)
   ]).then(([orders,freight,settlement,financial])=>{
