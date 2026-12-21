@@ -1,5 +1,5 @@
 -- SHO-F12 / OPE-SHO-CAN01: candidate, GitHub First.
--- Activate only after review/test; does not backfill or alter already-finalized orders.
+-- CANDIDATE ONLY: not complete for previously completed D11 cycle orders.\n-- Do NOT deploy this trigger alone. Must also handle verified terminal discovery\n-- when a once-labelled (state=complete) order later becomes CANCELLED.\n-- Activate only after review/test; does not backfill or alter already-finalized orders.
 -- Uses existing orders, financial_entries, and Shopee snapshot. No new event/metric table.
 CREATE OR REPLACE FUNCTION public.shopee_cancel_core_on_terminal_v1()
 RETURNS trigger LANGUAGE plpgsql
@@ -42,7 +42,7 @@ BEGIN
     THEN RETURN NEW; END IF;
 
   -- No automatic reversal of prepared/shipped/paid goods.
-  IF v_order.operational_status <> 'todo' OR v_order.status <> 'pendente'
+  IF v_order.operational_status <> 'todo' OR v_order.status <> 'pendente'\n    OR v_order.payment_status IN ('pago','recebido')
     THEN RETURN NEW; END IF;
   SELECT * INTO v_sep FROM public.order_separation
    WHERE order_id=v_order.id FOR UPDATE;
@@ -53,7 +53,7 @@ BEGIN
 
   IF EXISTS (SELECT 1 FROM public.inventory_movements
              WHERE reference_id=v_order.id)
-     OR EXISTS (SELECT 1 FROM public.production_orders
+     OR EXISTS (SELECT 1 FROM fin_settlement_private.historical_marketplace_settlements\n                WHERE order_id=v_order.id AND reversed_at IS NULL)\n     OR EXISTS (SELECT 1 FROM public.production_orders
                 WHERE source_order_id=v_order.id AND status NOT IN ('cancelado'))
     THEN RETURN NEW; END IF;
 
@@ -63,13 +63,13 @@ BEGIN
   WHERE order_id=v_order.id;
   IF v_count > 1 THEN RETURN NEW; END IF;
   IF v_count=1 THEN
-    SELECT id,lifecycle_status,type,value_paid,is_conciliated,import_source
+    SELECT id,lifecycle_status,type,value_paid,is_conciliated,payment_date,import_source
       INTO v_receivable
     FROM public.financial_entries WHERE order_id=v_order.id FOR UPDATE;
     IF v_receivable.lifecycle_status <> 'active'
       OR v_receivable.type <> 'receber'
       OR coalesce(v_receivable.value_paid,0)<>0
-      OR coalesce(v_receivable.is_conciliated,false)
+      OR coalesce(v_receivable.is_conciliated,false)\n      OR v_receivable.payment_date IS NOT NULL
       OR v_receivable.import_source <> 'fin_rc01_c_shopee_new_order'
     THEN RETURN NEW; END IF;
   END IF;
@@ -103,4 +103,4 @@ EXECUTE FUNCTION public.shopee_cancel_core_on_terminal_v1();
 -- (3) SHIPPED / TO_CONFIRM_RECEIVE -> no cancellation.
 -- (4) Paid/conciliated/finalized/printed/preparing -> unchanged; FIN/OPE review.
 -- (5) No new orders, inventory movements or financial entries.
--- (6) D11 discoveries still succeed with valid authenticated Core lease.
+-- (6) D11 discoveries still succeed with valid authenticated Core lease.\n-- (7) D11 complete/label_available then CANCELLED requires verified discovery hook.\n-- This candidate ALONE is insufficient for automated lifecycle coverage.
