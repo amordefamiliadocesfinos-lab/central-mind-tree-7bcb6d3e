@@ -7,7 +7,7 @@
 -- user-provided order status. No new orders, events, stock or financial rows.
 CREATE OR REPLACE FUNCTION shopee_engine_private.reconcile_cancelled_core_from_discovery_v1(
   p_account uuid, p_order_sn text, p_snapshot_id uuid
-) RETURNS text LANGUAGE plpgsql
+) RETURNS text LANGUAGE plpgsql SECURITY DEFINER
 SET search_path TO pg_catalog, public, pg_temp
 AS $fn$
 DECLARE v_snapshot record; v_latest record; v_order public.orders%ROWTYPE;
@@ -88,7 +88,7 @@ BEGIN
  RETURN 'cancelled';
 END $fn$;
 
--- Only the authorized D11 service role may call this private helper.
+-- SECURITY DEFINER is necessary: service_role lacks USAGE on\n-- fin_settlement_private. Function is in non-exposed private schema and EXECUTE\n-- is restricted to service_role only. No new RLS/policies or broad grants.\n-- Only the authorized D11 service role may call this private helper.
 REVOKE ALL ON FUNCTION shopee_engine_private.reconcile_cancelled_core_from_discovery_v1(uuid,text,uuid)
 FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION shopee_engine_private.reconcile_cancelled_core_from_discovery_v1(uuid,text,uuid)
