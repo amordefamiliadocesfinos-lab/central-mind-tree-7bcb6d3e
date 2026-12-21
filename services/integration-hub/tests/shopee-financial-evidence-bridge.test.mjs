@@ -6,7 +6,7 @@ const order={id:'406ca634-f6d1-413b-b9cd-93f8ca7c8aa3',order_number:'2612199WDT7
 const escrowEvidence={status:'observed_platform_escrow',sourceEndpoint:'/api/v2/payment/get_escrow_detail',orderSn:order.order_number,channelAccountId:account,shopId:255964662,observedAt:'2026-12-19T19:46:18.923Z',observedEscrowAmount:61.88,amounts:{escrow_amount:61.88}};
 test('composes existing financial evidence without changing settlement or booking cash',()=>{
  const existing={settlement:null,documentary:null,b5Subtotal:null,comparisonEligible:false,pending:['settlement_missing']};
- const r=composeShopeeFinancialEvidence({order,escrowEvidence,existingFinancialEvidence:existing,expectedChannelAccountId:account});
+ const r=composeShopeeFinancialEvidence({order,escrowEvidence,existingFinancialEvidence:existing,expectedChannelAccountId:account,expectedShopId:255964662});
  assert.strictEqual(r.existingFinancialEvidence,existing);
  assert.equal(r.escrow.platformEscrowCents,6188);
  assert.equal(r.escrow.status,'escrow_observed_not_settled');

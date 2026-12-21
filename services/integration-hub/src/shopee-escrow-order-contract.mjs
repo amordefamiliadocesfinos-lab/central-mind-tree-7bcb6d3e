@@ -11,11 +11,12 @@ function cents(value) {
 const missing = (reason) => ({ status: 'identity_unverified', reason, eligibleForReceivableWrite: false, bankCreditConfirmed: false, payoutSettledConfirmed: false });
 
 /** Pure projection: a platform escrow observation, never a booked receivable or payout. */
-export function projectShopeeEscrowToOrder({ order, evidence, expectedChannelAccountId }) {
+export function projectShopeeEscrowToOrder({ order, evidence, expectedChannelAccountId, expectedShopId }) {
   if (!order || !evidence || typeof expectedChannelAccountId !== 'string' || !UUID.test(expectedChannelAccountId)) return missing('missing_identity');
   if (!UUID.test(order.id ?? '') || order.channel !== 'shopee' || order.channel_account_id !== expectedChannelAccountId ||
       evidence.channelAccountId !== expectedChannelAccountId || !SN.test(order.order_number ?? '') ||
       order.order_number !== evidence.orderSn) return missing('order_or_account_mismatch');
+  if (!Number.isSafeInteger(expectedShopId) || expectedShopId <= 0 || evidence.shopId !== expectedShopId) return missing('official_shop_mismatch');
   if (evidence.status !== 'observed_platform_escrow' || evidence.sourceEndpoint !== '/api/v2/payment/get_escrow_detail' ||
       !Number.isSafeInteger(evidence.shopId) || evidence.shopId <= 0 || !Number.isFinite(Date.parse(evidence.observedAt ?? ''))) return missing('source_unverified');
   const escrowCents = cents(evidence.observedEscrowAmount);

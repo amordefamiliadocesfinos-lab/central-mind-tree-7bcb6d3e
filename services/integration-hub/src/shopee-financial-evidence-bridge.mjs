@@ -6,8 +6,8 @@ import { projectShopeeEscrowToOrder } from './shopee-escrow-order-contract.mjs';
  * Existing Financeiro orderChannelEvidence result must be computed by the Core's
  * established settlement attribution rules; escrow does not change its result.
  */
-export function composeShopeeFinancialEvidence({ order, escrowEvidence, existingFinancialEvidence, expectedChannelAccountId }) {
-  const escrow = projectShopeeEscrowToOrder({ order, evidence: escrowEvidence, expectedChannelAccountId });
+export function composeShopeeFinancialEvidence({ order, escrowEvidence, existingFinancialEvidence, expectedChannelAccountId, expectedShopId }) {
+  const escrow = projectShopeeEscrowToOrder({ order, evidence: escrowEvidence, expectedChannelAccountId, expectedShopId });
   const existing = existingFinancialEvidence && typeof existingFinancialEvidence === 'object'
     ? existingFinancialEvidence : null;
   // Fail closed: never promote an observed escrow to the preexisting settlement or B5 subtotal.

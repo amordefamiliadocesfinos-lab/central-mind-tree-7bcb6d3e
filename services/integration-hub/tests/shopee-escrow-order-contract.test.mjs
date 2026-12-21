@@ -5,7 +5,7 @@ import { projectShopeeEscrowToOrder } from '../src/shopee-escrow-order-contract.
 const account='f81cb160-badf-4382-863e-b8fd78bdfe7a';
 const order={id:'406ca634-f6d1-413b-b9cd-93f8ca7c8aa3',order_number:'2612199WDT7S6A',channel:'shopee',channel_account_id:account,total_value:97.85};
 const evidence={status:'observed_platform_escrow',sourceEndpoint:'/api/v2/payment/get_escrow_detail',orderSn:order.order_number,channelAccountId:account,shopId:255964662,observedAt:'2026-12-19T19:46:18.923Z',requestId:'safe-id',observedEscrowAmount:61.88,amounts:{escrow_amount_after_adjustment:61.88,commission_fee:12.98,net_commission_fee:10.95,service_fee:26.59,net_service_fee:23.47}};
-const run=(o=order,e=evidence,a=account)=>projectShopeeEscrowToOrder({order:o,evidence:e,expectedChannelAccountId:a});
+const run=(o=order,e=evidence,a=account)=>projectShopeeEscrowToOrder({order:o,evidence:e,expectedChannelAccountId:a,expectedShopId:255964662});
 test('projects real-shaped escrow into order identity without financial write or payout inference',()=>{
  const r=run();
  assert.equal(r.status,'escrow_observed_not_settled');
@@ -22,6 +22,7 @@ test('projects real-shaped escrow into order identity without financial write or
 });
 test('rejects cross-shop, cross-order, missing source and invalid amount',()=>{
  assert.equal(run({...order,channel_account_id:'00000000-0000-4000-8000-000000000000'}).status,'identity_unverified');
+ assert.equal(run(order,{...evidence,shopId:1156446003}).reason,'official_shop_mismatch');
  assert.equal(run(order,{...evidence,orderSn:'OTHERORDER'}).status,'identity_unverified');
  assert.equal(run(order,{...evidence,sourceEndpoint:'/other'}).status,'identity_unverified');
  assert.equal(run(order,{...evidence,observedEscrowAmount:61.881}).status,'identity_unverified');
