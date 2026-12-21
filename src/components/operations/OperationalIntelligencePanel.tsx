@@ -70,7 +70,7 @@ export function OperationalIntelligencePanel({ onNavigate }: Props) {
     const [plan, ordersResult, separationResult, purchasesResult, factsResult, processResult, consumptionsResult, closingsResult] = await Promise.all([
       calculateOperationalPlan(),
       db.from('orders').select('id,order_number,internal_order_number,status,operational_status,due_date,delivery_date').is('deleted_at', null),
-      db.from('order_separation').select('id,separation_status,created_at,updated_at'),
+      db.from('order_separation').select('id,order_id,separation_status,created_at,updated_at'),
       db.from('purchase_orders').select('id,status,expected_at'),
       db.from('production_facts').select('id,quantity,occurred_at,status').eq('status', 'confirmed').gte('occurred_at', recentSince),
       db.from('production_fact_process_entries').select('production_fact_id,total_value,occurred_at').gte('occurred_at', recentSince),
@@ -93,7 +93,7 @@ export function OperationalIntelligencePanel({ onNavigate }: Props) {
 
     const activeOrders = (ordersResult.data ?? []).filter((row: any) =>
       !['cancelado', 'concluido', 'entregue'].includes(row.status) &&
-      !['finalized', 'finalizado', 'concluido', 'cancelado'].includes(row.operational_status || '')
+      !['finalized', 'finalizado', 'concluido', 'cancelado', 'cancelled'].includes(row.operational_status || '')
     );
     const riskyOrderIds = new Set<string>();
     activeOrders.forEach((row: any) => {
@@ -101,7 +101,12 @@ export function OperationalIntelligencePanel({ onNavigate }: Props) {
       if (isBeforeToday(row.due_date ?? row.delivery_date) || shortageReferences.has(reference)) riskyOrderIds.add(row.id);
     });
 
-    const separation = (separationResult.data ?? []).filter((row: any) => OPEN_SEPARATION_STATUSES.includes(row.separation_status));
+    const activeOrderIds = new Set(activeOrders.map((row: any) => row.id));
+    // Keep archived separation rows for audit, but do not count a cancelled or
+    // physically finalized order as operational backlog (SHO-CAN01).
+    const separation = (separationResult.data ?? []).filter((row: any) =>
+      OPEN_SEPARATION_STATUSES.includes(row.separation_status) && activeOrderIds.has(row.order_id)
+    );
     const purchases = (purchasesResult.data ?? []).filter((row: any) => OPEN_PURCHASE_STATUSES.includes(row.status));
     const todayFacts = (factsResult.data ?? []).filter((row: any) => operationalDay(row.occurred_at) === today);
     const todayFactIds = new Set(todayFacts.map((row: any) => row.id));
