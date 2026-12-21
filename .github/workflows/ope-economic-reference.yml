@@ -14,6 +14,8 @@ on:
       - 'src/lib/orders/separationRead*'
       - 'src/lib/economic-engine/**'
       - 'src/lib/financial/industrialEvidence*'
+      - 'src/lib/financial/commercialEvidence*'
+      - 'src/components/financial/SalesCostCoveragePanel.tsx'
       - 'src/lib/financial/orderLogisticsEvidence*'
       - 'src/hooks/useOrderLogisticsEvidence.ts'
       - 'src/hooks/useOrderChannelEvidence.ts'
@@ -48,6 +50,8 @@ jobs:
           node "$RUNNER_TEMP/ope-b1/economic-engine/shopeeAdapter.test.js"
       - name: Verify existing financial acquisition evidence
         run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts
+      - name: Verify commercial evidence and B6/B7 order attribution
+        run: node --experimental-strip-types --test src/lib/financial/commercialEvidence.test.ts
       - name: Verify shared product cost view and writer boundaries
         run: node --test tests/operations/shared-product-cost-view.test.mjs
       - name: Verify negotiated purchase evidence is separate from acquisition

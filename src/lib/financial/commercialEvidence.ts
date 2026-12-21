@@ -43,7 +43,7 @@ export function salesCostCoverage(orders:SalesCostOrder[],freight:SalesFreight[]
 // Evaluate explicitly registered financial allocations at their original grain.
 // This is a conservative source review, not proof of actual cash or full cost.
 type AttributionEntry={value:string|number;type:string;lifecycle_status:string;notes?:string|null};
-export type CostAttribution={id:string;financial_entry_id:string;order_id:string|null;incident_id:string|null;block:string;subcategory:string;effect:string;allocated_value:string|number|null;financial_entry:AttributionEntry|null;incident?:{id:string}|null};
+export type CostAttribution={id:string;financial_entry_id:string;order_id:string|null;incident_id:string|null;block:string;subcategory:string;effect:string;allocated_value:string|number|null;financial_entry:AttributionEntry|null;incident?:{id:string;source_type:string|null;source_id:string|null}|null};
 const sourceUnits=(v:unknown)=>{
  if(typeof v!=='number'&&typeof v!=='string')return null;
  const s=String(v);
@@ -51,6 +51,15 @@ const sourceUnits=(v:unknown)=>{
  const [w,f='']=s.split('.');
  return {units:BigInt(w+f),scale:f.length};
 };
+function b7AttributionIssue(r:CostAttribution):string|null {
+ if(!r.incident_id||r.incident?.id!==r.incident_id)return 'Incidente não confirmado';
+ if(!r.order_id)return 'Pedido não identificado';
+ // The canonical Separation writer stores orders.id in source_id, not a separation or production ID.
+ if(r.incident.source_type!=='order_separation'||!r.incident.source_id)return 'Origem do pedido da ocorrência não comprovada';
+ if(r.incident.source_id!==r.order_id)return 'Ocorrência pertence a outro pedido';
+ if(!/^B7\.[1-7]$/.test(r.subcategory))return 'Natureza da perda a revisar';
+ return null;
+}
 export function reviewCostAttributions(rows:CostAttribution[],logisticsIds:string[]){
  const ids=new Set<string>();
  const byEntry=new Map<string,CostAttribution[]>();
@@ -72,7 +81,7 @@ export function reviewCostAttributions(rows:CostAttribution[],logisticsIds:strin
  return rows.map(r=>{
   const entry=r.financial_entry;
   const value=sourceUnits(r.allocated_value);
-  const reason=invalid.get(r.financial_entry_id)??(!entry||entry.lifecycle_status!=='active'?'Obrigação ausente ou inativa':!['COST','RECOVERY','BENEFIT'].includes(r.effect)||(r.effect==='COST'?entry.type!=='pagar':entry.type!=='receber')?'Efeito incompatível com a obrigação':r.block==='B6'?(!r.order_id?'Pedido não identificado':!['B6.1','B6.2','B6.3'].includes(r.subcategory)?'Tributo ou natureza fora do recorte financeiro':null):r.block==='B7'?(!r.incident_id||r.incident?.id!==r.incident_id?'Incidente não confirmado':!/^B7\.[1-7]$/.test(r.subcategory)?'Natureza da perda a revisar':null):'Bloco fora do recorte');
+  const reason=invalid.get(r.financial_entry_id)??(!entry||entry.lifecycle_status!=='active'?'Obrigação ausente ou inativa':!['COST','RECOVERY','BENEFIT'].includes(r.effect)||(r.effect==='COST'?entry.type!=='pagar':entry.type!=='receber')?'Efeito incompatível com a obrigação':r.block==='B6'?(!r.order_id?'Pedido não identificado':!['B6.1','B6.2','B6.3'].includes(r.subcategory)?'Tributo ou natureza fora do recorte financeiro':null):r.block==='B7'?b7AttributionIssue(r):'Bloco fora do recorte');
   return {row:r,eligible:!reason&&value!==null,reason:reason??(value===null?'Valor inválido':null)};
  });
 }
