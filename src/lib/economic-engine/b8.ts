@@ -46,15 +46,37 @@ export type B8AllocationMethod =
 const validNonNegative = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
+const isCalendarDay = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+};
+
+// One source per fact and one period for the whole allocation. Do not drop bad rows
+// and report a partial pool as if it were complete.
+function readStructuralPool(facts: B8StructuralFact[]): number | null {
+  const { periodStart, periodEnd } = facts[0];
+  if (!isCalendarDay(periodStart) || !isCalendarDay(periodEnd) || periodStart > periodEnd) return null;
+  const factIds = new Set<string>();
+  const sources = new Set<string>();
+  let total = 0;
+  for (const fact of facts) {
+    const id = fact.id.trim();
+    const source = JSON.stringify([fact.sourceEntity?.trim() || 'financial_entries', fact.sourceId?.trim() || id]);
+    if (!id || factIds.has(id) || sources.has(source) || !validNonNegative(fact.observedValue) ||
+        fact.periodStart !== periodStart || fact.periodEnd !== periodEnd) return null;
+    factIds.add(id);
+    sources.add(source);
+    total += fact.observedValue;
+    if (!Number.isFinite(total)) return null;
+  }
+  return total;
+}
+
 export function buildB8Components(input: {
   facts: B8StructuralFact[];
   allocation: B8AllocationMethod;
 }): EconomicComponent[] {
-  const totalObserved = input.facts.reduce(
-    (sum, fact) => sum + (validNonNegative(fact.observedValue) ? fact.observedValue : 0),
-    0,
-  );
-
   if (input.facts.length === 0) {
     return [{
       id: 'b8:pool:pending',
@@ -75,6 +97,29 @@ export function buildB8Components(input: {
       notes: 'Gastos estruturais ainda não consolidados para o período.',
     }];
   }
+
+  const pool = readStructuralPool(input.facts);
+  if (pool === null) {
+    return [{
+      id: 'b8:pool:invalid',
+      economicKey: 'b8:pool:invalid',
+      block: 'B8',
+      subcategory: 'B8.P',
+      itemName: 'Pool estrutural a revisar',
+      amount: null,
+      currency: 'BRL',
+      unit: 'periodo',
+      effect: 'COST',
+      numericNature: 'FUTURE_UNDEFINED',
+      costState: 'APPLICABLE_VALUE_PENDING',
+      knowledgeState: 'UNKNOWN',
+      incidence: 'I-M',
+      sourceDomain: 'Financeiro/Estrutura',
+      sourceEntity: 'financial_entries',
+      notes: 'Período, origem ou valor do pool inconsistente. Nenhum subtotal nem rateio foi presumido.',
+    }];
+  }
+  const totalObserved = pool;
 
   if (input.allocation.status === 'pending') {
     return [{
@@ -100,9 +145,9 @@ export function buildB8Components(input: {
     }];
   }
 
-  const denominatorValid = input.allocation.denominator > 0;
-  const numeratorValid = input.allocation.numerator >= 0;
-  if (!denominatorValid || !numeratorValid) {
+  const { numerator, denominator, ruleVersion } = input.allocation;
+  if (!validNonNegative(denominator) || denominator === 0 ||
+      !validNonNegative(numerator) || numerator > denominator || !ruleVersion.trim()) {
     return [{
       id: 'b8:allocation:invalid',
       economicKey: 'b8:allocation:invalid:' + input.allocation.ruleVersion,
@@ -120,11 +165,11 @@ export function buildB8Components(input: {
       sourceDomain: 'Precificação',
       sourceEntity: 'allocation_rule',
       ruleVersion: input.allocation.ruleVersion,
-      notes: 'Driver homologado, porém numerador/denominador não permitem cálculo válido.',
+      notes: 'A versão da regra e a participação do escopo no total do período precisam ser válidas.',
     }];
   }
 
-  const share = input.allocation.numerator / input.allocation.denominator;
+  const share = numerator / denominator;
   const allocated = totalObserved * share;
 
   return [{

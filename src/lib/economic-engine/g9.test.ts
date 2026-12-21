@@ -68,4 +68,30 @@ eq(structuralPending.contribution.amount,60,'N6 permanece disponível antes de B
 eq(structuralPending.structural.amount,null,'N7 não fecha sem metodologias B8/B9');
 eq(structuralPending.structural.completeness,'PARTIAL','N7 declara pendência estrutural');
 
+
+
+// A cost pool is one period, with each source counted once.
+const rent = {id:'rent-1',category:'B8.1' as const,name:'Aluguel',observedValue:1000,periodStart:'2026-10-01',periodEnd:'2026-10-31',sourceEntity:'financial_entries',sourceId:'source-rent'};
+const rule = {status:'homologated' as const,driver:'revenue' as const,numerator:100,denominator:1000,ruleVersion:'test-v1'};
+for (const [label,facts] of [
+  ['id repetido',[rent,rent]],
+  ['origem repetida com id distinto',[rent,{...rent,id:'other'}]],
+  ['períodos misturados',[rent,{...rent,id:'other',sourceId:'other',periodStart:'2026-11-01',periodEnd:'2026-11-30'}]],
+  ['data impossível',[{...rent,periodStart:'2026-09-31'}]],
+  ['valor inválido',[rent,{...rent,id:'other',sourceId:'other',observedValue:NaN}]],
+  ['soma não finita',[{...rent,observedValue:Number.MAX_VALUE},{...rent,id:'other',sourceId:'other',observedValue:Number.MAX_VALUE}]],
+] as const) {
+  eq(buildB8Components({facts:[...facts],allocation:rule})[0].amount,null,`B8 deve manter pendente: ${label}`);
+}
+for (const patch of [{numerator:1001},{denominator:Infinity},{numerator:Infinity},{denominator:0},{ruleVersion:' '}]) {
+  eq(buildB8Components({facts:[rent],allocation:{...rule,...patch}})[0].amount,null,'B8 não apropria base de rateio inválida');
+}
+eq(buildB8Components({facts:[rent],allocation:{...rule,numerator:0}})[0].amount,0,'B8 aceita zero explicitamente comprovado');
+eq(buildB8Components({facts:[],allocation:rule})[0].amount,null,'B8 sem pool é desconhecido, não zero');
+
+const capitalRule = {status:'homologated' as const,annualRatePct:12,days:30,base:'inventory' as const,ruleVersion:'capital-v1'};
+eq(buildB9Components({capitalBaseValue:null,method:capitalRule})[0].amount,null,'B9 sem base não apurado');
+eq(buildB9Components({capitalBaseValue:0,method:capitalRule})[0].amount,0,'B9 com base explicitamente zero');
+eq(buildB9Components({capitalBaseValue:5000,method:{...capitalRule,ruleVersion:' '}})[0].amount,null,'B9 exige método versionado');
+eq(calculateB9CapitalCost({capitalBaseValue:Number.MAX_VALUE,annualRatePct:200,days:365}),null,'B9 rejeita resultado não finito');
 console.log('economic-engine/g9.test: OK');

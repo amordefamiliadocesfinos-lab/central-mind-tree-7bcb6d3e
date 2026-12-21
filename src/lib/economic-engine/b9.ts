@@ -35,7 +35,8 @@ export function calculateB9CapitalCost(input: {
     !validNonNegative(input.days)
   ) return null;
 
-  return input.capitalBaseValue * (input.annualRatePct / 100) * (input.days / 365);
+  const amount = input.capitalBaseValue * (input.annualRatePct / 100) * (input.days / 365);
+  return Number.isFinite(amount) ? amount : null;
 }
 
 export function buildB9Components(input: {
@@ -97,7 +98,7 @@ export function buildB9Components(input: {
     days: input.method.days,
   });
 
-  if (amount === null) {
+  if (amount === null || !input.method.ruleVersion.trim()) {
     return [{
       id: 'b9:method:invalid:' + input.method.ruleVersion,
       economicKey: 'b9:method:invalid:' + input.method.ruleVersion,
@@ -115,7 +116,7 @@ export function buildB9Components(input: {
       sourceDomain: 'Precificação',
       sourceEntity: 'capital_rule',
       ruleVersion: input.method.ruleVersion,
-      notes: 'Metodologia homologada contém parâmetros inválidos.',
+      notes: 'A versão e os parâmetros da metodologia precisam ser válidos.',
     }];
   }
 
