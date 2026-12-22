@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 const read = path => readFileSync(new URL('../../' + path, import.meta.url), 'utf8');
 test('production real reuses the same financial industrial evidence component', () => {
  const production = read('src/components/operations/ProductionTab.tsx');
- const financial = read('src/components/financial/FinancialDashboard.tsx');
+ const financial = read('src/pages/CostManagement.tsx');
  const page = read('src/pages/Operacoes.tsx');
  assert.match(financial, /<IndustrialEvidencePanel\s*\/>/);
  assert.match(production, /import \{ IndustrialEvidencePanel \} from '@\/components\/financial\/IndustrialEvidencePanel'/);

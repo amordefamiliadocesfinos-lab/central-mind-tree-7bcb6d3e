@@ -10,6 +10,7 @@ import {StatementImporter} from './StatementImporter';
 import {UncategorizedReviewDialog} from './UncategorizedReviewDialog';
 import {FinancialIntegrityDialog} from './FinancialIntegrityDialog';
 import { Link } from 'react-router-dom';
+import { COST_MANAGEMENT_PATH } from '@/lib/financial/costManagementNavigation';
 import { FINANCE_CENTRAL_PATH } from '@/lib/financial/financialNavigation';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useMemo, useState, useRef } from 'react';
@@ -331,6 +332,7 @@ export function MobileFinancialView({
       <div className="px-3 pt-3 space-y-2">
         <p className="text-xs font-medium text-muted-foreground">Amor de Família · Financeiro empresarial</p>
         <Button asChild variant="outline" className="w-full min-h-11 justify-start"><Link to={FINANCE_CENTRAL_PATH}>Trocar operação · Central Financeira</Link></Button>
+        <Button asChild variant="outline" className="w-full min-h-11 justify-start"><Link to={COST_MANAGEMENT_PATH}>Gestão de Custos B1–B9</Link></Button>
         <Button variant="outline" className="w-full min-h-11 justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button>
       </div>
       {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={onRefreshEntries}/>}

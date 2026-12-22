@@ -3,6 +3,13 @@ on:
   pull_request:
     paths:
       - 'src/hooks/useEconomic*.ts'
+      - 'src/hooks/useOrderDispatchCost.ts'
+      - 'src/pages/CostManagement.tsx'
+      - 'src/lib/financial/costManagementNavigation.ts'
+      - 'src/components/financial/*CostManagementPanel.tsx'
+      - 'src/components/financial/DispatchPeriodCostPanel.tsx'
+      - 'src/components/financial/EconomicCoveragePanel.tsx'
+      - 'tests/operations/cost-management.test.mjs'
       - 'src/components/operations/SeparationEconomicPreview.tsx'
       - 'src/components/operations/PreparationObservationPanel.tsx'
       - 'src/components/operations/PreparationEstimateInputs.tsx'
@@ -57,6 +64,8 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-cost-reference" src/lib/economic-engine/costReference.test.ts
           node "$RUNNER_TEMP/ope-cost-reference/costReference.test.js"
+      - name: Verify business cost workspace and shared entry points
+        run: node --experimental-strip-types --test tests/operations/cost-management.test.mjs tests/operations/production-economic-evidence.test.mjs
       - name: Verify shared product cost view and writer boundaries
         run: node --test tests/operations/shared-product-cost-view.test.mjs
       - name: Verify negotiated purchase evidence is separate from acquisition

@@ -7,6 +7,8 @@ import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FINANCE_CENTRAL_PATH, isFinancialCentral, readFinancialContextRoute } from '@/lib/financial/financialNavigation';
+import CostManagement from './CostManagement';
+import { isCostManagement, COST_MANAGEMENT_PATH, costManagementPath } from '@/lib/financial/costManagementNavigation';
 import { FinancialContextWorkspace, FinancialContextManagement, InvalidFinancialContext } from './FinancialContextWorkspace';
 import FinancialContextCentral from './FinancialContextCentral';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -21,7 +23,6 @@ import {
   CategoriesManager,
   ContactsManager,
   PricingManagerV2,
-  ShopeeEconomicMotor,
   InvoicesManager,
   StatementImporter,
 } from '@/components/financial';
@@ -44,6 +45,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 export default function Financeiro() {
   const [params] = useSearchParams();
   const search = params.toString();
+  if (isCostManagement(search)) return <CostManagement/>;
   if (isFinancialCentral(search)) return <FinancialContextCentral/>;
   if (params.get('gestao') === '1') return <FinancialContextManagement/>;
   const context = readFinancialContextRoute(search);
@@ -146,6 +148,7 @@ function BusinessFinanceiro() {
             <div className="flex items-center gap-3"><span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e8f0fe] text-[#1a73e8]"><Wallet className="h-5 w-5" /></span><div><h1 className="text-2xl font-semibold tracking-tight text-[#202124]">Financeiro</h1><p className="text-xs font-medium text-[#174ea6]">Visão executiva · Painel Central</p></div></div>
             <p className="text-sm text-muted-foreground">Recebimentos, pagamentos e compromissos em uma visão clara, ilustrativa e operacional.</p>
             <p className="mt-1 text-xs font-medium text-muted-foreground">Amor de Família · Financeiro empresarial</p>
+            <Link to={COST_MANAGEMENT_PATH} className="mt-2 mr-4 inline-flex text-sm font-medium text-[#174ea6] underline underline-offset-4">Gestão de Custos B1–B9</Link>
             <Link to={FINANCE_CENTRAL_PATH} className="mt-2 inline-flex text-sm font-medium text-[#174ea6] underline underline-offset-4">Trocar operação · Central Financeira</Link>
           </div>
           <div className="finux05-hero-right"><div className="finux05-hero-art" aria-hidden="true"><span className="finux05-hero-bubble one"><Coins size={27}/></span><span className="finux05-hero-bubble two"><BarChart3 size={47}/></span><span className="finux05-hero-bubble three"><BadgeCheck size={28}/></span><span className="finux05-hero-spark"><Sparkles size={22}/></span></div><Button variant="outline" className="min-h-11 rounded-full border-[#d5dce7] bg-white px-5 text-[#174ea6] hover:bg-[#e8f0fe]" onClick={()=>setGlobalSearchOpen(true)}>Pesquisar lançamentos em todos os períodos</Button></div>
@@ -227,6 +230,7 @@ function BusinessFinanceiro() {
               <details className="finux10-nav-section">
                 <summary className="finux10-nav-summary">Gestão e operações</summary>
                 <div className="finux10-nav-section-body space-y-2">
+                  <Button asChild variant="outline" className="finux10-nav-button"><Link to={COST_MANAGEMENT_PATH}><Calculator className="h-4 w-4 shrink-0"/> Gestão de Custos B1–B9</Link></Button>
                   <CreditCardsManagement openRequest={cardManagementRequest}/>
                   <Button type="button" variant="outline" className="finux10-nav-button" onClick={() => setActiveTab('contas')}><Wallet className="h-4 w-4 shrink-0"/> Gestão bancária</Button>
                   <Button variant="outline" className="finux10-nav-button" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 shrink-0"/> Preparar repasse</Button>
@@ -416,7 +420,7 @@ function BusinessFinanceiro() {
           </TabsContent>
 
           <TabsContent value="motor-shopee">
-            <ShopeeEconomicMotor />
+            <Button asChild variant="outline"><Link to={costManagementPath('simulation')}>Abrir Motor Econômico na Gestão de Custos</Link></Button>
           </TabsContent>
 
           <TabsContent value="notas">

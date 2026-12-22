@@ -1,3 +1,4 @@
+import { COST_MANAGEMENT_PATH } from '@/lib/financial/costManagementNavigation';
 import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
@@ -2021,6 +2022,7 @@ export default function Operacoes() {
       {/* Main Content - with bottom padding for fixed nav */}
       <main className="px-4 pt-2 pb-bottom-nav space-y-4 no-overflow-x">
         <OperationsTopTabs activeTab={activeTab} onTabChange={handleTabChange} />
+        {activeTab==='overview'&&appUser?.role?.trim().toLocaleUpperCase('pt-BR')==='ADMINISTRADOR'&&<Button variant="outline" asChild><Link to={COST_MANAGEMENT_PATH}><DollarSign className="mr-2 h-4 w-4"/>Gestão de Custos B1–B9</Link></Button>}
         {renderContent()}
       </main>
 

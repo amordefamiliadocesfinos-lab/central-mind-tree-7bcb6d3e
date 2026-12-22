@@ -1,6 +1,5 @@
-import {EconomicCoveragePanel} from './EconomicCoveragePanel';
-import {StructuralEvidencePanel} from './StructuralEvidencePanel';
-import {IndustrialEvidencePanel} from './IndustrialEvidencePanel';
+import { Link } from 'react-router-dom';
+import { COST_MANAGEMENT_PATH } from '@/lib/financial/costManagementNavigation';
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
 import { useEffect, useMemo, useState } from 'react';
@@ -561,9 +560,7 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
           <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'evidence' ? null : 'evidence'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Análises estratégicas e evidências</summary>
           <div className="space-y-3 border-t p-3">
       <StrategicAnalysisPanel cash={cash}/>
-      <IndustrialEvidencePanel/>
-      <StructuralEvidencePanel filters={props.filters ?? hook.filters}/>
-      <EconomicCoveragePanel/>
+      <Button asChild variant="outline"><Link to={COST_MANAGEMENT_PATH}>Abrir Gestão de Custos B1–B9 · evidências industriais, estrutura e resultado econômico</Link></Button>
           </div>
         </details>
         <details open={activeAnalysis === 'cash'} className="rounded-lg border bg-card">
