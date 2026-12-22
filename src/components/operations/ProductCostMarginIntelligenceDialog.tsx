@@ -8,6 +8,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency } from '@/lib/utils';
+import { catalogCostCandidates, resolveCostReference, type ReferenceSource } from '@/lib/economic-engine/costReference';
 import { acquisitionReference } from '@/lib/financial/industrialEvidence';
 import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@/lib/economic-engine/b1Evidence';
 import { packConversionPendingLabel, type PackCatalog, type PackConversion } from '@/lib/economic-engine/b1PackConversion';
@@ -17,7 +18,7 @@ import { openPurchaseEvidence, pendingPurchaseQuantity, purchaseEvidenceDateStat
 
 const db = supabase as any;
 
-type CostSource = 'variant_override' | 'latest_purchase' | 'product_cost' | 'missing';
+type CostSource = ReferenceSource;
 
 interface Props {
   productId: string | null;
@@ -70,10 +71,10 @@ interface IdentityCost {
   variantId: string | null;
   salePrice: number | null;
   storedCost: number | null;
-  materials: number;
+  materials: number | null;
   processes: number;
   optionals: number;
-  calculatedCost: number;
+  calculatedCost: number | null;
   isComplete: boolean;
   missingCount: number;
   grossProfit: number | null;
@@ -232,33 +233,29 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
             variantId: variant.id,
             name: variant.variant_name,
             salePrice: positiveOrNull(variant.price_override) ?? positiveOrNull(product.price),
-            storedCost: positiveOrNull(variant.cost_override) ?? ((variant.unit ?? product.unit) === product.unit ? positiveOrNull(product.cost) : null),
+            storedCost: resolveCostReference(catalogCostCandidates({productId:product.id,variantId:variant.id,unit:variant.unit??product.unit,masterUnit:product.unit,masterCost:product.cost,variantCost:variant.cost_override})).unitCost,
           }))
         : [{
             variantId: null,
             name: product.name,
             salePrice: positiveOrNull(product.price),
-            storedCost: positiveOrNull(product.cost),
+            storedCost: resolveCostReference(catalogCostCandidates({productId:product.id,variantId:null,unit:product.unit,masterUnit:product.unit,masterCost:product.cost})).unitCost,
           }];
 
     return outputIdentities.filter(identity => variantId === undefined || identity.variantId === variantId).map(identity => {
       if (!product.is_manufactured) {
         const variant = identity.variantId ? variants.find(row => row.id === identity.variantId) : null;
-        const variantOverride = positiveOrNull(variant?.cost_override);
         const unit = variant?.unit ?? product.unit;
         const reference = unit ? acquisitionReference(purchaseHistory, product.id, identity.variantId, unit, cutoff) : null;
-        const purchaseCost = reference?.cost ?? null;
-        const productCost = unit && unit === product.unit ? positiveOrNull(product.cost) : null;
-        const calculatedCost = purchaseCost ?? variantOverride ?? productCost ?? 0;
-        const source: CostSource = purchaseCost !== null
-          ? 'latest_purchase'
-          : variantOverride !== null
-            ? 'variant_override'
-            : productCost !== null
-              ? 'product_cost'
-              : 'missing';
-        const complete = source !== 'missing';
-        const grossProfit = complete && identity.salePrice !== null ? identity.salePrice - calculatedCost : null;
+        const resolved = resolveCostReference({
+          latestPurchase: reference ? {source:'latest_purchase',unitCost:reference.cost,sourceId:reference.sourceId} : null,
+          ...catalogCostCandidates({productId:product.id,variantId:identity.variantId,unit,
+            masterUnit:product.unit,masterCost:product.cost,variantCost:variant?.cost_override}),
+        });
+        const calculatedCost = resolved.unitCost;
+        const source = resolved.source;
+        const complete = calculatedCost !== null;
+        const grossProfit = calculatedCost !== null && identity.salePrice !== null ? identity.salePrice - calculatedCost : null;
         return {
           key: identityKey(product.id, identity.variantId),
           name: identity.name,
@@ -273,10 +270,10 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
           missingCount: complete ? 0 : 1,
           grossProfit,
           grossMarginPct: grossProfit !== null && identity.salePrice ? (grossProfit / identity.salePrice) * 100 : null,
-          markupPct: grossProfit !== null && calculatedCost > 0 ? (grossProfit / calculatedCost) * 100 : null,
+          markupPct: grossProfit !== null && calculatedCost !== null && calculatedCost > 0 ? (grossProfit / calculatedCost) * 100 : null,
           lines: [],
           directPurchaseSource: source,
-          directPurchaseSourceId: reference?.sourceId ?? null,
+          directPurchaseSourceId: source === 'latest_purchase' ? resolved.sourceId ?? null : null,
           referenceUnit: unit,
         };
       }
@@ -374,10 +371,10 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
 
                   {inventoryContext && product && identity.referenceUnit && <StockIdentityEvidence productId={product.id} variantId={identity.variantId} unit={identity.referenceUnit} />}
                   <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                    <Metric label="Materiais" value={identity.directPurchaseSource === 'missing' ? '—' : formatReferenceCost(identity.materials, identity.referenceUnit)} />
+                    <Metric label="Materiais" value={formatReferenceCost(identity.materials, identity.referenceUnit)} />
                     <Metric label="Processos" value={formatCurrency(identity.processes)} />
                     <Metric label="Opcionais a classificar (fora do B1)" value={formatCurrency(identity.optionals)} />
-                    <Metric label={identity.isComplete ? 'Custo referência' : 'Custo parcial'} value={identity.directPurchaseSource === 'missing' ? '—' : formatReferenceCost(identity.calculatedCost, identity.referenceUnit)} />
+                    <Metric label={identity.isComplete ? 'Custo referência' : 'Custo parcial'} value={formatReferenceCost(identity.calculatedCost, identity.referenceUnit)} />
                     <Metric label="Margem bruta" value={formatPercent(identity.grossMarginPct)} muted={!identity.isComplete} />
                     <Metric label="Lucro bruto/un" value={identity.grossProfit !== null ? formatCurrency(identity.grossProfit) : '—'} muted={!identity.isComplete} />
                   </div>

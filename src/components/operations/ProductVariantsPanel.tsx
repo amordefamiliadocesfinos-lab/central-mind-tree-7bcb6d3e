@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { useProductVariants, type ProductVariant, type ProductVariantInput } from '@/hooks/useProductVariants';
 import { formatVariantAttributes, getPhysicalIdentityUnit, getVariantValue, parseVariantAttributes } from '@/lib/productVariants';
 import { formatCurrency } from '@/lib/utils';
+import { catalogCostCandidates, resolveCostReference } from '@/lib/economic-engine/costReference';
 
 interface ProductVariantsPanelProps {
   product: {
@@ -101,7 +102,10 @@ export function ProductVariantsPanel({ product }: ProductVariantsPanelProps) {
         <p className="rounded-md bg-muted/50 px-3 py-2 text-sm text-muted-foreground">Nenhuma variação cadastrada. O Produto Mestre segue sendo usado normalmente.</p>
       ) : (
         <div className="space-y-2">
-          {variants.map((variant) => (
+          {variants.map((variant) => {
+            const unit = variant.unit ?? product.unit;
+            const reference = resolveCostReference(catalogCostCandidates({productId:product.id,variantId:variant.id,unit,masterUnit:product.unit,masterCost:product.cost,variantCost:variant.cost_override}));
+            return (
             <div key={variant.id} className="rounded-md border px-3 py-2">
               <div className="flex items-start justify-between gap-2">
                 <button type="button" className="min-w-0 text-left" onClick={() => { setEditingVariant(variant); setShowForm(true); }}>
@@ -119,10 +123,10 @@ export function ProductVariantsPanel({ product }: ProductVariantsPanelProps) {
                 </div>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
-                Unidade física: {getPhysicalIdentityUnit(product, variant)} · Custo {formatCurrency(getVariantValue(variant.cost_override, product.cost) || 0)} · Preço {formatCurrency(getVariantValue(variant.price_override, product.price) || 0)}
+                Unidade física: {getPhysicalIdentityUnit(product, variant)} · Referência cadastrada {reference.unitCost === null ? 'não informada' : formatCurrency(reference.unitCost)} · Preço {formatCurrency(getVariantValue(variant.price_override, product.price) || 0)}
               </p>
             </div>
-          ))}
+          ); })}
         </div>
       )}
 

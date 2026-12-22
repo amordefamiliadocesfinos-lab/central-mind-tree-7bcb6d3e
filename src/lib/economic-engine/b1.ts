@@ -1,13 +1,8 @@
 import type { EconomicComponent } from './domain';
+import { resolveCostReference, type ReferenceSource, type ReferenceCandidate, type ReferenceCandidates } from './costReference';
 
-export type B1CostSource = 'latest_purchase' | 'variant_override' | 'product_cost' | 'missing';
-
-export type B1CostCandidate = {
-  source: Exclude<B1CostSource, 'missing'>;
-  unitCost: number;
-  occurredAt?: string | null;
-  sourceId?: string | null;
-};
+export type B1CostSource = ReferenceSource;
+export type B1CostCandidate = ReferenceCandidate;
 
 export type B1BomLine = {
   id: string;
@@ -46,10 +41,8 @@ export type BuildB1Input = {
 const validPositive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
 
-export function resolveB1Cost(line: B1BomLine) {
-  const candidates = [line.latestPurchase, line.variantOverride, line.productCost];
-  const found = candidates.find((candidate) => candidate && validPositive(candidate.unitCost)) ?? null;
-  return found ?? { source: 'missing' as const, unitCost: null, sourceId: null, occurredAt: null };
+export function resolveB1Cost(line: ReferenceCandidates) {
+  return resolveCostReference(line);
 }
 
 function packaging(category?: string | null) {

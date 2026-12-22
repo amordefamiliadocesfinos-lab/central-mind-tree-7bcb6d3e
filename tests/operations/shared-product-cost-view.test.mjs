@@ -56,3 +56,16 @@ test('Shopee V2 and manufactured product view use the same B1 authority', () => 
   assert.doesNotMatch(view, /materials \+ processCost \+ optionalCost/);
   assert.match(view, /summary\.completeness === 'COMPLETE' && optionalCount === 0/);
 });
+
+test('acquired products and variants use the common reference and preserve missing values', () => {
+  const panel = read('src/components/operations/ProductVariantsPanel.tsx');
+  const b1 = read('src/lib/economic-engine/b1Evidence.ts');
+  const b23 = read('src/hooks/useEconomicB2B3.ts');
+  assert.match(view, /const resolved = resolveCostReference\(/);
+  assert.match(view, /const calculatedCost = resolved\.unitCost/);
+  assert.doesNotMatch(view, /purchaseCost \?\? variantOverride/);
+  assert.match(panel, /resolveCostReference\(catalogCostCandidates\(/);
+  assert.doesNotMatch(panel, /getVariantValue\(variant\.cost_override/);
+  assert.match(b1, /catalogCostCandidates\(/);
+  assert.match(b23, /catalogCostCandidates\(/);
+});

@@ -9,6 +9,8 @@ import { PREPARATION_ESTIMATE_ID, buildPreparationEstimate, preparationEstimateC
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
+import { catalogCostCandidates } from '@/lib/economic-engine/costReference';
+
 const db = supabase as any;
 
 type ConfigurationRow = {
@@ -38,11 +40,6 @@ type ConfigurationComponentRow = {
 };
 
 type PurchaseRow = Acquisition;
-
-function positive(value: unknown) {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
 
 function toConfiguration(row: ConfigurationRow): EconomicConfiguration {
   return {
@@ -208,11 +205,9 @@ export function useEconomicB2B3(
         const key=p.id+':'+(v?.id??'base'), unit=v?.unit??p.unit;
         if(excludedResources.has(key)||unit!=='un')continue;
         const ref=acquisitionReference(purchases,p.id,v?.id??null,unit,cutoff);
-        const override=v?positive(v.cost_override):null,stored=unit===p.unit?positive(p.cost):null;
         preparationResources.push({key,id:key,componentProductId:p.id,componentVariantId:v?.id??null,componentName:p.name,componentVariantName:v?.variant_name??null,unit,
           latestPurchase:ref?{source:'latest_purchase',unitCost:ref.cost,sourceId:ref.sourceId,occurredAt:purchases.find(x=>x.id===ref.sourceId)?.order?.billed_at??null}:null,
-          variantOverride:override!==null?{source:'variant_override',unitCost:override,sourceId:v.id}:null,
-          productCost:stored!==null?{source:'product_cost',unitCost:stored,sourceId:p.id}:null});
+          ...catalogCostCandidates({productId:p.id,variantId:v?.id??null,unit,masterUnit:p.unit,masterCost:p.cost,variantCost:v?.cost_override})});
       }
     }
     const resolve = (configurationId: string | null, block: 'B2' | 'B3') => {
@@ -233,8 +228,6 @@ export function useEconomicB2B3(
           const unit = identityValid ? v?.unit ?? p?.unit ?? null : null;
           const reference = unit ? acquisitionReference(purchases, item.component_product_id, item.component_variant_id, unit, effectiveAt ? effectiveAt.slice(0, 10) + 'T23:59:59.999Z' : new Date().toISOString()) : null;
           const purchase = reference ? { unitCost: reference.cost, sourceId: reference.sourceId, occurredAt: purchases.find(p => p.id === reference.sourceId)?.order?.billed_at ?? null } : null;
-          const override = unit && item.component_variant_id ? positive(v?.cost_override) : null;
-          const stored = unit && unit === p?.unit ? positive(p?.cost) : null;
 
           return {
             id: item.id,
@@ -252,16 +245,8 @@ export function useEconomicB2B3(
               occurredAt: purchase.occurredAt,
               sourceId: purchase.sourceId,
             } : null,
-            variantOverride: override !== null ? {
-              source: 'variant_override',
-              unitCost: override,
-              sourceId: item.component_variant_id,
-            } : null,
-            productCost: stored !== null ? {
-              source: 'product_cost',
-              unitCost: stored,
-              sourceId: item.component_product_id,
-            } : null,
+            ...catalogCostCandidates({productId:item.component_product_id,variantId:item.component_variant_id,unit,
+              masterUnit:p?.unit,masterCost:p?.cost,variantCost:v?.cost_override}),
           };
         });
 

@@ -1,6 +1,7 @@
 import { acquisitionReference, type Acquisition } from '../financial/industrialEvidence';
 import { buildB1Components, resolveB1Cost, type B1BomLine, type B1LossMode, type B1Process } from './b1';
 import { composeEconomicResult } from './composer';
+import { catalogCostCandidates } from './costReference';
 import type { EconomicComponent } from './domain';
 import { packConversionReference, type PackCatalog, type PackConversion } from './b1PackConversion';
 
@@ -17,11 +18,6 @@ export type B1EvidenceProcess = {
   id: string; process_id: string; cost_per_unit: number | null; is_active: boolean;
   process?: { id: string; name: string } | null;
 };
-
-function positive(value: unknown) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : null;
-}
 
 // Map source facts once. The existing B1 and composer remain the calculation authorities.
 export function resolveB1Evidence(input: {
@@ -48,8 +44,6 @@ export function resolveB1Evidence(input: {
     const conversion: PackConversion = candidate.state === 'converted' && !useConversion ? { state: 'not_applicable' } : candidate;
     conversions.set(line.id, conversion);
     const reference = conversion.state === 'converted' ? { cost: conversion.cost, sourceId: conversion.sourceId } : direct;
-    const override = unit && line.variant_id ? positive(line.component_variant?.cost_override) : null;
-    const stored = unit && unit === line.component?.unit ? positive(line.component?.cost) : null;
     return {
       id: line.id, componentId: line.component_id, componentVariantId: line.variant_id,
       componentName: line.component?.name ?? 'Componente',
@@ -60,8 +54,8 @@ export function resolveB1Evidence(input: {
       purchaseNote: conversion.state === 'converted'
         ? 'Estimativa de custo padrão: compra de caixa lacrada (variante ' + conversion.packVariantId + ') convertida pela apresentação padrão ' + conversion.unitPresentationId + ' (1 caixa = ' + conversion.unitsPerPack + ' ' + unit + '). Não converte estoque nem consumo real.'
         : null,
-      variantOverride: override !== null ? { source: 'variant_override', unitCost: override, sourceId: line.variant_id } : null,
-      productCost: stored !== null ? { source: 'product_cost', unitCost: stored, sourceId: line.component_id } : null,
+      ...catalogCostCandidates({productId:line.component_id,variantId:line.variant_id,unit,
+        masterUnit:line.component?.unit,masterCost:line.component?.cost,variantCost:line.component_variant?.cost_override}),
     };
   });
   const processes: B1Process[] = input.processes.map(row => ({
