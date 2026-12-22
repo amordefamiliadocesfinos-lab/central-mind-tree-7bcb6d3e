@@ -24,22 +24,55 @@ export function composeShopeeFinancialEvidence({ order, escrowEvidence, existing
   };
 }
 
-/** Conservative read-only candidate review for a future payout-to-bank reconciliation. */
+// A bank external ID is optional: the account-bound SHA-256 hash is the
+// deduplication identity. Positive amounts occur for both receivables and payables.
+const nonempty = value => typeof value === 'string' && value.trim() !== '';
+const validHash = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+/** Read-only candidate review. No write authority, even on an exact match. */
 export function reviewShopeePayoutBankCandidate({ payout, movement, expectedChannelAccountId }) {
-  if (!payout || !movement || payout.channelAccountId !== expectedChannelAccountId ||
-      !payout.payoutId || !payout.officialSource || !payout.financialAccountId ||
-      payout.financialAccountId !== movement.accountId ||
-      !movement.importExternalId || !movement.importHash ||
-      !Number.isSafeInteger(payout.netAmountCents) || payout.netAmountCents < 0 ||
+  if (!payout || !movement || !nonempty(expectedChannelAccountId) ||
+      payout.channelAccountId !== expectedChannelAccountId ||
+      !nonempty(payout.payoutId) || !nonempty(payout.officialSource) || !nonempty(payout.financialAccountId) ||
+      payout.financialAccountId !== movement.accountId || !nonempty(movement.id) ||
+      movement.entryType !== 'receber' || movement.entryLifecycleStatus !== 'active' ||
+      movement.importSource !== 'extrato_arquivo' || !validHash(movement.importHash) ||
+      !nonempty(movement.importedAt) || !Number.isFinite(Date.parse(movement.importedAt)) ||
+      (movement.importExternalId != null && !nonempty(movement.importExternalId)) ||
+      !Number.isSafeInteger(payout.netAmountCents) || payout.netAmountCents <= 0 ||
       !Number.isSafeInteger(movement.amountCents) ||
       payout.netAmountCents !== movement.amountCents) {
     return { status: 'unverified_candidate', eligibleForBankWrite: false };
   }
-  // Even a matching bank candidate needs authoritative uniqueness and settlement checks.
   return {
     status: 'candidate_requires_uniqueness_review',
-    payoutId: payout.payoutId, movementId: movement.id ?? null,
+    payoutId: payout.payoutId, movementId: movement.id,
+    bankIdentityKind: movement.importExternalId ? 'canonical_hash_with_external_id' : 'canonical_hash_only',
     eligibleForBankWrite: false,
-    requires: ['unique_payout_id_per_channel_account', 'unique_bank_import_identity', 'verified_payout_membership', 'human_approval'],
+    requires: ['official_payout_and_transfer_reference', 'verified_payout_membership',
+      'unique_payout_id_per_channel_account', 'unique_bank_import_identity',
+      'verified_destination_and_credit', 'human_approval'],
   };
+}
+
+/** Never select a credit just because its amount matches.
+ * The caller must establish completeness of the bank extract and existing payout links. */
+export function reviewShopeePayoutBankCandidates({ payout, movements, expectedChannelAccountId }) {
+  if (!Array.isArray(movements)) return { status: 'unverified_candidate', eligibleForBankWrite: false };
+  const ids = new Set();
+  const hashes = new Set();
+  const eligible = [];
+  for (const movement of movements) {
+    const candidate = reviewShopeePayoutBankCandidate({ payout, movement, expectedChannelAccountId });
+    if (candidate.status !== 'candidate_requires_uniqueness_review') continue;
+    if (ids.has(movement.id) || hashes.has(movement.importHash)) {
+      return { status: 'duplicate_candidate_input', eligibleForBankWrite: false };
+    }
+    ids.add(movement.id);
+    hashes.add(movement.importHash);
+    eligible.push(candidate);
+  }
+  if (!eligible.length) return { status: 'unverified_candidate', eligibleForBankWrite: false };
+  if (eligible.length > 1) return { status: 'ambiguous_candidates', movementIds: [...ids].sort(), eligibleForBankWrite: false };
+  return eligible[0];
 }
