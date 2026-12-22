@@ -1,4 +1,3 @@
-import { ShopeeEscrowEvidencePanel } from './ShopeeEscrowEvidencePanel';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -95,7 +94,6 @@ export function EconomicReconciliationDialog({ open, onOpenChange, channelAccoun
               <div className="flex justify-between"><span className="text-muted-foreground">Previsto</span><strong>{money(Number(selectedSnapshot.result_snapshot?.repasse ?? NaN))}</strong></div>
               <div className="flex justify-between"><span className="text-muted-foreground">Pedido bruto</span><strong>{money(selectedOrder.total_value)}</strong></div>
               <p className="mt-2 text-xs text-muted-foreground">O líquido financeiro exige evidência independente dos movimentos e taxas atribuíveis. A quitação ou o líquido comercial não comprovam esse valor.</p>
-              {open && <ShopeeEscrowEvidencePanel key={selectedOrder.id} orderId={selectedOrder.id} />}
             </div>
           )}
 

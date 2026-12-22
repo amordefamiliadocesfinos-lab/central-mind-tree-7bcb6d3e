@@ -40,6 +40,7 @@ import { PREPARATION_ESTIMATE_ID, EMPTY_PREPARATION_ESTIMATE, excludeUnreconcile
 import { PreparationEstimateInputs } from '@/components/operations/PreparationEstimateInputs';
 import { useEconomicB4 } from '@/hooks/useEconomicB4';
 import { B4_LOGISTICS_MODE_LABELS, type B4LogisticsMode } from '@/lib/economic-engine/b4';
+import { ShopeeEscrowLookupDialog } from '@/components/financial/ShopeeEscrowLookupDialog';
 import { EconomicReconciliationDialog } from '@/components/financial/EconomicReconciliationDialog';
 import { resolveHistoricalShopeeRegime } from '@/lib/economic-engine/rre';
 import {
@@ -158,6 +159,7 @@ export function ShopeeEconomicMotor() {
   const [targetMarginPct, setTargetMarginPct] = useState(20);
   const [baselinePrice, setBaselinePrice] = useState(97.85);
   const [reconciliationOpen, setReconciliationOpen] = useState(false);
+  const [escrowOpen, setEscrowOpen] = useState(false);
   const {
     createSnapshot,
     saving: snapshotSaving,
@@ -741,6 +743,11 @@ export function ShopeeEconomicMotor() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED === 'true' && (
+                <Button type="button" size="sm" variant="outline" onClick={() => setEscrowOpen(true)} disabled={!accountId}>
+                  Escrow do pedido
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -1359,6 +1366,7 @@ export function ShopeeEconomicMotor() {
         </div>
       </div>
 
+      {escrowOpen && accountId && <ShopeeEscrowLookupDialog key={accountId} accountId={accountId} onClose={() => setEscrowOpen(false)} />}
       <EconomicReconciliationDialog
         open={reconciliationOpen}
         onOpenChange={setReconciliationOpen}
