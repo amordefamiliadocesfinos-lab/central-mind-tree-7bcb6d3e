@@ -1,13 +1,8 @@
 import type { EconomicComponent, EconomicIncidence } from './domain';
+import { resolveCostReference, type ReferenceSource, type ReferenceCandidate, type ReferenceCandidates } from './costReference';
 
-export type ConfigCostSource = 'latest_purchase' | 'variant_override' | 'product_cost' | 'missing';
-
-export type ConfigCostCandidate = {
-  source: Exclude<ConfigCostSource, 'missing'>;
-  unitCost: number;
-  occurredAt?: string | null;
-  sourceId?: string | null;
-};
+export type ConfigCostSource = ReferenceSource;
+export type ConfigCostCandidate = ReferenceCandidate;
 
 export type EconomicConfiguration = {
   id: string;
@@ -48,10 +43,8 @@ function positive(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
-export function resolveConfiguredComponentCost(line: EconomicConfigurationLine) {
-  const candidates = [line.latestPurchase, line.variantOverride, line.productCost];
-  const found = candidates.find((candidate) => candidate && positive(candidate.unitCost)) ?? null;
-  return found ?? { source: 'missing' as const, unitCost: null, sourceId: null, occurredAt: null };
+export function resolveConfiguredComponentCost(line: ReferenceCandidates) {
+  return resolveCostReference(line);
 }
 
 export function buildConfiguredBlockComponents(

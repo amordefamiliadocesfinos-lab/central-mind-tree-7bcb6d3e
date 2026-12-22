@@ -24,6 +24,7 @@ on:
       - 'src/components/operations/ProductCostMarginIntelligenceDialog.tsx'
       - 'src/hooks/useProductCosts.ts'
       - 'src/components/operations/ProductCostEditor.tsx'
+      - 'src/components/operations/ProductVariantsPanel.tsx'
       - 'tests/operations/shared-product-cost-view.test.mjs'
       - '.github/workflows/ope-economic-reference.yml'
 permissions:
@@ -52,6 +53,10 @@ jobs:
         run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts
       - name: Verify commercial evidence and B6/B7 order attribution
         run: node --experimental-strip-types --test src/lib/financial/commercialEvidence.test.ts
+      - name: Verify shared unit cost source selection and block boundaries
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-cost-reference" src/lib/economic-engine/costReference.test.ts
+          node "$RUNNER_TEMP/ope-cost-reference/costReference.test.js"
       - name: Verify shared product cost view and writer boundaries
         run: node --test tests/operations/shared-product-cost-view.test.mjs
       - name: Verify negotiated purchase evidence is separate from acquisition
