@@ -11,6 +11,9 @@ esac
 q -f tests/operations/orderForecastDisposableFixture.sql
 q -f supabase/migrations/20261009001000_economic_prediction_snapshots.sql
 q -f docs/architecture/deployment/OPE_CAN01_E06_7_ORDER_FORECAST_CANDIDATE.sql
+[[ "$(q -c "SELECT public.ope_order_forecast_pilot_allows('00000000-0000-4000-a000-000000000001')")" == f ]] || { echo "Pilot must be closed by default"; exit 1; }
+# Fixture-only override. A deployment may enable a single authorized new order.
+q -c "CREATE OR REPLACE FUNCTION public.ope_order_forecast_pilot_allows(p_order_id uuid) RETURNS boolean LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog AS 'SELECT p_order_id IN (''00000000-0000-4000-a000-000000000001''::uuid,''00000000-0000-4000-a000-000000000002''::uuid,''00000000-0000-4000-a000-000000000003''::uuid,''00000000-0000-4000-a000-000000000004''::uuid)'";
 
 a=00000000-0000-4000-a000-000000000001
 b=00000000-0000-4000-a000-000000000002

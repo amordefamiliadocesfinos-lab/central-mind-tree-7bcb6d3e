@@ -6,6 +6,8 @@ import { useEconomicB2B3 } from '@/hooks/useEconomicB2B3';
 import { separationEconomicScope, separationEconomicKitId, type EconomicKitPresentation } from '@/lib/economic-engine/separationScope';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { Input } from '@/components/ui/input';
+import { OrderForecastPilotGate } from './OrderForecastPilot';
+import { orderForecastPilotEnabled } from '@/lib/economic-engine/orderForecastPilot';
 import { formatCurrency } from '@/lib/utils';
 import { OrderChannelEconomicPreview } from './OrderChannelEconomicPreview';
 import { OrderLogisticsEconomicPreview } from './OrderLogisticsEconomicPreview';
@@ -24,6 +26,8 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
   const data=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,b2||null,b3||null,scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},isKit ? scope.componentVariantIds : undefined);
   if(data.loading) return <p className="text-xs text-muted-foreground">Consultando configurações existentes…</p>;
   if(data.error) return <p role="alert" className="text-sm text-destructive">{data.error}</p>;
+  const pilotEnabled=orderForecastPilotEnabled(order,import.meta.env.VITE_OPE_ORDER_FORECAST_PILOT_ENABLED);
+  const pilotComponents=[...(data.b2?.components??[]),...(data.b3?.components??[])];
   return <div className="space-y-3 text-sm">
     {isKit && <p className="text-xs text-muted-foreground">Cada kit conta uma vez. As variantes detalham a composição, mas não multiplicam as apresentações.</p>}
     <p>Apresentações registradas: {scope.commercialQuantity} · Total físico: {scope.physicalQuantity} {scope.physicalUnit}</p>
@@ -56,7 +60,8 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
           : 'Selecione explicitamente uma configuração compatível; não presumir custo zero.'}</p>}
       </section>;
     })}
-    <p className="text-xs text-muted-foreground">Simulação local; não registra embalagem utilizada, não cria previsão congelada e não movimenta estoque.</p>
+    <p className="text-xs text-muted-foreground">Estes seletores só simulam custos. Não registram embalagem utilizada nem movimentam estoque.</p>
+    {pilotEnabled&&<OrderForecastPilotGate order={order} orderComponents={pilotComponents} />}
   </div>;
 }
 function EconomicScopePreview({order}:{order:Order}) {
