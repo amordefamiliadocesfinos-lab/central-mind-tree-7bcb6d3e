@@ -20,6 +20,25 @@ export async function readDispatchCategoryIds(signal?:AbortSignal) {
   return categories.map(c=>c.id);
 }
 
+// Shared by the order detail and management view; the month is a cash
+// reference, never an allocation to an order.
+async function readDispatchMovements(categoryIds:string[], period:{start:string;end:string}, signal?:AbortSignal) {
+  return readFinancialPages<DispatchMovement>((from,to)=>scopeBusinessQuery(db.from('financial_movements')
+    .select(movementFields+',expense:financial_entries!financial_movements_entry_id_fkey!inner(id)',{count:'exact'}))
+    .eq('expense.context_id', BUSINESS_FINANCIAL_CONTEXT_ID)
+    .eq('expense.type','pagar').eq('expense.lifecycle_status','active').in('expense.category_id',categoryIds)
+    .is('expense.purchase_order_id',null).is('expense.external_freight_purchase_order_id',null)
+    .gte('movement_date',period.start).lt('movement_date',period.end).order('id').range(from,to),signal);
+}
+
+export async function readDispatchPeriodCost(date:string,signal?:AbortSignal) {
+  const period=financialMonth(date);
+  if(!period) throw Error('Mês inválido');
+  const categoryIds=await readDispatchCategoryIds(signal);
+  const movements=categoryIds.length?await readDispatchMovements(categoryIds,period,signal):[];
+  return {configured:categoryIds.length>0,period,periodPaid:dispatchPeriodPaid(movements,period),movementCount:movements.length};
+}
+
 export async function readOrderDispatchCost(orderId:string, date:string|null, signal?:AbortSignal) {
   const period=financialMonth(date);
   const categoryIds=await readDispatchCategoryIds(signal);
@@ -32,12 +51,7 @@ export async function readOrderDispatchCost(orderId:string, date:string|null, si
       .eq('order_id',orderId).order('id').range(from,to),signal),
     readFinancialPages<DispatchAllocation>((from,to)=>db.from('financial_order_links').select(linkFields,{count:'exact'})
       .eq('order_id',orderId).order('id').range(from,to),signal),
-    period?readFinancialPages<DispatchMovement>((from,to)=>scopeBusinessQuery(db.from('financial_movements')
-      .select(movementFields+',expense:financial_entries!financial_movements_entry_id_fkey!inner(id)',{count:'exact'}))
-      .eq('expense.context_id', BUSINESS_FINANCIAL_CONTEXT_ID)
-      .eq('expense.type','pagar').eq('expense.lifecycle_status','active').in('expense.category_id',categoryIds)
-      .is('expense.purchase_order_id',null).is('expense.external_freight_purchase_order_id',null)
-      .gte('movement_date',period.start).lt('movement_date',period.end).order('id').range(from,to),signal):Promise.resolve([]),
+    period?readDispatchMovements(categoryIds,period,signal):Promise.resolve([]),
   ]);
 
   const entries=new Map(direct.map(e=>[e.id,e]));

@@ -7,7 +7,7 @@ import {formatCurrency} from '@/lib/utils';
 import type {PreparationObservation} from '@/lib/economic-engine/preparationEvidence';
 const db=supabase as any;
 const fmt=(n:number|null)=>n===null?'Sem amostra':n.toLocaleString('pt-BR',{maximumFractionDigits:3});
-export function PreparationMetricsPanel({orders}:{orders:PreparationMetricOrder[]}){
+export function PreparationMetricsPanel({orders,scopeLabel="Pedidos carregados e filtrados nesta Separação, sem limite de data adicional. Não é um censo da empresa."}:{orders:PreparationMetricOrder[];scopeLabel?:string}){
  const [result,setResult]=useState<ReturnType<typeof preparationMetrics>|null>(null);
  const [loading,setLoading]=useState(false),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
  const scopeKey=JSON.stringify(orders.map(o=>({id:o.id,channel:o.channel})).sort((a,b)=>a.id.localeCompare(b.id)));
@@ -39,7 +39,7 @@ export function PreparationMetricsPanel({orders}:{orders:PreparationMetricOrder[
  },[scopeKey,refresh]);
  return <section className="rounded-lg border p-3 space-y-3 text-sm">
  <div className="flex justify-between items-center"><h3 className="font-semibold">Métricas amostrais da preparação</h3><Button variant="outline" size="sm" onClick={()=>setRefresh(x=>x+1)} disabled={loading}>Atualizar</Button></div>
- <p className="text-xs text-muted-foreground">Escopo: pedidos carregados e filtrados nesta Separação, sem limite de data adicional. Apenas a última revisão de cada pedido. Não é um censo da empresa. Tempos positivos medidos; ritmo por hora de preparação medida, não produtividade de toda a jornada ou por funcionário.</p>
+ <p className="text-xs text-muted-foreground">Escopo: {scopeLabel} Apenas a última revisão de cada pedido. Tempos positivos medidos; ritmo por hora de preparação medida, não produtividade de toda a jornada ou por funcionário.</p>
  {loading&&<p>Consultando observações…</p>}{error&&<p role="alert" className="text-destructive">Consulta incompleta: {error}</p>}
  {result&&<><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
  <div><p>Cobertura</p><strong>{result.total.observed}/{result.total.orders} pedidos</strong></div>
