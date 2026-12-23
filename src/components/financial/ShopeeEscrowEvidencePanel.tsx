@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { fetchShopeeEscrowForScreen, type ShopeeEscrowScreenObservation } from '@/lib/financial/shopeeEscrowScreen';
 import { formatCurrency } from '@/lib/utils';
+import {ShopeeEscrowAccountingDetail} from './ShopeeEscrowAccountingDetail';
 
 export function ShopeeEscrowEvidencePanel({orderId,onObserved,initialObservation}: {orderId: string;onObserved?:(value:ShopeeEscrowScreenObservation|null)=>void;initialObservation?:ShopeeEscrowScreenObservation|null}) {
   const controller = useRef<AbortController|null>(null);
@@ -47,7 +48,7 @@ export function ShopeeEscrowEvidencePanel({orderId,onObserved,initialObservation
       {state==='unavailable' && <p className="text-amber-700">Evidência indisponível. Isso não indica valor zero nem ausência de repasse.</p>}
       {state==='observed' && value && <>
         <p>Valor observado na Shopee: <strong>{formatCurrency(value.platformEscrowCents/100)}</strong></p>
-        <p className="text-xs text-muted-foreground">Consultado em {new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(value.observedAt))}.</p>
+        <p className="text-xs text-muted-foreground">Consultado em {new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(value.observedAt))}.</p><ShopeeEscrowAccountingDetail observations={[value]} expected={1}/>
       </>}
     </div>
     <p className="text-xs text-muted-foreground">Somente leitura. Não comprova repasse, crédito no banco ou liquidação e não altera esta conciliação.</p>
