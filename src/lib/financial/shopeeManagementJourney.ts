@@ -4,7 +4,7 @@ import type {ForecastRow} from './shopeeReceivablesPanorama';
 import type {WalletObservation} from './shopeeWalletScreen';
 export type JourneyLink={id:string;order_id:string;net_value:string|number;settlement:{id:string;channel_account_id:string|null;marketplace:string;status:string;settlement_date:string;net_value:string|number}|null};
 export type JourneyMovement={id:string;entry_id:string;account_id:string|null;value:string|number;movement_date:string;import_hash:string|null;import_source:string|null;imported_at:string|null;account:{type:string}|null};
-export type ShopWalletResult={status:'available';observation:WalletObservation}|{status:'unavailable'};
+export type ShopWalletResult={status:'available';observation:WalletObservation}|{status:'unavailable';reason?:string};
 export type JourneyRow=ForecastRow&{
  walletState:'unavailable'|'no_observation'|'observed'|'review';
  walletIncome:number|null;walletDebit:number|null;walletDate:string|null;
