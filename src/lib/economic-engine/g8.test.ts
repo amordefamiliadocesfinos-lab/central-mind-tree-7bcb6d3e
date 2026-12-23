@@ -20,8 +20,8 @@ eq(predicted.levels.N4,38,'N4 B1-B5');
 eq(predicted.levels.N5,null,'N5 não fecha com B6 pendente');
 
 const reconciled=reconcileGeneralEconomicSnapshot(predicted,[
-  {block:'B4',amount:6,source:'financeiro'},
-  {block:'B5',amount:19.5,source:'settlement'},
+  {block:'B4',amount:6,source:'financeiro',complete:true},
+  {block:'B5',amount:19.5,source:'settlement',complete:true},
 ]);
 
 eq(reconciled.blocks.B4.delta,1,'delta B4');

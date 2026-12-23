@@ -87,10 +87,34 @@ export function reconcileGeneralEconomicSnapshot(
   predicted: GeneralEconomicSnapshot,
   observedBlocks: ObservedEconomicBlock[],
 ): GeneralEconomicReconciliation {
-  const observedByBlock = new Map(observedBlocks.map((item) => [item.block, item]));
+  // The reader must supply one attributed aggregate per block, not independent
+  // shipments, revisions or overlapping evidence. Never choose the last row
+  // nor sum them blindly: either can misstate a partial reconciliation.
+  const observedByBlock = new Map<EconomicBlock, ObservedEconomicBlock[]>();
+  for (const item of observedBlocks) {
+    const group = observedByBlock.get(item.block) ?? [];
+    group.push(item);
+    observedByBlock.set(item.block, group);
+  }
 
   const blocks = Object.fromEntries(
-    BLOCKS.map((block) => [block, compareBlock(predicted.blocks[block], observedByBlock.get(block))]),
+    BLOCKS.map((block) => {
+      const expected = predicted.blocks[block];
+      const group = observedByBlock.get(block) ?? [];
+      if (group.length > 1) {
+        const comparison: EconomicBlockComparison = {
+          block,
+          predictedAmount: expected.amount,
+          predictedKnownAmount: expected.knownNetAmount,
+          observedAmount: null,
+          delta: null,
+          status: 'inconclusive',
+          notes: ['Mais de uma observação para o mesmo bloco, sem consolidação de origem e cobertura. Nenhum valor selecionado.'],
+        };
+        return [block, comparison];
+      }
+      return [block, compareBlock(expected, group[0])];
+    }),
   ) as Record<EconomicBlock, EconomicBlockComparison>;
 
   const relevant = BLOCKS.filter((block) => !['B8','B9'].includes(block));
