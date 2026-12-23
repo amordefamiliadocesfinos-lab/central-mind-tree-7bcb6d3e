@@ -18,7 +18,7 @@ export function shopeeReceivablesPanorama(receipts:ForecastReceipt[],shops:Forec
  }
  const rows:Row[]=[];let exceptions=0;
  const uniqueOrderCounts=new Map<string,number>();
- for(const r of receipts)if(r.order_id&&(!shopFilter||r.channel_account_id===shopFilter))uniqueOrderCounts.set(r.order_id,(uniqueOrderCounts.get(r.order_id)??0)+1);
+ for(const r of receipts)if(r.order_id)uniqueOrderCounts.set(r.order_id,(uniqueOrderCounts.get(r.order_id)??0)+1);
  for(const r of receipts){
   if(shopFilter&&r.channel_account_id!==shopFilter)continue;
   if(ids.has(r.id))throw Error('Recebível duplicado na consulta.');ids.add(r.id);
