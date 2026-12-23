@@ -29,6 +29,7 @@ type BatchResult = {
   production_fact_id?: string;
   material_adjustment_required?: boolean;
   shortages?: unknown[];
+  material_selection_snapshot?: Array<{group_id:string|null;selected_name:string;selected_variant_name?:string|null;quantity:number|string;unit:string;basis:string}> | null;
 };
 
 const errorLabels: Record<string, string> = {
@@ -258,7 +259,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
             Produção de lote intermediário
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Registre o rendimento real do recheio pronto. Os ingredientes da receita são consumidos e o recheio entra no estoque em gramas.
+            Registre o rendimento real do recheio pronto. Os ingredientes da receita são consumidos, com seleção automática pelos grupos funcionais compatíveis, e o recheio entra no estoque em gramas.
           </p>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -356,7 +357,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
 
               <Button
                 className="h-12 w-full"
-                disabled={!selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting}
+                disabled={!!lastResult?.success || !selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting}
                 onClick={submit}
               >
                 {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -382,6 +383,11 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
               <p className="mt-1 text-sm text-muted-foreground">
                 O rendimento real entrou no estoque do recheio. Se houver falta de algum insumo, ela permanece rastreável em Ajustes.
               </p>
+              {lastResult.material_selection_snapshot?.some(row=>row.group_id) && <div className="mt-2 space-y-1 text-sm">
+                <strong>Seleção automática de materiais do lote</strong>
+                {lastResult.material_selection_snapshot.filter(row=>row.group_id).map((row,i)=><p key={i}>{row.selected_name}{row.selected_variant_name?' · '+row.selected_variant_name:''}: {Number(row.quantity).toLocaleString('pt-BR')} {row.unit}{row.basis==='group_shortfall_standard'?' (falta prevista)':''}</p>)}
+                <p className="text-xs text-muted-foreground">Plano selecionado por saldo registrado; as baixas e faltas efetivas permanecem nos consumos do fato.</p>
+              </div>}
               <Button variant="outline" className="mt-3" onClick={startAnother}>
                 Registrar outro lote
               </Button>

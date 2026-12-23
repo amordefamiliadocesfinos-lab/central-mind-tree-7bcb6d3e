@@ -1,0 +1,39 @@
+name: OPE intermediate supply groups
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0113_ope_intermediate_supply_groups.sql'
+      - 'src/components/operations/IntermediateBatchProduction.tsx'
+      - 'src/components/financial/IndustrialEvidencePanel.tsx'
+      - 'src/lib/financial/industrialEvidence*.ts'
+      - 'scripts/ope_intermediate_supply_groups_fixture.py'
+      - 'supabase/tests/ope_intermediate_supply_groups.disposable.sql'
+      - '.github/workflows/ope-intermediate-supply-groups.yml'
+permissions:
+  contents: read
+jobs:
+  batch-chain:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: ope_batch_groups_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ope_batch_groups_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ope_intermediate_supply_groups_fixture.py >/tmp/ope-batch-groups.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d ope_batch_groups_fixture -f /tmp/ope-batch-groups.sql
+        env:
+          PGPASSWORD: disposable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts
