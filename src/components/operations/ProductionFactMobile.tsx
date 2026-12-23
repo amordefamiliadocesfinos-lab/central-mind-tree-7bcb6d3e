@@ -35,6 +35,7 @@ type ProductionFactResult = {
   reason?: string;
   production_fact_id?: string;
   material_adjustment_required?: boolean;
+  material_selection_snapshot?: Array<{group_id:string|null;group_name:string|null;selected_name:string;selected_variant_name:string|null;quantity:number;unit:string;basis:string}> | null;
 };
 
 interface Props {
@@ -521,6 +522,15 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
               <h1 className="mt-5 text-3xl font-black">Produção registrada</h1>
               <div className="mt-3 text-5xl font-black">{parsedQuantity} <span className="text-2xl">un</span></div>
               <div className="mt-2 text-lg font-semibold">{productName}{variantName ? ` · ${variantName}` : ''}</div>
+              {result?.material_selection_snapshot?.some(item=>item.group_id) && (
+                <section className="mx-auto mt-4 max-w-sm rounded-2xl border p-3 text-left text-sm">
+                  <p className="font-semibold">Seleção automática de matérias-primas</p>
+                  <p className="text-xs text-muted-foreground">Alocação pelo saldo cadastrado; não substitui a conferência física.</p>
+                  {result.material_selection_snapshot.filter(item=>item.group_id).map((item,index)=>(
+                    <p key={index} className="mt-1">{item.selected_name}{item.selected_variant_name?' · '+item.selected_variant_name:''}: {Number(item.quantity).toLocaleString('pt-BR')} {item.unit}{item.basis==='group_shortfall_standard'?' (saldo insuficiente no planejamento)':''}</p>
+                  ))}
+                </section>
+              )}
               {result?.material_adjustment_required && (
                 <div className="mx-auto mt-6 flex max-w-sm items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left text-amber-900">
                   <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" /><div><div className="font-bold">Ajuste de material pendente</div><div className="text-sm">A produção foi registrada e a divergência ficou disponível em Ajustes.</div></div>
