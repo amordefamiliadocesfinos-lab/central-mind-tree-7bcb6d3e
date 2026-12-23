@@ -38,10 +38,11 @@ esac
 gcloud run deploy "$SERVICE" --project="$PROJECT" --region="$REGION" --image="$IMAGE" --revision-suffix="$REV_SUFFIX" --no-traffic \
  --update-env-vars="^@^SHOPEE_FINANCE_EVIDENCE_ENABLED=true@SHOPEE_FINANCE_WALLET_ENABLED=true@SHOPEE_FINANCE_EVIDENCE_ACCOUNTS=$ACCOUNTS" --quiet
 [[ "$(gateway)" == "$old_gw" && "$(other_traffic)" == "$old_other" && "$(target "$ESCROW_TAG")" == "$ESCROW_OLD" && "$(target "$WALLET_TAG")" == "$WALLET_OLD" ]]
-[[ "$(gcloud_service | jq -er '.status.latestReadyRevisionName')" == "$REV" ]]
+# Ready da revisão isolada pode ser True/Retired antes de receber uma tag.
+# latestReadyRevisionName do serviço pode continuar na revisão anterior.
 # Confirmar somente os três parâmetros públicos de escopo, sem ler/exibir segredos.
 gcloud run revisions describe "$REV" --project="$PROJECT" --region="$REGION" --format=json |
- jq -e --arg accounts "$ACCOUNTS" '[.spec.containers[0].env[] | select(.name=="SHOPEE_FINANCE_EVIDENCE_ACCOUNTS" or .name=="SHOPEE_FINANCE_EVIDENCE_ENABLED" or .name=="SHOPEE_FINANCE_WALLET_ENABLED") | {key:.name,value:.value}] | from_entries | .SHOPEE_FINANCE_EVIDENCE_ACCOUNTS==$accounts and .SHOPEE_FINANCE_EVIDENCE_ENABLED=="true" and .SHOPEE_FINANCE_WALLET_ENABLED=="true"' >/dev/null
+ jq -e --arg accounts "$ACCOUNTS" 'any(.status.conditions[]; .type=="Ready" and .status=="True") and ([.spec.containers[0].env[] | select(.name=="SHOPEE_FINANCE_EVIDENCE_ACCOUNTS" or .name=="SHOPEE_FINANCE_EVIDENCE_ENABLED" or .name=="SHOPEE_FINANCE_WALLET_ENABLED") | {key:.name,value:.value}] | from_entries | .SHOPEE_FINANCE_EVIDENCE_ACCOUNTS==$accounts and .SHOPEE_FINANCE_EVIDENCE_ENABLED=="true" and .SHOPEE_FINANCE_WALLET_ENABLED=="true")' >/dev/null
 # Manter URLs das duas tags e todos os percentuais de tráfego padrão.
 gcloud run services update-traffic "$SERVICE" --project="$PROJECT" --region="$REGION" --update-tags="$ESCROW_TAG=$REV,$WALLET_TAG=$REV" --quiet
 [[ "$(gateway)" == "$old_gw" && "$(other_traffic)" == "$old_other" && "$(target "$ESCROW_TAG")" == "$REV" && "$(target "$WALLET_TAG")" == "$REV" ]]
