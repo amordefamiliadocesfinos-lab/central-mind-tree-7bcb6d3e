@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import { calculatePricingV2, type PricingV2Calculation } from '@/lib/financial/pricingV2Calculation';
 
 // Types
 export interface PriceChannel {
@@ -82,50 +83,9 @@ export interface PriceSimulationItem {
   created_at: string;
 }
 
-// Calculation helpers
-export interface CalculatedItem extends PriceSimulationItem {
-  unit_cost: number;
-  net_received: number;
-  margin_pct: number;
-  ideal_price: number;
-  scenarios: { increase_pct: number; new_price: number; new_margin: number }[];
-}
-
-export function calculatePricingV2(
-  item: Pick<PriceSimulationItem, 'pack_qty' | 'pack_cost' | 'unit_price'>,
-  totalFeesPct: number,
-  fixedCosts: number,
-  targetMarginPct: number
-): Omit<CalculatedItem, keyof PriceSimulationItem> {
-  const unit_cost = item.pack_qty > 0 ? item.pack_cost / item.pack_qty : 0;
-  
-  // Net received = price - (price * fees%) - fixed costs
-  const net_received = item.unit_price * (1 - totalFeesPct) - fixedCosts;
-  
-  // Real margin = (net_received - unit_cost) / unit_price
-  const totalCosts = unit_cost + fixedCosts + (item.unit_price * totalFeesPct);
-  const margin_pct = item.unit_price > 0 ? (item.unit_price - totalCosts) / item.unit_price : 0;
-  
-  // Ideal price based on target margin
-  const divisor = 1 - (totalFeesPct + targetMarginPct);
-  const ideal_price = divisor > 0 ? (unit_cost + fixedCosts) / divisor : 0;
-
-  // Scenarios: +10%, +20%, +30%
-  const scenarios = [10, 20, 30].map(increase_pct => {
-    const new_price = item.unit_price * (1 + increase_pct / 100);
-    const new_costs = unit_cost + fixedCosts + (new_price * totalFeesPct);
-    const new_margin = new_price > 0 ? (new_price - new_costs) / new_price : 0;
-    return { increase_pct, new_price, new_margin };
-  });
-
-  return {
-    unit_cost,
-    net_received,
-    margin_pct,
-    ideal_price,
-    scenarios
-  };
-}
+// Preserve the existing hook and exported calculation contract.
+export interface CalculatedItem extends PriceSimulationItem, PricingV2Calculation {}
+export { calculatePricingV2 };
 
 export function usePricingV2() {
   const [channels, setChannels] = useState<PriceChannel[]>([]);

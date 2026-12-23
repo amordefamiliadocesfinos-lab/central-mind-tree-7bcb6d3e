@@ -48,6 +48,7 @@ import {
   PriceSimulationItem,
   calculatePricingV2 
 } from '@/hooks/usePricingV2';
+import { formatEconomicRatio } from '@/lib/economic-engine/formatEconomicRatio';
 import { DecimalInput } from '@/components/ui/decimal-input';
 import { parseDecimalInput } from '@/lib/decimal';
 import { cn } from '@/lib/utils';
@@ -63,13 +64,7 @@ const formatCurrency = (value: number) => {
   }).format(value);
 };
 
-const formatPercent = (value: number) => {
-  return new Intl.NumberFormat('pt-BR', {
-    style: 'percent',
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  }).format(value);
-};
+const formatPercent = (value: number) => formatEconomicRatio(value, 2);
 
 const parseNum = (str: string): number => {
   const parsed = parseDecimalInput(str);
@@ -690,6 +685,17 @@ export function PricingManagerV2() {
 
   return (
     <div className="space-y-4 pb-20">
+      <Card className="bg-muted/30">
+        <CardContent className="p-3 space-y-1">
+          <p className="text-sm font-medium">Precificação manual por canal</p>
+          <p className="text-xs text-muted-foreground">
+            Cenários informados manualmente, sem apuração dos blocos B1–B9 ou comprovação de custo/recebimento.
+            A margem é calculada sobre o preço bruto unitário; custos fixos são descontados por unidade simulada.
+            O Motor Shopee usa margem sobre repasse e regras do canal. Não compare os percentuais diretamente.
+          </p>
+          <p className="text-xs text-muted-foreground">Zero informado é premissa da simulação, não prova de ausência de custo.</p>
+        </CardContent>
+      </Card>
       <Tabs defaultValue="config" className="w-full">
         <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="config">Configuração</TabsTrigger>
@@ -779,7 +785,7 @@ export function PricingManagerV2() {
                       <TableHead>Nome</TableHead>
                       <TableHead className="text-right">Total Taxas</TableHead>
                       <TableHead className="text-right">Custos Fixos</TableHead>
-                      <TableHead className="text-right">Margem Alvo</TableHead>
+                      <TableHead className="text-right">Margem alvo / venda</TableHead>
                       <TableHead className="text-center">Ativo</TableHead>
                       <TableHead></TableHead>
                     </TableRow>
@@ -885,11 +891,11 @@ export function PricingManagerV2() {
                     <span className="font-medium">{formatPercent(paramTotals.totalFeesPct)}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground">Custos Fixos: </span>
+                    <span className="text-muted-foreground">Custos fixos / un.: </span>
                     <span className="font-medium">{formatCurrency(paramTotals.fixedCosts)}</span>
                   </div>
                   <div>
-                    <span className="text-muted-foreground">Margem Alvo: </span>
+                    <span className="text-muted-foreground">Margem alvo / venda: </span>
                     <span className="font-medium">{formatPercent(paramTotals.targetMarginPct)}</span>
                   </div>
                 </div>
@@ -904,7 +910,7 @@ export function PricingManagerV2() {
                 <div className="flex items-center gap-2">
                   <Target className="h-4 w-4" />
                   <div>
-                    <p className="text-xs text-muted-foreground">Média Margem</p>
+                    <p className="text-xs text-muted-foreground">Margem média simulada</p>
                     <p className="text-lg font-bold">{formatPercent(summaryStats.avg)}</p>
                   </div>
                 </div>
@@ -959,7 +965,7 @@ export function PricingManagerV2() {
                       <TableHead className="text-right w-[80px]">C.Unit</TableHead>
                       <TableHead className="text-right w-[100px]">Preço</TableHead>
                       <TableHead className="text-right w-[90px]">Líquido</TableHead>
-                      <TableHead className="text-right w-[80px]">Margem</TableHead>
+                      <TableHead className="text-right w-[80px]">Margem / venda</TableHead>
                       <TableHead className="text-right w-[90px]">Ideal</TableHead>
                       <TableHead className="text-center w-[120px]">+10%</TableHead>
                       <TableHead className="text-center w-[120px]">+20%</TableHead>
@@ -1234,7 +1240,7 @@ export function PricingManagerV2() {
                 />
               </div>
               <div>
-                <Label>% Margem Alvo</Label>
+                <Label>Margem alvo sobre venda (%)</Label>
                 <DecimalInput
                   value={paramForm.target_margin_pct}
                   onValueChange={(v) => setParamForm({ ...paramForm, target_margin_pct: v })}

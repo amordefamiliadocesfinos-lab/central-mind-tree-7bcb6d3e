@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { formatEconomicRatio } from '@/lib/economic-engine/formatEconomicRatio';
 import { calculateShopeeAdapterScenario } from '@/lib/economic-engine/shopeeAdapter';
 import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { buildGeneralEconomicSnapshot, normalizeB1ForOrder, GENERAL_ECONOMIC_SNAPSHOT_SCHEMA_VERSION } from '@/lib/economic-engine/snapshot';
@@ -53,7 +54,7 @@ const DIRECT_PRESENTATION_ID = '__direct__';
 const money = (value: number) =>
   value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
-const pct = (value: number) => `${value.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`;
+const pct = formatEconomicRatio;
 
 function MetricCard({
   title,
@@ -1166,7 +1167,7 @@ export function ShopeeEconomicMotor() {
                     <Input type="number" min={0} step="0.01" value={costPerUnit} onChange={(e) => setCostPerUnit(Number(e.target.value))} />
                     <p className="text-xs text-muted-foreground">0 = usar B1 + B2 + B3 + B4 automáticos conhecidos. Override permanece explícito e não altera as fontes canônicas.</p>
                   </div>
-                  <div className="space-y-1.5"><Label>Margem-alvo %</Label><Input type="number" min={0} max={95} step="1" value={targetMarginPct} onChange={(e) => setTargetMarginPct(Number(e.target.value))} /></div>
+                  <div className="space-y-1.5"><Label>Margem-alvo sobre repasse (%)</Label><Input type="number" min={0} max={95} step="1" value={targetMarginPct} onChange={(e) => setTargetMarginPct(Number(e.target.value))} /></div>
                   <div className="space-y-1.5 col-span-2"><Label>Preço baseline para TCE-BE</Label><Input type="number" min={0} step="0.01" value={baselinePrice} onChange={(e) => setBaselinePrice(Number(e.target.value))} /></div>
                 </div>
                 {effectiveCostPerUnit <= 0 && <p className="text-xs text-amber-600">Custo direto econômico ainda pendente. PMR, margem e TCE-BE permanecem desativados.</p>}
@@ -1266,7 +1267,7 @@ export function ShopeeEconomicMotor() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Custo máximo de equilíbrio</span><strong>{money(reu)}/un.</strong></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Custo direto usado</span><span>{effectiveCostPerUnit > 0 ? money(effectiveCostPerUnit) : 'PENDENTE'}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Custo total</span><span>{costTotal !== null ? money(costTotal) : '—'}</span></div>
-                <div className="flex justify-between"><span className="text-muted-foreground">Margem atual sobre repasse</span><span>{marginCurrent !== null ? pct(marginCurrent) : '—'}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Margem simulada sobre repasse</span><span>{marginCurrent !== null ? pct(marginCurrent) : '—'}</span></div>
               </CardContent>
             </Card>
 

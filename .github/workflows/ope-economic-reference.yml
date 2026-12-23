@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - 'src/hooks/useEconomic*.ts'
+      - 'src/hooks/usePricingV2.ts'
+      - 'src/components/financial/PricingManagerV2.tsx'
+      - 'src/lib/financial/pricingV2Calculation.ts'
       - 'src/hooks/useOrderDispatchCost.ts'
       - 'src/pages/CostManagement.tsx'
       - 'src/lib/financial/costManagementNavigation.ts'
@@ -56,6 +59,10 @@ jobs:
           node "$RUNNER_TEMP/ope-b1/economic-engine/b1Evidence.test.js"
           node "$RUNNER_TEMP/ope-b1/economic-engine/b1PackConversion.test.js"
           node "$RUNNER_TEMP/ope-b1/economic-engine/shopeeAdapter.test.js"
+      - name: Verify manual pricing vs Shopee contract and ratio presentation
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --rootDir src/lib --outDir "$RUNNER_TEMP/ope-pricing-parity" src/lib/economic-engine/pricingParity.test.ts
+          node "$RUNNER_TEMP/ope-pricing-parity/economic-engine/pricingParity.test.js"
       - name: Verify existing financial acquisition evidence
         run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts
       - name: Verify commercial evidence and B6/B7 order attribution
