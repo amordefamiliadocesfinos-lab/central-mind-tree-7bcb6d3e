@@ -1,5 +1,6 @@
 // FIN-RC01-D / MP-F02 — canonical read-only bridge between Shopee escrow and Core order.
 // No database writes, payout inference, receivable creation or bank reconciliation.
+import {ESCROW_ACCOUNTING_FIELDS} from './shopee-escrow-accounting-fields.mjs';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SN = /^[A-Za-z0-9_-]{6,64}$/;
 function cents(value) {
@@ -30,6 +31,8 @@ export function projectShopeeEscrowToOrder({ order, evidence, expectedChannelAcc
     amounts[key] = v === null || v === undefined ? null : cents(v);
     if (v !== null && v !== undefined && amounts[key] === null) return missing('invalid_fee');
   }
+  const accountingObservationsCents={};
+  for(const key of ESCROW_ACCOUNTING_FIELDS){const v=cents(fields[key]);if(v!==null)accountingObservationsCents[key]=v;}
   return {
     status: 'escrow_observed_not_settled',
     orderId: order.id, orderSn: evidence.orderSn,
@@ -38,7 +41,7 @@ export function projectShopeeEscrowToOrder({ order, evidence, expectedChannelAcc
     observedAt: evidence.observedAt, requestId: evidence.requestId ?? null,
     commercialGrossCents: grossCents, platformEscrowCents: escrowCents,
     grossEqualsEscrow: grossCents === escrowCents,
-    feeObservationsCents: amounts,
+    feeObservationsCents: amounts, accountingObservationsCents,
     // Gross and net fees are separate observations, never additive ledger rows.
     eligibleForReceivableWrite: false, bankCreditConfirmed: false, payoutSettledConfirmed: false,
     nextGate: 'official_payout_evidence',
