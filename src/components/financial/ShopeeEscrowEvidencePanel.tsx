@@ -4,10 +4,10 @@ import { supabase } from '@/integrations/supabase/client';
 import { fetchShopeeEscrowForScreen, type ShopeeEscrowScreenObservation } from '@/lib/financial/shopeeEscrowScreen';
 import { formatCurrency } from '@/lib/utils';
 
-export function ShopeeEscrowEvidencePanel({orderId,onObserved}: {orderId: string;onObserved?:(value:ShopeeEscrowScreenObservation|null)=>void}) {
+export function ShopeeEscrowEvidencePanel({orderId,onObserved,initialObservation}: {orderId: string;onObserved?:(value:ShopeeEscrowScreenObservation|null)=>void;initialObservation?:ShopeeEscrowScreenObservation|null}) {
   const controller = useRef<AbortController|null>(null);
-  const [state, setState] = useState<'idle'|'loading'|'unavailable'|'observed'>('idle');
-  const [value, setValue] = useState<ShopeeEscrowScreenObservation|null>(null);
+  const [state, setState] = useState<'idle'|'loading'|'unavailable'|'observed'>(initialObservation?.orderId===orderId?'observed':'idle');
+  const [value, setValue] = useState<ShopeeEscrowScreenObservation|null>(initialObservation?.orderId===orderId?initialObservation:null);
   useEffect(() => () => controller.current?.abort(), []);
   if (import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED !== 'true') return null;
 
