@@ -38,3 +38,18 @@ export async function readEscrowForecastBatch(orderIds:string[],read:(id:string,
   }));
  }
 }
+
+export const MANAGEMENT_TARGET_PCT=30;
+export type EscrowMarginSignal={state:'below_target'|'at_or_above_partial'|'zero_net'|'unavailable';netCents:number|null;balanceCents:number|null;marginPct:number|null};
+// Screening signal only: official escrow less known reference B1, before other costs.
+export function escrowMarginSignal(orderId:string,records:Record<string,EscrowForecastRecord>,b1:number|null|undefined):EscrowMarginSignal{
+ const o=selectEscrowObservation(orderId,records);
+ if(!o)return {state:'unavailable',netCents:null,balanceCents:null,marginPct:null};
+ const net=o.platformEscrowCents;
+ const known=typeof b1==='number'&&Number.isFinite(b1)&&b1>=0&&Number.isSafeInteger(Math.round(b1*100));
+ const balance=known?net-Math.round(b1!*100):null;
+ if(net===0)return {state:'zero_net',netCents:net,balanceCents:balance,marginPct:null};
+ if(balance===null)return {state:'unavailable',netCents:net,balanceCents:null,marginPct:null};
+ const ratio=balance/net;
+ return {state:ratio<MANAGEMENT_TARGET_PCT/100?'below_target':'at_or_above_partial',netCents:net,balanceCents:balance,marginPct:ratio*100};
+}
