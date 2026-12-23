@@ -4,7 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { fetchShopeeEscrowForScreen, type ShopeeEscrowScreenObservation } from '@/lib/financial/shopeeEscrowScreen';
 import { formatCurrency } from '@/lib/utils';
 
-export function ShopeeEscrowEvidencePanel({orderId}: {orderId: string}) {
+export function ShopeeEscrowEvidencePanel({orderId,onObserved}: {orderId: string;onObserved?:(value:ShopeeEscrowScreenObservation|null)=>void}) {
   const controller = useRef<AbortController|null>(null);
   const [state, setState] = useState<'idle'|'loading'|'unavailable'|'observed'>('idle');
   const [value, setValue] = useState<ShopeeEscrowScreenObservation|null>(null);
@@ -18,7 +18,7 @@ export function ShopeeEscrowEvidencePanel({orderId}: {orderId: string}) {
     const timeout = setTimeout(() => {
       if (!pending.signal.aborted) { pending.abort(); setState('unavailable'); }
     }, 15000);
-    setValue(null);
+    setValue(null);onObserved?.(null);
     setState('loading');
     try {
       const { data, error } = await supabase.auth.getSession();
@@ -26,7 +26,7 @@ export function ShopeeEscrowEvidencePanel({orderId}: {orderId: string}) {
       const result = !error && data.session?.access_token
         ? await fetchShopeeEscrowForScreen(orderId, data.session.access_token, pending.signal) : null;
       if (!pending.signal.aborted) {
-        setValue(result);
+        setValue(result);onObserved?.(result);
         setState(result ? 'observed' : 'unavailable');
       }
     } catch {
