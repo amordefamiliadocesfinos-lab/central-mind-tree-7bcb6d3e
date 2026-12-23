@@ -31,6 +31,11 @@ on:
       - 'src/hooks/useOrderChannelEvidence.ts'
       - 'src/lib/financial/orderChannelEvidence*'
       - 'src/components/operations/OrderChannelEconomicPreview.tsx'
+      - 'src/lib/operations/orderChannelPreview*'
+      - 'tests/operations/order-channel-preview.test.mjs'
+      - 'src/components/financial/ShopeeEscrowEvidencePanel.tsx'
+      - 'src/lib/financial/shopeeEscrowScreen.ts'
+      - 'src/lib/financial/shopeeEscrowFlow.test.ts'
       - 'src/components/operations/ProductCostMarginIntelligenceDialog.tsx'
       - 'src/hooks/useProductCosts.ts'
       - 'src/components/operations/ProductCostEditor.tsx'
@@ -119,6 +124,11 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-channel" src/lib/financial/orderChannelEvidence.test.ts
           node "$RUNNER_TEMP/ope-channel/orderChannelEvidence.test.js"
+      - name: Verify contextual channel consultation and existing Finance escrow route
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --rootDir src/lib --outDir "$RUNNER_TEMP/ope-channel-preview" src/lib/operations/orderChannelPreview.test.ts
+          node "$RUNNER_TEMP/ope-channel-preview/operations/orderChannelPreview.test.js"
+          node --experimental-strip-types --test tests/operations/order-channel-preview.test.mjs src/lib/financial/shopeeEscrowFlow.test.ts
       - name: Verify structural pool, capital and contribution boundaries
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-structure" src/lib/economic-engine/g9.test.ts
