@@ -8,7 +8,7 @@ import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {moneyCents} from '@/lib/financial/manualMoney';
 import {parseShopeeIncomeRows,shopeeIncomeForDay,shopeeReportDay,type ShopeeIncomeReport} from '@/lib/financial/shopeeIncomeReport';
-import {walletIncomeForWithdrawal} from '@/lib/financial/shopeeWalletIncome';
+import {walletIncomeForWithdrawal,proposeWalletComposition,type WalletCompositionProposal} from '@/lib/financial/shopeeWalletIncome';
 import {formatCurrency} from '@/lib/utils';
 import {ShopeeWalletLookup,type SelectedWalletWithdrawal} from './ShopeeWalletLookup';
 import {reviewShopeePayoutBankCandidates,reviewShopeeWalletPayoutComposition} from '../../../services/integration-hub/src/shopee-financial-evidence-bridge.mjs';
@@ -16,7 +16,7 @@ import {reviewShopeePayoutBankCandidates,reviewShopeeWalletPayoutComposition} fr
 type Movement={id:string;account_id:string;value:string;movement_date:string;import_hash:string|null;
  import_source:string|null;import_external_id:string|null;imported_at:string|null;
  entry:{type:string;lifecycle_status:string;description:string;channel_account_id:string|null}|null};
-type Result={bank:any;wallet:any;movements:Movement[];orders:{orderSn:string;releaseDay:string;amountCents:number}[];totalCents:number;known:string[];source:'wallet'|'report';afterCreationCount:number};
+type Result={bank:any;wallet:any;movements:Movement[];orders:{orderSn:string;releaseDay:string;amountCents:number}[];totalCents:number;known:string[];source:'wallet'|'report';afterCreationCount:number;proposal:WalletCompositionProposal|null};
 export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}:{shop:string;account:string;receivableOrderNumbers:string[]}){
  const [report,setReport]=useState<ShopeeIncomeReport|null>(null),[code,setCode]=useState(''),[created,setCreated]=useState(''),[completed,setCompleted]=useState(''),[amount,setAmount]=useState(''),[posting,setPosting]=useState('');
  const [live,setLive]=useState<SelectedWalletWithdrawal|null>(null),[bankEnding,setBankEnding]=useState('');
@@ -60,9 +60,11 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
      .eq('account_id',account).eq('entry.type','receber').gte('movement_date',min).lte('movement_date',max).order('id').range(from,to).abortSignal(controller.signal);
     return {...r,data:r.data as unknown as Movement[]|null};
    },controller.signal);
+   const proposal=live?proposeWalletComposition(live,shop):null;
+   const orderNumbers=Array.from(new Set([...day.orders,...(proposal?.orders??[])].map(o=>o.orderSn)));
    const known:string[]=[];
-   for(let i=0;i<day.orders.length;i+=75){
-    const r=await supabase.from('orders').select('order_number').eq('channel_account_id',shop).eq('channel','shopee').is('deleted_at',null).in('order_number',day.orders.slice(i,i+75).map(o=>o.orderSn)).abortSignal(controller.signal);
+   for(let i=0;i<orderNumbers.length;i+=75){
+    const r=await supabase.from('orders').select('order_number').eq('channel_account_id',shop).eq('channel','shopee').is('deleted_at',null).in('order_number',orderNumbers.slice(i,i+75)).abortSignal(controller.signal);
     if(r.error)throw Error('Não foi possível verificar os pedidos do Painel.');
     known.push(...(r.data??[]).map(o=>o.order_number));
    }
@@ -74,7 +76,7 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
     channelAccountId:shop,officialSource:'operator_checked_maree_wallet',day:start,completeDay:walletConfirmed,
     transactions:[...day.orders.map(o=>({kind:'order_income',orderSn:o.orderSn,amountCents:o.amountCents,status:'completed',day:start})),{kind:'withdrawal',payoutId:code.trim(),amountCents:-cents,balanceAfterCents:0,status:'completed',day:start}]
    }});
-   if(!controller.signal.aborted)setResult({bank,wallet,movements:movements.filter(m=>moneyCents(m.value)===cents),orders:day.orders,totalCents:day.totalCents,known,source:live?'wallet':'report',afterCreationCount:day.afterCreationCount});
+   if(!controller.signal.aborted)setResult({bank,wallet,movements:movements.filter(m=>moneyCents(m.value)===cents),orders:day.orders,totalCents:day.totalCents,known,source:live?'wallet':'report',afterCreationCount:day.afterCreationCount,proposal});
   }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Falha na conferência.');}
   finally{if(!controller.signal.aborted)setLoading(false);}
  };
@@ -107,6 +109,7 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
  {result&&<div className="rounded border p-3 space-y-2 text-sm" role="status">
  <p><strong>{result.source==='wallet'?'Renda positiva de pedidos observada na data (carteira)':'Renda liberada na data'}:</strong> {formatCurrency(result.totalCents/100)} · {result.orders.length} pedidos.</p>
  {result.source==='wallet'&&<p>Eventos de renda não comprovam vínculo com o saque. {result.afterCreationCount>0&&`${result.afterCreationCount} evento(s) de renda ocorreram após a criação do saque.`}</p>}
+ {result.proposal&&<div className="rounded border p-2 space-y-1"><p><strong>Composição por sequência de saldos:</strong> {result.proposal.status==='balance_chain_candidate'?'Candidata à conferência':'Exceção para revisão'}</p><p>{result.proposal.reason}</p>{result.proposal.orders.length>0&&<><p><strong>Pedidos candidatos anteriores ao saque:</strong></p>{result.proposal.orders.map(o=><p key={o.orderSn}>{o.orderSn} · {o.releaseDay} · {formatCurrency(o.amountCents/100)} · {receivableOrderNumbers.includes(o.orderSn)?'recebível em aberto':'sem recebível em aberto'}</p>)}</>}</div>}
  <p><strong>Carteira:</strong> {result.wallet.status==='candidate_requires_membership_review'?'Composição compatível, sujeita à revisão do vínculo.':'Composição ainda não demonstrada; confira saldo, ajustes e saques adicionais.'}</p>
  <p><strong>Banco:</strong> {bankLabel(result.bank.status)}. {result.movements.some(m=>m.entry?.channel_account_id&&m.entry.channel_account_id!==shop)&&'Créditos de outra loja foram excluídos dos candidatos.'}</p>
  {result.bank.bankPostingOn&&<p>Postagem: {result.bank.bankPostingOn} · {result.bank.bankDateRelation==='within_withdrawal_window'?'dentro do intervalo criação/conclusão':'fora do intervalo; conferir comprovante'}.</p>}
