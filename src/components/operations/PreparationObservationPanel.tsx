@@ -7,8 +7,9 @@ import {preparationEvidence,type PreparationObservation,type PreparationMaterial
 import type {Acquisition} from '@/lib/financial/industrialEvidence';
 
 const db=supabase as any;
-type Choice={key:string;product_id:string;variant_id:string|null;unit:string;label:string};
+type Choice={key:string;product_id:string;variant_id:string|null;unit:string;label:string;category:string};
 type Line={key:string;block:'B2'|'B3';quantity:string};
+function eligible(c:Choice,block:Line['block']){return c.category==='Embalagens'||(block==='B3'&&c.category==='Insumos');}
 function localNow(){const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19);}
 export function PreparationObservationPanel({orderId,canRecord}:{orderId:string;canRecord:boolean}){
  const [latest,setLatest]=useState<PreparationObservation|null>(null),[choices,setChoices]=useState<Choice[]>([]),[purchases,setPurchases]=useState<Acquisition[]>([]);
@@ -17,14 +18,14 @@ export function PreparationObservationPanel({orderId,canRecord}:{orderId:string;
  const pending=useRef<{fingerprint:string;key:string}|null>(null);
  useEffect(()=>{let alive=true;setLoading(true);setError('');setLatest(null);setPurchases([]);
   (async()=>{try{
-   const [a,b]=await Promise.all([db.from('order_preparation_observations').select('id,order_id,revision,observed_at,volume_count,preparation_seconds,materials,notes').eq('order_id',orderId).order('revision',{ascending:false}).limit(1),db.from('products').select('id,name,unit,variation_mode,variants:product_variants(id,variant_name,unit,is_active)').eq('category','Embalagens').eq('is_active',true).is('deleted_at',null)]);
+   const [a,b]=await Promise.all([db.from('order_preparation_observations').select('id,order_id,revision,observed_at,volume_count,preparation_seconds,materials,notes').eq('order_id',orderId).order('revision',{ascending:false}).limit(1),db.from('products').select('id,name,unit,category,variation_mode,variants:product_variants(id,variant_name,unit,is_active)').in('category',['Embalagens','Insumos']).eq('is_active',true).is('deleted_at',null)]);
    if(a.error||b.error)throw a.error??b.error;
    if(!alive)return;
    const c:Choice[]=[];
    for(const p of b.data??[]){
     if(['c5cd604c-f7aa-45b8-8886-504e2012270e','af7fe3c4-863c-4d1f-9fcd-b4ecb92e5322'].includes(p.id))continue;
-    if(p.variation_mode==='sem_variacao'&&p.unit)c.push({key:p.id,product_id:p.id,variant_id:null,unit:p.unit,label:p.name});
-    if(p.variation_mode==='variacoes_fisicas')for(const v of p.variants??[])if(v.is_active&&(v.unit??p.unit))c.push({key:v.id,product_id:p.id,variant_id:v.id,unit:v.unit??p.unit,label:p.name+' · '+v.variant_name});
+    if(p.variation_mode==='sem_variacao'&&p.unit)c.push({key:p.id,product_id:p.id,variant_id:null,unit:p.unit,label:p.name,category:p.category});
+    if(p.variation_mode==='variacoes_fisicas')for(const v of p.variants??[])if(v.is_active&&(v.unit??p.unit))c.push({key:v.id,product_id:p.id,variant_id:v.id,unit:v.unit??p.unit,label:p.name+' · '+v.variant_name,category:p.category});
    }
    const obs=(a.data?.[0]??null) as PreparationObservation|null;
    setLatest(obs);setChoices(c.sort((x,y)=>x.label.localeCompare(y.label)));
@@ -35,7 +36,7 @@ export function PreparationObservationPanel({orderId,canRecord}:{orderId:string;
  function start(){setLines(latest?.materials.map(m=>({key:m.variant_id??m.product_id,block:m.block,quantity:String(m.quantity)}))??[]);setVolumes(latest?.volume_count==null?'':String(latest.volume_count));setSeconds(latest?.preparation_seconds==null?'':String(latest.preparation_seconds));setAt(latest?new Date(new Date(latest.observed_at).getTime()-new Date(latest.observed_at).getTimezoneOffset()*60000).toISOString().slice(0,19):localNow());setNotes('');pending.current=null;setEditing(true);}
  function edit(i:number,patch:Partial<Line>){setLines(rows=>rows.map((r,j)=>i===j?{...r,...patch}:r));}
  async function save(){if(saving||!canRecord)return;setError('');
-  const materials:PreparationMaterial[]=[];for(const l of lines){const c=choices.find(x=>x.key===l.key),qty=Number(l.quantity);if(!c||!Number.isFinite(qty)||qty<=0){setError('Confira a identidade e quantidade de cada material.');return;}materials.push({block:l.block,product_id:c.product_id,variant_id:c.variant_id,quantity:qty,unit:c.unit});}
+  const materials:PreparationMaterial[]=[];for(const l of lines){const c=choices.find(x=>x.key===l.key),qty=Number(l.quantity);if(!c||!eligible(c,l.block)||!Number.isFinite(qty)||qty<=0){setError('Confira a identidade e quantidade de cada material.');return;}materials.push({block:l.block,product_id:c.product_id,variant_id:c.variant_id,quantity:qty,unit:c.unit});}
   const volume=volumes.trim()===''?null:Number(volumes),time=seconds.trim()===''?null:Number(seconds);const date=new Date(at);
   if(!Number.isFinite(date.getTime())||[volume,time].some(n=>n!==null&&(!Number.isSafeInteger(n)||n<0))||!notes.trim()||(!materials.length&&volume===null&&time===null)){setError('Informe evidência real, data e observação de origem.');return;}
   const args={p_order_id:orderId,p_previous_id:latest?.id??null,p_observed_at:date.toISOString(),p_volume_count:volume,p_preparation_seconds:time,p_materials:materials,p_notes:notes.trim()};
@@ -45,7 +46,7 @@ export function PreparationObservationPanel({orderId,canRecord}:{orderId:string;
  const composition=latest&&!loading&&!error?preparationEvidence(latest,purchases):null;
  return <section className="rounded border p-3 space-y-3 text-sm">
  <h4 className="font-semibold">Preparação física observada</h4>
- <p className="text-xs text-muted-foreground">Registre somente o que foi realmente utilizado. Esta declaração não executa baixa, não comprova apropriação de lote nem substitui a previsão.</p>
+ <p className="text-xs text-muted-foreground">Registre somente o que foi realmente utilizado. Em B3, inclua também insumos usados diretamente no pedido (ex.: folha A4, tinta e fita). Não registre limpeza geral ou consumo não medido como custo do pedido. Esta declaração não executa baixa, não comprova apropriação de lote nem substitui a previsão.</p>
  {loading&&<p>Consultando evidências…</p>}{error&&<p role="alert" className="text-destructive">{error}</p>}
  {!loading&&!error&&!latest&&<p>Sem observação registrada. Quantidades e trabalho permanecem desconhecidos.</p>}
  {latest&&<div className="space-y-1"><p>Revisão {latest.revision} · {new Date(latest.observed_at).toLocaleString('pt-BR')}</p><p>Volumes: {latest.volume_count??'Não informado'} · Preparação: {latest.preparation_seconds==null?'Não informada':latest.preparation_seconds+' s'}</p><p>{latest.notes}</p>{latest.materials.map((m,i)=><p key={i}>{m.block} · {m.name} {m.variant_name??''} · {m.quantity} {m.unit}</p>)}</div>}
@@ -55,7 +56,7 @@ export function PreparationObservationPanel({orderId,canRecord}:{orderId:string;
  {editing&&<div className="space-y-2"><label className="block">Data e hora efetivas<Input type="datetime-local" step={1} value={at} onChange={e=>setAt(e.target.value)} disabled={saving}/></label>
  <label className="block">Volumes efetivos (opcional)<Input type="number" min={0} step={1} value={volumes} onChange={e=>setVolumes(e.target.value)} disabled={saving}/></label>
  <label className="block">Tempo de preparação em segundos (opcional)<Input type="number" min={0} step={1} value={seconds} onChange={e=>setSeconds(e.target.value)} disabled={saving}/></label>
- {lines.map((l,i)=><div key={i} className="space-y-1 border rounded p-2"><select aria-label="Bloco" className="w-full bg-background border rounded p-1" value={l.block} onChange={e=>edit(i,{block:e.target.value as Line['block']})} disabled={saving}><option value="B2">B2 — Apresentação</option><option value="B3">B3 — Expedição</option></select><select aria-label="Material" className="w-full bg-background border rounded p-1" value={l.key} onChange={e=>edit(i,{key:e.target.value})} disabled={saving}><option value="">Selecione material existente</option>{choices.map(c=><option key={c.key} value={c.key}>{c.label} ({c.unit})</option>)}</select><Input aria-label="Quantidade total utilizada" type="number" min={0} step="any" value={l.quantity} onChange={e=>edit(i,{quantity:e.target.value})} disabled={saving}/><Button type="button" variant="ghost" size="sm" onClick={()=>setLines(a=>a.filter((_,j)=>j!==i))} disabled={saving}>Remover linha</Button></div>)}
+ {lines.map((l,i)=><div key={i} className="space-y-1 border rounded p-2"><select aria-label="Bloco" className="w-full bg-background border rounded p-1" value={l.block} onChange={e=>{const block=e.target.value as Line['block'];const c=choices.find(x=>x.key===l.key);edit(i,{block,key:c&&eligible(c,block)?l.key:''});}} disabled={saving}><option value="B2">B2 — Apresentação</option><option value="B3">B3 — Expedição</option></select><select aria-label="Material" className="w-full bg-background border rounded p-1" value={l.key} onChange={e=>edit(i,{key:e.target.value})} disabled={saving}><option value="">Selecione material existente</option>{choices.filter(c=>eligible(c,l.block)).map(c=><option key={c.key} value={c.key}>{c.label} ({c.unit}){c.category==='Insumos'?' · Insumo':''}</option>)}</select><Input aria-label="Quantidade total utilizada" type="number" min={0} step="any" value={l.quantity} onChange={e=>edit(i,{quantity:e.target.value})} disabled={saving}/><Button type="button" variant="ghost" size="sm" onClick={()=>setLines(a=>a.filter((_,j)=>j!==i))} disabled={saving}>Remover linha</Button></div>)}
  <Button type="button" size="sm" variant="outline" disabled={saving} onClick={()=>setLines(a=>[...a,{key:'',block:'B3',quantity:''}])}>Adicionar material</Button>
  <label className="block">Origem da observação / motivo da correção<Input value={notes} maxLength={1000} onChange={e=>setNotes(e.target.value)} disabled={saving}/></label>
  <div className="flex gap-2"><Button onClick={save} disabled={saving}>{saving?'Registrando…':'Confirmar observação'}</Button><Button variant="outline" disabled={saving} onClick={()=>{setEditing(false);setRefresh(x=>x+1);}}>Recarregar / cancelar</Button></div></div>}

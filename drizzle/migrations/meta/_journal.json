@@ -764,6 +764,13 @@
       "when": 1797861600000,
       "tag": "0107_sho_can01_d11_cancelled_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1798042500000,
+      "tag": "0108_ope_preparation_dispatch_supplies",
+      "breakpoints": true
     }
   ]
 }
