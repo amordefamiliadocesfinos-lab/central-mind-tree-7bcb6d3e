@@ -12,6 +12,7 @@ import {format} from 'date-fns';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {remainingCents} from '@/lib/financial/manualMoney';
 import {settlementPreview,matchesSettlementAccount,selectedLegacyBalance} from '@/lib/financial/settlementPreview';
+import {ShopeePayoutEvidenceReview} from './ShopeePayoutEvidenceReview';
 
 interface Props {open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void;onInspectReceipt?:(initial:{shop:string;date:string;amount:string})=>void;onOpenAccounts?:()=>void}
 type Shop={id:string;name:string};
@@ -64,6 +65,7 @@ export function MarketplaceSettlementDialog({open,onOpenChange,onInspectReceipt,
  <div><Label>Deduções líquidas observadas (taxas)</Label><Input type="number" min="0" step=".01" value={fee} onChange={e=>setFee(e.target.value)}/></div>
  <div><Label>Crédito observado no extrato bancário</Label><Input type="number" min="0" step=".01" value={credit} onChange={e=>setCredit(e.target.value)}/></div>
  </div>
+ {!loading&&!error&&open&&<ShopeePayoutEvidenceReview key={shop+':'+account} shop={shop} account={account} receivableOrderNumbers={visible.map(e=>e.order.order_number)}/>}
  {!loading&&!error&&!accounts.length&&<p role="status" className="text-sm text-muted-foreground">Nenhuma conta bancária ativa cadastrada. Para registrar um crédito bancário, cadastre a conta real. Para conferir um crédito já lançado no Caixa Principal, use Recebimento Shopee. Não utilize cartão como conta de depósito.</p>}
  <div className="rounded border p-3 space-y-2"><strong>Recebíveis da loja selecionada</strong>
  {shop&&!loading&&!error&&!visible.length&&<p className="text-sm text-muted-foreground">Nenhum recebível ativo com vínculo direto e identidade compatível. Não crie outra receita para preencher a lacuna.</p>}
