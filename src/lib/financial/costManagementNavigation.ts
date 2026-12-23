@@ -14,6 +14,18 @@ export function costArea(search: string): CostArea {
   const area = new URLSearchParams(search).get('area') as CostArea;
   return COST_AREAS.includes(area) ? area : 'orders';
 }
+// The two simulators are different contracts. Preserve the original
+// default URL for Shopee and offer an explicit deep link to the manual tool.
+export const COST_SIMULATION_MODES = ['shopee','manual'] as const;
+export type CostSimulationMode = typeof COST_SIMULATION_MODES[number];
+export function costSimulationPath(mode: CostSimulationMode = 'shopee') {
+  return costManagementPath('simulation') + (mode === 'manual' ? '&simulador=manual' : '');
+}
+export function costSimulationMode(search: string): CostSimulationMode {
+  const params = new URLSearchParams(search);
+  return isCostManagement(search) && costArea(search) === 'simulation' && params.get('simulador') === 'manual'
+    ? 'manual' : 'shopee';
+}
 export const COST_BLOCK_GUIDE = [
   { id:'B1', title:'Produto e fabricação', area:'industrial', source:'Compras, Produtos, Fabricação', boundary:'Aquisição e consumo por identidade; referência não é custo de lote.' },
   { id:'B2', title:'Apresentação comercial', area:'orders', source:'Produtos e Separação', boundary:'Kit, bandeja, rótulo e apresentação; não confundir unidade comercial e física.' },
