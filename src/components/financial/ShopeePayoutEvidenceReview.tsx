@@ -47,7 +47,7 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
   request.current?.abort();const controller=new AbortController();request.current=controller;setLoading(true);
   try{
    const day=shopeeIncomeForDay(report,start);
-   const bankAccount=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,account_number')).eq('id',account).eq('is_active',true).eq('type','banco').maybeSingle().abortSignal(controller.signal);
+   const bankAccount=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,account_number')).eq('id',account).eq('is_active',true).eq('type','banco').abortSignal(controller.signal).maybeSingle();
    if(bankAccount.error||!bankAccount.data||String(bankAccount.data.account_number??'').replace(/\D/g,'').slice(-4)!==report.bankEnding)
     throw Error('A conta bancária do relatório não corresponde ao final da conta selecionada no Painel.');
    const movements=await readFinancialPages<Movement>(async(from,to)=>{
