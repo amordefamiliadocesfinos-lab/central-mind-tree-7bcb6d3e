@@ -486,3 +486,16 @@ test('F1/F2 Porto Gel Viviane 1/2/3/4kg: official variants resolve distinct phys
   assert.equal(blocked.mappingStatus, 'needs_mapping');
   assert.deepEqual(blocked.components, []);
 });
+
+test('recognized official mapping carries the exact catalog-derived presentation without inventing one', () => {
+ const base={
+  id:'mapping-exact',marketplace:'shopee',channel_account_id:CHANNEL_ACCOUNT_ID,
+  marketplace_account:ACCOUNT,external_item_id:'58261505740',external_model_id:'149554569657',
+  product_id:'product-1',variant_id:'variant-1',physical_multiplier:1000,
+  commercial_presentation_id:'9ed57c3f-a120-4efe-9d02-101bff226e1a',
+ };
+ const known=buildShopeeMappingPreview(normalizedPayload(),[base],{marketplaceAccount:ACCOUNT});
+ assert.equal(known.orders[0].items[0].commercialPresentationId,base.commercial_presentation_id);
+ const unknown=buildShopeeMappingPreview(normalizedPayload(),[{...base,commercial_presentation_id:undefined}],{marketplaceAccount:ACCOUNT});
+ assert.equal(Object.hasOwn(unknown.orders[0].items[0],'commercialPresentationId'),false);
+});
