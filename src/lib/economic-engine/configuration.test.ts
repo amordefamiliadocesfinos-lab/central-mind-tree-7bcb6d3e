@@ -1,4 +1,4 @@
-import { buildConfiguredBlockComponents } from './configuration';
+import { buildConfiguredBlockComponents, matchesEconomicConfigurationScope } from './configuration';
 import { composeEconomicResult } from './composer';
 import { acquisitionReference, type Acquisition } from '../financial/industrialEvidence';
 
@@ -9,6 +9,22 @@ function assert(condition: unknown, message: string): asserts condition {
 function equal(actual: unknown, expected: unknown, message: string) {
   assert(Object.is(actual, expected), message + ': esperado ' + String(expected) + ', recebido ' + String(actual));
 }
+
+// OPE B2/B3: uma configuração B3 pode ser vinculada à apresentação comercial
+// sem herdar perfil de retirada/zero genérico dentro de kit composto.
+const scope = (variantId:string|null,commercialPresentationId:string|null,isCompositeKit:boolean) =>
+  ({variantId,commercialPresentationId,isCompositeKit});
+const applicability = (block:'B2'|'B3',variantId:string|null,commercialPresentationId:string|null) =>
+  ({block,variantId,commercialPresentationId});
+assert(matchesEconomicConfigurationScope(applicability('B2','branco','ap18'),scope('branco','ap18',false)),'B2 aceita apresentação exata');
+assert(!matchesEconomicConfigurationScope(applicability('B2','branco','ap18'),scope('branco','ap36',false)),'B2 não herda apresentação de outro kit');
+assert(!matchesEconomicConfigurationScope(applicability('B3','branco','ap18'),scope('branco','ap36',false)),'B3 específica não migra entre apresentações');
+assert(matchesEconomicConfigurationScope(applicability('B3','branco','ap18'),scope('branco','ap18',false)),'B3 selecionável pela apresentação exata');
+assert(matchesEconomicConfigurationScope(applicability('B3','branco',null),scope('branco','ap18',false)),'B3 genérica antiga continua opção para apresentação simples');
+assert(!matchesEconomicConfigurationScope(applicability('B3','branco',null),scope('branco','ap18',true)),'B3 genérica não herda kit composto');
+assert(matchesEconomicConfigurationScope(applicability('B3',null,'kit-misto'),scope(null,'kit-misto',true)),'B3 específica do kit composto fica disponível');
+assert(!matchesEconomicConfigurationScope(applicability('B3',null,'kit-misto'),scope(null,'kit-diferente',true)),'B3 de kit diferente nunca migra');
+assert(!matchesEconomicConfigurationScope(applicability('B3','preto','ap18'),scope('branco','ap18',false)),'B3 não cruza variante física');
 
 const b2 = buildConfiguredBlockComponents({
   configuration: {
