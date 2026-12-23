@@ -4,12 +4,14 @@ import {formatCurrency} from '@/lib/utils';
 import {productionEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates,batchMaterialReference,downstreamIntermediateReference,type Acquisition,type MassVariant,type IntermediateFactSource,type ConsumptionCostLine} from '@/lib/financial/industrialEvidence';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {packConversionReference,type PackCatalogPresentation} from '@/lib/economic-engine/b1PackConversion';
+import {batchAppliedCostProjection,type AppliedCostCatalogLine} from '@/lib/economic-engine/batchCostProjection';
+import {BatchCostProjectionPanel} from './BatchCostProjectionPanel';
 import {Button} from '@/components/ui/button';
 
 type Fact=IntermediateFactSource&{quantity:number;batch_recipe_id:string|null;output_unit_snapshot:string|null;product:{name:string;unit:string|null}|null;variant:{variant_name:string;product_id:string;unit:string|null}|null};
-type Consumption=ConsumptionCostLine&{production_fact_id:string};
+type Consumption=AppliedCostCatalogLine&{production_fact_id:string};
 type Process={id:string;production_fact_id:string;total_value:number};
-type Review=Fact&{approximateReferences:Record<string,ReturnType<typeof packConversionReference>>;evidence:ReturnType<typeof productionEvidence>;costs:ReturnType<typeof consumptionCostEvidence>;intermediates:Record<string,ReturnType<typeof intermediateProductionCandidates>>;batchReference:ReturnType<typeof batchMaterialReference>;internalReferences:Record<string,ReturnType<typeof downstreamIntermediateReference>>};
+type Review=Fact&{catalogProjection:ReturnType<typeof batchAppliedCostProjection>;approximateReferences:Record<string,ReturnType<typeof packConversionReference>>;evidence:ReturnType<typeof productionEvidence>;costs:ReturnType<typeof consumptionCostEvidence>;intermediates:Record<string,ReturnType<typeof intermediateProductionCandidates>>;batchReference:ReturnType<typeof batchMaterialReference>;internalReferences:Record<string,ReturnType<typeof downstreamIntermediateReference>>};
 const reasons={identity:'Identidade ou unidade não comprovada',pending_or_inconsistent:'Consumo pendente ou divergente',internal_cost_pending:'Custo do intermediário não atribuído',classification_pending:'Classificação do componente pendente',purchase_reference_missing:'Sem referência de compra compatível na data'};
 export function IndustrialEvidencePanel(){
  const [rows,setRows]=useState<Review[]>([]);const [error,setError]=useState('');const [loading,setLoading]=useState(true);
@@ -29,7 +31,7 @@ export function IndustrialEvidencePanel(){
    const inBatches=async<T extends {id:string},>(load:(batch:string[])=>Promise<T[]>)=>{const all:T[]=[];for(const batch of batches){if(controller.signal.aborted)throw Error('Consulta cancelada.');all.push(...await load(batch));}if(new Set(all.map(x=>x.id)).size!==all.length)throw Error('Fonte duplicada.');return all;};
    const [consumptions,processes,purchases,variants,presentations]=await Promise.all([
     inBatches<Consumption>(batch=>readFinancialPages<Consumption>(async(from,to)=>{
-     const result=await supabase.from('production_fact_consumptions').select('id,production_fact_id,component_id,variant_id,quantity_consumed,quantity_applied,adjustment_status,unit_snapshot,component:products!production_fact_consumptions_component_id_fkey(name,category,is_manufactured,is_intermediate),variant:product_variants!production_fact_consumptions_variant_id_fkey(product_id,variant_name)',{count:'exact'}).in('production_fact_id',batch).order('id').range(from,to).abortSignal(controller.signal);
+     const result=await supabase.from('production_fact_consumptions').select('id,production_fact_id,component_id,variant_id,quantity_consumed,quantity_applied,adjustment_status,unit_snapshot,component:products!production_fact_consumptions_component_id_fkey(id,name,category,is_manufactured,is_intermediate,unit,cost,is_active,deleted_at),variant:product_variants!production_fact_consumptions_variant_id_fkey(id,product_id,variant_name,unit,cost_override,is_active)',{count:'exact'}).in('production_fact_id',batch).order('id').range(from,to).abortSignal(controller.signal);
      return {...result,data:result.data as unknown as Consumption[]|null};
     },controller.signal)),
     inBatches<Process>(batch=>readFinancialPages<Process>(async(from,to)=>{
@@ -56,7 +58,7 @@ export function IndustrialEvidencePanel(){
     const approximateReferences=Object.fromEntries((costs?.lines??[]).filter(c=>c.validApplied&&c.estimate===null&&c.unit_snapshot&&c.variant_id&&c.kind==='material').map(c=>[c.id,packConversionReference({purchases,catalog:{variants,presentations},componentId:c.component_id,unitVariantId:c.variant_id,unit:c.unit_snapshot!,cutoff:f.occurred_at})]));
     return {...f,approximateReferences,intermediates,evidence:productionEvidence(f,lines.map(c=>({...c,quantity_consumed:Number(c.quantity_consumed),quantity_applied:c.quantity_applied===null?null:Number(c.quantity_applied)})),processes.filter(p=>p.production_fact_id===f.id)),costs};
    });
-   return reviews.map(r=>({...r,batchReference:batchMaterialReference(r),internalReferences:Object.fromEntries((r.costs?.lines??[]).filter(c=>c.component?.is_intermediate).map(c=>[c.id,downstreamIntermediateReference(r,c,reviews)]))}));
+   return reviews.map(r=>({...r,batchReference:batchMaterialReference(r),catalogProjection:batchAppliedCostProjection(r,consumptions.filter(c=>c.production_fact_id===r.id)),internalReferences:Object.fromEntries((r.costs?.lines??[]).filter(c=>c.component?.is_intermediate).map(c=>[c.id,downstreamIntermediateReference(r,c,reviews)]))}));
   }
   load().then(result=>{if(!controller.signal.aborted)setRows(result);}).catch(()=>{if(!controller.signal.aborted)setError('Não foi possível consultar todas as fontes industriais visíveis. Confira as permissões de Compras e Produção e tente novamente.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();
@@ -70,6 +72,7 @@ export function IndustrialEvidencePanel(){
  const intermediateLabels={identity_review:'Identidade/unidade do consumo a revisar',unit_review:'Unidade cadastral não coincide',no_prior_fact:'Sem produção anterior correspondente',prior_candidate:'Produção anterior candidata — lote não comprovado'};
  const filtered=gapFacts?visible.filter(r=>gapFacts.includes(r.id)):visible;
  return <section className="rounded border p-3 space-y-2"><h3 className="font-semibold">Evidências industriais — fatos confirmados visíveis</h3>
+ <BatchCostProjectionPanel/>
  <p className="text-xs text-muted-foreground">Mão de obra apontada por fato não é pagamento nem custo completo. Materiais e embalagens: quantidade aplicada × referência de aquisição compatível disponível até a fabricação, sem atribuição ao lote. Classificação pelo cadastro atual do componente. Não soma fechamentos novamente, não incorpora valores à margem realizada.</p>
  <Button size="sm" variant="outline" disabled={loading} onClick={()=>setRevision(v=>v+1)}>Atualizar</Button>{loading&&<p role="status">Consultando…</p>}{error&&<p role="alert">{error}</p>}
  {!loading&&!error&&!rows.length&&<p className="text-sm text-muted-foreground">Nenhum fato confirmado visível.</p>}
@@ -81,6 +84,12 @@ export function IndustrialEvidencePanel(){
  <p className="text-xs">{r.occurred_at}</p>
  <p>Mão de obra apontada: {r.evidence?.labor==null?'Não apurada':formatCurrency(r.evidence.labor)} · por unidade: {r.evidence?.laborPerUnit==null?'—':r.evidence.laborPerUnit.toFixed(4)}</p>
  {r.batch_recipe_id&&<div className="rounded border p-2 text-xs space-y-1"><strong>Rendimento do lote: {r.quantity} {r.output_unit_snapshot??'unidade não comprovada'}</strong><p>Referência de ingredientes por grama: {r.batchReference?'R$ '+r.batchReference.referencePerGram.toLocaleString('pt-BR',{maximumFractionDigits:8}):'Não apurada'}. Sem mão de obra, frete, estrutura ou apropriação de lote.</p></div>}
+ {r.catalogProjection&&<div className="rounded border p-2 text-xs space-y-1"><strong>Projeção do lote com estimativas cadastrais (não é custo efetivo)</strong>
+ <p>Referências de compra: {r.catalogProjection.documentedSubtotal===null?'Não apurado':formatCurrency(r.catalogProjection.documentedSubtotal)} · estimativas atuais: {formatCurrency(r.catalogProjection.estimateSubtotal)}</p>
+ <p>Total de ingredientes projetado: {r.catalogProjection.projectedTotal===null?'Incompleto':formatCurrency(r.catalogProjection.projectedTotal)} · {r.catalogProjection.missingCount} sem referência.</p>
+ <p>Projeção por grama de rendimento medido: {r.catalogProjection.perGram===null?'Não apurada':'R$ '+r.catalogProjection.perGram.toLocaleString('pt-BR',{maximumFractionDigits:8})}. Não entra no subtotal de compra nem na margem realizada.</p>
+ {r.catalogProjection.estimates.map(l=><p key={l.id}>{l.label}: {l.qty} {l.unit} × R$ {l.unitCost?.toLocaleString('pt-BR',{maximumFractionDigits:8})} = {formatCurrency(l.amount!)}</p>)}
+ </div>}
  <p>Consumos: {r.evidence?.consumptions??'—'} · pendentes ou divergentes: {r.costs?.pending??'—'} · sem estimativa: {r.costs?.unvalued??'—'}</p>
  {r.costs&&<>
  <div className="grid grid-cols-2 gap-2 py-2">{([{label:'Materiais',value:r.costs.material},{label:'Embalagens',value:r.costs.packaging}]).map(x=><div key={x.label} className="rounded border p-2"><p>{x.label} — subtotal referencial</p><strong>{x.value.referenceAmount===null?'Não apurado':formatCurrency(x.value.referenceAmount)}</strong><p className="text-xs">{x.value.covered}/{x.value.lines} consumos com referência</p></div>)}</div>
