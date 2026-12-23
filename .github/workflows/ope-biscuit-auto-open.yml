@@ -1,0 +1,33 @@
+name: OPE biscuit automatic box opening
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0110_ope_biscuit_auto_open.sql'
+      - 'src/components/operations/BiscuitBoxStockManager.tsx'
+      - 'supabase/tests/ope_biscuit_auto_open.disposable.sql'
+      - 'scripts/ope_biscuit_auto_open_fixture.py'
+      - '.github/workflows/ope-biscuit-auto-open.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: biscuit_auto_open_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d biscuit_auto_open_fixture"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ope_biscuit_auto_open_fixture.py > /tmp/ope-biscuit-fixture.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d biscuit_auto_open_fixture -f /tmp/ope-biscuit-fixture.sql
+        env:
+          PGPASSWORD: disposable

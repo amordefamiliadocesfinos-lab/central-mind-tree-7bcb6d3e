@@ -778,6 +778,13 @@
       "when": 1798047951000,
       "tag": "0109_ope_pending_material_correction",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1798050050067,
+      "tag": "0110_ope_biscuit_auto_open",
+      "breakpoints": true
     }
   ]
 }
