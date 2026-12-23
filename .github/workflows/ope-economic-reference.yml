@@ -85,6 +85,10 @@ jobs:
         run: node --experimental-strip-types --test src/lib/economic-engine/purchaseEvidence.test.ts
       - name: Verify recipe physical readiness
         run: node --experimental-strip-types --test src/lib/economic-engine/recipeReadiness.test.ts
+      - name: Verify recipe ingredient cost projection without production writes
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --rootDir src/lib --outDir "$RUNNER_TEMP/ope-batch-cost" src/lib/economic-engine/batchCostProjection.test.ts
+          node "$RUNNER_TEMP/ope-batch-cost/economic-engine/batchCostProjection.test.js"
       - name: Verify order snapshot grain and no duplicate scaling
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-grain" src/lib/economic-engine/snapshotGrain.test.ts
