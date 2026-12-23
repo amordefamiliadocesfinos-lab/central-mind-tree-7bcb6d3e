@@ -7,27 +7,28 @@ import {SHOPEE_ESCROW_GATEWAY} from '@/lib/financial/shopeeEscrowScreen';
 import {shopeeReportDay} from '@/lib/financial/shopeeIncomeReport';
 import {formatCurrency} from '@/lib/utils';
 
-type WalletEvent={transactionId:string|null;kind:string;transactionType:string;status:string;createdAt:string;orderSn:string|null;withdrawalId:string|null;amountCents:number;balanceCents:number|null};
-type Withdrawal={withdrawalId:string;status:string;createdAt:string|null;completedAt:string|null;amountCents:number|null;bankDestinationVerified:false;membershipVerified:false};
-type WalletObservation={status:'wallet_observed_readonly';channelAccountId:string;from:string;to:string;observedAt:string;transactions:WalletEvent[];withdrawals:Withdrawal[];eligibleForBankWrite:false};
-const dateParts=(v:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(v));
+export type WalletEvent={transactionId:string|null;kind:string;transactionType:string;status:string;createdAt:string;orderSn:string|null;withdrawalId:string|null;amountCents:number;balanceCents:number|null};
+export type Withdrawal={withdrawalId:string;status:string;createdAt:string|null;completedAt:string|null;amountCents:number|null;bankDestinationVerified:false;membershipVerified:false};
+export type WalletObservation={status:'wallet_observed_readonly';channelAccountId:string;from:string;to:string;observedAt:string;transactions:WalletEvent[];withdrawals:Withdrawal[];eligibleForBankWrite:false};
+export type SelectedWalletWithdrawal={code:string;created:string;completed:string;amount:string;observation:WalletObservation;withdrawal:Withdrawal};
+export const dateParts=(v:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(v));
 const timestamp=(v:string)=>new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(v));
 const goodDate=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v));
 const goodCents=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v);
 const goodId=(v:unknown)=>typeof v==='string'&&/^\d{1,40}$/.test(v);
 const labels:Record<string,string>={order_income:'Renda de pedido',order_charge:'Débito de pedido',withdrawal_created:'Saque criado',withdrawal_completed:'Conclusão do saque',withdrawal_cancelled:'Saque cancelado',
  observed_completed:'Concluído na carteira',observed_created:'Criação observada',needs_review:'Eventos incompletos / revisão',cancelled:'Cancelado'};
-export function ShopeeWalletLookup({shop,onUseWithdrawal}:{shop:string;onUseWithdrawal:(data:{code:string;created:string;completed:string;amount:string})=>void}){
+export function ShopeeWalletLookup({shop,onUseWithdrawal,onClearWithdrawal}:{shop:string;onUseWithdrawal:(data:SelectedWalletWithdrawal)=>void;onClearWithdrawal:()=>void}){
  const today=dateParts(new Date().toISOString());
  const [from,setFrom]=useState(today),[to,setTo]=useState(today),[result,setResult]=useState<WalletObservation|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
  if(import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED!=='true')return null;
- const change=(setter:(v:string)=>void,v:string)=>{setResult(null);setError('');setter(v);};
+ const change=(setter:(v:string)=>void,v:string)=>{onClearWithdrawal();setResult(null);setError('');setter(v);};
  async function query(){
   const a=shopeeReportDay(from),b=shopeeReportDay(to);
   if(!shop||!a||!b||a>b||(Date.parse(b)-Date.parse(a))/86400000>=15){setError('Selecione a loja e um período de até 15 dias.');return;}
-  request.current?.abort();const controller=new AbortController();request.current=controller;setResult(null);setError('');setBusy(true);
+  onClearWithdrawal();request.current?.abort();const controller=new AbortController();request.current=controller;setResult(null);setError('');setBusy(true);
   const timeout=setTimeout(()=>controller.abort(),18000);
   try{
    const {data,error}=await supabase.auth.getSession();if(error||!data.session?.access_token)throw Error('Sessão indisponível.');
@@ -60,7 +61,7 @@ export function ShopeeWalletLookup({shop,onUseWithdrawal}:{shop:string;onUseWith
     <strong>Saque {w.withdrawalId}</strong> · {labels[w.status]||w.status} · {w.amountCents===null?'Valor de criação não observado':formatCurrency(w.amountCents/100)}
     {w.createdAt&&<p>Criação: {timestamp(w.createdAt)}</p>}{w.completedAt&&<p>Conclusão: {timestamp(w.completedAt)}</p>}
     {w.status==='observed_completed'&&w.createdAt&&w.completedAt&&w.amountCents!==null&&w.amountCents>0&&
-     <Button type="button" variant="outline" size="sm" onClick={()=>onUseWithdrawal({code:w.withdrawalId,created:dateParts(w.createdAt!),completed:dateParts(w.completedAt!),amount:(w.amountCents!/100).toFixed(2)})}>Usar dados do saque</Button>}
+     <Button type="button" variant="outline" size="sm" onClick={()=>onUseWithdrawal({code:w.withdrawalId,created:dateParts(w.createdAt!),completed:dateParts(w.completedAt!),amount:(w.amountCents!/100).toFixed(2),observation:result,withdrawal:w})}>Usar dados do saque</Button>}
    </div>)}
    <details><summary className="cursor-pointer">Eventos da carteira ({result.transactions.length})</summary><div className="max-h-64 overflow-auto">{result.transactions.map((t,i)=><p className="border-t py-1" key={t.transactionId??i}>{timestamp(t.createdAt)} · {labels[t.kind]||t.transactionType} · {formatCurrency(t.amountCents/100)} · {t.orderSn||t.withdrawalId||'Sem referência'} · {t.status}</p>)}</div></details>
    <p className="text-xs text-muted-foreground">A conclusão do saque é um evento separado da dedução na criação. Não somar os dois. Confirme o destino no comprovante e a postagem no banco.</p>
