@@ -84,8 +84,8 @@ export function useEconomicB1(
       if (componentIds.length > 0) {
         const purchaseResult = await db.from('purchase_order_items')
           .select(`
-            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,
-            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(status,billing_status,billed_at)
+            id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,ordered_purchase_qty,
+            order:purchase_orders!purchase_order_items_purchase_order_id_fkey(id,status,billing_status,billed_at,conversion_receipts:purchase_receipts(id,status,confirmed_at,items:purchase_receipt_items(id,purchase_order_item_id,received_purchase_qty)))
           `)
           .in('product_id', componentIds);
 

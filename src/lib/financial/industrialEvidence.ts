@@ -1,4 +1,6 @@
-export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;presentation_snapshot?:{is_approximate?:boolean}|null;order:{status:string;billing_status:string;billed_at:string|null}|null};
+type AcquisitionReceipt = {id:string;status:string;confirmed_at:string|null;items?:{id:string;purchase_order_item_id:string;received_purchase_qty:number|string}[]|null};
+export type MassVariant={id:string;product_id:string;unit:string|null;is_active:boolean;attributes:Record<string,unknown>|null};
+export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;presentation_snapshot?:{is_approximate?:boolean}|null;ordered_purchase_qty?:number|string;order:{id?:string;status:string;billing_status:string;billed_at:string|null;conversion_receipts?:AcquisitionReceipt[]|null}|null};
 export function acquisitionReference(rows:Acquisition[],component:string,variant:string|null,unit:string,cutoff:string){
  const at=Date.parse(cutoff);
  if(!Number.isFinite(at))return null;
@@ -10,6 +12,44 @@ export function acquisitionReference(rows:Acquisition[],component:string,variant
  const first=eligible[0];const cost=Number(first.unit_price)/Number(first.conversion_factor);
  if(eligible.some(r=>Date.parse(r.order!.billed_at!)===Date.parse(first.order!.billed_at!)&&Number(r.unit_price)/Number(r.conversion_factor)!==cost))return null;
  return {cost,sourceId:first.id};
+}
+/**
+ * Referência consultiva de gramas, não custo do lote consumido.
+ * Usa somente a ligação física explícita de embalagem de venda/produção
+ * com a única variante de gramas do mesmo produto. Não mistura famílias.
+ * Na compra mais recente, pondera pelas quantidades efetivamente recebidas.
+ * O cadastro atual não comprova o conteúdo histórico do lote aberto.
+ */
+export function massPackReference(rows:Acquisition[],variants:MassVariant[],component:string,variant:string|null,unit:string,cutoff:string){
+ const at=Date.parse(cutoff);
+ if(!variant||unit!=='g'||!Number.isFinite(at))return null;
+ const own=variants.filter(v=>v.product_id===component&&v.is_active);
+ if(new Set(own.map(v=>v.id)).size!==own.length)return null;
+ const targets=own.filter(v=>v.unit==='g'&&v.attributes?.controle==='gramas'&&v.attributes?.uso==='producao');
+ if(targets.length!==1||targets[0].id!==variant)return null;
+ const packs=own.filter(v=>v.unit==='un'&&v.attributes?.uso==='venda_producao'&&typeof v.attributes?.conteudo_g==='number'&&Number.isFinite(v.attributes.conteudo_g)&&v.attributes.conteudo_g>0);
+ const factors=new Map(packs.map(v=>[v.id,v.attributes!.conteudo_g as number]));
+ const candidates=rows.filter(r=>r.product_id===component&&r.variant_id&&factors.has(r.variant_id)&&r.stock_unit_label==='un'&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Date.parse(r.order.billed_at)<=at);
+ if(!candidates.length)return null;
+ const latest=Math.max(...candidates.map(r=>Date.parse(r.order!.billed_at!)));
+ const selected=candidates.filter(r=>Date.parse(r.order!.billed_at!)===latest).sort((a,b)=>a.id.localeCompare(b.id));
+ if(!selected[0].order?.id||selected.some(r=>r.order?.id!==selected[0].order!.id)||new Set(selected.map(r=>r.id)).size!==selected.length)return null;
+ let grams=0,amount=0;
+ for(const r of selected){
+  const qty=Number(r.ordered_purchase_qty),price=Number(r.unit_price),factor=Number(r.conversion_factor);
+  // O fator da apresentação comprada é a quantidade de embalagens fechadas.
+  if(r.presentation_snapshot?.is_approximate!==false||![qty,price,factor].every(n=>Number.isFinite(n)&&n>0)||!Number.isInteger(factor)||!Array.isArray(r.order?.conversion_receipts))return null;
+  const receipts=r.order.conversion_receipts.filter(x=>x.status==='confirmed'&&x.confirmed_at&&Date.parse(x.confirmed_at)<=at);
+  if(new Set(receipts.map(x=>x.id)).size!==receipts.length||receipts.some(x=>!Array.isArray(x.items)))return null;
+  const items=receipts.flatMap(x=>x.items??[]).filter(i=>i.purchase_order_item_id===r.id);
+  if(new Set(items.map(i=>i.id)).size!==items.length||items.some(i=>i.received_purchase_qty==null||!Number.isFinite(Number(i.received_purchase_qty))||Number(i.received_purchase_qty)<0))return null;
+  const received=items.reduce((n,i)=>n+Number(i.received_purchase_qty),0);
+  if(received!==qty)return null;
+  grams+=received*factor*factors.get(r.variant_id!)!;
+  amount+=received*price;
+ }
+ const cost=amount/grams;
+ return Number.isFinite(cost)&&cost>0?{cost,sourceId:selected[0].id,sourceIds:selected.map(r=>r.id),orderId:selected[0].order!.id!,billedAt:new Date(latest).toISOString(),grams,amount}:null;
 }
 export function productionEvidence(fact:{quantity:number;status:string},consumptions:{id:string;quantity_consumed:number;quantity_applied:number|null;adjustment_status:string}[],processes:{id:string;total_value:number}[]){
  if(fact.status!=='confirmed'||!Number.isFinite(Number(fact.quantity))||Number(fact.quantity)<=0)return null;
@@ -46,7 +86,7 @@ export function stockCostEvidence(stock:StockEvidenceRow[],purchases:Acquisition
 
 export type ConsumptionCostLine={id:string;component_id:string;variant_id:string|null;quantity_consumed:number|string;quantity_applied:number|string|null;adjustment_status:string;unit_snapshot:string|null;component:{name:string;category:string|null;is_manufactured:boolean;is_intermediate:boolean}|null;variant:{product_id:string;variant_name:string}|null};
 // Consultive reference at the date of manufacture. Never an attribution of purchase lot, COGS or realized margin.
-export function consumptionCostEvidence(fact:{quantity:number|string;status:string;occurred_at:string},consumptions:ConsumptionCostLine[],purchases:Acquisition[]){
+export function consumptionCostEvidence(fact:{quantity:number|string;status:string;occurred_at:string},consumptions:ConsumptionCostLine[],purchases:Acquisition[],variants:MassVariant[]=[]){
  const cutoff=Date.parse(fact.occurred_at);
  if(fact.status!=='confirmed'||!Number.isFinite(Number(fact.quantity))||Number(fact.quantity)<=0||!Number.isFinite(cutoff))return null;
  if(new Set(consumptions.map(c=>c.id)).size!==consumptions.length||consumptions.some(c=>!c.id)||new Set(purchases.map(p=>p.id)).size!==purchases.length)throw Error('Fonte duplicada ou inválida.');
@@ -57,11 +97,14 @@ export function consumptionCostEvidence(fact:{quantity:number|string;status:stri
   const validIdentity=!!c.component&&(!c.variant_id||c.variant?.product_id===c.component_id)&&!!c.unit_snapshot;
   const applied=Number(c.quantity_applied),expected=Number(c.quantity_consumed);
   const validApplied=c.adjustment_status==='applied'&&c.quantity_applied!==null&&c.quantity_consumed!=null&&Number.isFinite(applied)&&Number.isFinite(expected)&&applied>0&&applied===expected;
-  const reference=validIdentity&&validApplied&&(kind==='material'||kind==='packaging')?acquisitionReference(normalized,c.component_id,c.variant_id,c.unit_snapshot!,new Date(cutoff).toISOString()):null;
+  const direct=validIdentity&&validApplied&&(kind==='material'||kind==='packaging')?acquisitionReference(normalized,c.component_id,c.variant_id,c.unit_snapshot!,new Date(cutoff).toISOString()):null;
+  const converted=validIdentity&&validApplied&&kind==='material'?massPackReference(normalized,variants,c.component_id,c.variant_id,c.unit_snapshot!,new Date(cutoff).toISOString()):null;
+  const massReference=converted&&(!direct||Date.parse(converted.billedAt)>Date.parse(normalized.find(p=>p.id===direct.sourceId)?.order?.billed_at??''))?converted:null;
+  const reference=massReference??direct;
   const rawEstimate=reference?applied*reference.cost:null;
   const estimate=rawEstimate!==null&&Number.isFinite(rawEstimate)?rawEstimate:null;
   const reason=!validIdentity?'identity':!validApplied?'pending_or_inconsistent':kind==='intermediate'?'internal_cost_pending':kind==='other'?'classification_pending':estimate===null?'purchase_reference_missing':null;
-  return {...c,kind,validApplied,reference,estimate,reason};
+  return {...c,kind,validApplied,reference,massReference,estimate,reason};
  });
  const summarize=(kind:'material'|'packaging')=>{
   const group=lines.filter(l=>l.kind===kind),known=group.filter(l=>l.estimate!==null);

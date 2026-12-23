@@ -1,4 +1,4 @@
-import { acquisitionReference, type Acquisition } from '../financial/industrialEvidence';
+import { acquisitionReference, massPackReference, type Acquisition } from '../financial/industrialEvidence';
 import { buildB1Components, resolveB1Cost, type B1BomLine, type B1LossMode, type B1Process } from './b1';
 import { composeEconomicResult } from './composer';
 import { catalogCostCandidates } from './costReference';
@@ -43,7 +43,9 @@ export function resolveB1Evidence(input: {
     const useConversion = candidate.state === 'converted' && (!direct || billedAt(candidate.sourceId) > billedAt(direct.sourceId));
     const conversion: PackConversion = candidate.state === 'converted' && !useConversion ? { state: 'not_applicable' } : candidate;
     conversions.set(line.id, conversion);
-    const reference = conversion.state === 'converted' ? { cost: conversion.cost, sourceId: conversion.sourceId } : direct;
+    const mass = unit && input.packCatalog ? massPackReference(input.purchases,input.packCatalog.variants,line.component_id,line.variant_id,unit,input.cutoff) : null;
+    const useMass = mass && (!direct || Date.parse(mass.billedAt) > billedAt(direct.sourceId)) && conversion.state!=='converted';
+    const reference = useMass ? mass : conversion.state === 'converted' ? { cost: conversion.cost, sourceId: conversion.sourceId } : direct;
     return {
       id: line.id, componentId: line.component_id, componentVariantId: line.variant_id,
       componentName: line.component?.name ?? 'Componente',
@@ -51,7 +53,7 @@ export function resolveB1Evidence(input: {
       category: line.component?.category ?? null, unit, qtyPerUnit: Number(line.qty_per_unit) || 0,
       latestPurchase: reference ? { source: 'latest_purchase', unitCost: reference.cost, sourceId: reference.sourceId,
         occurredAt: input.purchases.find(p => p.id === reference.sourceId)?.order?.billed_at ?? null } : null,
-      purchaseNote: conversion.state === 'converted'
+      purchaseNote: useMass ? 'Referência ponderada da compra recebida: R$ '+mass.amount+' / '+mass.grams+' g (itens '+mass.sourceIds.join(', ')+'). Conteúdo nominal das embalagens pelo cadastro atual; não atribui custo ao lote consumido.' : conversion.state === 'converted'
         ? 'Estimativa de custo padrão: compra de caixa lacrada (variante ' + conversion.packVariantId + ') convertida pela apresentação padrão ' + conversion.unitPresentationId + ' (1 caixa = ' + conversion.unitsPerPack + ' ' + unit + '). Não converte estoque nem consumo real.'
         : null,
       ...catalogCostCandidates({productId:line.component_id,variantId:line.variant_id,unit,
