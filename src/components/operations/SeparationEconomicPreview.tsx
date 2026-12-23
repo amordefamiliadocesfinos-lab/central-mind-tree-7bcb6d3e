@@ -5,6 +5,7 @@ import type { OrderSeparation } from '@/hooks/useOrderSeparation';
 import { useEconomicB2B3 } from '@/hooks/useEconomicB2B3';
 import { separationEconomicScope, separationEconomicKitId, type EconomicKitPresentation } from '@/lib/economic-engine/separationScope';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
+import {singleShopeeOfferKey,resolveShopeeOfferPresentation,type CanonicalPresentation} from '@/lib/economic-engine/channelOfferPresentation';
 import { Input } from '@/components/ui/input';
 import { formatCurrency } from '@/lib/utils';
 import { OrderChannelEconomicPreview } from './OrderChannelEconomicPreview';
@@ -61,7 +62,47 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
 }
 function EconomicScopePreview({order}:{order:Order}) {
   const items = order.items ?? [];
-  const kitId = separationEconomicKitId(items);
+  const offerKey = order.channel === 'shopee' && items.every(item=>!item.commercial_presentation_id)
+    ? singleShopeeOfferKey(items) : null;
+  const mappingId = offerKey?.mappingId ?? null;
+  const [derived,setDerived] = useState<{
+    orderId:string; result:ReturnType<typeof resolveShopeeOfferPresentation>
+  }|null>(null);
+  // Consultation only: derives the presentation from the official mapping
+  // and commercial catalog. No SQL writes and no D11 intake payload changes.
+  useEffect(()=>{
+    let active=true;
+    setDerived(null);
+    if(!mappingId)return()=>{active=false;};
+    void (async()=>{
+      try{
+        const mappingRead=await supabase.from('marketplace_product_mappings')
+          .select('id,marketplace,marketplace_account,channel_account_id,product_id,variant_id,physical_multiplier')
+          .eq('id',mappingId).eq('marketplace','shopee').maybeSingle();
+        if(mappingRead.error || !mappingRead.data)return;
+        // Account-scope is part of the canonical channel identity, not an
+        // optional label inferred from the physical quantity.
+        if (mappingRead.data.channel_account_id
+          ? mappingRead.data.channel_account_id !== order.channel_account_id
+          : mappingRead.data.marketplace_account !== order.marketplace_account) return;
+        const [components,presentations]=await Promise.all([
+          supabase.from('marketplace_product_mapping_items')
+            .select('product_id,variant_id,physical_multiplier,position').eq('mapping_id',mappingId),
+          supabase.from('commercial_presentations')
+            .select('id,product_id,variant_id,name,commercial_unit_label,conversion_factor,is_active,composition_mode,components:commercial_presentation_components(product_id,variant_id,quantity)')
+            .eq('product_id',items[0].product_id).eq('is_active',true),
+        ]);
+        if(!active||components.error||presentations.error)return;
+        const mapping={...mappingRead.data,components:components.data??[]};
+        const catalog=(presentations.data??[]).map(p=>({...p,components:p.components??[]})) as unknown as CanonicalPresentation[];
+        setDerived({orderId:order.id,result:resolveShopeeOfferPresentation(items,mapping,catalog)});
+      }catch{/* External mapping read may be unavailable; preserve pending, never infer. */}
+    })();
+    return()=>{active=false;};
+  },[order.id,mappingId,items]);
+  const evidence=derived?.orderId===order.id ? derived.result : null;
+  const scopedItems=evidence?.status==='matched' ? evidence.items : items;
+  const kitId = separationEconomicKitId(scopedItems);
   const [lookup,setLookup] = useState<{id:string; kit:EconomicKitPresentation|null; failed:boolean} | null>(null);
   const [retry,setRetry] = useState(0);
   useEffect(() => {
@@ -82,8 +123,16 @@ function EconomicScopePreview({order}:{order:Order}) {
   },[kitId,retry]);
   if (kitId && lookup?.id !== kitId) return <p role="status" className="text-sm text-muted-foreground">Conferindo a composição do kit…</p>;
   if (kitId && lookup?.failed) return <p role="alert" className="text-sm text-destructive">Não foi possível conferir a composição do kit. <button type="button" className="underline" onClick={() => { setLookup(null); setRetry(n=>n+1); }}>Tentar novamente</button></p>;
-  const scope = separationEconomicScope(items,kitId ? lookup?.kit : null);
-  return scope.ready === true ? <Scenario key={JSON.stringify(scope)} scope={scope} order={order}/> : <p className="text-sm text-muted-foreground">{scope.reason}</p>;
+  const scope = separationEconomicScope(scopedItems,kitId ? lookup?.kit : null);
+  return <div className="space-y-1">
+    {evidence?.status==='matched'&&<p className="text-xs text-muted-foreground">
+      Apresentação reconhecida por mapping Shopee e catálogo: {evidence.presentation.name}.
+      Consulta econômica, sem modificar o pedido.
+    </p>}
+    {scope.ready === true
+      ? <Scenario key={JSON.stringify(scope)} scope={scope} order={order}/>
+      : <p className="text-sm text-muted-foreground">{scope.reason}</p>}
+  </div>;
 }
 
 export function SeparationEconomicPreview({order,separation}:{order:Order;separation:OrderSeparation|undefined}) {
