@@ -7,7 +7,7 @@ import {SHOPEE_ESCROW_GATEWAY} from '@/lib/financial/shopeeEscrowScreen';
 import {shopeeReportDay} from '@/lib/financial/shopeeIncomeReport';
 import {formatCurrency} from '@/lib/utils';
 
-export type WalletEvent={transactionId:string|null;kind:string;transactionType:string;status:string;createdAt:string;orderSn:string|null;withdrawalId:string|null;amountCents:number;balanceCents:number|null};
+export type WalletEvent={transactionId:string|null;kind:string;transactionType:string;status:string;createdAt:string;orderSn:string|null;withdrawalId:string|null;amountCents:number;balanceCents:number|null;walletType?:string|null};
 export type Withdrawal={withdrawalId:string;status:string;createdAt:string|null;completedAt:string|null;amountCents:number|null;bankDestinationVerified:false;membershipVerified:false};
 export type WalletObservation={status:'wallet_observed_readonly';channelAccountId:string;from:string;to:string;observedAt:string;transactions:WalletEvent[];withdrawals:Withdrawal[];eligibleForBankWrite:false};
 export type SelectedWalletWithdrawal={code:string;created:string;completed:string;amount:string;observation:WalletObservation;withdrawal:Withdrawal};
