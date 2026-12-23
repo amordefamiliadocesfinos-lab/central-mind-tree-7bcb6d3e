@@ -77,9 +77,14 @@ function EconomicScopePreview({order}:{order:Order}) {
     void (async()=>{
       try{
         const mappingRead=await supabase.from('marketplace_product_mappings')
-          .select('id,marketplace,product_id,variant_id,physical_multiplier')
+          .select('id,marketplace,marketplace_account,channel_account_id,product_id,variant_id,physical_multiplier')
           .eq('id',mappingId).eq('marketplace','shopee').maybeSingle();
         if(mappingRead.error || !mappingRead.data)return;
+        // Account-scope is part of the canonical channel identity, not an
+        // optional label inferred from the physical quantity.
+        if (mappingRead.data.channel_account_id
+          ? mappingRead.data.channel_account_id !== order.channel_account_id
+          : mappingRead.data.marketplace_account !== order.marketplace_account) return;
         const [components,presentations]=await Promise.all([
           supabase.from('marketplace_product_mapping_items')
             .select('product_id,variant_id,physical_multiplier,position').eq('mapping_id',mappingId),
