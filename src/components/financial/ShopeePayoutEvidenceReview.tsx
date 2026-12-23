@@ -9,6 +9,7 @@ import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {moneyCents} from '@/lib/financial/manualMoney';
 import {parseShopeeIncomeRows,shopeeIncomeForDay,shopeeReportDay,type ShopeeIncomeReport} from '@/lib/financial/shopeeIncomeReport';
 import {formatCurrency} from '@/lib/utils';
+import {ShopeeWalletLookup} from './ShopeeWalletLookup';
 import {reviewShopeePayoutBankCandidates,reviewShopeeWalletPayoutComposition} from '../../../services/integration-hub/src/shopee-financial-evidence-bridge.mjs';
 
 type Movement={id:string;account_id:string;value:string;movement_date:string;import_hash:string|null;
@@ -63,7 +64,7 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
    }
    const payout={channelAccountId:shop,payoutId:code.trim(),officialSource:'operator_checked_maree_withdrawal',financialAccountId:account,netAmountCents:cents,withdrawalStatus:'completed',withdrawalCreatedOn:start,withdrawalCompletedOn:end};
    const bank=reviewShopeePayoutBankCandidates({payout,expectedChannelAccountId:shop,movements:movements.map(m=>({
-    id:m.id,accountId:m.account_id,amountCents:moneyCents(m.value),movementDate:m.movement_date,entryType:m.entry?.type,entryLifecycleStatus:m.entry?.lifecycle_status,importSource:m.import_source,importHash:m.import_hash,importExternalId:m.import_external_id,importedAt:m.imported_at
+    id:m.id,accountId:m.account_id,amountCents:moneyCents(m.value),movementDate:m.movement_date,entryType:m.entry?.type,entryLifecycleStatus:m.entry?.lifecycle_status,entryChannelAccountId:m.entry?.channel_account_id,importSource:m.import_source,importHash:m.import_hash,importExternalId:m.import_external_id,importedAt:m.imported_at
    }))});
    const wallet=reviewShopeeWalletPayoutComposition({payout,expectedChannelAccountId:shop,walletEvidence:{
     channelAccountId:shop,officialSource:'operator_checked_maree_wallet',day:start,completeDay:walletConfirmed,
@@ -80,6 +81,7 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
  return <details className="rounded border p-3 space-y-3"><summary className="cursor-pointer font-semibold">Conferir saque oficial Shopee</summary>
  <p className="text-sm text-muted-foreground">Cruze um relatório de renda, o detalhe do saque concluído na carteira Maree e os créditos que já existem na conta do Painel. Não cria lançamento, baixa nem repasse. O arquivo é lido somente neste navegador.</p>
  {(!shop||!account)&&<p className="text-sm">Selecione a loja e a conta bancária acima para começar.</p>}
+ <ShopeeWalletLookup shop={shop} onUseWithdrawal={v=>{invalidate();setVerified(false);setWalletConfirmed(false);setCode(v.code);setCreated(v.created);setCompleted(v.completed);setAmount(v.amount);setPosting('');}}/>
  <div className="space-y-2">
  <Label htmlFor="shopee-income-file">Excel de rendimentos lançados (Summary / Renda)</Label>
  <Input id="shopee-income-file" type="file" accept=".xlsx" disabled={loading||!shop||!account} onChange={e=>void loadFile(e.target.files?.[0])}/>
@@ -99,9 +101,9 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
  {result&&<div className="rounded border p-3 space-y-2 text-sm" role="status">
  <p><strong>Renda liberada na data:</strong> {formatCurrency(result.totalCents/100)} · {result.orders.length} pedidos.</p>
  <p><strong>Carteira:</strong> {result.wallet.status==='candidate_requires_membership_review'?'Composição compatível, sujeita à revisão do vínculo.':'Composição ainda não demonstrada; confira saldo, ajustes e saques adicionais.'}</p>
- <p><strong>Banco:</strong> {bankLabel(result.bank.status)}.</p>
+ <p><strong>Banco:</strong> {bankLabel(result.bank.status)}. {result.movements.some(m=>m.entry?.channel_account_id&&m.entry.channel_account_id!==shop)&&'Créditos de outra loja foram excluídos dos candidatos.'}</p>
  {result.bank.bankPostingOn&&<p>Postagem: {result.bank.bankPostingOn} · {result.bank.bankDateRelation==='within_withdrawal_window'?'dentro do intervalo criação/conclusão':'fora do intervalo; conferir comprovante'}.</p>}
- {result.movements.map(m=><p className="border-t pt-1" key={m.id}>{m.movement_date} · {formatCurrency(Number(m.value))} · {m.entry?.description||'Origem não identificada'}{m.entry?.channel_account_id&&m.entry.channel_account_id!==shop?' · outra loja vinculada: não atribuir':''}</p>)}
+ {result.movements.map(m=><p className="border-t pt-1" key={m.id}>{m.movement_date} · {formatCurrency(Number(m.value))} · {m.entry?.description||'Origem não identificada'}{m.entry?.channel_account_id&&m.entry.channel_account_id!==shop?' · outra loja vinculada: excluído dos candidatos':''}</p>)}
  <p><strong>Pedidos encontrados no Painel:</strong> {new Set(result.known).size} de {result.orders.length}.</p>
  <div className="max-h-48 overflow-y-auto">{result.orders.map(o=><p key={o.orderSn}>{o.orderSn} · {formatCurrency(o.amountCents/100)} · {receivableOrderNumbers.includes(o.orderSn)?'recebível em aberto':result.known.includes(o.orderSn)?'sem recebível em aberto nesta seleção':'pedido não localizado'}</p>)}</div>
  <p className="text-xs text-muted-foreground">Não há rateio, baixa ou conciliação automática. Coincidência não prova vínculo por referência. Pedidos históricos não são recriados.</p>

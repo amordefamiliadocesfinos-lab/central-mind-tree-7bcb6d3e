@@ -79,3 +79,14 @@ test('bank posting can precede withdrawal completion; unrelated dates require re
  assert.equal(review({...movement,movementDate:'2026-02-30'}).status,'unverified_candidate');
  assert.equal(reviewShopeePayoutBankCandidate({payout:{...payout,withdrawalStatus:'pending'},movement,expectedChannelAccountId:account}).status,'unverified_candidate');
 });
+
+test('exclude imported credits explicitly assigned to another shop; retain unassigned credits for review',()=>{
+ const other={...movement,id:'other-shop-move',importHash:'c'.repeat(64),entryChannelAccountId:'other-shop'};
+ const same={...movement,entryChannelAccountId:account};
+ const run=movements=>reviewShopeePayoutBankCandidates({payout,movements,expectedChannelAccountId:account});
+ assert.equal(run([other]).status,'unverified_candidate');
+ assert.equal(run([other,same]).movementId,same.id);
+ assert.equal(run([other,{...same,entryChannelAccountId:null}]).movementId,same.id);
+ assert.equal(run([other,same,{...movement,id:'unassigned',importHash:'d'.repeat(64),entryChannelAccountId:null}]).status,'ambiguous_candidates');
+ assert.equal(run([same]).eligibleForBankWrite,false);
+});

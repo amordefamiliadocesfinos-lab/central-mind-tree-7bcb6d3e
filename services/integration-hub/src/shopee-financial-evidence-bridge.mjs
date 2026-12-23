@@ -87,6 +87,8 @@ export function reviewShopeePayoutBankCandidate({ payout, movement, expectedChan
       payout.channelAccountId !== expectedChannelAccountId ||
       !nonempty(payout.financialAccountId) || !validDay(movement.movementDate) ||
       payout.financialAccountId !== movement.accountId || !nonempty(movement.id) ||
+      // An imported credit may be unassigned, but one assigned to another shop cannot be a candidate.
+      (movement.entryChannelAccountId != null && movement.entryChannelAccountId !== expectedChannelAccountId) ||
       movement.entryType !== 'receber' || movement.entryLifecycleStatus !== 'active' ||
       movement.importSource !== 'extrato_arquivo' || !validHash(movement.importHash) ||
       !nonempty(movement.importedAt) || !Number.isFinite(Date.parse(movement.importedAt)) ||

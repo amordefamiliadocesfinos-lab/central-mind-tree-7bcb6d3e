@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createShopeeFinanceOrderEvidenceRoute } from '../src/shopee-finance-order-evidence-route.mjs';
+import { createShopeeFinanceOrderEvidenceRoute, SHOPEE_FINANCE_WALLET_PATH } from '../src/shopee-finance-order-evidence-route.mjs';
 const origin = 'https://finance.example';
 const account = '00000000-0000-4000-8000-000000000002';
 const id = '00000000-0000-4000-8000-000000000001';
@@ -37,6 +37,11 @@ const fixture = ({role='Administrador', orderRows=[order], external=null, scoped
       return {ok:true,payload:{shop_id:scopedShop,partner_id:31,access_token_expires_at: expired?observedAt:'2026-12-19T21:00:00Z',access_token_ciphertext:'fixture-cipher'}};
     },
     decryptToken:async ()=>{calls.push('decrypt');return 'private-token';},
+    readWallet:async params=>{
+      calls.push('wallet-get');
+      assert.equal(params.channelAccountId,account);
+      return {status:'wallet_observed_readonly',channelAccountId:account,shopId:returnedShop,from:params.from,to:params.to,transactions:[],withdrawals:[],eligibleForBankWrite:false};
+    },
     readEscrow:async params=>{
       calls.push('shopee-get');
       assert.equal(params.orderSn,order.order_number);
@@ -83,4 +88,17 @@ test('Finance response is minimal and repeat reads do not touch any writer',asyn
   assert.deepEqual(JSON.parse(first.body),{status:'escrow_observed_not_settled',orderId:id,observedAt,commercialGrossCents:2250,platformEscrowCents:2000});
   assert.deepEqual(calls,['/rest/v1/rpc/current_app_user_role','/rest/v1/orders','/rest/v1/channel_accounts','oauth-read','decrypt','shopee-get',
     '/rest/v1/rpc/current_app_user_role','/rest/v1/orders','/rest/v1/channel_accounts','oauth-read','decrypt','shopee-get']);
+});
+
+test('wallet route uses same verified role and scoped account, independent default-off gate and bounded dates',async()=>{
+ const walletRequest={path:SHOPEE_FINANCE_WALLET_PATH,method:'GET',headers:request.headers,query:{channel_account_id:account,date_from:'2026-12-11',date_to:'2026-12-12'}};
+ const off=fixture();assert.equal((await off.route(walletRequest)).status,404);assert.deepEqual(off.calls,[]);
+ const settings={SHOPEE_FINANCE_WALLET_ENABLED:'true'};
+ const staff=fixture({settings,role:'VENDA'});assert.equal((await staff.route(walletRequest)).status,403);assert.deepEqual(staff.calls,['/rest/v1/rpc/current_app_user_role']);
+ const live=fixture({settings});
+ assert.equal((await live.route({...walletRequest,query:{...walletRequest.query,date_from:'2026-11-01'}})).status,400);assert.deepEqual(live.calls,[]);
+ const result=await live.route(walletRequest);assert.equal(result.status,200);assert.equal(JSON.parse(result.body).status,'wallet_observed_readonly');
+ assert.deepEqual(live.calls,['/rest/v1/rpc/current_app_user_role','/rest/v1/channel_accounts','oauth-read','decrypt','wallet-get']);
+ const notPilot=fixture({settings:{...settings,SHOPEE_FINANCE_EVIDENCE_ACCOUNTS:''}});
+ assert.equal(JSON.parse((await notPilot.route(walletRequest)).body).status,'unavailable');assert.deepEqual(notPilot.calls,['/rest/v1/rpc/current_app_user_role']);
 });

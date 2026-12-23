@@ -101,3 +101,42 @@ paths:
           description: Browser preflight for the permitted Painel origin.
         '403':
           description: Origin not allowed.
+  /finance/shopee/wallet:
+    get:
+      operationId: shopeeFinanceWalletRead
+      summary: Read a bounded local-shop wallet history; user role and shop scope verified by private Hub.
+      produces:
+        - application/json
+      parameters:
+        - name: channel_account_id
+          in: query
+          type: string
+          required: true
+        - name: date_from
+          in: query
+          type: string
+          required: true
+        - name: date_to
+          in: query
+          type: string
+          required: true
+      responses:
+        '200':
+          description: Observed wallet events or explicitly unavailable.
+        '400':
+          description: Invalid scope or date range.
+        '401':
+          description: Authentication required.
+        '403':
+          description: End-user permission denied.
+        '404':
+          description: Disabled route.
+        '503':
+          description: Lookup unavailable.
+    options:
+      operationId: shopeeFinanceWalletPreflight
+      responses:
+        '204':
+          description: Browser preflight for the permitted Painel origin.
+        '403':
+          description: Origin not allowed.
