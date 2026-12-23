@@ -25,7 +25,7 @@ export async function loadCanonicalSupplyAlternatives(groupId: string): Promise<
   if (!productIds.length) return [];
   const variantIds = [...new Set((links.data ?? []).map((link: {variant_id: string | null}) => link.variant_id).filter(Boolean))] as string[];
   const [products, variants] = await Promise.all([
-    db.from('products').select('id,name,unit,is_active,deleted_at').in('id', productIds),
+    db.from('products').select('id,name,unit,is_active,deleted_at,variation_mode').in('id', productIds),
     variantIds.length
       ? db.from('product_variants').select('id,product_id,variant_name,unit,is_active').in('id', variantIds)
       : Promise.resolve({ data: [], error: null }),

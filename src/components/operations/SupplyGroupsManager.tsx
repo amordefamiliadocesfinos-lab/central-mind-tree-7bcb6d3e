@@ -22,12 +22,13 @@ export function SupplyGroupsManager() {
   const [productId, setProductId] = useState('');
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('g');
+  const [rename, setRename] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const refresh = useCallback(async () => {
     const [g, p, l, v] = await Promise.all([
       db.from('supply_groups').select('id,name,comparison_unit,is_active').order('name'),
-      db.from('products').select('id,name,unit,is_active,deleted_at').eq('is_active', true).is('deleted_at', null).order('name'),
+      db.from('products').select('id,name,unit,category,is_active,deleted_at,variation_mode').eq('is_active', true).is('deleted_at', null).order('name'),
       db.from('supply_group_product_links').select('id,supply_group_id,product_id,variant_id,is_active'),
       db.from('product_variants').select('id,product_id,variant_name,unit,is_active').eq('is_active', true),
     ]);
@@ -81,7 +82,7 @@ export function SupplyGroupsManager() {
   });
   return <Card><CardContent className="space-y-4 pt-5">
     <div><h3 className="font-semibold">Grupos canônicos de matérias-primas</h3>
-      <p className="text-xs text-muted-foreground">Grupo funcional é diferente da família comercial. Somente produtos vinculados e compatíveis serão alternativas de consumo.</p></div>
+      <p className="text-xs text-muted-foreground">Cada grupo funcional reúne identidades físicas realmente equivalentes (ex.: marcas de leite condensado). As linhas de receita herdam automaticamente um grupo elegível único. Famílias comerciais, categorias e nomes não autorizam substituições.</p></div>
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_100px_auto]">
       <Input aria-label="Nome do grupo" placeholder="Ex.: Recheios de doce de leite" value={name} onChange={e => setName(e.target.value)} />
       <Input aria-label="Unidade do grupo" placeholder="Unidade" value={unit} onChange={e => setUnit(e.target.value)} />
@@ -89,21 +90,26 @@ export function SupplyGroupsManager() {
     </div>
     <div className="space-y-2">{groups.map(g => <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2">
       <span className="text-sm">{g.name} · {g.comparison_unit} {g.is_active ? '' : '(inativo)'}</span>
-      <div className="flex gap-2"><Button type="button" size="sm" variant="outline" onClick={() => setSelected(g.id)}>Gerenciar</Button>
+      <div className="flex gap-2"><Button type="button" size="sm" variant="outline" onClick={() => {setSelected(g.id);setRename(g.name);}}>Gerenciar</Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => toggleGroup(g)}>{g.is_active ? 'Desativar' : 'Reativar'}</Button></div>
     </div>)}</div>
     {group && <section className="space-y-3 rounded border p-3">
       <h4 className="font-medium">Produtos do grupo: {group.name}</h4>
+      <div className="flex gap-2"><Input aria-label="Editar nome do grupo funcional" value={rename} onChange={e=>setRename(e.target.value)} />
+        <Button type="button" variant="outline" disabled={busy || !rename.trim() || rename.trim()===group.name} onClick={()=>act(async()=>{
+          const label=rename.trim(); if(groups.some(g=>g.id!==group.id&&g.name.toLocaleLowerCase('pt-BR')===label.toLocaleLowerCase('pt-BR')))throw Error('Grupo com esse nome já cadastrado.');
+          const {error}=await db.from('supply_groups').update({name:label}).eq('id',group.id);if(error)throw Error(error.message);
+        })}>Renomear</Button></div>
       <div className="flex flex-wrap gap-2">
         <select aria-label="Produto para vincular" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={productId} onChange={e => { setProductId(e.target.value); setVariantId(''); }}>
           <option value="">Escolha um produto cadastrado</option>
-          {products.filter(p => p.unit === group.comparison_unit || variants.some(v => v.product_id === p.id && v.unit === group.comparison_unit)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {products.filter(p => p.unit === group.comparison_unit || variants.some(v => v.product_id === p.id && (v.unit ?? products.find(p=>p.id===v.product_id)?.unit) === group.comparison_unit)).map(p => <option key={p.id} value={p.id}>{p.name} · {p.category ?? 'Sem categoria'}</option>)}
         </select>
         {productId && variants.some(v => v.product_id === productId) && <select
           aria-label="Variante da matéria-prima" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm"
           value={variantId} onChange={e => setVariantId(e.target.value)}>
           <option value="">Produto sem variante</option>
-          {variants.filter(v => v.product_id === productId && v.unit === group.comparison_unit).map(v =>
+          {variants.filter(v => v.product_id === productId && (v.unit ?? products.find(p=>p.id===v.product_id)?.unit) === group.comparison_unit).map(v =>
             <option key={v.id} value={v.id}>{v.variant_name}</option>)}
         </select>}
         <Button type="button" disabled={busy || !group.is_active || !productId} onClick={addLink}>Vincular produto</Button>

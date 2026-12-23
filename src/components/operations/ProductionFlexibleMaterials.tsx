@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { loadCanonicalSupplyAlternatives } from '@/lib/operations/canonicalSupplyRepository';
 
 const db = supabase as any;
 export type SelectedMaterial = { bom_component_id: string | null; product_id: string; variant_id: string | null; quantity: number };
@@ -25,13 +26,12 @@ export function ProductionFlexibleMaterials({
     setEnabled(false); setSelected([]); setLines([]); setStandardNames({}); onChange(null);
     void (async () => {
       const bomQuery = db.from('product_components').select('id,component_id,variant_id,qty_per_unit').eq('product_id', productId);
-      const [bom, links] = await Promise.all([
-        variantId ? bomQuery.eq('product_variant_id', variantId) : bomQuery.is('product_variant_id', null),
-        db.from('bom_supply_group_links').select('bom_component_id,supply_group_id'),
-      ]);
+      const bom = await (variantId ? bomQuery.eq('product_variant_id', variantId) : bomQuery.is('product_variant_id', null));
+      const ids = (bom.data ?? []).map((row: {id: string}) => row.id);
+      const links = ids.length ? await db.from('effective_bom_supply_groups').select('bom_component_id,effective_group_id').in('bom_component_id', ids) : {data: [],error: null};
       if (bom.error || links.error) throw Error(bom.error?.message || links.error?.message);
       const rows: BomLine[] = (bom.data ?? []).map((x: any) => ({
-        ...x, group_id: links.data?.find((l: any) => l.bom_component_id === x.id)?.supply_group_id ?? null,
+        ...x, group_id: links.data?.find((l: any) => l.bom_component_id === x.id)?.effective_group_id ?? null,
         unit: '',
       }));
       // Nome canônico da matéria-prima padrão: nunca exibir UUID como rótulo operacional.
@@ -63,25 +63,8 @@ export function ProductionFlexibleMaterials({
       const groups = [...new Set(rows.map(x => x.group_id).filter(Boolean))] as string[];
       const next: Record<string, Option[]> = {};
       for (const id of groups) {
-        const { data: groupLinks, error: groupError } = await db.from('supply_group_product_links')
-          .select('product_id,variant_id').eq('supply_group_id', id).eq('is_active', true);
-        if (groupError) throw Error(groupError.message);
-        const ids: string[] = [...new Set<string>((groupLinks ?? []).map((x: any) => String(x.product_id)))];
-        if (!ids.length) continue;
-        const { data: products, error: productsError } = await db.from('products')
-          .select('id,name,unit,is_active').in('id', ids);
-        if (productsError) throw Error(productsError.message);
-        const variantIds: string[] = (groupLinks ?? []).filter((x: any) => x.variant_id).map((x: any) => String(x.variant_id));
-        const variants = variantIds.length
-          ? await db.from('product_variants').select('id,product_id,variant_name,unit,is_active').in('id', variantIds)
-          : { data: [], error: null };
-        if (variants.error) throw Error(variants.error.message);
-        next[id] = (groupLinks ?? []).flatMap((link: any) => {
-          const product = products?.find((item: any) => item.id === link.product_id && item.is_active);
-          const variant = link.variant_id ? variants.data?.find((item: any) => item.id === link.variant_id && item.product_id === product?.id && item.is_active) : null;
-          if (!product || (link.variant_id && !variant)) return [];
-          return [{ product_id: product.id, variant_id: variant?.id ?? null, name: product.name + (variant ? ' · ' + variant.variant_name : ''), unit: variant?.unit ?? product.unit }];
-        });
+        const alternatives = await loadCanonicalSupplyAlternatives(id);
+        next[id] = alternatives.map(a => ({product_id:a.productId,variant_id:a.variantId,name:a.name,unit:a.unit}));
       }
       const allOptions: Option[] = (catalogProducts.data ?? []).flatMap((p: any) => {
         const productVariants = (catalogVariants.data ?? []).filter((v: any) => v.product_id === p.id);

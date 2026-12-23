@@ -12,7 +12,7 @@ export type SupplyGroupLink = {
 };
 export type SupplyProduct = {
   id: string; name: string; unit: string | null; is_active: boolean;
-  deleted_at?: string | null; category?: string | null; is_purchased?: boolean;
+  deleted_at?: string | null; category?: string | null; is_purchased?: boolean; variation_mode?: string;
 };
 export type SupplyVariant = {
   id: string; product_id: string; variant_name: string; unit: string | null; is_active: boolean;
@@ -37,7 +37,8 @@ export function canonicalSupplyAlternatives(catalog: SupplyCatalog, groupId: str
     if (!product?.is_active || product.deleted_at) continue;
     const variant = link.variant_id ? variants.get(link.variant_id) : null;
     if (link.variant_id && (!variant || !variant.is_active || variant.product_id !== product.id)) continue;
-    const unit = variant ? variant.unit : product.unit;
+    if (product.variation_mode && product.variation_mode !== (variant ? 'variacoes_fisicas' : 'sem_variacao')) continue;
+    const unit = variant?.unit ?? product.unit;
     if (unit !== group.comparison_unit) continue;
     const identity = JSON.stringify([product.id, variant?.id ?? null]);
     if (seen.has(identity)) continue;
@@ -58,6 +59,7 @@ export function validateSupplyGroupLink(input: {
   if (!group.is_active) return 'Grupo inativo';
   if (!product.is_active || product.deleted_at) return 'Produto inativo ou excluído';
   if (variant && (!variant.is_active || variant.product_id !== product.id)) return 'Variante incompatível';
-  if ((variant ? variant.unit : product.unit) !== group.comparison_unit) return 'Unidade incompatível com o grupo';
+  if (product.variation_mode && product.variation_mode !== (variant ? 'variacoes_fisicas' : 'sem_variacao')) return 'Selecione a identidade física correta';
+  if ((variant?.unit ?? product.unit) !== group.comparison_unit) return 'Unidade incompatível com o grupo';
   return null;
 }
