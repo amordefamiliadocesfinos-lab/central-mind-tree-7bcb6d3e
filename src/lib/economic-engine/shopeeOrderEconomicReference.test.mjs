@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {commercialOffersForOrder,parseImportedCommercialItem} from './shopeeOrderCommercialEvidence.ts';
+import {orderEconomicReference} from './shopeeOrderEconomicReference.ts';
+const map='11111111-1111-4111-8111-111111111111',shop='shop-a';
+const note=(pos,price)=>'Shopee Open Platform | external_item_key=synthetic | item_id=123456 | model_id=1234567 | mapping_id='+map+' | composition_position='+pos+' | commercial_quantity=1 | physical_multiplier=3 | external_commercial_unit_price='+price;
+const a={id:'line-a',order_id:'order-a',product_id:'p1',variant_id:null,quantity:3,unit_price:'6.7366666667',notes:note(0,20.21)};
+const b={id:'line-b',order_id:'order-a',product_id:'p2',variant_id:null,quantity:3,unit_price:0,notes:note(1,0)};
+const order={id:'order-a',order_date:'2026-12-22',channel:'shopee',channel_account_id:shop,total_value:20.21,deleted_at:null};
+const product=id=>({id,name:id,is_manufactured:false,variation_mode:'sem_variacao',unit:'un',cost:null,is_active:true,deleted_at:null});
+const purchase=(id,price)=>({id:'purchase:'+id,product_id:id,variant_id:null,unit_price:price,conversion_factor:1,stock_unit_label:'un',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-12-01T12:00:00Z'}});
+const expired={id:'r',engineVersion:'2',ruleVersion:'v1',channelAccountId:shop,offerMappingId:null,effectiveFrom:'2026-07-02',effectiveTo:'2026-10-02',parameters:{commissionPct:15,transactionPct:3,servicePct:0,tsiBands:[{minInclusive:0,maxExclusive:null,amount:2,label:'base'}],walls:[]},sourceSummary:null,evidence:[]};
+const sources={products:[product('p1'),product('p2')],variants:[],bom:[],processes:[],purchases:[purchase('p1',1),purchase('p2',2)],packCatalog:null,rules:[expired],cutoff:'2026-12-23T20:00:00Z'};
+assert.equal(parseImportedCommercialItem(a)?.q,1);assert.equal(parseImportedCommercialItem(b)?.price,0);assert.equal(parseImportedCommercialItem({...a,quantity:4}),null);
+const offer=commercialOffersForOrder([a,b]);assert.equal(offer.externalTotal,20.21);assert.equal(offer.offers.length,1);assert.equal(offer.offers[0].physicalVolume,6);
+const r=orderEconomicReference(order,[a,b],sources);assert.equal(r.b1Known,9);assert.equal(r.knownLines,2);assert.equal(r.knownBalance,11.21);assert.equal(r.b5Base,null);assert.match(r.tariffReason,/fora da vigência/);assert.equal(r.snapshot?.contribution.amount,null);
+const valid={...sources,rules:[{...expired,effectiveTo:'2027-01-31'}]};const v=orderEconomicReference(order,[a,b],valid);assert.equal(v.b5Base,5.64);assert.equal(v.baseRepasse,14.57);assert.equal(v.knownBalance,5.57);assert.equal(v.snapshot?.contribution.amount,null);
+const mismatch=orderEconomicReference({...order,total_value:17.38},[a,b],valid);assert.equal(mismatch.b5Base,null);assert.match(mismatch.tariffReason,/difere/);
+console.log('PASS: kit revenue once, all physical components costed, expired rule rejected, base fee simulation and gross mismatch.');
