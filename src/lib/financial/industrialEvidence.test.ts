@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates,batchMaterialReference,downstreamIntermediateReference} from './industrialEvidence.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,massPackReference,productionEvidence,stockCostEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates,batchMaterialReference,downstreamIntermediateReference} from './industrialEvidence.ts';
 test('only received invoiced same unit and identity before cutoff',()=>{const r={id:'a',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01'}};assert.equal(acquisitionReference([r],'p',null,'g','2026-11-02')?.cost,.1);assert.equal(acquisitionReference([r],'p',null,'kg','2026-11-02'),null);assert.equal(acquisitionReference([r],'p',null,'g','2026-10-30'),null);});
 test('process cost counted once and pending consumption visible',()=>{const r=productionEvidence({quantity:10,status:'confirmed'},[{id:'c',quantity_consumed:20,quantity_applied:null,adjustment_status:'pending'}],[{id:'p',total_value:3}]);assert.equal(r?.laborPerUnit,.3);assert.equal(r?.pending,1);assert.equal(productionEvidence({quantity:10,status:'reversed'},[],[]),null);});
 test('stock coverage uses exact variant and unit, temporal cutoff and independent sources',()=>{
@@ -135,4 +135,36 @@ test('actual intermediate yield and mixed brand cost provide separate reference 
  assert.equal(batchMaterialReference(incomplete),null);assert.equal(downstreamIntermediateReference(trufa,line,[full,incomplete]),null);
  assert.equal(downstreamIntermediateReference(trufa,line,[full,{...full,id:'same-instant'}]),null);
  assert.equal(downstreamIntermediateReference(trufa,line,[{...full,occurred_at:'2026-12-23T14:00:00Z'}]),null);
+});
+
+test('mass packaging conversion uses latest fully received commercial quantities and nominal content, not arbitrary pack price',()=>{
+ const variants=[
+  {id:'bulk',product_id:'pg',unit:'g',is_active:true,attributes:{controle:'gramas',uso:'producao'}},
+  ...([['1kg',1000],['3kg',3000],['10kg',10000]] as const).map(([id,grams])=>({id,product_id:'pg',unit:'un',is_active:true,attributes:{conteudo_g:grams,uso:'venda_producao'}})),
+ ];
+ const base={product_id:'pg',stock_unit_label:'un',presentation_snapshot:{is_approximate:false}};
+ const entries=[['a','1kg',2,12,186.48],['b','3kg',1,4,173.52],['c','10kg',10,1,138.96]] as const;
+ const receipt={id:'r',status:'confirmed',confirmed_at:'2026-11-26T20:39:07Z',items:entries.map(([id,,qty])=>({id:'ri-'+id,purchase_order_item_id:id,received_purchase_qty:qty}))};
+ const rows=entries.map(([id,variant_id,ordered_purchase_qty,conversion_factor,unit_price])=>({...base,id,variant_id,ordered_purchase_qty,conversion_factor,unit_price,order:{id:'purchase',status:'recebido',billing_status:'invoiced',billed_at:'2026-11-26T20:38:52Z',conversion_receipts:[receipt]}}));
+ const lookup=(r=rows,v=variants,cutoff='2026-12-23')=>massPackReference(r,v,'pg','bulk','g',cutoff);
+ const result=lookup()!;
+ assert.equal(result.grams,136000);
+ assert.ok(Math.abs(result.amount-1936.08)<1e-8);
+ assert.ok(Math.abs(result.cost-1936.08/136000)<1e-10);
+ assert.deepEqual(result.sourceIds,['a','b','c']);
+ assert.equal(lookup(rows,variants,'2026-11-26T20:39:00Z'),null);
+ assert.equal(lookup(rows,variants.filter(v=>v.id!=='bulk')),null);
+ assert.equal(lookup(rows,[...variants,{...variants[0],id:'ambiguous'}]),null);
+ assert.equal(lookup(rows.map(r=>({...r,presentation_snapshot:{is_approximate:true}}))),null);
+ assert.equal(lookup(rows.map(r=>({...r,order:{...r.order,status:'cancelado'}}))),null);
+ assert.equal(lookup(rows.map(r=>({...r,order:{...r.order,conversion_receipts:[]}}))),null);
+ assert.equal(lookup([...rows,rows[0]]),null);
+ assert.equal(lookup(rows.map(r=>({...r,order:{...r.order,id:r.id}}))),null);
+ const fact={quantity:1000,status:'confirmed',occurred_at:'2026-12-23'};
+ const line={id:'x',component_id:'pg',variant_id:'bulk',quantity_consumed:1000,quantity_applied:1000,adjustment_status:'applied',unit_snapshot:'g',component:{name:'PG',category:'MATÉRIA PRIMA',is_manufactured:false,is_intermediate:false},variant:{product_id:'pg',variant_name:'bulk'}};
+ const cost=consumptionCostEvidence(fact,[line],rows,variants)!;
+ assert.ok(Math.abs(cost.material.referenceAmount!-1000*result.cost)<1e-10);
+ assert.equal(cost.lines[0].massReference?.grams,136000);
+ assert.equal(consumptionCostEvidence(fact,[{...line,adjustment_status:'pending'}],rows,variants)?.material.referenceAmount,null);
+ assert.equal(acquisitionReference(rows,'pg','bulk','g','2026-12-23'),null);
 });

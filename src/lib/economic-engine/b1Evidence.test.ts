@@ -51,3 +51,16 @@ const invalid = resolveB1Evidence({ ...args, bom: [{ ...base, component_variant:
 equal(invalid.lines[0].resolved.source, 'missing', 'unresolved variant not substituted');
 equal(resolveB1Evidence({ ...args, bom: [], lossMode: 'not-applicable' }).completeCfu, null, 'missing BOM not zero');
 console.log('economic-engine/b1Evidence.test: OK');
+
+const massBom={...base,id:'mass',component_id:'pg',variant_id:'bulk',qty_per_unit:1000,component:{id:'pg',name:'Porto',category:'MATÉRIA PRIMA',unit:'g',cost:null},component_variant:{id:'bulk',variant_name:'Produção',unit:'g',cost_override:null}};
+const massArgs={...args,bom:[massBom],processes:[],cutoff:'2026-12-23',packCatalog:{variants:[
+  {id:'bulk',product_id:'pg',unit:'g',is_active:true,attributes:{controle:'gramas',uso:'producao'}},
+  {id:'pack',product_id:'pg',unit:'un',is_active:true,attributes:{uso:'venda_producao',conteudo_g:10000}},
+],presentations:[]},purchases:[{id:'mass-purchase',product_id:'pg',variant_id:'pack',unit_price:138.96,ordered_purchase_qty:10,conversion_factor:1,stock_unit_label:'un',presentation_snapshot:{is_approximate:false},order:{id:'purchase',status:'recebido',billing_status:'invoiced',billed_at:'2026-11-26',conversion_receipts:[{id:'r',status:'confirmed',confirmed_at:'2026-11-26',items:[{id:'ri',purchase_order_item_id:'mass-purchase',received_purchase_qty:10}]}]}}]};
+const massResult=resolveB1Evidence(massArgs);
+if(Math.abs(massResult.materials!-13.896)>1e-9)throw Error('reference per gram of purchased packs');
+equal(massResult.lines[0].resolved.sourceId,'mass-purchase','source identity');
+equal(massResult.lines[0].line.purchaseNote?.includes('100000 g'),true,'nominal mass provenance exposed');
+equal(resolveB1Evidence({...massArgs,packCatalog:null}).lines[0].resolved.source,'missing','no inference without catalog');
+const newer={id:'direct',product_id:'pg',variant_id:'bulk',unit_price:20,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-12-21'}};
+equal(resolveB1Evidence({...massArgs,purchases:[...massArgs.purchases,newer]}).lines[0].resolved.sourceId,'direct','newer direct reference prevails');

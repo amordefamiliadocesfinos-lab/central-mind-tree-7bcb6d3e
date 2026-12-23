@@ -1,14 +1,15 @@
 import {useEffect,useState} from 'react';
 import {supabase} from '@/integrations/supabase/client';
 import {formatCurrency} from '@/lib/utils';
-import {productionEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates,batchMaterialReference,downstreamIntermediateReference,type Acquisition,type IntermediateFactSource,type ConsumptionCostLine} from '@/lib/financial/industrialEvidence';
+import {productionEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates,batchMaterialReference,downstreamIntermediateReference,type Acquisition,type MassVariant,type IntermediateFactSource,type ConsumptionCostLine} from '@/lib/financial/industrialEvidence';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
+import {packConversionReference,type PackCatalogPresentation} from '@/lib/economic-engine/b1PackConversion';
 import {Button} from '@/components/ui/button';
 
 type Fact=IntermediateFactSource&{quantity:number;batch_recipe_id:string|null;output_unit_snapshot:string|null;product:{name:string;unit:string|null}|null;variant:{variant_name:string;product_id:string;unit:string|null}|null};
 type Consumption=ConsumptionCostLine&{production_fact_id:string};
 type Process={id:string;production_fact_id:string;total_value:number};
-type Review=Fact&{evidence:ReturnType<typeof productionEvidence>;costs:ReturnType<typeof consumptionCostEvidence>;intermediates:Record<string,ReturnType<typeof intermediateProductionCandidates>>;batchReference:ReturnType<typeof batchMaterialReference>;internalReferences:Record<string,ReturnType<typeof downstreamIntermediateReference>>};
+type Review=Fact&{approximateReferences:Record<string,ReturnType<typeof packConversionReference>>;evidence:ReturnType<typeof productionEvidence>;costs:ReturnType<typeof consumptionCostEvidence>;intermediates:Record<string,ReturnType<typeof intermediateProductionCandidates>>;batchReference:ReturnType<typeof batchMaterialReference>;internalReferences:Record<string,ReturnType<typeof downstreamIntermediateReference>>};
 const reasons={identity:'Identidade ou unidade não comprovada',pending_or_inconsistent:'Consumo pendente ou divergente',internal_cost_pending:'Custo do intermediário não atribuído',classification_pending:'Classificação do componente pendente',purchase_reference_missing:'Sem referência de compra compatível na data'};
 export function IndustrialEvidencePanel(){
  const [rows,setRows]=useState<Review[]>([]);const [error,setError]=useState('');const [loading,setLoading]=useState(true);
@@ -26,7 +27,7 @@ export function IndustrialEvidencePanel(){
    const batches:Array<string[]> = [];
    for(let i=0;i<ids.length;i+=50)batches.push(ids.slice(i,i+50));
    const inBatches=async<T extends {id:string},>(load:(batch:string[])=>Promise<T[]>)=>{const all:T[]=[];for(const batch of batches){if(controller.signal.aborted)throw Error('Consulta cancelada.');all.push(...await load(batch));}if(new Set(all.map(x=>x.id)).size!==all.length)throw Error('Fonte duplicada.');return all;};
-   const [consumptions,processes,purchases]=await Promise.all([
+   const [consumptions,processes,purchases,variants,presentations]=await Promise.all([
     inBatches<Consumption>(batch=>readFinancialPages<Consumption>(async(from,to)=>{
      const result=await supabase.from('production_fact_consumptions').select('id,production_fact_id,component_id,variant_id,quantity_consumed,quantity_applied,adjustment_status,unit_snapshot,component:products!production_fact_consumptions_component_id_fkey(name,category,is_manufactured,is_intermediate),variant:product_variants!production_fact_consumptions_variant_id_fkey(product_id,variant_name)',{count:'exact'}).in('production_fact_id',batch).order('id').range(from,to).abortSignal(controller.signal);
      return {...result,data:result.data as unknown as Consumption[]|null};
@@ -36,14 +37,24 @@ export function IndustrialEvidencePanel(){
      return {...result,data:result.data as unknown as Process[]|null};
     },controller.signal)),
     readFinancialPages<Acquisition>(async(from,to)=>{
-     const result=await supabase.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,order:purchase_orders!purchase_order_items_purchase_order_id_fkey!inner(status,billing_status,billed_at)',{count:'exact'}).eq('order.status','recebido').eq('order.billing_status','invoiced').order('id').range(from,to).abortSignal(controller.signal);
+     const result=await supabase.from('purchase_order_items').select('id,product_id,variant_id,unit_price,conversion_factor,stock_unit_label,presentation_snapshot,ordered_purchase_qty,order:purchase_orders!purchase_order_items_purchase_order_id_fkey!inner(id,status,billing_status,billed_at,conversion_receipts:purchase_receipts(id,status,confirmed_at,items:purchase_receipt_items(id,purchase_order_item_id,received_purchase_qty)))',{count:'exact'}).eq('order.status','recebido').eq('order.billing_status','invoiced').order('id').range(from,to).abortSignal(controller.signal);
      return {...result,data:result.data as unknown as Acquisition[]|null};
+    },controller.signal),
+    readFinancialPages<MassVariant>(async(from,to)=>{
+     const result=await supabase.from('product_variants').select('id,product_id,unit,is_active,attributes',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal);
+     return {...result,data:result.data as unknown as MassVariant[]|null};
+    },controller.signal),
+    readFinancialPages<PackCatalogPresentation>(async(from,to)=>{
+     const result=await (supabase as any).from('purchase_presentations').select('id,product_id,variant_id,conversion_factor,stock_unit_label,purchase_unit_label,is_active',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal);
+     return {...result,data:result.data as unknown as PackCatalogPresentation[]|null};
     },controller.signal)
    ]);
    const reviews=facts.map(f=>{
     const lines=consumptions.filter(c=>c.production_fact_id===f.id);
     const intermediates=Object.fromEntries(lines.filter(c=>c.component?.is_manufactured||c.component?.is_intermediate).map(c=>[c.id,intermediateProductionCandidates(f,c,facts)]));
-    return {...f,intermediates,evidence:productionEvidence(f,lines.map(c=>({...c,quantity_consumed:Number(c.quantity_consumed),quantity_applied:c.quantity_applied===null?null:Number(c.quantity_applied)})),processes.filter(p=>p.production_fact_id===f.id)),costs:consumptionCostEvidence(f,lines,purchases)};
+    const costs=consumptionCostEvidence(f,lines,purchases,variants);
+    const approximateReferences=Object.fromEntries((costs?.lines??[]).filter(c=>c.validApplied&&c.estimate===null&&c.unit_snapshot&&c.variant_id&&c.kind==='material').map(c=>[c.id,packConversionReference({purchases,catalog:{variants,presentations},componentId:c.component_id,unitVariantId:c.variant_id,unit:c.unit_snapshot!,cutoff:f.occurred_at})]));
+    return {...f,approximateReferences,intermediates,evidence:productionEvidence(f,lines.map(c=>({...c,quantity_consumed:Number(c.quantity_consumed),quantity_applied:c.quantity_applied===null?null:Number(c.quantity_applied)})),processes.filter(p=>p.production_fact_id===f.id)),costs};
    });
    return reviews.map(r=>({...r,batchReference:batchMaterialReference(r),internalReferences:Object.fromEntries((r.costs?.lines??[]).filter(c=>c.component?.is_intermediate).map(c=>[c.id,downstreamIntermediateReference(r,c,reviews)]))}));
   }
@@ -73,7 +84,7 @@ export function IndustrialEvidencePanel(){
  <p>Consumos: {r.evidence?.consumptions??'—'} · pendentes ou divergentes: {r.costs?.pending??'—'} · sem estimativa: {r.costs?.unvalued??'—'}</p>
  {r.costs&&<>
  <div className="grid grid-cols-2 gap-2 py-2">{([{label:'Materiais',value:r.costs.material},{label:'Embalagens',value:r.costs.packaging}]).map(x=><div key={x.label} className="rounded border p-2"><p>{x.label} — subtotal referencial</p><strong>{x.value.referenceAmount===null?'Não apurado':formatCurrency(x.value.referenceAmount)}</strong><p className="text-xs">{x.value.covered}/{x.value.lines} consumos com referência</p></div>)}</div>
- <div className="space-y-1">{r.costs.lines.map(c=><div key={c.id} className="border-t pt-1"><strong>{c.component?.name||'Componente não identificado'}{c.variant?' · '+c.variant.variant_name:''}</strong><p>Consumo registrado: {c.quantity_consumed} · aplicado: {c.quantity_applied??'Não apurado'} {c.unit_snapshot||'(unidade ausente)'}</p>{r.intermediates[c.id]&&<div className="text-xs"><p>{intermediateLabels[r.intermediates[c.id].state]}</p>{r.intermediates[c.id].ids.length>0&&<details><summary>{r.intermediates[c.id].ids.length} fato(s) candidato(s)</summary>{r.intermediates[c.id].ids.map(id=><p key={id} className="break-all">{id}</p>)}</details>}</div>}{r.internalReferences[c.id]&&<div className="rounded border p-2 text-xs"><strong>Referência consultiva de ingredientes do intermediário: {formatCurrency(r.internalReferences[c.id]!.referenceAmount)}</strong><p>{r.internalReferences[c.id]!.consumedGrams} g × R$ {r.internalReferences[c.id]!.referencePerGram.toLocaleString('pt-BR',{maximumFractionDigits:8})}/g · última fabricação anterior com rendimento e insumos conferidos.</p><p>Não indica o lote efetivamente consumido nem integra o subtotal da trufa/margem realizada.</p></div>}{c.estimate!==null?<><p>Referência unitária: R$ {c.reference?.cost.toLocaleString('pt-BR',{maximumFractionDigits:8})} · subtotal: {formatCurrency(c.estimate)}</p><p className="text-xs break-all">Item de compra: {c.reference?.sourceId}</p></>:<p className="text-xs text-muted-foreground">{c.reason?reasons[c.reason as keyof typeof reasons]:'Referência indisponível'}</p>}</div>)}</div>
+ <div className="space-y-1">{r.costs.lines.map(c=><div key={c.id} className="border-t pt-1"><strong>{c.component?.name||'Componente não identificado'}{c.variant?' · '+c.variant.variant_name:''}</strong><p>Consumo registrado: {c.quantity_consumed} · aplicado: {c.quantity_applied??'Não apurado'} {c.unit_snapshot||'(unidade ausente)'}</p>{r.intermediates[c.id]&&<div className="text-xs"><p>{intermediateLabels[r.intermediates[c.id].state]}</p>{r.intermediates[c.id].ids.length>0&&<details><summary>{r.intermediates[c.id].ids.length} fato(s) candidato(s)</summary>{r.intermediates[c.id].ids.map(id=><p key={id} className="break-all">{id}</p>)}</details>}</div>}{r.internalReferences[c.id]&&<div className="rounded border p-2 text-xs"><strong>Referência consultiva de ingredientes do intermediário: {formatCurrency(r.internalReferences[c.id]!.referenceAmount)}</strong><p>{r.internalReferences[c.id]!.consumedGrams} g × R$ {r.internalReferences[c.id]!.referencePerGram.toLocaleString('pt-BR',{maximumFractionDigits:8})}/g · última fabricação anterior com rendimento e insumos conferidos.</p><p>Não indica o lote efetivamente consumido nem integra o subtotal da trufa/margem realizada.</p></div>}{c.estimate!==null?<><p>Referência unitária: R$ {c.reference?.cost.toLocaleString('pt-BR',{maximumFractionDigits:8})} · subtotal: {formatCurrency(c.estimate)}</p><p className="text-xs break-all">Item(ns) de compra: {c.massReference?c.massReference.sourceIds.join(', '):c.reference?.sourceId}</p>{c.massReference&&<p className="text-xs">Referência ponderada por conteúdo nominal das embalagens: {formatCurrency(c.massReference.amount)} / {c.massReference.grams} g, não custo do lote.</p>}</>:<p className="text-xs text-muted-foreground">{c.reason?reasons[c.reason as keyof typeof reasons]:'Referência indisponível'}</p>}{(()=>{const ref=r.approximateReferences[c.id];return ref?.state==='converted'?<div className="text-xs rounded border p-2"><strong>Estimativa pela caixa: {formatCurrency(Number(c.quantity_applied)*ref.cost)}</strong><p>{ref.unitsPerPack} {c.unit_snapshot}/caixa · item {ref.sourceId}. Conversão de cadastro; não integra o subtotal referencial nem comprova quantidade adquirida.</p></div>:null;})()}</div>)}</div>
  </>}
  <p className="text-xs break-all text-muted-foreground">Fato: {r.id}</p></details>)}</div>
  {filtered.length>size&&<div className="flex justify-between items-center"><Button size="sm" variant="outline" disabled={!page} onClick={()=>setPage(p=>p-1)}>Anterior</Button><span className="text-xs">{page+1} / {Math.ceil(filtered.length/size)}</span><Button size="sm" variant="outline" disabled={(page+1)*size>=filtered.length} onClick={()=>setPage(p=>p+1)}>Próxima</Button></div>}

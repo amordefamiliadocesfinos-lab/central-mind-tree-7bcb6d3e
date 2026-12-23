@@ -9,7 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { supabase } from '@/integrations/supabase/client';
 import { formatCurrency } from '@/lib/utils';
 import { catalogCostCandidates, resolveCostReference, type ReferenceSource } from '@/lib/economic-engine/costReference';
-import { acquisitionReference } from '@/lib/financial/industrialEvidence';
+import { acquisitionReference, massPackReference } from '@/lib/financial/industrialEvidence';
 import { resolveB1Evidence, type B1EvidenceBom, type B1EvidenceProcess } from '@/lib/economic-engine/b1Evidence';
 import { packConversionPendingLabel, type PackCatalog, type PackConversion } from '@/lib/economic-engine/b1PackConversion';
 import { StockIdentityEvidence } from './StockIdentityEvidence';
@@ -61,6 +61,7 @@ interface ComponentCostLine {
   sourceId: string | null;
   unit: string | null;
   conversion: PackConversion;
+  purchaseNote?: string | null;
   productId: string;
   variantId: string | null;
 }
@@ -83,6 +84,7 @@ interface IdentityCost {
   lines: ComponentCostLine[];
   directPurchaseSource: CostSource | null;
   directPurchaseSourceId?: string | null;
+  directPurchaseNote?: string | null;
   referenceUnit?: string | null;
 }
 
@@ -183,14 +185,15 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
           order:purchase_orders!purchase_order_items_purchase_order_id_fkey(
             id,status,billing_status,billed_at,internal_purchase_number,ordered_at,expected_at,supplier_contact_id,
             supplier:contacts!purchase_orders_supplier_contact_id_fkey(name),
-            receipts:purchase_receipts(status,items:purchase_receipt_items(purchase_order_item_id,received_purchase_qty))
+            receipts:purchase_receipts(status,items:purchase_receipt_items(purchase_order_item_id,received_purchase_qty)),
+            conversion_receipts:purchase_receipts(id,status,confirmed_at,items:purchase_receipt_items(id,purchase_order_item_id,received_purchase_qty))
           )
         `)
         .in('product_id', componentIds);
 
       if (cancelled) return;
       // Cadastro existente para a conversão consultiva de caixa lacrada no B1; sem ele, vale a regra rigorosa.
-      const bomComponentIds = Array.from(new Set(loadedBom.map(line => line.component_id)));
+      const bomComponentIds = componentIds;
       let catalog: PackCatalog | null = null;
       if (bomComponentIds.length > 0) {
         const [catalogVariants, catalogPresentations] = await Promise.all([
@@ -246,7 +249,10 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
       if (!product.is_manufactured) {
         const variant = identity.variantId ? variants.find(row => row.id === identity.variantId) : null;
         const unit = variant?.unit ?? product.unit;
-        const reference = unit ? acquisitionReference(purchaseHistory, product.id, identity.variantId, unit, cutoff) : null;
+        const direct = unit ? acquisitionReference(purchaseHistory, product.id, identity.variantId, unit, cutoff) : null;
+        const mass = unit && packCatalog ? massPackReference(purchaseHistory,packCatalog.variants,product.id,identity.variantId,unit,cutoff) : null;
+        const converted = mass && (!direct || Date.parse(mass.billedAt)>Date.parse(purchaseHistory.find(r=>r.id===direct.sourceId)?.order?.billed_at??'')) ? mass : null;
+        const reference = converted ?? direct;
         const resolved = resolveCostReference({
           latestPurchase: reference ? {source:'latest_purchase',unitCost:reference.cost,sourceId:reference.sourceId} : null,
           ...catalogCostCandidates({productId:product.id,variantId:identity.variantId,unit,
@@ -273,7 +279,8 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
           markupPct: grossProfit !== null && calculatedCost !== null && calculatedCost > 0 ? (grossProfit / calculatedCost) * 100 : null,
           lines: [],
           directPurchaseSource: source,
-          directPurchaseSourceId: source === 'latest_purchase' ? resolved.sourceId ?? null : null,
+          directPurchaseSourceId: source === 'latest_purchase' && !converted ? resolved.sourceId ?? null : null,
+          directPurchaseNote: converted ? 'Referência ponderada do conteúdo nominal: R$ '+converted.amount+' / '+converted.grams+' g. Itens '+converted.sourceIds.join(', ')+'. Não é custo do lote consumido.' : null,
           referenceUnit: unit,
         };
       }
@@ -294,6 +301,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
         sourceId: resolved.source === 'latest_purchase' ? resolved.sourceId ?? null : null,
         unit: line.unit ?? null,
         conversion,
+        purchaseNote: line.purchaseNote,
         productId: line.componentId,
         variantId: line.componentVariantId,
       }));
@@ -360,7 +368,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                           <Badge variant="destructive">Custo incompleto · {identity.missingCount} pendência(s)</Badge>
                         )}
                         {identity.directPurchaseSource && <Badge variant="outline">Fonte: {sourceLabel(identity.directPurchaseSource)}</Badge>}
-                        {identity.directPurchaseSourceId && <PurchaseOrigin row={evidenceById.get(identity.directPurchaseSourceId)} />}
+                        {identity.directPurchaseSourceId && <PurchaseOrigin row={evidenceById.get(identity.directPurchaseSourceId)} />}{identity.directPurchaseNote && <p className="text-xs text-muted-foreground">{identity.directPurchaseNote}</p>}
                       </div>
                     </div>
                     <div className="text-right text-sm">
@@ -408,7 +416,7 @@ export function ProductCostMarginIntelligenceContent({ productId, active, refres
                               <TableCell className="text-right font-mono">{line.qty.toLocaleString('pt-BR', { maximumFractionDigits: 6 })}</TableCell>
                               <TableCell className="text-right font-mono">{formatReferenceCost(line.unitCost, line.unit)}</TableCell>
                               <TableCell className="text-right font-mono">{line.totalCost !== null ? formatCurrency(line.totalCost) : '—'}</TableCell>
-                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{line.conversion.state === 'converted' && line.source === 'latest_purchase' ? 'Estimativa por caixa lacrada' : sourceLabel(line.source)}</Badge>{line.sourceId && <PurchaseOrigin row={evidenceById.get(line.sourceId)} />}{line.conversion.state === 'converted' && line.source === 'latest_purchase' && <p className="mt-1 text-xs text-muted-foreground">Conversão para custo padrão: caixa lacrada {formatReferenceCost(line.conversion.packCost, line.conversion.packUnit)} ÷ {line.conversion.unitsPerPack.toLocaleString('pt-BR')} {line.unit}. Não converte estoque nem consumo real.</p>}{line.conversion.state === 'pending' && <p className="mt-1 text-xs text-amber-600">Conversão de caixa pendente: {packConversionPendingLabel(line.conversion.reason)}. Mantida a referência anterior.</p>}{line.unit && openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff).length > 0 && <details className="mt-2"><summary className="cursor-pointer text-xs">Reposição negociada</summary><OpenPurchaseReferences rows={openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff)} today={today} /></details>}</TableCell>
+                              <TableCell><Badge variant={line.source === 'missing' ? 'destructive' : 'outline'}>{line.conversion.state === 'converted' && line.source === 'latest_purchase' ? 'Estimativa por caixa lacrada' : sourceLabel(line.source)}</Badge>{line.sourceId && <PurchaseOrigin row={evidenceById.get(line.sourceId)} />}{line.purchaseNote && line.conversion.state!=='converted' && <p className="text-xs text-muted-foreground">{line.purchaseNote}</p>}{line.conversion.state === 'converted' && line.source === 'latest_purchase' && <p className="mt-1 text-xs text-muted-foreground">Conversão para custo padrão: caixa lacrada {formatReferenceCost(line.conversion.packCost, line.conversion.packUnit)} ÷ {line.conversion.unitsPerPack.toLocaleString('pt-BR')} {line.unit}. Não converte estoque nem consumo real.</p>}{line.conversion.state === 'pending' && <p className="mt-1 text-xs text-amber-600">Conversão de caixa pendente: {packConversionPendingLabel(line.conversion.reason)}. Mantida a referência anterior.</p>}{line.unit && openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff).length > 0 && <details className="mt-2"><summary className="cursor-pointer text-xs">Reposição negociada</summary><OpenPurchaseReferences rows={openPurchaseEvidence(purchaseHistory, line.productId, line.variantId, line.unit, cutoff)} today={today} /></details>}</TableCell>
                             </TableRow>
                           ))}
                         </TableBody>
