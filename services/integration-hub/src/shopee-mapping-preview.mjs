@@ -211,6 +211,10 @@ function previewItem(item, mappings, scope, requirePhysicalValidation) {
     externalItemKey,
     mappingStatus: 'recognized',
     mappingId: nullableText(mapping.id),
+    // Derived by the official Core catalog read from a unique exact
+    // physical identity; does not alter the mapping or source order.
+    ...(nullableText(mapping.commercial_presentation_id)
+      ? { commercialPresentationId: nullableText(mapping.commercial_presentation_id) } : {}),
     components: components.map((component) => ({
       ...component,
       commercialQuantity: Number.isFinite(commercialQuantity) ? commercialQuantity : null,
