@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FINANCE_CENTRAL_PATH, isFinancialCentral, readFinancialContextRoute } from '@/lib/financial/financialNavigation';
 import CostManagement from './CostManagement';
-import { isCostManagement, COST_MANAGEMENT_PATH, costManagementPath } from '@/lib/financial/costManagementNavigation';
+import { isCostManagement, COST_MANAGEMENT_PATH, costManagementPath, costSimulationPath } from '@/lib/financial/costManagementNavigation';
 import { FinancialContextWorkspace, FinancialContextManagement, InvalidFinancialContext } from './FinancialContextWorkspace';
 import FinancialContextCentral from './FinancialContextCentral';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -22,7 +22,6 @@ import {
   AccountsManager,
   CategoriesManager,
   ContactsManager,
-  PricingManagerV2,
   InvoicesManager,
   StatementImporter,
 } from '@/components/financial';
@@ -416,7 +415,11 @@ function BusinessFinanceiro() {
           </TabsContent>
 
           <TabsContent value="valores">
-            <PricingManagerV2 />
+            <section className="rounded-xl border bg-card p-4 space-y-2">
+              <h2 className="font-semibold">Valores · Precificação manual</h2>
+              <p className="text-sm text-muted-foreground">Os parâmetros, canais, cenários salvos e exportação CSV estão no mesmo simulador, agora dentro da Gestão de Custos.</p>
+              <Button asChild variant="outline"><Link to={costSimulationPath('manual')}>Abrir precificação manual na Gestão de Custos</Link></Button>
+            </section>
           </TabsContent>
 
           <TabsContent value="motor-shopee">

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import { COST_BLOCK_GUIDE, COST_AREAS, costManagementPath, isCostManagement, costArea } from '../../src/lib/financial/costManagementNavigation.ts';
+import { COST_BLOCK_GUIDE, COST_AREAS, costManagementPath, isCostManagement, costArea, costSimulationMode, costSimulationPath, COST_SIMULATION_MODES } from '../../src/lib/financial/costManagementNavigation.ts';
 const read=p=>readFileSync(new URL('../../'+p,import.meta.url),'utf8');
 test('business route is isolated and all nine blocks have valid destinations',()=>{
  assert.equal(isCostManagement('custos=1'),true);
@@ -17,7 +17,9 @@ test('desktop/mobile entry and old analysis redirects point to shared workspace'
  const previous=read('src/components/financial/FinancialDashboard.tsx');
  assert.match(finance,/isCostManagement\(search\).*<CostManagement/);
  assert.match(finance,/costManagementPath\('simulation'\)/);
- assert.match(finance,/<PricingManagerV2/);
+ assert.doesNotMatch(finance,/<PricingManagerV2/);
+ assert.match(finance,/costSimulationPath\('manual'\)/);
+ assert.match(page,/<PricingManagerV2/);
  assert.doesNotMatch(finance,/<ShopeeEconomicMotor/);
  assert.match(read('src/components/financial/MobileFinancialView.tsx'),/to=\{COST_MANAGEMENT_PATH\}/);
  assert.match(read('src/pages/Operacoes.tsx'),/activeTab==='overview'.*ADMINISTRADOR.*COST_MANAGEMENT_PATH/);
@@ -25,6 +27,28 @@ test('desktop/mobile entry and old analysis redirects point to shared workspace'
  assert.doesNotMatch(previous,/<(EconomicCoveragePanel|IndustrialEvidencePanel|StructuralEvidencePanel)/);
  assert.match(previous,/to=\{COST_MANAGEMENT_PATH\}/);
  assert.doesNotMatch(page,/\.from\(|\.rpc\(|\.insert\(|\.update\(/);
+});
+test('manual and Shopee share the same management area without blending simulators',()=>{
+ assert.equal(costSimulationPath('shopee'),costManagementPath('simulation'));
+ for(const mode of COST_SIMULATION_MODES){
+  const search=costSimulationPath(mode).split('?')[1];
+  assert.equal(isCostManagement(search),true);
+  assert.equal(costArea(search),'simulation');
+  assert.equal(costSimulationMode(search),mode);
+ }
+ for(const search of ['custos=1&area=orders&simulador=manual','custos=1&area=simulation&simulador=unknown','custos=1&area=simulation&simulador=manual&contexto=x','area=simulation&simulador=manual'])assert.equal(costSimulationMode(search),'shopee');
+ const page=read('src/pages/CostManagement.tsx');
+ assert.match(page,/simulation==='manual'\?<PricingManagerV2\/>:<ShopeeEconomicMotor\/>/);
+ assert.match(page,/costSimulationPath\(tool.id\)/);
+ assert.match(page,/Margem sobre o preço bruto unitário/);
+ assert.match(page,/Margem do cenário Shopee sobre o repasse/);
+ assert.match(page,/costManagementPath\('orders'\)/);
+ assert.match(page,/costManagementPath\('commercial'\)/);
+ // The existing component and its data CRUD/CSV operations are retained.
+ const pricing=read('src/components/financial/PricingManagerV2.tsx');
+ assert.match(pricing,/exportCSV/);
+ assert.match(pricing,/saveSimulationItems/);
+ assert.match(pricing,/fetchHistory/);
 });
 test('observations, monthly cash, historic predictions and product scope remain separate',()=>{
  const coverage=read('src/components/financial/EconomicCoveragePanel.tsx');
