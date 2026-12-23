@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { PendingMaterialCorrectionDialog } from './PendingMaterialCorrectionDialog';
 
 type Incident = {
   id: string;
@@ -52,6 +53,7 @@ export function OperationsIncidentsPanel({ area }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'pending' | 'resolved' | 'all'>('pending');
   const [showReport, setShowReport] = useState(false);
+  const [correcting, setCorrecting] = useState<Incident|null>(null);
   const [report, setReport] = useState({ area: area || 'inventory', type: 'manual_divergence', title: '', description: '' });
 
   const load = useCallback(async () => {
@@ -155,11 +157,13 @@ export function OperationsIncidentsPanel({ area }: Props) {
             {item.description && <p className="text-sm text-muted-foreground">{item.description}</p>}
             {item.expected_quantity !== null && <div className="grid grid-cols-3 gap-2 rounded-xl bg-muted/50 p-3 text-center text-sm"><div><div className="font-bold">{expected}</div><div className="text-xs text-muted-foreground">Esperado</div></div><div><div className="font-bold">{applied}</div><div className="text-xs text-muted-foreground">Aplicado</div></div><div><div className="font-bold text-amber-600">{pending}</div><div className="text-xs text-muted-foreground">Pendente {item.unit || ''}</div></div></div>}
             {item.resolution_note && <div className="rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800">{item.resolution_note}</div>}
+            {(item.status === 'open' || item.status === 'in_review') && item.source_type === 'production_fact_consumption' && item.incident_type === 'material_shortage' && applied === 0 && pending > 0 && item.product_id && item.unit && <Button variant="outline" className="w-full" onClick={() => setCorrecting(item)}>Corrigir material pendente</Button>}
             {(item.status === 'open' || item.status === 'in_review') && <Button className="w-full" disabled={busyId === item.id} onClick={() => reconcile(item)}>{busyId === item.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Wrench className="mr-2 h-4 w-4" />}{automatic ? 'Tentar regularizar' : 'Marcar como resolvida'}</Button>}
           </CardContent>
         </Card>;
       })}</div>}
 
+    {correcting && <PendingMaterialCorrectionDialog key={correcting.id} item={correcting} onClose={()=>setCorrecting(null)} onSaved={()=>{setCorrecting(null);void load();}} />}
     <Dialog open={showReport} onOpenChange={setShowReport}><DialogContent><DialogHeader><DialogTitle>Registrar intercorrência</DialogTitle></DialogHeader><div className="space-y-4"><div><Label>Área</Label><Select value={report.area} onValueChange={(value) => setReport((current) => ({ ...current, area: value }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{Object.entries(AREA_LABELS).map(([value,label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div><div><Label>Título</Label><Input value={report.title} onChange={(e) => setReport((current) => ({ ...current, title: e.target.value }))} placeholder="Ex.: recebimento físico ainda não lançado" /></div><div><Label>Descrição</Label><Textarea rows={4} value={report.description} onChange={(e) => setReport((current) => ({ ...current, description: e.target.value }))} /></div><Button className="w-full" onClick={submitReport}>Registrar para resolver depois</Button></div></DialogContent></Dialog>
   </div>;
 }
