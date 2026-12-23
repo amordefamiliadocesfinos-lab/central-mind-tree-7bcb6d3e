@@ -58,7 +58,7 @@ export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,
   if([walletState,payoutState,bankState].includes('review'))action='review';
   else if(row.open>0&&row.dueDate<today)action='overdue';
   else if(row.open===0&&(!economicAvailable||row.predictionLinked)&&payoutState==='linked'&&bankState==='documented'&&bankAmount===row.paid&&bankAmount===payoutAmount)action='closed';
-  else if(payoutState==='linked'&&bankState!=='documented')action='bank';
+  else if(payoutState==='linked'&&(bankState!=='documented'||bankAmount!==payoutAmount))action='bank';
   else if(walletState==='observed'&&(walletIncome??0)>0&&payoutState==='not_linked')action='payout';
   else if(economicAvailable&&!row.predictionLinked)action='economic';
   return {...row,walletState,walletIncome,walletDebit,walletDate,payoutState,payoutAmount,payoutDate,bankState,bankAmount,bankDate,action};
