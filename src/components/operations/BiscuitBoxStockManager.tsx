@@ -119,8 +119,7 @@ export function BiscuitBoxStockManager({ onConverted }: { onConverted?: () => vo
           <Package className="h-4 w-4" /> Biscoito para Alfajor — caixas fechadas de 8 kg
         </CardTitle>
         <p className="text-xs text-muted-foreground">
-          BA3: cada caixa lacrada é uma unidade física (cx). Os saldos históricos em biscoitos
-          continuam preservados até você identificar e reclassificar caixas reais.
+          A fabricação abre automaticamente somente as caixas necessárias, usando a conversão aproximada cadastrada por caixa. A conversão é registrada no estoque como estimativa. Use a abertura manual com contagem real somente para caixas ainda não liberadas; diferenças de uma abertura automática podem ser ajustadas na conferência de estoque.
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
