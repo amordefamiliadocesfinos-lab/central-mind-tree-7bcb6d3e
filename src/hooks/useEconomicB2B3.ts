@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import {
   buildConfiguredBlockComponents,
+  matchesEconomicConfigurationScope,
   type EconomicConfiguration,
   type EconomicConfigurationLine,
 } from '@/lib/economic-engine/configuration';
@@ -113,12 +114,12 @@ export function useEconomicB2B3(
         return;
       }
 
-      const rows = ((configurationResult.data ?? []) as ConfigurationRow[]).filter((row) => {
-        if (row.variant_id !== variantId) return false;
-        if (row.block === 'B2') return row.commercial_presentation_id === commercialPresentationId;
-        // A composition must not inherit a generic no-extra/withdrawal configuration.
-        return kitVariantKey === null && row.commercial_presentation_id === null;
-      });
+      const rows = ((configurationResult.data ?? []) as ConfigurationRow[]).filter((row) =>
+        matchesEconomicConfigurationScope(
+          { block: row.block, variantId: row.variant_id, commercialPresentationId: row.commercial_presentation_id },
+          { variantId, commercialPresentationId, isCompositeKit: kitVariantKey !== null },
+        ),
+      );
 
       const configurationIds = rows.map((row) => row.id);
       let componentRows: ConfigurationComponentRow[] = [];

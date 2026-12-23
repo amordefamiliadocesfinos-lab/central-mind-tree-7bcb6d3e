@@ -31,6 +31,22 @@ export type EconomicConfigurationLine = {
   productCost?: ConfigCostCandidate | null;
 };
 
+/**
+ * Resolve uma configuração existente no escopo comercial sem criar perfis paralelos.
+ * B2 depende de apresentação exata. B3 aceita a apresentação exata e,
+ * apenas para itens não compostos, mantém a opção genérica preexistente.
+ * A correspondência não seleciona nem aplica a configuração automaticamente.
+ */
+export function matchesEconomicConfigurationScope(
+  config: Pick<EconomicConfiguration, 'block' | 'variantId' | 'commercialPresentationId'>,
+  scope: { variantId: string | null; commercialPresentationId: string | null; isCompositeKit: boolean },
+): boolean {
+  if (config.variantId !== scope.variantId) return false;
+  if (config.block === 'B2') return config.commercialPresentationId === scope.commercialPresentationId;
+  if (config.commercialPresentationId !== null) return config.commercialPresentationId === scope.commercialPresentationId;
+  return !scope.isCompositeKit;
+}
+
 export type BuildConfiguredBlockInput = {
   configuration: EconomicConfiguration;
   lines: EconomicConfigurationLine[];
