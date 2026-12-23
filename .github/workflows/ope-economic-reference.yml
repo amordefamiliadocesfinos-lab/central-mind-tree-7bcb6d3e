@@ -105,6 +105,8 @@ jobs:
           node --experimental-strip-types --test src/lib/economic-engine/reconciliation.test.ts
       - name: Verify separation economic scope
         run: node --experimental-strip-types --test src/lib/economic-engine/separationScope.test.ts
+      - name: Verify Shopee canonical offer presentation in read-only economic scope
+        run: node --experimental-strip-types --test src/lib/economic-engine/channelOfferPresentation.test.ts
       - name: Verify observed preparation economic evidence
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-preparation" src/lib/economic-engine/preparationEvidence.test.ts
