@@ -2,6 +2,8 @@
 import { signShopRequest } from '../../../supabase/functions/_shared/shopee-protocol.mjs';
 
 export const SHOPEE_WALLET_ENDPOINT='/api/v2/payment/get_wallet_transaction_list';
+export const WALLET_UNAVAILABLE_REASONS=Object.freeze(['provider_http','provider_rejected','response_invalid','page_invalid','row_invalid','duplicate_transaction','page_limit']);
+const unavailable=reason=>({status:'unavailable',reason});
 const HOST='https://partner.shopeemobile.com';
 const PAGE_SIZE=100, MAX_PAGES=8, DAY=86400;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -86,16 +88,17 @@ export async function readShopeeWalletEvidence({partnerId,partnerKey,accessToken
   for(const [key,value] of Object.entries({partner_id:partnerId,shop_id:shopId,timestamp:signed.timestamp,access_token:accessToken,sign:signed.sign,
     page_no:page,page_size:PAGE_SIZE,create_time_from:range.fromTime,create_time_to:range.toTime}))url.searchParams.set(key,String(value));
   const res=await fetchImpl(url,{method:'GET',headers:{Accept:'application/json'},redirect:'error',signal});
-  if(!res?.ok)return {status:'unavailable'};
+  if(!res?.ok)return unavailable('provider_http');
   const raw=await res.text();
-  if(raw.length>2000000)return {status:'unavailable'};
-  const payload=parseWalletJson(raw);
-  if(payload?.error||!Array.isArray(payload?.response?.transaction_list)||typeof payload.response.more!=='boolean'||payload.response.transaction_list.length>PAGE_SIZE)return {status:'unavailable'};
+  if(raw.length>2000000)return unavailable('response_invalid');
+  let payload;try{payload=parseWalletJson(raw);}catch{return unavailable('response_invalid');}
+  if(payload?.error)return unavailable('provider_rejected');
+  if(!Array.isArray(payload?.response?.transaction_list)||typeof payload.response.more!=='boolean'||payload.response.transaction_list.length>PAGE_SIZE)return unavailable('response_invalid');
   const rows=payload.response.transaction_list;
-  if(payload.response.more&&!rows.length)return {status:'unavailable'};
+  if(payload.response.more&&!rows.length)return unavailable('page_invalid');
   for(const row of rows){
-   const normalized=normalizeTransaction(row,range);
-   if(normalized.transactionId&&seen.has(normalized.transactionId))return {status:'unavailable'};
+   let normalized;try{normalized=normalizeTransaction(row,range);}catch{return unavailable('row_invalid');}
+   if(normalized.transactionId&&seen.has(normalized.transactionId))return unavailable('duplicate_transaction');
    if(normalized.transactionId)seen.add(normalized.transactionId);
    transactions.push(normalized);
   }
@@ -105,5 +108,5 @@ export async function readShopeeWalletEvidence({partnerId,partnerKey,accessToken
    return {status:'wallet_observed_readonly',sourceEndpoint:SHOPEE_WALLET_ENDPOINT,channelAccountId,shopId,from,to,observedAt:new Date().toISOString(),requestIds,transactions,withdrawals,eligibleForBankWrite:false};
   }
  }
- return {status:'unavailable'}; // Never report an incomplete range as complete.
+ return unavailable('page_limit'); // Never report an incomplete range as complete.
 }
