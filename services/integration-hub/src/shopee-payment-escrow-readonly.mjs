@@ -1,9 +1,10 @@
 // FIN MP-F02 / E06.7 — read-only payment evidence probe.
 // Not connected to any live route, job, database write, D11 worker or receivable.
+import {ESCROW_ACCOUNTING_MONEY_FIELDS,ESCROW_ACCOUNTING_REBATE_FIELDS} from './shopee-escrow-accounting-fields.mjs';
 import { signShopRequest } from '../../../supabase/functions/_shared/shopee-protocol.mjs';
 
 export const SHOPEE_ESCROW_ENDPOINT = '/api/v2/payment/get_escrow_detail';
-const MONEY_FIELDS = Object.freeze([
+const MONEY_FIELDS = Object.freeze([...new Set([
   'escrow_amount', 'escrow_amount_after_adjustment',
   'buyer_total_amount', 'original_cost_of_goods_sold',
   'commission_fee', 'net_commission_fee',
@@ -11,8 +12,8 @@ const MONEY_FIELDS = Object.freeze([
   'seller_transaction_fee', 'credit_card_transaction_fee',
   'pay_per_sale', 'actual_shipping_fee',
   'buyer_paid_shipping_fee', 'shopee_shipping_rebate',
-  'voucher_from_seller', 'remaining_voucher', 'pix_discount',
-]);
+  'voucher_from_seller', 'remaining_voucher', 'pix_discount', ...ESCROW_ACCOUNTING_MONEY_FIELDS,
+])]);
 function money(value) {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value !== 'number' && typeof value !== 'string') return null;
@@ -46,6 +47,8 @@ export function normalizeShopeeEscrowEvidence(payload, { orderSn, channelAccount
     return { status: 'missing_order_income', orderSn: requested, channelAccountId: account };
   }
   const amounts = Object.fromEntries(MONEY_FIELDS.map(field => [field, money(income[field])]));
+  const rebate=income.seller_product_rebate;
+  for(const [key,field] of Object.entries(ESCROW_ACCOUNTING_REBATE_FIELDS))amounts[key]=rebate&&typeof rebate==='object'&&!Array.isArray(rebate)?money(rebate[field]):null;
   const net = amounts.escrow_amount_after_adjustment ?? amounts.escrow_amount;
   return {
     status: net === null ? 'missing_escrow_amount' : 'observed_platform_escrow',
