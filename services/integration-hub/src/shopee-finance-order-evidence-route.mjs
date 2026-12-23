@@ -1,7 +1,7 @@
 import { readLiveShopeeOauthConnection } from './core-bridge.mjs';
 import { decryptShopeeToken } from './shopee-token-crypto.mjs';
 import { createShopeeFinanceOrderEvidenceRead } from './shopee-finance-order-evidence-read.mjs';
-import { readShopeeWalletEvidence, walletDateRange } from './shopee-payment-wallet-readonly.mjs';
+import { readShopeeWalletEvidence, walletDateRange, WALLET_UNAVAILABLE_REASONS } from './shopee-payment-wallet-readonly.mjs';
 
 export const SHOPEE_FINANCE_PATH = '/finance/shopee/escrow';
 export const SHOPEE_FINANCE_WALLET_PATH = '/finance/shopee/wallet';
@@ -95,14 +95,20 @@ export function createShopeeFinanceOrderEvidenceRoute({
           return {channelAccountId, shopId, environment:'live', partnerId:connection.partnerId, partnerKey, accessToken};
       };
       if (wallet) {
+        const walletUnavailable=reason=>{
+          // Fixed category and validated internal account ID only. Never log provider payload or bearer.
+          console.info(JSON.stringify({event:'shopee_finance_wallet_unavailable',reason,channel_account_id:accountId}));
+          return send(200,{status:'unavailable',channelAccountId:accountId,reason});
+        };
         const mapping=await readCanonicalShopMapping({channelAccountId:accountId});
-        if(!mapping)return send(200,{status:'unavailable',channelAccountId:accountId});
+        if(!mapping)return walletUnavailable('account_unavailable');
         const credentials=await readScopedLiveCredentials({channelAccountId:accountId,shopId:mapping.shopId});
-        if(!credentials)return send(200,{status:'unavailable',channelAccountId:accountId});
+        if(!credentials)return walletUnavailable('credentials_unavailable');
         signal.throwIfAborted();
         const result=await readWallet({...credentials,from,to,signal});
+        if(result?.status==='unavailable')return walletUnavailable(WALLET_UNAVAILABLE_REASONS.includes(result.reason)?result.reason:'source_unavailable');
         if(result?.status!=='wallet_observed_readonly'||result.channelAccountId!==accountId||result.shopId!==mapping.shopId||
-          result.from!==from||result.to!==to||result.eligibleForBankWrite!==false)return send(200,{status:'unavailable',channelAccountId:accountId});
+          result.from!==from||result.to!==to||result.eligibleForBankWrite!==false)return walletUnavailable('identity_mismatch');
         return send(200,result);
       }
       const read = createShopeeFinanceOrderEvidenceRead({
@@ -125,6 +131,9 @@ export function createShopeeFinanceOrderEvidenceRoute({
         commercialGrossCents: item.commercialGrossCents, platformEscrowCents: item.platformEscrowCents,
         accountingObservationsCents: item.accountingObservationsCents,
       });
-    } catch { return send(503, {error:'unavailable'}); }
+    } catch {
+      if(wallet)console.info(JSON.stringify({event:'shopee_finance_wallet_unavailable',reason:'transport_or_timeout',channel_account_id:accountId}));
+      return send(503, {error:'unavailable',...(wallet?{reason:'transport_or_timeout'}:{})});
+    }
   };
 }
