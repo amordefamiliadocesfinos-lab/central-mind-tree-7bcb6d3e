@@ -106,3 +106,14 @@ test('declared approximate conversion never becomes direct acquisition reference
  assert.equal(acquisitionReference([sealed],'biscuit','loose','un',cutoff),null);
  assert.equal(acquisitionReference([sealed],'biscuit','sealed','cx',cutoff)?.cost,144.56);
 });
+test('consumo flexível de três marcas apura referência ponderada pelas identidades aplicadas, não pela receita padrão',()=>{
+ const fact={quantity:10,status:'confirmed',occurred_at:'2026-12-23T12:00:00Z'};
+ const quantities=[40,80,40], prices=[.02,.03,.04];
+ const lines=quantities.map((quantity,i)=>({id:'c'+i,component_id:'brand'+i,variant_id:null,quantity_consumed:quantity,quantity_applied:quantity,adjustment_status:'applied',unit_snapshot:'g',component:{name:'Marca '+i,category:'MATÉRIA PRIMA',is_manufactured:false,is_intermediate:false},variant:null}));
+ const purchases=prices.map((price,i)=>({id:'p'+i,product_id:'brand'+i,variant_id:null,unit_price:price*1000,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-12-22T00:00:00Z'}}));
+ const r=consumptionCostEvidence(fact,lines,purchases);
+ assert.equal(r?.material.lines,3);assert.equal(r?.material.covered,3);assert.ok(Math.abs(r!.material.referenceAmount!-4.8)<1e-10);
+ assert.ok(Math.abs(r!.material.referenceAmount!/fact.quantity-.48)<1e-10);
+ assert.notEqual(r?.material.referenceAmount,160*.02);
+ const missing=consumptionCostEvidence(fact,lines,purchases.slice(0,2));assert.equal(missing?.unvalued,1);assert.equal(missing?.material.covered,2);
+});

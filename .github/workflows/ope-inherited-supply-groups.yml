@@ -1,0 +1,42 @@
+name: OPE inherited supply groups
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0112_ope_inherited_supply_groups.sql'
+      - 'src/components/operations/BomGroupSelector.tsx'
+      - 'src/components/operations/SupplyGroupsManager.tsx'
+      - 'src/components/operations/ProductionFlexibleMaterials.tsx'
+      - 'src/lib/operations/canonicalSupply*.ts'
+      - 'src/lib/financial/industrialEvidence.test.ts'
+      - 'supabase/tests/ope_inherited_supply_groups.disposable.sql'
+      - 'scripts/ope_inherited_supply_groups_fixture.py'
+      - 'docs/operations/bom-flexivel/CONFIGURAR_GRUPOS_LEITE_CONDENSADO_MISTURA.sql'
+      - '.github/workflows/ope-inherited-supply-groups.yml'
+permissions:
+  contents: read
+jobs:
+  cross-product:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: inherited_supply_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d inherited_supply_fixture"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ope_inherited_supply_groups_fixture.py >/tmp/ope-inherited.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d inherited_supply_fixture -f /tmp/ope-inherited.sql
+        env:
+          PGPASSWORD: disposable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts

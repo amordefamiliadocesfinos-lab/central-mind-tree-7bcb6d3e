@@ -1149,7 +1149,7 @@ export function ShopeeEconomicMotor() {
                 <p className="text-sm font-medium">B1 + B2 + B3 + B4 / custo direto operacional</p>
                 <div className="rounded-md bg-muted/30 p-2 text-xs space-y-1">
                   <div className="flex justify-between gap-3">
-                    <span className="text-muted-foreground">CFU B1 automático</span>
+                    <span className="text-muted-foreground">CFU B1 automático · receita padrão</span>
                     <strong>{b1Loading ? 'Carregando...' : b1OperationalCfu > 0 ? money(b1OperationalCfu) : 'Pendente'}</strong>
                   </div>
                   {b1Result && (
@@ -1158,6 +1158,7 @@ export function ShopeeEconomicMotor() {
                       <span>{b1Result.composition.blocks.B1.completeness}</span>
                     </div>
                   )}
+                  <p className="text-xs text-muted-foreground">Referência de precificação da receita padrão. O consumo flexível efetivamente aplicado é apurado separadamente em Gestão de Custos → Evidências industriais, por identidade e referência de compra.</p>
                   {b1Result?.warning && <p className="text-amber-600">{b1Result.warning}</p>}
                   {b1Error && <p className="text-destructive">{b1Error}</p>}
                 </div>
