@@ -1,5 +1,5 @@
-import {singleShopeeOfferKey,resolveShopeeOfferPresentation,type CanonicalPresentation} from './channelOfferPresentation';
-import {separationEconomicKitId,separationEconomicScope} from './separationScope';
+import {singleShopeeOfferKey,resolveShopeeOfferPresentation,type CanonicalPresentation} from './channelOfferPresentation.ts';
+import {separationEconomicKitId,separationEconomicScope} from './separationScope.ts';
 
 function assert(v:unknown,m:string):asserts v {if(!v)throw Error(m);}
 function equal(a:unknown,b:unknown,m:string){assert(Object.is(a,b),m+': '+String(a)+' vs '+String(b));}
