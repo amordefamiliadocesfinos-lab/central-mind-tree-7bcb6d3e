@@ -1,0 +1,32 @@
+name: OPE batch physical opening
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0114_ope_batch_physical_opening.sql'
+      - 'scripts/ope_batch_physical_opening_fixture.py'
+      - 'supabase/tests/ope_batch_physical_opening.disposable.sql'
+      - '.github/workflows/ope-batch-physical-opening.yml'
+permissions:
+  contents: read
+jobs:
+  physical-opening:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: batch_opening_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d batch_opening_fixture"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ope_batch_physical_opening_fixture.py >/tmp/ope-open-batch.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d batch_opening_fixture -f /tmp/ope-open-batch.sql
+        env:
+          PGPASSWORD: disposable
