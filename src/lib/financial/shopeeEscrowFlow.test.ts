@@ -84,7 +84,7 @@ function fixture({missing=false,invisible=false,inactive=false}={}) {
 
 test('Finance through escrow route: repeat authorized reads observe escrow separately, without financial effects',async()=>{
   const x=fixture(), before=structuredClone(x.state);
-  const expected={status:'escrow_observed_not_settled',orderId,observedAt,commercialGrossCents:2250,platformEscrowCents:2000};
+  const expected={status:'escrow_observed_not_settled',orderId,observedAt,commercialGrossCents:2250,platformEscrowCents:2000,accountingObservationsCents:{escrow_amount:2000}};
   assert.deepEqual(await x.read(),expected);
   assert.deepEqual(await x.read(),expected);
   assert.deepEqual(x.counts(),{providerReads:2,credentialReads:2});

@@ -53,3 +53,17 @@ test('makes exactly one signed GET to official payment endpoint, no writes', asy
     fetchImpl:()=>{throw new Error('should not call');},
   }),/official Shopee Live API/);
 });
+
+test('BR accounting fields preserve missing, zero, net and gross and rebate offsets without raw personal fields',()=>{
+ const fixture={response:{order_sn:id.orderSn,buyer_user_name:'private-buyer',order_income:{escrow_amount:10.36,buyer_total_amount:1.15,order_selling_price:20.21,voucher_from_shopee:9.21,commission_fee:3.50,net_commission_fee:2.10,net_service_fee:0,seller_product_rebate:{amount:4.20,commission_fee_offset:1.40,service_fee_offset:0.10},tax_registration_code:'private-trn'}}};
+ const r=normalizeShopeeEscrowEvidence(fixture,id);
+ assert.equal(r.amounts.buyer_total_amount,1.15);
+ assert.equal(r.amounts.order_selling_price,20.21);
+ assert.equal(r.amounts.net_commission_fee,2.1);
+ assert.equal(r.amounts.commission_fee,3.5);
+ assert.equal(r.amounts.net_service_fee,0);
+ assert.equal(r.amounts.voucher_from_seller,null);
+ assert.equal(r.amounts.seller_product_rebate_amount,4.2);
+ assert.equal(r.amounts.seller_product_rebate_commission_offset,1.4);
+ assert(!JSON.stringify(r).includes('private-buyer'));assert(!JSON.stringify(r).includes('private-trn'));
+});

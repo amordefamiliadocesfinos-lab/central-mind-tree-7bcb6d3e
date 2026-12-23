@@ -34,3 +34,16 @@ test('never uses settlement status supplied by external payload to infer credit'
  assert.equal(r.payoutSettledConfirmed,false);
  assert.equal(r.eligibleForReceivableWrite,false);
 });
+
+test('projects only allowlisted accounting fields as exact cents, preserving sign and zero',()=>{
+ const r=run(order,{...evidence,amounts:{...evidence.amounts,buyer_total_amount:1.15,escrow_amount_after_adjustment:61.88,voucher_from_shopee:9.21,net_service_fee:0,final_shipping_fee:-1.23,seller_product_rebate_amount:4.2,order_seller_discount:null,unknown_field:123,order_selling_price:20.211}});
+ assert.equal(r.accountingObservationsCents.buyer_total_amount,115);
+ assert.equal(r.accountingObservationsCents.voucher_from_shopee,921);
+ assert.equal(r.accountingObservationsCents.net_service_fee,0);
+ assert.equal(r.accountingObservationsCents.final_shipping_fee,-123);
+ assert.equal(r.accountingObservationsCents.seller_product_rebate_amount,420);
+ assert(!('unknown_field' in r.accountingObservationsCents));
+ assert(!('order_seller_discount' in r.accountingObservationsCents));
+ assert(!('order_selling_price' in r.accountingObservationsCents));
+ assert.equal(r.eligibleForReceivableWrite,false);
+});

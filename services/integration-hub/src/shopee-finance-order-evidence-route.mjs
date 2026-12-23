@@ -123,6 +123,7 @@ export function createShopeeFinanceOrderEvidenceRoute({
       return send(200, {
         status: item.status, orderId, observedAt: item.observedAt,
         commercialGrossCents: item.commercialGrossCents, platformEscrowCents: item.platformEscrowCents,
+        accountingObservationsCents: item.accountingObservationsCents,
       });
     } catch { return send(503, {error:'unavailable'}); }
   };

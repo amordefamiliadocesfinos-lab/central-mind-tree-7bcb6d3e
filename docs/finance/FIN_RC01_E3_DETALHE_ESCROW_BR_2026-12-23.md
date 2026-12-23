@@ -1,0 +1,7 @@
+# FIN-RC01-E3 — Detalhamento financeiro oficial Shopee (BR)
+Fonte primária: [Shopee Open Platform, v2.payment.get_escrow_detail](https://open.shopee.com/documents/v2/v2.payment.get_escrow_detail?module=97&type=1), consultada em 23/12/2026. O escrow é previsão de renda do vendedor e pode mudar antes da conclusão.
+- O endpoint documenta bases de preço/compra, descontos do seller e da plataforma, voucher, PIX, frete, comissão, serviços, ajustes e, para BR local, comissão/serviço líquidos, rebate custeado pelo seller e compensações. Os campos podem representar bases alternativas e valores já compensados.
+- Exposição aditiva de números monetários documentados no contrato existente; ausentes ou fora de precisão são omitidos. Não retorna nome do comprador, registro fiscal, detalhes de credencial ou payload bruto. Sem nova rota, serviço, banco ou escrita.
+- A UI mantém campo por campo, cobertura por pedido e agrupamento visual. Não soma comissão bruta+líquida ou serviço bruto+líquido/offset, não atribui toda a diferença do escrow a taxa, nem força reconstrução do total com fórmula incompleta para BR.
+- Piloto autorizado permanece restrito até implantação controlada; manter D11, OAuth e Wallet. O escrow antigo continua compatível com o frontend novo sem campos adicionais.
+- Testes focados: seleção de escopo e identidade, centavos exatos, zero distinto de ausente, campos aninhados de rebate, agregação por campo, sem dado pessoal, sem baixa ou crédito.

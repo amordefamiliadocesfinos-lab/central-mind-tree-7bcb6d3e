@@ -1,3 +1,4 @@
+import {normalizeEscrowAccounting,type EscrowAccountingObservations} from './shopeeEscrowAccounting.ts';
 export const SHOPEE_ESCROW_GATEWAY = 'https://integration-hub-oauth-bh4c23q1.ue.gateway.dev';
 export type ShopeeEscrowScreenObservation = {
   status: 'escrow_observed_not_settled';
@@ -5,6 +6,7 @@ export type ShopeeEscrowScreenObservation = {
   observedAt: string;
   commercialGrossCents: number;
   platformEscrowCents: number;
+  accountingObservationsCents?:EscrowAccountingObservations;
 };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isCents(value: unknown): value is number {
@@ -25,6 +27,7 @@ export async function fetchShopeeEscrowForScreen(orderId: string, jwt: string, s
   if (value.status !== 'escrow_observed_not_settled' || value.orderId !== orderId ||
       typeof value.observedAt !== 'string' || !Number.isFinite(Date.parse(value.observedAt)) ||
       !isCents(value.platformEscrowCents) || !isCents(value.commercialGrossCents)) return null;
+  const accountingObservationsCents=normalizeEscrowAccounting(value.accountingObservationsCents);
   return {status:value.status, orderId, observedAt:value.observedAt,
-    platformEscrowCents:value.platformEscrowCents, commercialGrossCents:value.commercialGrossCents};
+    platformEscrowCents:value.platformEscrowCents, commercialGrossCents:value.commercialGrossCents,...(accountingObservationsCents?{accountingObservationsCents}:{})};
 }
