@@ -308,3 +308,21 @@ test('candidate preserves identity and commercial fields without mutating inputs
   assert.equal(glucodry[0].physicalQuantity, 1000);
   assert.equal(JSON.stringify({ n, m }), before);
 });
+
+test('unique simple presentation follows canonical Shopee origin through contract and order writer',async()=>{
+ const {applyShopeeInternalOrderContract}=await import('../src/shopee-internal-order-contract.mjs');
+ const {buildShopeeOrderCreateRequest}=await import('../src/shopee-order-writer.mjs');
+ const mapped=mappingPreview();
+ const presentation='9ed57c3f-a120-4efe-9d02-101bff226e1a';
+ mapped.orders[1].items[0].commercialPresentationId=presentation;
+ const projected=buildShopeeOrderProjectionPreview(normalizedPayload(),mapped,{marketplaceAccount:ACCOUNT});
+ assert.equal(projected.orders[1].candidate.items[0].commercialPresentationId,presentation);
+ assert.equal(projected.orders[0].candidate.items.every(x=>!x.commercialPresentationId),true,'composite remains pending');
+ const contract=applyShopeeInternalOrderContract(projected.orders[1],{channelAccountId:CHANNEL_ACCOUNT_ID,marketplaceAccount:ACCOUNT});
+ const request=buildShopeeOrderCreateRequest(contract);
+ assert.equal(request.items[0].commercial_presentation_id,presentation);
+ assert.equal(request.items[0].quantity,1000);
+ assert.equal(request.items[0].commercial_quantity,1);
+ assert.equal(request.items[0].physical_multiplier,1000);
+ assert.equal(Object.hasOwn(request.items[0],'commercial_group_id'),false,'no invented group key');
+});
