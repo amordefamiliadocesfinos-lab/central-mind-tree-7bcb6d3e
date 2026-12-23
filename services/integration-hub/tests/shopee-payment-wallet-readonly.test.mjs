@@ -25,3 +25,12 @@ test('does not report duplicate pages or reject cancellation as a completed with
  const cancelled=await readShopeeWalletEvidence({...base,fetchImpl:async()=>make([duplicate,row('203',104,123.76,range.toTime-5,',"withdrawal_id":'+id)])});
  assert.equal(cancelled.withdrawals[0].status,'cancelled');
 });
+
+test('reports bounded diagnostic reason without raw provider data',async()=>{
+ const rejected=await readShopeeWalletEvidence({...base,fetchImpl:async()=>Response.json({error:'private error with confidential context',message:'private data'})});
+ assert.deepEqual(rejected,{status:'unavailable',reason:'provider_rejected'});
+ const malformed=await readShopeeWalletEvidence({...base,fetchImpl:async()=>make(['{}'])});
+ assert.deepEqual(malformed,{status:'unavailable',reason:'row_invalid'});
+ const excessive=await readShopeeWalletEvidence({...base,fetchImpl:async url=>{const n=Number(url.searchParams.get('page_no'));return make([row('OTHER',n+100,1,range.fromTime+10)],true);}});
+ assert.deepEqual(excessive,{status:'unavailable',reason:'page_limit'});
+});
