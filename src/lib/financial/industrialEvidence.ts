@@ -144,9 +144,13 @@ export function intermediateProductionCandidates(fact:IntermediateFactSource,lin
 /** B1 reference of the ingredients of one real intermediate batch per measured gram.
  * Never a purchased-lot cost, labor, overhead or attributed cost of a downstream order. */
 export type IntermediateBatchEvidence = IntermediateFactSource & {
- batch_recipe_id?:string|null;output_unit_snapshot?:string|null;
+ batch_recipe_id?:string|null;output_unit_snapshot?:string|null;material_selection_snapshot?:unknown;
  costs:ReturnType<typeof consumptionCostEvidence>;
 };
+export function batchUsesEstimatedVolumeConversion(batch:Pick<IntermediateBatchEvidence,'material_selection_snapshot'>){
+ const snapshot=batch.material_selection_snapshot;
+ return Array.isArray(snapshot)&&snapshot.some(row=>row?.unit_conversion?.status==='estimated');
+}
 export function batchMaterialReference(batch:IntermediateBatchEvidence){
  if(batch.status!=='confirmed'||!batch.batch_recipe_id||batch.output_unit_snapshot!=='g'
   ||!Number.isFinite(Number(batch.quantity))||Number(batch.quantity)<=0)return null;
@@ -154,7 +158,7 @@ export function batchMaterialReference(batch:IntermediateBatchEvidence){
  if(!costs?.lines.length||costs.pending||costs.unvalued||costs.lines.some(l=>l.kind!=='material'||!l.validApplied))return null;
  const amount=costs.material.referenceAmount;
  if(amount===null||!Number.isFinite(amount)||amount<=0)return null;
- return {factId:batch.id,recipeId:batch.batch_recipe_id,outputGrams:Number(batch.quantity),ingredientReferenceAmount:amount,referencePerGram:amount/Number(batch.quantity)};
+ return {factId:batch.id,recipeId:batch.batch_recipe_id,outputGrams:Number(batch.quantity),ingredientReferenceAmount:amount,referencePerGram:amount/Number(batch.quantity),estimatedQuantity:batchUsesEstimatedVolumeConversion(batch)};
 }
 /** Consultative reference from latest prior documented batch; no physical lot allocation.
  * A newer incomplete batch must not silently fall back to an older complete one. */
@@ -174,3 +178,4 @@ export function downstreamIntermediateReference(fact:IntermediateFactSource,line
  const amount=source.referencePerGram*consumed;
  return Number.isFinite(amount)?{...source,consumedGrams:consumed,referenceAmount:amount,occurredAt:candidates[0].occurred_at}:null;
 }
+

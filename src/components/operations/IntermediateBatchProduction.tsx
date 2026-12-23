@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowLeft, CheckCircle2, FlaskConical, Loader2 } from 'l
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
 import { notifyInventoryChanged } from '@/hooks/useInventorySync';
-import { recipeReadiness, type RecipeItemEvidence } from '@/lib/economic-engine/recipeReadiness';
+import { recipeReadiness, normalizedRecipeQuantity, type RecipeItemEvidence } from '@/lib/economic-engine/recipeReadiness';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -72,7 +72,8 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
   const validOutputQty = Number.isFinite(parsedOutputQty) && parsedOutputQty > 0;
   const readiness = useMemo(() => recipeReadiness(items), [items]);
   const hasPendingMappings = loadedRecipeId !== selectedRecipeId || !readiness.ready;
-  const totalInput = items.every(item => Number(item.qty) === 0 || item.unit === 'g') ? items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0) : null;
+  const normalizedInputs=items.filter(item=>Number(item.qty)>0).map(normalizedRecipeQuantity);
+  const totalInput = readiness.ready && normalizedInputs.every(item=>item?.unit==='g') ? normalizedInputs.reduce((sum,item)=>sum+item!.qty,0) : null;
 
   useEffect(() => {
     let mounted = true;
@@ -171,7 +172,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
       setLoadingItems(true);
       const { data, error } = await (supabase as any)
         .from('product_batch_recipe_items')
-        .select('id,component_label,qty,unit,mapping_status,relation,component_product_id,component_variant_id,component:products!product_batch_recipe_items_component_product_id_fkey(id,unit,is_active,variation_mode),variant:product_variants!product_batch_recipe_items_component_variant_id_fkey(id,product_id,unit,is_active)')
+        .select('id,component_label,qty,unit,mapping_status,relation,component_product_id,component_variant_id,component:products!product_batch_recipe_items_component_product_id_fkey(id,unit,is_active,variation_mode,attributes),variant:product_variants!product_batch_recipe_items_component_variant_id_fkey(id,product_id,unit,is_active)')
         .eq('recipe_id', selectedRecipeId)
         .order('created_at');
 
@@ -294,7 +295,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                     Código: {selectedRecipe.code}
                   </div>
                   <div className="mt-2 grid gap-1 sm:grid-cols-2">
-                    <span>Entrada teórica da receita: <strong>{totalInput === null ? 'Unidades distintas — não somar' : totalInput.toLocaleString('pt-BR') + ' g'}</strong></span>
+                    <span>Entrada teórica da receita: <strong>{totalInput === null ? 'Unidades distintas — não somar' : (normalizedInputs.some(i=>i?.conversion?.status==='estimated')?'≈ ':'') + totalInput.toLocaleString('pt-BR') + ' g'}</strong></span>
                     <span>
                       Rendimento de referência:{' '}
                       <strong>
@@ -321,6 +322,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                         <span>{item.component_label}</span>
                         <span className="shrink-0 font-medium">
                           {(item.qty || 0).toLocaleString('pt-BR')} {item.unit || ''}
+                          {(()=>{const n=normalizedRecipeQuantity(item);return n?.conversion?<span className="block text-xs font-normal text-amber-700">≈ {n.qty.toLocaleString('pt-BR')} g ({n.conversion.status==='estimated'?'referência estimada':'fator medido'})</span>:null;})()}
                         </span>
                       </div>
                     ))}
@@ -398,3 +400,4 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
     </div>
   );
 }
+

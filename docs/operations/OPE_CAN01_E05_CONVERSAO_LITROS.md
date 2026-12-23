@@ -1,0 +1,10 @@
+# E05 — Conversão nominal de volume em massa em receitas intermediárias
+Decisão do proprietário em 23/12/2026: referência **estimada** de 1.380 g/L do açúcar invertido; 6 L correspondem a 8.280 g. As 28 receitas em 3.000 g preservam suas quantidades e as 27 em 6 L preservam o volume original. Fonte: [Balan Ingredientes](https://www.balaningredientes.com.br/_files/ugd/b3aa78_38456dff614b432bb06c79fb504c68f7.pdf) (mín. 1,38 g/mL a 25°C), [Gyn Foods](https://gynfoods.com.br/linha-gyn-foods/) (1,35–1,38 g/mL). Não é pesagem comprovada da marca adquirida.
+
+## Fluxo
+- Configuração do produto físico simples em gramas: `products.attributes.receita_litro_para_g` (fator, condição estimada/medida, fonte, data). A edição administrativa do produto pode atualizar depois de pesagem. Sem inferência de água, densidade universal, equivalência por nome ou aplicação a variantes.
+- A validação, projeção B1 e registro de lote usam a mesma regra: quantidades já na unidade física permanecem intactas; somente L → g com fator positivo documentado é aceito. A conversão acontece antes da seleção por grupo funcional, debitando gramas. O rendimento continua sendo pesagem real do produto pronto; nenhuma receita é reescrita.
+- O plano grava quantidade/unidade da receita, quantidade normalizada e fator, fonte, data e condição no snapshot do fato, mesmo sem grupo. Repetir evento preserva o fato e a referência usada. Falta continua pendente, sem saldo negativo. Conversão estimada continua identificada na projeção e evidência industrial/downstream; não comprova custo efetivo, margem nem lote adquirido.
+- Aplicação da migration apenas configura uma referência e atualiza funções. Nenhuma fabricação, estoque, compra ou lançamento financeiro é criado.
+- Testes descartáveis: conversão 6 L, receitas em g, falta de fator, fator inválido, outra identidade/variante, divisão por saldo do grupo, falta, rendimento independente, preservação de snapshot e retry.
+- Homologação real pendente: primeira fabricação elegível e pesagem do açúcar invertido. Conferir outros mapeamentos de sabor independentemente.

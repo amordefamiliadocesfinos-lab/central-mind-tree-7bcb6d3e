@@ -1,0 +1,33 @@
+name: OPE batch litre mass
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0115_ope_batch_litre_mass_conversion.sql'
+      - 'scripts/ope_batch_litre_mass_fixture.py'
+      - 'supabase/tests/ope_batch_litre_mass.disposable.sql'
+      - '.github/workflows/ope-batch-litre-mass.yml'
+permissions:
+  contents: read
+jobs:
+  litre-mass:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable
+          POSTGRES_DB: batch_litre_mass_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d batch_litre_mass_fixture"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/ope_batch_litre_mass_fixture.py >/tmp/ope-litre-batch.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d batch_litre_mass_fixture -f /tmp/ope-litre-batch.sql
+        env:
+          PGPASSWORD: disposable
+

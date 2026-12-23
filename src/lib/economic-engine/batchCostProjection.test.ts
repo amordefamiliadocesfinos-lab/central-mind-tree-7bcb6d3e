@@ -46,3 +46,11 @@ assert(batchCostProjection(items,[...purchases,newPurchase],variants,cutoff).est
 const future=batchCostProjection(items,[...purchases,newPurchase],variants,'2026-12-25');
 assert(future.estimateCount===3&&future.documentedCount===3,'new purchase automatically takes priority for future projection');
 assert(Math.abs(future.projectedTotal!-384.38463235294)<1e-8,'new reference quantity priced automatically');
+
+
+const withDensity=items.map(i=>i.id==='sugar'?{...i,qty:6,unit:'L',component:{...i.component!,attributes:{receita_litro_para_g:{grams_per_litre:1380,status:'estimated',source:'owner approved reference',date:cutoff}}}}:i);
+const densityProjection=batchCostProjection(withDensity,purchases,variants,cutoff);
+const sugar=densityProjection.lines.find(l=>l.id==='sugar');
+assert(densityProjection.complete&&sugar?.qty===8280&&sugar.unit==='g'&&sugar.recipeQty===6&&sugar.recipeUnit==='L','convert before cost, preserve original');
+assert(sugar?.amount===41.4&&sugar?.conversion?.status==='estimated','converted quantity times per-gram reference and estimated provenance');
+assert(projected.lines.find(l=>l.id==='sugar')?.qty===3000,'original gram recipe unaffected');
