@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates} from './industrialEvidence.ts';
+import test from 'node:test';import assert from 'node:assert/strict';import {acquisitionReference,productionEvidence,stockCostEvidence,consumptionCostEvidence,industrialCostGaps,intermediateProductionCandidates,batchMaterialReference,downstreamIntermediateReference} from './industrialEvidence.ts';
 test('only received invoiced same unit and identity before cutoff',()=>{const r={id:'a',product_id:'p',variant_id:null,unit_price:100,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-11-01'}};assert.equal(acquisitionReference([r],'p',null,'g','2026-11-02')?.cost,.1);assert.equal(acquisitionReference([r],'p',null,'kg','2026-11-02'),null);assert.equal(acquisitionReference([r],'p',null,'g','2026-10-30'),null);});
 test('process cost counted once and pending consumption visible',()=>{const r=productionEvidence({quantity:10,status:'confirmed'},[{id:'c',quantity_consumed:20,quantity_applied:null,adjustment_status:'pending'}],[{id:'p',total_value:3}]);assert.equal(r?.laborPerUnit,.3);assert.equal(r?.pending,1);assert.equal(productionEvidence({quantity:10,status:'reversed'},[],[]),null);});
 test('stock coverage uses exact variant and unit, temporal cutoff and independent sources',()=>{
@@ -116,4 +116,23 @@ test('consumo flexível de três marcas apura referência ponderada pelas identi
  assert.ok(Math.abs(r!.material.referenceAmount!/fact.quantity-.48)<1e-10);
  assert.notEqual(r?.material.referenceAmount,160*.02);
  const missing=consumptionCostEvidence(fact,lines,purchases.slice(0,2));assert.equal(missing?.unvalued,1);assert.equal(missing?.material.covered,2);
+});
+
+test('actual intermediate yield and mixed brand cost provide separate reference per gram and downstream consultation',()=>{
+ const material={name:'Leite',category:'MATÉRIA PRIMA',is_manufactured:false,is_intermediate:false};
+ const batch={id:'batch',quantity:900,product_id:'recheio',variant_id:null,status:'confirmed',occurred_at:'2026-12-23T12:00:00Z',batch_recipe_id:'recipe',output_unit_snapshot:'g',product:{unit:'g'},variant:null};
+ const applied=[{id:'a',component_id:'brand-a',variant_id:null,quantity_consumed:400,quantity_applied:400,adjustment_status:'applied',unit_snapshot:'g',component:material,variant:null},{id:'b',component_id:'brand-b',variant_id:null,quantity_consumed:600,quantity_applied:600,adjustment_status:'applied',unit_snapshot:'g',component:material,variant:null}];
+ const purchases=applied.map((c,i)=>({id:'p'+i,product_id:c.component_id,variant_id:null,unit_price:i?30:20,conversion_factor:1000,stock_unit_label:'g',order:{status:'recebido',billing_status:'invoiced',billed_at:'2026-12-22T12:00:00Z'}}));
+ const full={...batch,costs:consumptionCostEvidence(batch,applied,purchases)};
+ const ref=batchMaterialReference(full);assert.equal(ref?.ingredientReferenceAmount,26);assert.equal(ref?.outputGrams,900);assert.ok(Math.abs(ref!.referencePerGram-26/900)<1e-12);
+ const trufa={id:'trufa',product_id:'trufa',variant_id:null,quantity:10,status:'confirmed',occurred_at:'2026-12-23T13:00:00Z',product:{unit:'un'},variant:null};
+ const line={id:'r',component_id:'recheio',variant_id:null,quantity_consumed:160,quantity_applied:160,adjustment_status:'applied',unit_snapshot:'g',component:{name:'Recheio',category:'INTERMEDIÁRIO PRODUTIVO',is_manufactured:true,is_intermediate:true},variant:null};
+ assert.ok(Math.abs(downstreamIntermediateReference(trufa,line,[full])!.referenceAmount-160*26/900)<1e-12);
+ assert.equal(consumptionCostEvidence(trufa,[line],purchases)?.material.referenceAmount,null);
+ assert.equal(downstreamIntermediateReference(trufa,{...line,quantity_applied:100},[full]),null);
+ assert.equal(downstreamIntermediateReference(trufa,line,[{...full,output_unit_snapshot:null}]),null);
+ const incomplete={...full,id:'newer',occurred_at:'2026-12-23T12:30:00Z',costs:consumptionCostEvidence(batch,applied,purchases.slice(0,1))};
+ assert.equal(batchMaterialReference(incomplete),null);assert.equal(downstreamIntermediateReference(trufa,line,[full,incomplete]),null);
+ assert.equal(downstreamIntermediateReference(trufa,line,[full,{...full,id:'same-instant'}]),null);
+ assert.equal(downstreamIntermediateReference(trufa,line,[{...full,occurred_at:'2026-12-23T14:00:00Z'}]),null);
 });

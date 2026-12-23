@@ -97,3 +97,37 @@ export function intermediateProductionCandidates(fact:IntermediateFactSource,lin
  if(new Set(matching.map(f=>f.id)).size!==matching.length)throw Error('Fato de produção duplicado.');
  return {state:compatible.length?'prior_candidate' as const:matching.length?'unit_review' as const:'no_prior_fact' as const,ids:compatible.map(f=>f.id).sort()};
 }
+
+/** B1 reference of the ingredients of one real intermediate batch per measured gram.
+ * Never a purchased-lot cost, labor, overhead or attributed cost of a downstream order. */
+export type IntermediateBatchEvidence = IntermediateFactSource & {
+ batch_recipe_id?:string|null;output_unit_snapshot?:string|null;
+ costs:ReturnType<typeof consumptionCostEvidence>;
+};
+export function batchMaterialReference(batch:IntermediateBatchEvidence){
+ if(batch.status!=='confirmed'||!batch.batch_recipe_id||batch.output_unit_snapshot!=='g'
+  ||!Number.isFinite(Number(batch.quantity))||Number(batch.quantity)<=0)return null;
+ const costs=batch.costs;
+ if(!costs?.lines.length||costs.pending||costs.unvalued||costs.lines.some(l=>l.kind!=='material'||!l.validApplied))return null;
+ const amount=costs.material.referenceAmount;
+ if(amount===null||!Number.isFinite(amount)||amount<=0)return null;
+ return {factId:batch.id,recipeId:batch.batch_recipe_id,outputGrams:Number(batch.quantity),ingredientReferenceAmount:amount,referencePerGram:amount/Number(batch.quantity)};
+}
+/** Consultative reference from latest prior documented batch; no physical lot allocation.
+ * A newer incomplete batch must not silently fall back to an older complete one. */
+export function downstreamIntermediateReference(fact:IntermediateFactSource,line:ConsumptionCostLine,batches:IntermediateBatchEvidence[]){
+ const consumed=Number(line.quantity_applied);
+ if(fact.status!=='confirmed'||!line.component?.is_intermediate||line.unit_snapshot!=='g'||line.adjustment_status!=='applied'
+  ||line.quantity_applied===null||!Number.isFinite(consumed)||consumed<=0||consumed!==Number(line.quantity_consumed)
+  ||(line.variant_id&&line.variant?.product_id!==line.component_id))return null;
+ const cutoff=Date.parse(fact.occurred_at);
+ if(!Number.isFinite(cutoff))return null;
+ const candidates=batches.filter(b=>b.id!==fact.id&&b.status==='confirmed'&&b.product_id===line.component_id&&b.variant_id===line.variant_id
+  &&!!b.batch_recipe_id&&b.output_unit_snapshot==='g'&&Date.parse(b.occurred_at)<cutoff);
+ candidates.sort((a,b)=>Date.parse(b.occurred_at)-Date.parse(a.occurred_at)||a.id.localeCompare(b.id));
+ if(!candidates.length||new Set(candidates.map(b=>b.id)).size!==candidates.length||candidates.length>1&&Date.parse(candidates[0].occurred_at)===Date.parse(candidates[1].occurred_at))return null;
+ const source=batchMaterialReference(candidates[0]);
+ if(!source)return null;
+ const amount=source.referencePerGram*consumed;
+ return Number.isFinite(amount)?{...source,consumedGrams:consumed,referenceAmount:amount,occurredAt:candidates[0].occurred_at}:null;
+}
