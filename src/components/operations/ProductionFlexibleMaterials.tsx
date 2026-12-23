@@ -119,9 +119,9 @@ export function ProductionFlexibleMaterials({
   return <section className="rounded-xl border p-3 text-left space-y-3">
     <h3 className="font-semibold">Composição real de matérias-primas</h3>
     {error && <p className="text-sm text-destructive">{error}</p>}
-    {!enabled ? <Button type="button" variant="outline" onClick={activate} disabled={!lines.length || !!error}>
+    {!enabled ? <><p className="text-xs text-muted-foreground">O consumo padrão usa o saldo disponível dos grupos funcionais vinculados à receita. Se o material físico utilizado for diferente, personalize antes de confirmar.</p><Button type="button" variant="outline" onClick={activate} disabled={!lines.length || !!error}>
       Personalizar consumo desta fabricação
-    </Button> : <>
+    </Button></> : <>
       <p className="text-xs text-muted-foreground">Composição excepcional desta fabricação: adicione, retire ou ajuste os insumos reais. A receita padrão não será alterada.</p>
       {selected.map((row, index) => {
         const line = lines.find(x => x.id === row.bom_component_id);
@@ -143,7 +143,7 @@ export function ProductionFlexibleMaterials({
         </div>;
       })}
       <div className="space-y-2"><Input aria-label="Pesquisar insumo cadastrado" placeholder="Pesquisar insumo pelo nome ou variante" value={materialSearch} onChange={e => setMaterialSearch(e.target.value)} /><div className="flex flex-wrap gap-2 items-center"><select aria-label="Adicionar insumo cadastrado" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={newProduct} onChange={e => setNewProduct(e.target.value)}><option value="">Escolha um insumo para adicionar</option>{catalog.filter(x => !materialSearch.trim() || x.name.toLocaleLowerCase('pt-BR').includes(materialSearch.trim().toLocaleLowerCase('pt-BR')) || x.product_id + ':' + (x.variant_id ?? '') === newProduct).map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name} ({x.unit})</option>)}</select><Button type="button" variant="outline" disabled={!newProduct} onClick={() => { const item = catalog.find(x => x.product_id + ':' + (x.variant_id ?? '') === newProduct); if (!item) return; publish([...selected, { bom_component_id: null, product_id: item.product_id, variant_id: item.variant_id, quantity: 0 }]); setNewProduct(''); setMaterialSearch(''); }}>Adicionar componente</Button></div></div>
-      <Button type="button" variant="ghost" onClick={() => { setEnabled(false); setSelected([]); onChange(null); }}>Usar receita padrão</Button>
+      <Button type="button" variant="ghost" onClick={() => { setEnabled(false); setSelected([]); onChange(null); }}>Usar consumo automático da receita</Button>
     </>}
   </section>;
 }
