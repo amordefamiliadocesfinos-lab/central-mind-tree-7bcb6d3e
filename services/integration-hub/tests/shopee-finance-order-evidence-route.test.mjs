@@ -13,7 +13,7 @@ const values = {
   SHOPEE_LIVE_PARTNER_ID:'31',SHOPEE_LIVE_PARTNER_KEY:'private-partner',SHOPEE_LIVE_TOKEN_ENCRYPTION_KEY:'private-key',
 };
 const observedAt='2026-12-19T19:46:18Z';
-const fixture = ({role='Administrador', orderRows=[order], external=null, scopedShop=42, returnedShop=42, expired=false, settings={}}={}) => {
+const fixture = ({role='Administrador', orderRows=[order], external=null, scopedShop=42, returnedShop=42, expired=false, walletFailure=null, settings={}}={}) => {
   const calls=[];
   const route=createShopeeFinanceOrderEvidenceRoute({
     getEnv:key=>({...values,...settings})[key],now:()=>Date.parse(observedAt),
@@ -40,6 +40,7 @@ const fixture = ({role='Administrador', orderRows=[order], external=null, scoped
     readWallet:async params=>{
       calls.push('wallet-get');
       assert.equal(params.channelAccountId,account);
+      if(walletFailure)return walletFailure;
       return {status:'wallet_observed_readonly',channelAccountId:account,shopId:returnedShop,from:params.from,to:params.to,transactions:[],withdrawals:[],eligibleForBankWrite:false};
     },
     readEscrow:async params=>{
@@ -101,4 +102,14 @@ test('wallet route uses same verified role and scoped account, independent defau
  assert.deepEqual(live.calls,['/rest/v1/rpc/current_app_user_role','/rest/v1/channel_accounts','oauth-read','decrypt','wallet-get']);
  const notPilot=fixture({settings:{...settings,SHOPEE_FINANCE_EVIDENCE_ACCOUNTS:''}});
  assert.equal(JSON.parse((await notPilot.route(walletRequest)).body).status,'unavailable');assert.deepEqual(notPilot.calls,['/rest/v1/rpc/current_app_user_role']);
+});
+
+test('wallet diagnostics expose only fixed reasons after authorization',async()=>{
+ const walletRequest={path:SHOPEE_FINANCE_WALLET_PATH,method:'GET',headers:request.headers,query:{channel_account_id:account,date_from:'2026-12-11',date_to:'2026-12-12'}};
+ const settings={SHOPEE_FINANCE_WALLET_ENABLED:'true'};
+ for(const [reason,expected] of [['page_limit','page_limit'],['raw confidential provider reason','source_unavailable']]){
+  const {route}=fixture({settings,walletFailure:{status:'unavailable',reason,private:'private data'}});
+  const result=await route(walletRequest);
+  assert.deepEqual(JSON.parse(result.body),{status:'unavailable',channelAccountId:account,reason:expected});
+ }
 });

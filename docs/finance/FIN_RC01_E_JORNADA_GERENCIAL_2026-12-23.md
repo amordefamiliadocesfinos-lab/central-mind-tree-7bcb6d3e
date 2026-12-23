@@ -39,6 +39,8 @@ A expansão consiste exclusivamente na lista explícita de UUIDs autorizados das
 
 Priscila, recorte de 25 pedidos novos: base registrada R$ 2.322,78; escrow oficial R$ 1.464,93; comissão líquida BR R$ 287,86; serviço líquido BR R$ 417,38; B1 de referência conhecido R$ 1.116,14; saldo parcial R$ 348,79 (23,8% do escrow). Campos discriminados em 25/25. Uma renda observada R$ 10,36; nenhum repasse/crédito diretamente vinculado nesse recorte. Os valores por etapa não se somam e os campos financeiros oficiais não representam todos parcelas aditivas. A diferença de base não é taxa isolada. 
 
+Viviane: 25/25 pedidos com composição oficial e escrow R$ 781,34 sobre base registrada R$ 1.419,75; B1 conhecido R$ 655,87; saldo parcial R$ 125,47 (16,1%). Comissão líquida R$ 210,49, serviço líquido R$ 258,13, voucher Shopee R$ 31,80, frete final ajustado do vendedor -R$ 162,68 e rebate custeado pelo vendedor R$ 40,49 — campos independentes, não reconstruir por soma. Consolidado 50/50: expectativa líquida R$ 2.246,27; B1 conhecido R$ 1.772,01; saldo R$ 474,26 (21,1%). Carteira Viviane ficou 0/1 mesmo após chamadas HTTP 200; pré-voo e autenticação funcionam na revisão nova, não implica saldo zero. Diagnóstico por categorias fechadas de indisponibilidade, sem dados brutos ou credenciais.
+
 ## 5. Ordem das próximas entregas
 
 1. Habilitar leitura oficial de escrow e Wallet para as quatro contas, conferir cobertura real por loja.
