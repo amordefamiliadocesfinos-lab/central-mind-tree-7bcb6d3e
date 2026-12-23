@@ -3,19 +3,13 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {supabase} from '@/integrations/supabase/client';
-import {SHOPEE_ESCROW_GATEWAY} from '@/lib/financial/shopeeEscrowScreen';
+import {fetchWalletObservation,type WalletObservation,type SelectedWalletWithdrawal} from '@/lib/financial/shopeeWalletScreen';
+export type {WalletEvent,Withdrawal,WalletObservation,SelectedWalletWithdrawal} from '@/lib/financial/shopeeWalletScreen';
 import {shopeeReportDay} from '@/lib/financial/shopeeIncomeReport';
 import {formatCurrency} from '@/lib/utils';
 
-export type WalletEvent={transactionId:string|null;kind:string;transactionType:string;status:string;createdAt:string;orderSn:string|null;withdrawalId:string|null;amountCents:number;balanceCents:number|null;walletType?:string|null};
-export type Withdrawal={withdrawalId:string;status:string;createdAt:string|null;completedAt:string|null;amountCents:number|null;bankDestinationVerified:false;membershipVerified:false};
-export type WalletObservation={status:'wallet_observed_readonly';channelAccountId:string;from:string;to:string;observedAt:string;transactions:WalletEvent[];withdrawals:Withdrawal[];eligibleForBankWrite:false};
-export type SelectedWalletWithdrawal={code:string;created:string;completed:string;amount:string;observation:WalletObservation;withdrawal:Withdrawal};
 export const dateParts=(v:string)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(v));
 const timestamp=(v:string)=>new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'}).format(new Date(v));
-const goodDate=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v));
-const goodCents=(v:unknown)=>typeof v==='number'&&Number.isSafeInteger(v);
-const goodId=(v:unknown)=>typeof v==='string'&&/^\d{1,40}$/.test(v);
 const labels:Record<string,string>={order_income:'Renda de pedido',order_charge:'Débito de pedido',withdrawal_created:'Saque criado',withdrawal_completed:'Conclusão do saque',withdrawal_cancelled:'Saque cancelado',
  observed_completed:'Concluído na carteira',observed_created:'Criação observada',needs_review:'Eventos incompletos / revisão',cancelled:'Cancelado'};
 export function ShopeeWalletLookup({shop,onUseWithdrawal,onClearWithdrawal}:{shop:string;onUseWithdrawal:(data:SelectedWalletWithdrawal)=>void;onClearWithdrawal:()=>void}){
@@ -32,15 +26,7 @@ export function ShopeeWalletLookup({shop,onUseWithdrawal,onClearWithdrawal}:{sho
   const timeout=setTimeout(()=>controller.abort(),18000);
   try{
    const {data,error}=await supabase.auth.getSession();if(error||!data.session?.access_token)throw Error('Sessão indisponível.');
-   const url=new URL('/finance/shopee/wallet',SHOPEE_ESCROW_GATEWAY);
-   url.search=new URLSearchParams({channel_account_id:shop,date_from:a,date_to:b}).toString();
-   const response=await fetch(url,{method:'GET',headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
-   if(!response.ok)throw Error('Consulta da carteira indisponível nesta loja.');
-   const r=await response.json() as WalletObservation;
-   if(r?.status!=='wallet_observed_readonly'||r.channelAccountId!==shop||r.from!==a||r.to!==b||r.eligibleForBankWrite!==false||!goodDate(r.observedAt)||
-     !Array.isArray(r.transactions)||!Array.isArray(r.withdrawals)||
-     !r.transactions.every(t=>goodDate(t.createdAt)&&goodCents(t.amountCents)&&(t.balanceCents===null||goodCents(t.balanceCents)))||
-     !r.withdrawals.every(w=>goodId(w.withdrawalId)&&(w.createdAt===null||goodDate(w.createdAt))&&(w.completedAt===null||goodDate(w.completedAt))&&(w.amountCents===null||goodCents(w.amountCents))&&w.bankDestinationVerified===false&&w.membershipVerified===false))throw Error('A Shopee não apresentou evidência completa para o período.');
+   const r=await fetchWalletObservation(shop,a,b,data.session.access_token,controller.signal);
    if(!controller.signal.aborted)setResult(r);
   }catch(e){if(request.current===controller)setError(controller.signal.aborted?'Consulta expirou. Tente um período menor.':e instanceof Error?e.message:'Consulta indisponível.');}
   finally{clearTimeout(timeout);if(request.current===controller)setBusy(false);}

@@ -1,0 +1,73 @@
+// Gerencial: fatos independentes e cobertura; nunca autoriza baixa.
+import {moneyCents} from './manualMoney.ts';
+import type {ForecastRow} from './shopeeReceivablesPanorama';
+import type {WalletObservation} from './shopeeWalletScreen';
+export type JourneyLink={id:string;order_id:string;net_value:string|number;settlement:{id:string;channel_account_id:string|null;marketplace:string;status:string;settlement_date:string;net_value:string|number}|null};
+export type JourneyMovement={id:string;entry_id:string;account_id:string|null;value:string|number;movement_date:string;import_hash:string|null;import_source:string|null;imported_at:string|null;account:{type:string}|null};
+export type ShopWalletResult={status:'available';observation:WalletObservation}|{status:'unavailable'};
+export type JourneyRow=ForecastRow&{
+ walletState:'unavailable'|'no_observation'|'observed'|'review';
+ walletIncome:number|null;walletDebit:number|null;walletDate:string|null;
+ payoutState:'unavailable'|'not_linked'|'linked'|'review';payoutAmount:number|null;payoutDate:string|null;
+ bankState:'unavailable'|'not_linked'|'documented'|'review';bankAmount:number|null;bankDate:string|null;
+ action:'review'|'overdue'|'economic'|'payout'|'bank'|'monitor'|'closed';
+};
+const datetime=(d:string)=>Number.isFinite(Date.parse(d));
+const dayValid=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&datetime(d);
+const safe=(v:number)=>Number.isSafeInteger(v);
+const maxDate=(rows:string[])=>rows.sort().at(-1)??null;
+export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,ShopWalletResult>,links:JourneyLink[]|null,movements:JourneyMovement[]|null,today:string,economicAvailable=true):JourneyRow[]{
+ const linkByOrder=new Map<string,JourneyLink[]>(),movementById=new Map<string,JourneyMovement[]>(),hashCount=new Map<string,number>(),moveIds=new Map<string,number>();
+ for(const l of links??[])linkByOrder.set(l.order_id,[...(linkByOrder.get(l.order_id)??[]),l]);
+ for(const m of movements??[]){movementById.set(m.entry_id,[...(movementById.get(m.entry_id)??[]),m]);if(m.import_hash)hashCount.set(m.import_hash,(hashCount.get(m.import_hash)??0)+1);moveIds.set(m.id,(moveIds.get(m.id)??0)+1);}
+ return rows.map(row=>{
+  const w=wallets[row.shopId];let walletState:JourneyRow['walletState']='unavailable',walletIncome:number|null=null,walletDebit:number|null=null,walletDate:string|null=null;
+  if(w?.status==='available'&&w.observation.channelAccountId===row.shopId){
+   walletState='no_observation';
+   const es=w.observation.transactions.filter(e=>e.orderSn===row.orderSn&&(e.kind==='order_income'||e.kind==='order_charge')&&e.status==='COMPLETED');
+   if(es.length){
+    const ids=new Set<string>();let pos=0,neg=0,valid=true;
+    for(const e of es){
+     if(!e.transactionId||ids.has(e.transactionId)||!safe(e.amountCents)||!datetime(e.createdAt)||
+        (e.kind==='order_income'&&e.amountCents<=0)||(e.kind==='order_charge'&&e.amountCents>=0)){valid=false;break;}
+     ids.add(e.transactionId);if(e.kind==='order_income')pos+=e.amountCents;else neg+=-e.amountCents;
+     if(!safe(pos)||!safe(neg)){valid=false;break;}
+    }
+    if(valid){walletState='observed';walletIncome=pos;walletDebit=neg;walletDate=maxDate(es.map(e=>e.createdAt));}
+    else walletState='review';
+   }
+  }
+  let payoutState:JourneyRow['payoutState']=links===null?'unavailable':'not_linked',payoutAmount:number|null=null,payoutDate:string|null=null;
+  const ls=linkByOrder.get(row.orderId)??[];
+  if(ls.length){
+   const l=ls[0],s=l.settlement,net=moneyCents(l.net_value),total=s?moneyCents(s.net_value):null;
+   if(ls.length===1&&s?.channel_account_id===row.shopId&&s.marketplace.toLowerCase()==='shopee'&&s.status==='conciliado'&&net!==null&&net>0&&total!==null&&net<=total&&dayValid(s.settlement_date)){
+    payoutState='linked';payoutAmount=net;payoutDate=s.settlement_date;
+   }else payoutState='review';
+  }
+  let bankState:JourneyRow['bankState']=movements===null?'unavailable':'not_linked',bankAmount:number|null=null,bankDate:string|null=null;
+  const ms=(movementById.get(row.id)??[]).filter(m=>m.import_source==='extrato_arquivo'||m.import_hash!==null);
+  if(ms.length){
+   const amounts=ms.map(m=>moneyCents(m.value));
+   const valid=ms.every((m,i)=>m.account?.type==='banco'&&!!m.account_id&&m.import_source==='extrato_arquivo'&&!!m.import_hash&&/^[0-9a-f]{64}$/.test(m.import_hash)&&hashCount.get(m.import_hash)===1&&moveIds.get(m.id)===1&&!!m.imported_at&&datetime(m.imported_at)&&dayValid(m.movement_date)&&amounts[i]!==null&&(amounts[i]??0)>0);
+   const total=amounts.reduce<number>((n,c)=>n+(c??0),0);
+   if(valid&&safe(total)&&total<=row.paid){bankState='documented';bankAmount=total;bankDate=maxDate(ms.map(m=>m.movement_date));}
+   else bankState='review';
+  }
+  let action:JourneyRow['action']='monitor';
+  if([walletState,payoutState,bankState].includes('review'))action='review';
+  else if(row.open>0&&row.dueDate<today)action='overdue';
+  else if(row.open===0&&(!economicAvailable||row.predictionLinked)&&payoutState==='linked'&&bankState==='documented'&&bankAmount===row.paid&&bankAmount===payoutAmount)action='closed';
+  else if(payoutState==='linked'&&(bankState!=='documented'||bankAmount!==payoutAmount))action='bank';
+  else if(walletState==='observed'&&(walletIncome??0)>0&&payoutState==='not_linked')action='payout';
+  else if(economicAvailable&&!row.predictionLinked)action='economic';
+  return {...row,walletState,walletIncome,walletDebit,walletDate,payoutState,payoutAmount,payoutDate,bankState,bankAmount,bankDate,action};
+ });
+}
+export function summarizeJourney(rows:JourneyRow[]){
+ const sum=(nums:number[])=>{const v=nums.reduce((a,b)=>a+b,0);if(!safe(v))throw Error('Total fora da precisão suportada.');return v;};
+ const metric=(values:(number|null)[])=>{const known=values.filter((v):v is number=>v!==null);return {count:known.length,value:known.length?sum(known):null};};
+ return {orders:rows.length,registered:sum(rows.map(r=>r.registered)),open:sum(rows.map(r=>r.open)),
+  wallet:metric(rows.map(r=>r.walletIncome)),walletDebit:metric(rows.map(r=>r.walletDebit)),payout:metric(rows.map(r=>r.payoutAmount)),bank:metric(rows.map(r=>r.bankAmount)),
+  actions:{economic:rows.filter(r=>r.action==='economic').length,overdue:rows.filter(r=>r.action==='overdue').length,review:rows.filter(r=>r.action==='review').length,payout:rows.filter(r=>r.action==='payout').length,bank:rows.filter(r=>r.action==='bank').length},economicLinked:rows.filter(r=>r.predictionLinked).length};
+}
