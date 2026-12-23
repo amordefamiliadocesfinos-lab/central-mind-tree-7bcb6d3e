@@ -1,8 +1,10 @@
 import { readLiveShopeeOauthConnection } from './core-bridge.mjs';
 import { decryptShopeeToken } from './shopee-token-crypto.mjs';
 import { createShopeeFinanceOrderEvidenceRead } from './shopee-finance-order-evidence-read.mjs';
+import { readShopeeWalletEvidence, walletDateRange } from './shopee-payment-wallet-readonly.mjs';
 
 export const SHOPEE_FINANCE_PATH = '/finance/shopee/escrow';
+export const SHOPEE_FINANCE_WALLET_PATH = '/finance/shopee/wallet';
 const CORE = 'https://xkskyutmtlhivvpfxkjg.supabase.co';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tokenPattern = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
@@ -11,9 +13,10 @@ const numberId = value => /^\d+$/.test(String(value ?? '')) && Number.isSafeInte
 export function createShopeeFinanceOrderEvidenceRoute({
   getEnv = name => process.env[name], fetchCore = globalThis.fetch,
   readConnection = readLiveShopeeOauthConnection, decryptToken = decryptShopeeToken,
-  readEscrow, now = Date.now,
+  readEscrow, readWallet = readShopeeWalletEvidence, now = Date.now,
 } = {}) {
   return async function route(request) {
+    const wallet = request.path === SHOPEE_FINANCE_WALLET_PATH;
     const origin = request.headers?.origin;
     const expectedOrigin = getEnv('SHOPEE_FINANCE_EVIDENCE_ORIGIN');
     const allowedOrigin = typeof origin === 'string' && origin === expectedOrigin && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/.test(origin);
@@ -25,14 +28,17 @@ export function createShopeeFinanceOrderEvidenceRoute({
       ...(allowedOrigin ? {'access-control-allow-origin': origin} : {}),
     };
     const send = (status, data, extra = {}) => ({status, headers: {...headers, ...extra}, body: data === null ? '' : JSON.stringify(data)});
-    if (getEnv('SHOPEE_FINANCE_EVIDENCE_ENABLED') !== 'true') return send(404, {error:'not_found'});
+    if (getEnv('SHOPEE_FINANCE_EVIDENCE_ENABLED') !== 'true' || (wallet && getEnv('SHOPEE_FINANCE_WALLET_ENABLED') !== 'true')) return send(404, {error:'not_found'});
     if (!allowedOrigin) return send(403, {error:'forbidden'});
     if (request.method === 'OPTIONS') return send(204, null, {
       'access-control-allow-methods': 'GET, OPTIONS', 'access-control-allow-headers': 'authorization',
     });
     if (request.method !== 'GET') return send(405, {error:'method_not_allowed'});
     const orderId = request.query?.order_id;
-    if (Object.keys(request.query ?? {}).length !== 1 || typeof orderId !== 'string' || !UUID.test(orderId) ||
+    const accountId=request.query?.channel_account_id, from=request.query?.date_from, to=request.query?.date_to;
+    const validQuery=wallet?Object.keys(request.query??{}).length===3&&typeof accountId==='string'&&UUID.test(accountId)&&walletDateRange(from,to):
+      Object.keys(request.query??{}).length===1&&typeof orderId==='string'&&UUID.test(orderId);
+    if (!validQuery ||
         request.headers?.['transfer-encoding'] || Number(request.headers?.['content-length'] ?? 0) !== 0 || request.body) {
       return send(400, {error:'invalid_request'});
     }
@@ -59,15 +65,7 @@ export function createShopeeFinanceOrderEvidenceRoute({
 
       const pilot = new Set((getEnv('SHOPEE_FINANCE_EVIDENCE_ACCOUNTS') ?? '').split(',').map(x=>x.trim()).filter(x=>UUID.test(x)));
       let connection = null;
-      const read = createShopeeFinanceOrderEvidenceRead({
-        readAuthorizedFinancialOrder: async ({orderId: id}) => {
-          const params = new URLSearchParams({ id:'eq.'+id, deleted_at:'is.null', select:'id,order_number,channel,channel_account_id,total_value', limit:'2' });
-          const result = await core('/rest/v1/orders?'+params);
-          if (!result.ok) throw Error('order_read_denied');
-          const rows = await result.json();
-          return Array.isArray(rows) && rows.length === 1 && rows[0].id === id ? {order:rows[0]} : null;
-        },
-        readCanonicalShopMapping: async ({channelAccountId}) => {
+      const readCanonicalShopMapping = async ({channelAccountId}) => {
           if (!pilot.has(channelAccountId)) return null;
           const params = new URLSearchParams({ id:'eq.'+channelAccountId, is_active:'is.true', select:'id,external_identifier,is_active', limit:'2' });
           const result = await core('/rest/v1/channel_accounts?'+params);
@@ -87,15 +85,35 @@ export function createShopeeFinanceOrderEvidenceRoute({
               (account.external_identifier != null && numberId(account.external_identifier) !== shopId)) return null;
           connection = {record, channelAccountId, shopId, partnerId};
           return {channelAccountId, shopId, environment:'live', active:true};
-        },
-        readScopedLiveCredentials: async ({channelAccountId,shopId}) => {
+      };
+      const readScopedLiveCredentials = async ({channelAccountId,shopId}) => {
           if (connection?.channelAccountId !== channelAccountId || connection.shopId !== shopId ||
               !(Date.parse(connection.record.access_token_expires_at ?? '') > now()+60000)) return null;
           const secret = getEnv('SHOPEE_LIVE_TOKEN_ENCRYPTION_KEY'), partnerKey = getEnv('SHOPEE_LIVE_PARTNER_KEY');
           if (!secret || !partnerKey) return null;
           const accessToken = await decryptToken(connection.record.access_token_ciphertext, secret);
           return {channelAccountId, shopId, environment:'live', partnerId:connection.partnerId, partnerKey, accessToken};
+      };
+      if (wallet) {
+        const mapping=await readCanonicalShopMapping({channelAccountId:accountId});
+        if(!mapping)return send(200,{status:'unavailable',channelAccountId:accountId});
+        const credentials=await readScopedLiveCredentials({channelAccountId:accountId,shopId:mapping.shopId});
+        if(!credentials)return send(200,{status:'unavailable',channelAccountId:accountId});
+        signal.throwIfAborted();
+        const result=await readWallet({...credentials,from,to,signal});
+        if(result?.status!=='wallet_observed_readonly'||result.channelAccountId!==accountId||result.shopId!==mapping.shopId||
+          result.from!==from||result.to!==to||result.eligibleForBankWrite!==false)return send(200,{status:'unavailable',channelAccountId:accountId});
+        return send(200,result);
+      }
+      const read = createShopeeFinanceOrderEvidenceRead({
+        readAuthorizedFinancialOrder: async ({orderId: id}) => {
+          const params = new URLSearchParams({ id:'eq.'+id, deleted_at:'is.null', select:'id,order_number,channel,channel_account_id,total_value', limit:'2' });
+          const result = await core('/rest/v1/orders?'+params);
+          if (!result.ok) throw Error('order_read_denied');
+          const rows = await result.json();
+          return Array.isArray(rows) && rows.length === 1 && rows[0].id === id ? {order:rows[0]} : null;
         },
+        readCanonicalShopMapping, readScopedLiveCredentials,
         ...(readEscrow ? {readEscrow} : {}),
       });
       const result = await read({actor:{verified:true},orderId,signal});
