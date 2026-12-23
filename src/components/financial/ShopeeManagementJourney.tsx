@@ -73,8 +73,8 @@ export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economic
  const steps=[
   {n:'01',label:'Recebível registrado',value:money(stats.registered),detail:stats.orders+' pedidos · '+money(stats.open)+' em aberto',icon:CalendarClock,tone:'border-blue-200 bg-blue-50 text-blue-950'},
   {n:'02',label:'Renda positiva na carteira',value:stats.wallet.value===null&&walletBusy?'Consultando…':money(stats.wallet.value),detail:stats.wallet.count+' pedidos com eventos · '+observedShops+'/'+visibleShopIds.size+' lojas consultadas',icon:Wallet,tone:'border-violet-200 bg-violet-50 text-violet-950'},
-  {n:'03',label:'Repasse registrado no Core',value:loading?'Consultando…':money(stats.payout.value),detail:stats.payout.count+' pedidos com vínculo documentado no cadastro',icon:FileCheck2,tone:'border-sky-200 bg-sky-50 text-sky-950'},
-  {n:'04',label:'Crédito vinculado ao recebível',value:loading?'Consultando…':money(stats.bank.value),detail:stats.bank.count+' pedidos com movimento e identidade de extrato',icon:Landmark,tone:'border-emerald-200 bg-emerald-50 text-emerald-950'}
+  {n:'03',label:'Repasse registrado no Core',value:loading?'Consultando…':money(stats.payout.value),detail:links===null&&!loading?'Fonte de repasses indisponível':stats.payout.count+' pedidos com vínculo no cadastro',icon:FileCheck2,tone:'border-sky-200 bg-sky-50 text-sky-950'},
+  {n:'04',label:'Crédito vinculado ao recebível',value:loading?'Consultando…':money(stats.bank.value),detail:movements===null&&!loading?'Fonte bancária indisponível':stats.bank.count+' pedidos com movimento e identidade de extrato',icon:Landmark,tone:'border-emerald-200 bg-emerald-50 text-emerald-950'}
  ];
  return <section className="space-y-4" aria-label="Jornada financeira e prioridades">
   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 md:p-4 space-y-3 text-slate-900">
