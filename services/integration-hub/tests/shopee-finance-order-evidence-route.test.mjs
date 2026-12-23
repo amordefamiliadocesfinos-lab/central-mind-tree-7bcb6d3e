@@ -85,7 +85,7 @@ test('Finance response is minimal and repeat reads do not touch any writer',asyn
   const first=await route(request);
   assert.deepEqual(await route(request),first);
   assert.equal(first.headers['cache-control'],'no-store');
-  assert.deepEqual(JSON.parse(first.body),{status:'escrow_observed_not_settled',orderId:id,observedAt,commercialGrossCents:2250,platformEscrowCents:2000});
+  assert.deepEqual(JSON.parse(first.body),{status:'escrow_observed_not_settled',orderId:id,observedAt,commercialGrossCents:2250,platformEscrowCents:2000,accountingObservationsCents:{escrow_amount:2000}});
   assert.deepEqual(calls,['/rest/v1/rpc/current_app_user_role','/rest/v1/orders','/rest/v1/channel_accounts','oauth-read','decrypt','shopee-get',
     '/rest/v1/rpc/current_app_user_role','/rest/v1/orders','/rest/v1/channel_accounts','oauth-read','decrypt','shopee-get']);
 });
