@@ -1,15 +1,50 @@
 # FIN-RC01-E — Jornada Gerencial de Recebíveis e Rentabilidade
-Decisão do proprietário em 23/12: priorizar visualização útil da jornada de valores e rentabilidade, mantendo a efetivação automática do recebimento como frente paralela. O gestor deve decidir onde ajustar preço, oferta, custo e operação, sem exigir conferência bancária precedente para planejar.
 
-## Frentes
-1. **E1 Panorama e calendário** — vencidos, próximas datas, saldo por loja/canal, total e pedido individual. Exibir valores nominais como previsão, não líquido ou lucro. Já entregue em #1883.
-2. **E2 Jornada visual por pedido** — previsão, renda observada na carteira, repasse vinculado no Core, crédito documental direto no recebível, ações e escrow sob demanda. Leitura oficial em janela de 15 dias, no máximo uma consulta por loja ativa da amostra, acesso limitado pelo Hub. Diferenciar indisponível, não observado na janela, divergência e fato documentado. Preservar piloto/D11 e sem escrituração.
-3. **E3 Rentabilidade prevista operacional** — conectar pedido e composição comercial à previsão normalizada B1–B9; usar preço efetivo, quantidade e versão de custo, sem escalar snapshot de unidade/kit para pedido incorreto. Exibir contribuição prevista, referência/meta do canal (Shopee 30% sobre repasse) e ajustes prioritários. Não calcular margem se custos ou líquido essenciais indisponíveis. Produtos de kits sem base comercial não recebem rateio arbitrário da receita.
-4. **E4 Realizado e melhoria contínua** — ligar valores oficiais do escrow, tarifas/ajustes de renda, repasse e banco aos custos observados, preservar previsão histórica, explicar diferença por bloco, separar contribuição e resultado estrutural. Gestão por produto, loja, canal e período, apenas agregando grãos comparáveis.
-5. **D (paralelo)** — conclusão da alocação de crédito existente e conciliação automática com revisão de exceções; não interromper E1–E4. Não duplicar saldo, eliminar recebíveis históricos, criar taxa artificial ou usar soma de valores como vínculo.
+**Mapa executivo consolidado em 23/12/2026.** Decisão do proprietário: priorizar a visão gerencial de valores e rentabilidade, mantendo a automação da efetivação do recebimento em paralelo. A evolução de B1–B9 em suas frentes próprias não é pré-requisito para avançar em recebíveis, repasses, conciliação e visualização. Não duplicar motores, cálculos, eventos ou estruturas.
 
-## Critérios gerenciais
-- Uma única visão de gestão no Financeiro, com filtros, valores legíveis, etapas e prioridade por pedido; abrir pedidos e motor econômico sem reconstruir os motores.
-- Data de previsão, liberação e crédito distintas. Ausência de fonte não equivale a zero nem atraso comprovado.
-- Visualizar valores por etapa sem somar estágios sobrepostos. Diferenciar caixa, receita, margem de contribuição e resultado estrutural. B8/B9 permanecem sujeitos à metodologia validada.
-- Levantamento atual: 50/50 pedidos novos com produtos identificados, 97 linhas, sem previsão econômica vinculada; foco na formação da previsão por pedido antes de prometer ranking de rentabilidade por SKU.
+## 1. Estado e mapa de execução
+
+| Frente | Entrega e situação | Dependência / próximo resultado |
+|---|---|---|
+| E1 Panorama e calendário | #1883 entregue: previsão nominal, vencimentos, saldos, filtros e pedidos. | Evoluir a apresentação da expectativa líquida oficial e calendário por loja sem chamar nominal de líquido. |
+| E2 Jornada por pedido | #1884 e #1877: previsão, renda observada, repasse registrado, crédito documental, ações. | Distinguir fatos, datas e evidências; leitura em janela oficial e identificação de exceções. |
+| E3 Expectativa líquida e gestão de margem | #1887: B1 referência; #1889 escrow em lote; #1891 composição oficial BR; #1892 prioridades por margem parcial. Homologação de leitura real Priscila 25/25. | Ampliação às 4 contas Live; manter cobertura e campos ausentes explícitos; evolução da visão por loja, período, oferta e pedido. |
+| E4 Visão longitudinal | Pendente: observações históricas e comparação prevista x atual x realizado; agrupamentos comparáveis. | Associar evidência oficial, data, ordem/conta e custos conhecidos, sem criar recebíveis retroativos nem substituir a fonte contábil. |
+| D1 Identidade financeira | #1852/#1868 escrow; #1870 prova de crédito existente; #1876/#1877 carteira; #1879 cadeia candidata. | Escrow, renda em carteira, transferência e crédito são fatos independentes. |
+| D2 Repasse e banco | Pendente de identidade oficial inequívoca do lote/transferência e suas ordens; revisão de exceções. | Reutilizar importação/extratos e vínculos do Core. Valor igual, sozinho, não é prova; preservar créditos já importados. |
+| D3 Efetivação automática | #1880 protótipo, não publicado/ativado para escrituração. | Integrar alocação transacional/idempotente com vínculo oficial, composição de líquido/principal/taxas e correção/reversão. Automatizar somente casos documentados e inequívocos. |
+
+## 2. Etapa imediata: ampliação controlada a quatro lojas
+
+Identidades Live consultadas no Core oficial em 23/12: as quatro contas estão ativas; mesmo Partner ID 2047685, shop status NORMAL, conexão e token vigentes no momento da consulta.
+
+| Loja | Identidade Shopee |
+|---|---:|
+| Priscila | 255964662 |
+| Viviane | 531736366 |
+| Adão | 1156446003 |
+| Celivio | 1357031949 |
+
+A expansão consiste exclusivamente na lista explícita de UUIDs autorizados das duas rotas financeiras de leitura. Reutilizar o container homologado de escrow detalhado, que contém a mesma implementação Wallet, em uma revisão isolada com 0% do tráfego padrão. Manter URLs de tags existentes, Gateway, IAM, OAuth, D11, Push e outros serviços. Não criar serviço, gateway, banco, fila ou rota nova. O script de implantação está em `scripts/fin_rc01_expand_shopee_finance_readonly.sh`. Implantação depende de execução administrativa via Cloud Shell. Validar no Painel por loja: disponibilidade e identidade dos pedidos; ausência de pedidos/observações não significa saldo zero. Diagnóstico atual de recebíveis ativos vinculados por pedido: Priscila 25 (R$ 2.322,78), Viviane 25 (R$ 1.419,75); Adão e Celivio sem registros ativos vinculados nesse modelo. Não retroalimentar histórico. Validar Viviane imediatamente e acompanhar os novos pedidos de Adão/Celivio pelo fluxo regular.
+
+## 3. Integração com as frentes B1–B9 (contrato de independência)
+
+- A frente de custos permanece responsável pela metodologia, dados de origem e cálculo de cada bloco. FIN-RC01 consome resultados na granularidade correta, com versão, origem, incidência e cobertura; sem replicar o motor B.
+- B1 atual é referência parcial; incorporar B2–B9 à medida que forem homologados, sem impedir E/D de avançarem. Não pintar custo ausente como zero nem substituir cálculo real de lote por referência.
+- O escrow já incorpora as deduções e benefícios econômicos efetivamente refletidos pelo canal. B5 oficial observado não deve ser subtraído novamente do líquido; simulação B5 é referência independente, nunca somada a campos brutos/líquidos/compensações.
+- A contribuição prevista completa exige custos e líquido pertinentes resolvidos; resultado estrutural e capital seguem B8/B9 conforme metodologia oficial. Não chamar saldo parcial de lucro final.
+- Kits preservam identidade comercial e física; não distribuir receita entre SKUs por hipótese arbitrária. Meta gerencial Shopee: 30% sobre repasse, não margem sobre o bruto.
+
+## 4. Contraprova gerencial atual
+
+Priscila, recorte de 25 pedidos novos: base registrada R$ 2.322,78; escrow oficial R$ 1.464,93; comissão líquida BR R$ 287,86; serviço líquido BR R$ 417,38; B1 de referência conhecido R$ 1.116,14; saldo parcial R$ 348,79 (23,8% do escrow). Campos discriminados em 25/25. Uma renda observada R$ 10,36; nenhum repasse/crédito diretamente vinculado nesse recorte. Os valores por etapa não se somam e os campos financeiros oficiais não representam todos parcelas aditivas. A diferença de base não é taxa isolada. 
+
+## 5. Ordem das próximas entregas
+
+1. Habilitar leitura oficial de escrow e Wallet para as quatro contas, conferir cobertura real por loja.
+2. Consolidar calendário e indicadores de expectativa líquida, estados e prioridades por pedido/loja, com atualização proporcional e reuso de evidências.
+3. Completar D2/D3: vínculo oficial de repasse e extrato, automatizar apenas alocações inequívocas e revisar exceções; não gerar caixa artificial.
+4. Evoluir E4: previsão versus real, histórico e alertas. Conectar cada bloco B homologado sem reimplementar cálculos. Apurar rentabilidade completa quando custos essenciais estiverem resolvidos.
+5. Expandir arquitetura de jornada consolidada para outros canais sem alterar o mecanismo canônico.
+
+**Critério de conclusão geral:** gestor identifica horizonte líquido, estágio e exceções por pedido/loja/canal; margem e cobertura financeiras distinguem previsto e realizado; conciliação automática tem identidade e escrituração idempotente; custos completos entram via motor oficial sem duplicação. 
