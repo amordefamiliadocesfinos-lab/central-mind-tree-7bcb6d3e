@@ -1,29 +1,30 @@
 import {acquisitionReference,massPackReference,type Acquisition,type MassVariant,type ConsumptionCostLine,type IntermediateBatchEvidence} from '../financial/industrialEvidence';
 import {catalogCostCandidates,resolveCostReference} from './costReference';
-import {recipeReadiness,type RecipeItemEvidence} from './recipeReadiness';
+import {recipeReadiness,normalizedRecipeQuantity,type LitreConversion,type RecipeItemEvidence} from './recipeReadiness';
 
 export type BatchCostItem=RecipeItemEvidence & {
  component?: (NonNullable<RecipeItemEvidence['component']>&{cost:number|string|null;is_manufactured:boolean;is_intermediate:boolean;deleted_at?:string|null})|null;
  variant?: (NonNullable<RecipeItemEvidence['variant']>&{cost_override:number|string|null})|null;
 };
-type ProjectionLine={id:string;label:string;qty:number;unit:string;source:'purchase'|'mass_purchase'|'variant_estimate'|'product_estimate'|'missing';unitCost:number|null;amount:number|null;sourceIds:string[]};
+type ProjectionLine={id:string;label:string;qty:number;unit:string;source:'purchase'|'mass_purchase'|'variant_estimate'|'product_estimate'|'missing';unitCost:number|null;amount:number|null;sourceIds:string[]; conversion?:LitreConversion; recipeQty?:number; recipeUnit?:string};
 /** Scenario of standard recipe quantities only. Never a production fact, stock valuation,
  * realized cost or output yield. The current catalog is explicitly only an estimate. */
 export function batchCostProjection(items:BatchCostItem[],purchases:Acquisition[],variants:MassVariant[],cutoff:string){
  const readiness=recipeReadiness(items);
  const valid=readiness.ready&&Number.isFinite(Date.parse(cutoff))&&new Set(purchases.map(p=>p.id)).size===purchases.length;
  const lines:ProjectionLine[]=valid?items.filter(i=>Number(i.qty)>0).map(i=>{
-  const basis={id:i.id,label:i.component_label,qty:Number(i.qty),unit:i.unit!};
+  const normalized=normalizedRecipeQuantity(i)!;
+  const basis={id:i.id,label:i.component_label,qty:normalized.qty,unit:normalized.unit,...(normalized.conversion?{conversion:normalized.conversion,recipeQty:Number(i.qty),recipeUnit:i.unit!}:{})};
   const missing:ProjectionLine={...basis,source:'missing',unitCost:null,amount:null,sourceIds:[]};
   // A manufactured intermediate needs its own cost/yield evidence, not a purchased-material proxy.
   if(!i.component||i.component.deleted_at||i.component.is_manufactured||i.component.is_intermediate)return missing;
-  const direct=acquisitionReference(purchases,i.component_product_id!,i.component_variant_id,i.unit!,cutoff);
-  const mass=massPackReference(purchases,variants,i.component_product_id!,i.component_variant_id,i.unit!,cutoff);
+  const direct=acquisitionReference(purchases,i.component_product_id!,i.component_variant_id,basis.unit,cutoff);
+  const mass=massPackReference(purchases,variants,i.component_product_id!,i.component_variant_id,basis.unit,cutoff);
   const useMass=mass&&(!direct||Date.parse(mass.billedAt)>Date.parse(purchases.find(p=>p.id===direct.sourceId)?.order?.billed_at??''));
   const ref=useMass?mass:direct;
   const resolved=resolveCostReference({
    latestPurchase:ref?{source:'latest_purchase',unitCost:ref.cost,sourceId:ref.sourceId}:null,
-   ...catalogCostCandidates({productId:i.component_product_id!,variantId:i.component_variant_id,unit:i.unit,masterUnit:i.component.unit,masterCost:i.component.cost,variantCost:i.variant?.cost_override})
+   ...catalogCostCandidates({productId:i.component_product_id!,variantId:i.component_variant_id,unit:basis.unit,masterUnit:i.component.unit,masterCost:i.component.cost,variantCost:i.variant?.cost_override})
   });
   if(resolved.unitCost===null)return missing;
   const amount=basis.qty*resolved.unitCost;
@@ -67,3 +68,4 @@ export function batchAppliedCostProjection(batch:IntermediateBatchEvidence, cata
  const total=missingCount===0?(documentedSubtotal??0)+estimateSubtotal:null;
  return {estimates,estimateSubtotal,documentedSubtotal,missingCount,projectedTotal:total,perGram:total===null?null:total/Number(batch.quantity)};
 }
+

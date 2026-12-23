@@ -128,6 +128,10 @@ test('actual intermediate yield and mixed brand cost provide separate reference 
  const trufa={id:'trufa',product_id:'trufa',variant_id:null,quantity:10,status:'confirmed',occurred_at:'2026-12-23T13:00:00Z',product:{unit:'un'},variant:null};
  const line={id:'r',component_id:'recheio',variant_id:null,quantity_consumed:160,quantity_applied:160,adjustment_status:'applied',unit_snapshot:'g',component:{name:'Recheio',category:'INTERMEDIÁRIO PRODUTIVO',is_manufactured:true,is_intermediate:true},variant:null};
  assert.ok(Math.abs(downstreamIntermediateReference(trufa,line,[full])!.referenceAmount-160*26/900)<1e-12);
+ const estimated={...full,material_selection_snapshot:[{recipe_qty:6,recipe_unit:'L',qty_per_batch:8280,unit_conversion:{grams_per_litre:1380,status:'estimated'}}]};
+ assert.equal(batchMaterialReference(estimated)?.estimatedQuantity,true);
+ assert.equal(downstreamIntermediateReference(trufa,line,[estimated])?.estimatedQuantity,true);
+ assert.equal(batchMaterialReference({...estimated,material_selection_snapshot:[{unit_conversion:{status:'measured'}}]})?.estimatedQuantity,false);
  assert.equal(consumptionCostEvidence(trufa,[line],purchases)?.material.referenceAmount,null);
  assert.equal(downstreamIntermediateReference(trufa,{...line,quantity_applied:100},[full]),null);
  assert.equal(downstreamIntermediateReference(trufa,line,[{...full,output_unit_snapshot:null}]),null);
@@ -168,3 +172,4 @@ test('mass packaging conversion uses latest fully received commercial quantities
  assert.equal(consumptionCostEvidence(fact,[{...line,adjustment_status:'pending'}],rows,variants)?.material.referenceAmount,null);
  assert.equal(acquisitionReference(rows,'pg','bulk','g','2026-12-23'),null);
 });
+

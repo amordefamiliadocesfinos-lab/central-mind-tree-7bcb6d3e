@@ -1,3 +1,4 @@
+import { readLitreConversion } from '@/lib/economic-engine/recipeReadiness';
 import { COST_MANAGEMENT_PATH } from '@/lib/financial/costManagementNavigation';
 import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
@@ -471,12 +472,21 @@ export default function Operacoes() {
 
   const [editingCostText, setEditingCostText] = useState('');
   const [editingPriceText, setEditingPriceText] = useState('');
+  const [densityText,setDensityText]=useState('');
+  const [densityStatus,setDensityStatus]=useState<'estimated'|'measured'>('estimated');
+  const [densitySource,setDensitySource]=useState('');
+  const densityReference=readLitreConversion(editingProduct?.attributes);
+  const canEditDensity=appUser?.role?.trim().toUpperCase()==='ADMINISTRADOR' && editingProduct?.unit==='g' && (editingProduct.variation_mode??'sem_variacao')==='sem_variacao' && !!densityReference;
 
   // Sync text inputs with the product being edited
   useEffect(() => {
     if (editingProduct) {
       setEditingCostText(editingProduct.cost != null ? String(editingProduct.cost) : '');
       setEditingPriceText(editingProduct.price != null ? String(editingProduct.price) : '');
+      const density=readLitreConversion(editingProduct.attributes);
+      setDensityText(density?String(density.grams_per_litre):'');
+      setDensityStatus(density?.status??'estimated');
+      setDensitySource(density?.source??'');
     } else {
       setEditingCostText('');
       setEditingPriceText('');
@@ -553,8 +563,17 @@ export default function Operacoes() {
     // Parse current text inputs to ensure latest values are saved even if blur didn't fire
     const parsedCost = parseDecimalInput(editingCostText, { min: 0, maxDecimals: 10 });
     const parsedPrice = parseDecimalInput(editingPriceText, { min: 0, maxDecimals: 10 });
+    let attributes=editingProduct.attributes;
+    if(canEditDensity&&densityReference){
+      const density=parseDecimalInput(densityText,{min:0,maxDecimals:6});
+      if(!density||density.number<=0||!densitySource.trim()){toast.error('Informe um fator positivo em g/L e a origem.');return;}
+      if(density.number!==densityReference.grams_per_litre||densityStatus!==densityReference.status||densitySource.trim()!==densityReference.source){
+        attributes={...attributes,conversao_litro_kg:densityStatus==='measured'?'medida':'estimada',receita_litro_para_g:{grams_per_litre:density.number,status:densityStatus,source:densitySource.trim(),date:new Date().toISOString().slice(0,10)}};
+      }
+    }
     const payload = {
       ...editingProduct,
+      attributes,
       cost: editingCostText.trim() === '' ? null : (parsedCost ? parsedCost.number : editingProduct.cost),
       price: editingPriceText.trim() === '' ? null : (parsedPrice ? parsedPrice.number : editingProduct.price),
     };
@@ -2081,6 +2100,13 @@ export default function Operacoes() {
                 </div>
               </div>
               
+              {canEditDensity&&<div className="rounded border p-3 space-y-2">
+                <Label>Conversão de receita: litros para gramas</Label>
+                <Input aria-label="Gramas por litro" inputMode="decimal" value={densityText} onChange={e=>{setDensityText(e.target.value);setDensityStatus('estimated');setDensitySource('');}}/>
+                <Select value={densityStatus} onValueChange={v=>setDensityStatus(v as 'estimated'|'measured')}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="estimated">Referência estimada</SelectItem><SelectItem value="measured">Pesagem confirmada</SelectItem></SelectContent></Select>
+                <Label>Origem da referência</Label><Input value={densitySource} onChange={e=>setDensitySource(e.target.value)}/>
+                <p className="text-xs text-muted-foreground">Gramas de 1 litro. Ajustes valem para novas fabricações e projeções, sem alterar as receitas nem os fatos anteriores. Se pesar o insumo, atualize o fator, selecione pesagem confirmada e informe a origem.</p>
+              </div>}
               <div>
                 <Label>Nome</Label>
                 <Input
@@ -2390,3 +2416,4 @@ export default function Operacoes() {
     </div>
   );
 }
+
