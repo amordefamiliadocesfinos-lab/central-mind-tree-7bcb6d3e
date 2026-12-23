@@ -1,3 +1,4 @@
+import {ShopeeReceivablesPanorama} from './ShopeeReceivablesPanorama';
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import { CreditCardsManagement } from './CreditCardsManagement';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
@@ -371,7 +372,7 @@ export function MobileFinancialView({
               <div className="border-t p-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Abrir fechamento financeiro</Button></div>
             </details>
           </div>
-          {!loading&&!readError&&<ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} />}
+          {!loading&&!readError&&<><ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} /><ShopeeReceivablesPanorama/></>}
           <details className="mx-3 mt-3 rounded-lg border bg-card">
             <summary className="cursor-pointer p-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Ver posição financeira e análises completas</summary>
             <div className="space-y-3 border-t p-3">
