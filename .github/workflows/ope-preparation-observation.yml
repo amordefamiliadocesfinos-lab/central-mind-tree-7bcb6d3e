@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'drizzle/migrations/0100_ope_preparation_observation.sql'
+      - 'drizzle/migrations/0108_ope_preparation_dispatch_supplies.sql'
       - 'supabase/tests/ope_preparation_observation.disposable.sql'
       - '.github/workflows/ope-preparation-observation.yml'
 permissions:
