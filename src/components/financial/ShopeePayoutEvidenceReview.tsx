@@ -8,23 +8,25 @@ import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {moneyCents} from '@/lib/financial/manualMoney';
 import {parseShopeeIncomeRows,shopeeIncomeForDay,shopeeReportDay,type ShopeeIncomeReport} from '@/lib/financial/shopeeIncomeReport';
+import {walletIncomeForWithdrawal} from '@/lib/financial/shopeeWalletIncome';
 import {formatCurrency} from '@/lib/utils';
-import {ShopeeWalletLookup} from './ShopeeWalletLookup';
+import {ShopeeWalletLookup,type SelectedWalletWithdrawal} from './ShopeeWalletLookup';
 import {reviewShopeePayoutBankCandidates,reviewShopeeWalletPayoutComposition} from '../../../services/integration-hub/src/shopee-financial-evidence-bridge.mjs';
 
 type Movement={id:string;account_id:string;value:string;movement_date:string;import_hash:string|null;
  import_source:string|null;import_external_id:string|null;imported_at:string|null;
  entry:{type:string;lifecycle_status:string;description:string;channel_account_id:string|null}|null};
-type Result={bank:any;wallet:any;movements:Movement[];orders:{orderSn:string;releaseDay:string;amountCents:number}[];totalCents:number;known:string[]};
+type Result={bank:any;wallet:any;movements:Movement[];orders:{orderSn:string;releaseDay:string;amountCents:number}[];totalCents:number;known:string[];source:'wallet'|'report';afterCreationCount:number};
 export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}:{shop:string;account:string;receivableOrderNumbers:string[]}){
  const [report,setReport]=useState<ShopeeIncomeReport|null>(null),[code,setCode]=useState(''),[created,setCreated]=useState(''),[completed,setCompleted]=useState(''),[amount,setAmount]=useState(''),[posting,setPosting]=useState('');
+ const [live,setLive]=useState<SelectedWalletWithdrawal|null>(null),[bankEnding,setBankEnding]=useState('');
  const [verified,setVerified]=useState(false),[walletConfirmed,setWalletConfirmed]=useState(false);
  const [result,setResult]=useState<Result|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false);
  const request=useRef<AbortController|null>(null),fileEpoch=useRef(0);
- useEffect(()=>()=>{request.current?.abort();fileEpoch.current++;},[]);
+ useEffect(()=>{request.current?.abort();fileEpoch.current++;setLive(null);setReport(null);setCode('');setCreated('');setCompleted('');setAmount('');setPosting('');setBankEnding('');setVerified(false);setWalletConfirmed(false);setLoading(false);setResult(null);setError('');return()=>{request.current?.abort();fileEpoch.current++;};},[shop,account]);
  const invalidate=()=>{setResult(null);setError('');};
  const loadFile=async(file?:File)=>{
-  const epoch=++fileEpoch.current;invalidate();setReport(null);setVerified(false);setWalletConfirmed(false);
+  const epoch=++fileEpoch.current;invalidate();setReport(null);setLive(null);setVerified(false);setWalletConfirmed(false);
   if(!file)return;
   if(file.size>10*1024*1024||!file.name.toLowerCase().endsWith('.xlsx')){setError('Selecione o Excel .xlsx oficial (até 10 MB).');return;}
   setLoading(true);
@@ -40,17 +42,19 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
   finally{if(fileEpoch.current===epoch)setLoading(false);}
  };
  const inspect=async()=>{
-  if(loading||!report||!shop||!account||!verified)return;
+  if(loading||(!report&&!live)||!shop||!account||!verified)return;
   invalidate();const cents=moneyCents(amount),start=shopeeReportDay(created),end=shopeeReportDay(completed),bankDay=posting?shopeeReportDay(posting):null;
   if(!/^\d{8,40}$/.test(code.trim())||!cents||!start||!end||start>end||(posting&&!bankDay)){setError('Informe código, valor e datas válidas do saque concluído.');return;}
   const min=bankDay&&bankDay<start?bankDay:start,max=bankDay&&bankDay>end?bankDay:end;
   if((Date.parse(max)-Date.parse(min))/86400000>31){setError('Consulte um intervalo de até 31 dias.');return;}
   request.current?.abort();const controller=new AbortController();request.current=controller;setLoading(true);
   try{
-   const day=shopeeIncomeForDay(report,start);
+   const day=live?walletIncomeForWithdrawal(live,shop):{...shopeeIncomeForDay(report!,start),afterCreationCount:0};
+   if(live&&(live.code!==code.trim()||live.created!==start||live.completed!==end||moneyCents(live.amount)!==cents))throw Error('Os dados do saque não correspondem à carteira consultada.');
+   const ending=live?bankEnding:report!.bankEnding;
    const bankAccount=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,name,account_number')).eq('id',account).eq('is_active',true).eq('type','banco').abortSignal(controller.signal).maybeSingle();
-   if(bankAccount.error||!bankAccount.data||String(bankAccount.data.account_number??'').replace(/\D/g,'').slice(-4)!==report.bankEnding)
-    throw Error('A conta bancária do relatório não corresponde ao final da conta selecionada no Painel.');
+   if(bankAccount.error||!bankAccount.data||String(bankAccount.data.account_number??'').replace(/\D/g,'').slice(-4)!==ending||!/^\d{4}$/.test(ending))
+    throw Error('O final da conta do comprovante ou relatório não corresponde à conta selecionada no Painel.');
    const movements=await readFinancialPages<Movement>(async(from,to)=>{
     const r=await scopeBusinessQuery(supabase.from('financial_movements').select('id,account_id,value:value::text,movement_date,import_hash,import_source,import_external_id,imported_at,entry:financial_entries!financial_movements_entry_id_fkey!inner(type,lifecycle_status,description,channel_account_id)',{count:'exact'}))
      .eq('account_id',account).eq('entry.type','receber').gte('movement_date',min).lte('movement_date',max).order('id').range(from,to).abortSignal(controller.signal);
@@ -62,15 +66,15 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
     if(r.error)throw Error('Não foi possível verificar os pedidos do Painel.');
     known.push(...(r.data??[]).map(o=>o.order_number));
    }
-   const payout={channelAccountId:shop,payoutId:code.trim(),officialSource:'operator_checked_maree_withdrawal',financialAccountId:account,netAmountCents:cents,withdrawalStatus:'completed',withdrawalCreatedOn:start,withdrawalCompletedOn:end};
+   const payout={channelAccountId:shop,payoutId:code.trim(),officialSource:live?'hub_wallet_operator_checked_destination':'operator_checked_maree_withdrawal',financialAccountId:account,netAmountCents:cents,withdrawalStatus:'completed',withdrawalCreatedOn:start,withdrawalCompletedOn:end};
    const bank=reviewShopeePayoutBankCandidates({payout,expectedChannelAccountId:shop,movements:movements.map(m=>({
     id:m.id,accountId:m.account_id,amountCents:moneyCents(m.value),movementDate:m.movement_date,entryType:m.entry?.type,entryLifecycleStatus:m.entry?.lifecycle_status,entryChannelAccountId:m.entry?.channel_account_id,importSource:m.import_source,importHash:m.import_hash,importExternalId:m.import_external_id,importedAt:m.imported_at
    }))});
-   const wallet=reviewShopeeWalletPayoutComposition({payout,expectedChannelAccountId:shop,walletEvidence:{
+   const wallet=live?{status:'unverified_wallet_composition',eligibleForBankWrite:false}:reviewShopeeWalletPayoutComposition({payout,expectedChannelAccountId:shop,walletEvidence:{
     channelAccountId:shop,officialSource:'operator_checked_maree_wallet',day:start,completeDay:walletConfirmed,
     transactions:[...day.orders.map(o=>({kind:'order_income',orderSn:o.orderSn,amountCents:o.amountCents,status:'completed',day:start})),{kind:'withdrawal',payoutId:code.trim(),amountCents:-cents,balanceAfterCents:0,status:'completed',day:start}]
    }});
-   if(!controller.signal.aborted)setResult({bank,wallet,movements:movements.filter(m=>moneyCents(m.value)===cents),orders:day.orders,totalCents:day.totalCents,known});
+   if(!controller.signal.aborted)setResult({bank,wallet,movements:movements.filter(m=>moneyCents(m.value)===cents),orders:day.orders,totalCents:day.totalCents,known,source:live?'wallet':'report',afterCreationCount:day.afterCreationCount});
   }catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Falha na conferência.');}
   finally{if(!controller.signal.aborted)setLoading(false);}
  };
@@ -79,27 +83,30 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
   s==='ambiguous_candidates'?'Mais de um crédito candidato: não atribuir automaticamente':
   s==='duplicate_candidate_input'?'Identidade bancária duplicada: revisar':'Nenhum crédito importado candidato com identidade suficiente neste intervalo';
  return <details className="rounded border p-3 space-y-3"><summary className="cursor-pointer font-semibold">Conferir saque oficial Shopee</summary>
- <p className="text-sm text-muted-foreground">Cruze um relatório de renda, o detalhe do saque concluído na carteira Maree e os créditos que já existem na conta do Painel. Não cria lançamento, baixa nem repasse. O arquivo é lido somente neste navegador.</p>
+ <p className="text-sm text-muted-foreground">Cruze a carteira oficial via Hub ou um relatório de renda com os créditos que já existem na conta do Painel. Não cria lançamento, baixa nem repasse. O arquivo é lido somente neste navegador.</p>
  {(!shop||!account)&&<p className="text-sm">Selecione a loja e a conta bancária acima para começar.</p>}
- <ShopeeWalletLookup shop={shop} onUseWithdrawal={v=>{invalidate();setVerified(false);setWalletConfirmed(false);setCode(v.code);setCreated(v.created);setCompleted(v.completed);setAmount(v.amount);setPosting('');}}/>
+ <ShopeeWalletLookup key={`${shop}:${account}`} shop={shop} onClearWithdrawal={()=>{if(live){request.current?.abort();setLoading(false);invalidate();setLive(null);setVerified(false);setBankEnding('');setCode('');setCreated('');setCompleted('');setAmount('');setPosting('');}}} onUseWithdrawal={v=>{request.current?.abort();fileEpoch.current++;setLoading(false);invalidate();setReport(null);setLive(v);setBankEnding('');setVerified(false);setWalletConfirmed(false);setCode(v.code);setCreated(v.created);setCompleted(v.completed);setAmount(v.amount);setPosting('');}}/>
  <div className="space-y-2">
- <Label htmlFor="shopee-income-file">Excel de rendimentos lançados (Summary / Renda)</Label>
- <Input id="shopee-income-file" type="file" accept=".xlsx" disabled={loading||!shop||!account} onChange={e=>void loadFile(e.target.files?.[0])}/>
+ <Label htmlFor="shopee-income-file">Excel de rendimentos lançados (opcional, alternativa à carteira)</Label>
+ {live&&<p className="text-sm">Fonte selecionada: carteira oficial via Hub. Não é necessário importar Excel.</p>}
+ <Input key={`${shop}:${account}:${live?`live-${live.code}`:"report"}`} id="shopee-income-file" type="file" accept=".xlsx" disabled={loading||!shop||!account} onChange={e=>void loadFile(e.target.files?.[0])}/>
  {report&&<p className="text-xs">Vendedor: {report.seller} · {report.bankName} final {report.bankEnding} · {report.from} a {report.to} · {report.orders.length} pedidos.</p>}
  </div>
  <div className="grid gap-2 sm:grid-cols-2">
- <div><Label>Código de saque oficial</Label><Input inputMode="numeric" value={code} disabled={loading} onChange={e=>edit(setCode,e.target.value)}/></div>
- <div><Label>Valor líquido do saque (R$)</Label><Input type="number" min="0.01" step="0.01" value={amount} disabled={loading} onChange={e=>edit(setAmount,e.target.value)}/></div>
- <div><Label>Criação do saque</Label><Input type="date" value={created} disabled={loading} onChange={e=>edit(setCreated,e.target.value)}/></div>
- <div><Label>Conclusão do saque</Label><Input type="date" value={completed} disabled={loading} onChange={e=>edit(setCompleted,e.target.value)}/></div>
+ <div><Label>Código de saque oficial</Label><Input inputMode="numeric" value={code} disabled={loading||!!live} onChange={e=>edit(setCode,e.target.value)}/></div>
+ <div><Label>Valor líquido do saque (R$)</Label><Input type="number" min="0.01" step="0.01" value={amount} disabled={loading||!!live} onChange={e=>edit(setAmount,e.target.value)}/></div>
+ <div><Label>Criação do saque</Label><Input type="date" value={created} disabled={loading||!!live} onChange={e=>edit(setCreated,e.target.value)}/></div>
+ <div><Label>Conclusão do saque</Label><Input type="date" value={completed} disabled={loading||!!live} onChange={e=>edit(setCompleted,e.target.value)}/></div>
  <div><Label>Data bancária alternativa (se fora do intervalo)</Label><Input type="date" value={posting} disabled={loading} onChange={e=>edit(setPosting,e.target.value)}/></div>
  </div>
- <label className="flex gap-2 text-sm"><Checkbox checked={verified} disabled={loading||!report||!shop||!account} onCheckedChange={v=>{invalidate();setVerified(v===true);setWalletConfirmed(false);}}/>Conferi que o relatório e o saque concluído pertencem à loja e à conta bancária selecionadas.</label>
- <label className="flex gap-2 text-sm"><Checkbox checked={walletConfirmed} disabled={loading||!verified} onCheckedChange={v=>{invalidate();setWalletConfirmed(v===true);}}/>No histórico completo da carteira da data de criação, vi apenas as rendas destes pedidos e este único saque concluído, com saldo após saque de R$ 0,00.</label>
- <Button type="button" disabled={loading||!verified||!report||!shop||!account||!code||!amount||!created||!completed} onClick={()=>void inspect()}>{loading?'Conferindo...':'Consultar saque e crédito existente'}</Button>
+ {live&&<div><Label>Final da conta no comprovante oficial do saque (4 dígitos)</Label><Input inputMode="numeric" maxLength={4} value={bankEnding} disabled={loading} onChange={e=>edit(setBankEnding,e.target.value.replace(/\D/g,''))}/></div>}
+ <label className="flex gap-2 text-sm"><Checkbox checked={verified} disabled={loading||(!report&&!live)||!shop||!account||(!!live&&!/^\d{4}$/.test(bankEnding))} onCheckedChange={v=>{invalidate();setVerified(v===true);setWalletConfirmed(false);}}/>{live?'Conferi no comprovante oficial que o saque pertence à loja e à conta bancária selecionadas.':'Conferi que o relatório e o saque concluído pertencem à loja e à conta bancária selecionadas.'}</label>
+ {!live&&<label className="flex gap-2 text-sm"><Checkbox checked={walletConfirmed} disabled={loading||!verified} onCheckedChange={v=>{invalidate();setWalletConfirmed(v===true);}}/>No histórico completo da carteira da data de criação, vi apenas as rendas destes pedidos e este único saque concluído, com saldo após saque de R$ 0,00.</label>}
+ <Button type="button" disabled={loading||!verified||(!report&&!live)||!shop||!account||!code||!amount||!created||!completed} onClick={()=>void inspect()}>{loading?'Conferindo...':'Consultar saque e crédito existente'}</Button>
  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
  {result&&<div className="rounded border p-3 space-y-2 text-sm" role="status">
- <p><strong>Renda liberada na data:</strong> {formatCurrency(result.totalCents/100)} · {result.orders.length} pedidos.</p>
+ <p><strong>{result.source==='wallet'?'Renda positiva de pedidos observada na data (carteira)':'Renda liberada na data'}:</strong> {formatCurrency(result.totalCents/100)} · {result.orders.length} pedidos.</p>
+ {result.source==='wallet'&&<p>Eventos de renda não comprovam vínculo com o saque. {result.afterCreationCount>0&&`${result.afterCreationCount} evento(s) de renda ocorreram após a criação do saque.`}</p>}
  <p><strong>Carteira:</strong> {result.wallet.status==='candidate_requires_membership_review'?'Composição compatível, sujeita à revisão do vínculo.':'Composição ainda não demonstrada; confira saldo, ajustes e saques adicionais.'}</p>
  <p><strong>Banco:</strong> {bankLabel(result.bank.status)}. {result.movements.some(m=>m.entry?.channel_account_id&&m.entry.channel_account_id!==shop)&&'Créditos de outra loja foram excluídos dos candidatos.'}</p>
  {result.bank.bankPostingOn&&<p>Postagem: {result.bank.bankPostingOn} · {result.bank.bankDateRelation==='within_withdrawal_window'?'dentro do intervalo criação/conclusão':'fora do intervalo; conferir comprovante'}.</p>}
