@@ -88,7 +88,11 @@ function buildProjectionLines(item, channelAccountId) {
       modelId: nullableText(item.modelId),
       mappingId: nullableText(item.mappingId),
       commercialPresentationId: originalReady ? original.commercialPresentationId :
-        (sealedPresentationId(item, channelAccountId) ?? nullableText(component.commercialPresentationId)),
+        (sealedPresentationId(item, channelAccountId)
+          // Composite offers have separate physical lines: do not attach a
+          // single-product snapshot to a mixed commercial group.
+          ?? (item.components.length === 1 ? nullableText(item.commercialPresentationId) : null)
+          ?? nullableText(component.commercialPresentationId)),
       ...(original?.blocked ? {r2ProjectionBlocker: original.blocked} : {}),
       compositionPosition: Number.isFinite(Number(component.position)) ? Number(component.position) : index,
     };
