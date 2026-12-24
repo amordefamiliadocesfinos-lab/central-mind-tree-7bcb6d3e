@@ -53,4 +53,55 @@ assert.equal((await db.query('SELECT count(*)::int AS n FROM public.fin_bank_sta
 assert.equal((await run('123456789',items,proof)).replayed,true);
 await assert.rejects(()=>run('123456789',items,{...proof,membership_ref:'different'}),/payout_replay_conflict/);
 console.log('PASS: 2 allocations, same bank balance, one canonical evidence, replay and malformed evidence blocked (synthetic fixture)');
+
+/* Disposable readback contract, NOT a production view/RPC. A future manager reader
+ * may expose only the order allocation and group identity after role/context checks.
+ * Never read or expose the original bank_rows JSON in the browser. */
+async function managerReadback(){
+ return (await db.query(`
+ WITH matched AS (
+  SELECT e.order_id,e.id AS entry_id,m.id AS movement_id,m.value AS allocated,g.id AS evidence_group_id,
+         s.id AS settlement_id,s.net_value AS settlement_net,(g.bank_rows->0->>'value')::numeric AS bank_credit
+  FROM public.financial_movements m
+  JOIN public.financial_entries e ON e.id=m.entry_id AND e.context_id=m.context_id
+  JOIN public.fin_bank_statement_evidence_movements em ON em.movement_id=m.id
+  JOIN public.fin_bank_statement_evidence_groups g ON g.id=em.group_id
+  JOIN public.fin_bank_statement_evidence_rows er ON er.group_id=g.id AND er.hash=g.bank_rows->0->>'hash'
+  JOIN public.marketplace_settlements s ON s.rc01_evidence_group_id=g.id AND s.rc01_bank_hash=er.hash
+  JOIN public.marketplace_settlement_orders so ON so.settlement_id=s.id AND so.order_id=e.order_id
+  JOIN public.financial_accounts b ON b.id=g.account_id AND b.context_id=e.context_id
+  WHERE e.context_id='${ctx}' AND e.type='receber' AND e.lifecycle_status='active' AND e.is_conciliated
+    AND e.channel_account_id=s.channel_account_id AND s.status='conciliado'
+    AND m.account_id=g.account_id AND s.financial_account_id=g.account_id AND b.type='banco'
+    AND m.movement_date=g.movement_date AND s.settlement_date=g.movement_date
+    AND m.value>0 AND m.value=e.value_paid AND m.value=so.net_value
+    AND m.import_hash IS NULL AND jsonb_array_length(g.bank_rows)=1
+    AND EXISTS(SELECT 1 FROM jsonb_array_elements(g.movement_snapshot) x
+      WHERE x->>'id'=m.id::text AND x->>'entry_id'=e.id::text AND x->>'date'=m.movement_date::text
+        AND x->>'type'='receber' AND (x->>'value')::numeric=m.value)
+ ), complete_groups AS (
+  SELECT x.evidence_group_id FROM matched x
+  JOIN public.fin_bank_statement_evidence_groups g ON g.id=x.evidence_group_id
+  GROUP BY x.evidence_group_id
+  HAVING count(*)=count(DISTINCT x.movement_id)
+    AND count(*)=count(DISTINCT x.order_id)
+    AND count(*)=(SELECT count(*) FROM public.fin_bank_statement_evidence_movements em WHERE em.group_id=x.evidence_group_id)
+    AND count(*)=max(jsonb_array_length(g.movement_snapshot))
+    AND sum(x.allocated)=max(x.bank_credit) AND sum(x.allocated)=max(x.settlement_net)
+ )
+ SELECT order_id,allocated,evidence_group_id FROM matched
+ WHERE evidence_group_id IN (SELECT evidence_group_id FROM complete_groups) ORDER BY order_id
+ `)).rows;
+}
+const readback=await managerReadback();
+assert.deepEqual(readback.map(x=>[x.order_id,x.allocated]),[[oa,'40'],[ob,'60']]);
+assert.equal(new Set(readback.map(x=>x.evidence_group_id)).size,1);
+assert.equal(readback.reduce((sum,x)=>sum+Number(x.allocated),0),100);
+assert.equal((await db.query('SELECT count(*)::int AS n FROM public.financial_movements WHERE import_hash IS NOT NULL')).rows[0].n,0);
+assert.equal((await db.query('SELECT count(*)::int AS n FROM public.fin_bank_statement_evidence_rows WHERE hash=$1',[hash])).rows[0].n,1);
+// A single inconsistent snapshot invalidates the whole group; no partial certification.
+await db.query("UPDATE public.fin_bank_statement_evidence_groups SET movement_snapshot=jsonb_set(movement_snapshot,'{0,value}','39'::jsonb) WHERE id=$1",[res.group_id]);
+assert.deepEqual(await managerReadback(),[]);
+console.log('PASS: manager readback recognized two order allocations, one documentary bank posting, no duplicated hash; tampered group rejected');
+
 await db.close();
