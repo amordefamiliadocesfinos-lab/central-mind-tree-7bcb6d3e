@@ -53,3 +53,14 @@ export function escrowMarginSignal(orderId:string,records:Record<string,EscrowFo
  const ratio=balance/net;
  return {state:ratio<MANAGEMENT_TARGET_PCT/100?'below_target':'at_or_above_partial',netCents:net,balanceCents:balance,marginPct:ratio*100};
 }
+
+// Never starve a failed or later order behind the first 50.
+// Unconsulted first, then failed, then oldest-attempted observations.
+export function planEscrowBatch(orderIds:string[],records:Record<string,EscrowForecastRecord>,attempts:Record<string,number>={}){
+ const ids=[...new Set(orderIds)];
+ const pending=ids.filter(id=>!records[id]);
+ const failed=ids.filter(id=>records[id]?.status==='unavailable');
+ const pool=pending.length?pending:failed.length?failed:ids;
+ const mode=pending.length?'pending':failed.length?'retry':'refresh';
+ return {mode,ids:pool.sort((a,b)=>(attempts[a]??0)-(attempts[b]??0)).slice(0,ESCROW_BATCH_LIMIT)};
+}
