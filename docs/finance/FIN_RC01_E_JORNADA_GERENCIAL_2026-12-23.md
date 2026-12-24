@@ -50,3 +50,11 @@ Viviane: 25/25 pedidos com composição oficial e escrow R$ 781,34 sobre base re
 5. Expandir arquitetura de jornada consolidada para outros canais sem alterar o mecanismo canônico.
 
 **Critério de conclusão geral:** gestor identifica horizonte líquido, estágio e exceções por pedido/loja/canal; margem e cobertura financeiras distinguem previsto e realizado; conciliação automática tem identidade e escrituração idempotente; custos completos entram via motor oficial sem duplicação. 
+
+## 6. Refinamento de uso gerencial (24/12)
+
+- A reconsulta da carteira deve ser explícita e limitada às lojas exibidas; trocar filtro não é nova consulta. A indicação de cobertura 1/1 indica leitura, não pagamento.
+- Lotes de escrow priorizam não consultados, depois falhas, antes de atualizar observados; distribuir tentativas para não impedir a leitura de pedidos além do limite 50.
+- O percentual após B1 é parcial; distinguir B1 de referência completo e incompleto. Nenhum grupo de margem parcial certifica resultado final.
+- A leitura direta oficial exige perfil Administrador atualmente. Testar a sessão real destinada ao gestor antes de declarar cobertura por perfil; não ampliar permissões por conveniência. Respostas 401/403 precisam ser exibidas como sessão ou permissão, não como saldo zero.
+- A futura conciliação agrupada deve reconhecer a evidência documental do grupo 0064 e as parcelas por pedido, sem copiar o hash do crédito nem somar repasse integral a cada pedido. O rascunho #1880 permanece sem ativação até prova oficial e suportes de valores/reversão.
