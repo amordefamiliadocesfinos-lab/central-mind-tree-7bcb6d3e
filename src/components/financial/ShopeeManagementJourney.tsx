@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowRight,CalendarClock,BarChart3,Landmark,Wallet,FileCheck2,AlertTriangle} from 'lucide-react';
+import {ArrowRight,CalendarClock,Landmark,Wallet,FileCheck2,AlertTriangle} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {supabase} from '@/integrations/supabase/client';
@@ -16,7 +16,7 @@ import {ShopeeEscrowEvidencePanel} from './ShopeeEscrowEvidencePanel';
 import {readShopeeOrderEconomicReferences} from '@/lib/financial/readShopeeOrderEconomicReferences';
 import type {RefEstimate} from '@/lib/economic-engine/shopeeOrderEconomicReference';
 import {fetchShopeeEscrowForScreen,type ShopeeEscrowScreenObservation} from '@/lib/financial/shopeeEscrowScreen';
-import {summarizeEscrowForecast,selectEscrowObservation,readEscrowForecastBatch,ESCROW_BATCH_LIMIT,escrowMarginSignal,MANAGEMENT_TARGET_PCT,type EscrowForecastRecord} from '@/lib/financial/shopeeEscrowForecast';
+import {summarizeEscrowForecast,selectEscrowObservation,readEscrowForecastBatch,ESCROW_BATCH_LIMIT,planEscrowBatch,escrowMarginSignal,MANAGEMENT_TARGET_PCT,type EscrowForecastRecord} from '@/lib/financial/shopeeEscrowForecast';
 
 const money=(cents:number|null)=>cents===null?'Não evidenciado':formatCurrency(cents/100);
 const day=(v:string|null)=>!v?'—':v.includes('T')?new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date(v)):v.split('-').reverse().join('/');
@@ -39,7 +39,7 @@ const baseMismatch=(r:RefEstimate|undefined)=>!!r&&r.commercialGross!==null&&r.g
 export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economicAvailable}:{receipts:ForecastReceipt[];rows:ForecastRow[];today:string;dateFilter:string;economicAvailable:boolean}){
  const [wallets,setWallets]=useState<Record<string,ShopWalletResult>>({}),[links,setLinks]=useState<JourneyLink[]|null>(null),[movements,setMovements]=useState<JourneyMovement[]|null>(null),[loading,setLoading]=useState(true),[walletBusy,setWalletBusy]=useState(true);
  const [refs,setRefs]=useState<Record<string,RefEstimate>|null>(null),[refsBusy,setRefsBusy]=useState(true);
- const [escrowRecords,setEscrowRecords]=useState<Record<string,EscrowForecastRecord>>({}),[escrowBusy,setEscrowBusy]=useState(false),[escrowProgress,setEscrowProgress]=useState({done:0,total:0});const escrowRequest=useRef<AbortController|null>(null);
+ const [escrowRecords,setEscrowRecords]=useState<Record<string,EscrowForecastRecord>>({}),[escrowBusy,setEscrowBusy]=useState(false),[escrowProgress,setEscrowProgress]=useState({done:0,total:0});const escrowRequest=useRef<AbortController|null>(null),walletRequest=useRef<AbortController|null>(null),escrowAttempts=useRef<Record<string,number>>({});
  const [filter,setFilter]=useState<Filter>('all'),[page,setPage]=useState(0),[selectedId,setSelectedId]=useState<string|null>(null),[search,setSearch]=useState('');
  const from=new Date(Date.parse(today+'T00:00:00Z')-14*86400000).toISOString().slice(0,10);
  const shopIds=useMemo(()=>Array.from(new Set(receipts.map(r=>r.channel_account_id).filter((v):v is string=>!!v))).sort(),[receipts]);
@@ -51,29 +51,32 @@ export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economic
   const loadLinks=async()=>{try{const result:JourneyLink[]=[];for(let i=0;i<orderIds.length;i+=75)result.push(...await all(db.from('marketplace_settlement_orders').select('id,order_id,net_value:net_value::text,settlement:marketplace_settlements!marketplace_settlement_orders_settlement_id_fkey(id,channel_account_id,marketplace,status,settlement_date,net_value:net_value::text)',{count:'exact'}).in('order_id',orderIds.slice(i,i+75))));if(!controller.signal.aborted)setLinks(result);}catch{if(!controller.signal.aborted)setLinks(null);}};
   const loadBank=async()=>{try{const result:JourneyMovement[]=[];for(let i=0;i<entryIds.length;i+=75)result.push(...await all(scopeBusinessQuery(db.from('financial_movements').select('id,entry_id,account_id,value:value::text,movement_date,import_hash,import_source,imported_at,account:financial_accounts!financial_movements_account_id_fkey(type)',{count:'exact'})).in('entry_id',entryIds.slice(i,i+75))));if(!controller.signal.aborted)setMovements(result);}catch{if(!controller.signal.aborted)setMovements(null);}};
   Promise.all([loadLinks(),loadBank()]).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-  (async()=>{
+  walletRequest.current?.abort();const walletController=new AbortController();walletRequest.current=walletController;
+  void readWallets(shopIds,walletController);
+  return()=>{controller.abort();walletRequest.current?.abort();};
+ },[receipts,shopIds,from,today]);
+ async function readWallets(ids:string[],controller:AbortController){
    const result:Record<string,ShopWalletResult>={};
    try{
     if(import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED!=='true')throw Error('Wallet disabled');
     const {data,error}=await supabase.auth.getSession();if(error||!data.session?.access_token)throw Error('Session unavailable');
     const jwt=data.session.access_token;
     // One bounded 15-day read per shop, at most two concurrent; no order-by-order scanning.
-    for(let i=0;i<shopIds.length;i+=2){
+    for(let i=0;i<ids.length;i+=2){
      if(controller.signal.aborted)return;
-     await Promise.all(shopIds.slice(i,i+2).map(async id=>{
+     await Promise.all(ids.slice(i,i+2).map(async id=>{
       try{const observation=await fetchWalletObservation(id,from,today,jwt,AbortSignal.any([controller.signal,AbortSignal.timeout(18000)]));result[id]={status:'available',observation};}
       catch(error){result[id]={status:'unavailable',reason:walletReadMessage(error)};}
      }));
-     if(!controller.signal.aborted)setWallets({...result});
+     if(!controller.signal.aborted)setWallets(previous=>({...previous,...result}));
     }
-   }catch{for(const id of shopIds)result[id]={status:'unavailable'};}
-   finally{if(!controller.signal.aborted){setWallets({...result});setWalletBusy(false);}}
-  })();
-  return()=>controller.abort();
- },[receipts,shopIds,from,today]);
+   }catch{for(const id of ids)result[id]={status:'unavailable'};}
+   finally{if(!controller.signal.aborted){setWallets(previous=>({...previous,...result}));setWalletBusy(false);}}
+ }
+
  useEffect(()=>{const controller=new AbortController();setRefs(null);setRefsBusy(true);readShopeeOrderEconomicReferences(receipts,controller.signal).then(r=>{if(!controller.signal.aborted)setRefs(r);},()=>{if(!controller.signal.aborted)setRefs(null);}).finally(()=>{if(!controller.signal.aborted)setRefsBusy(false);});return()=>controller.abort();},[receipts]);
  useEffect(()=>{setPage(0);setSelectedId(null);},[rows,dateFilter]);
- useEffect(()=>{escrowRequest.current?.abort();setEscrowRecords({});setEscrowBusy(false);setEscrowProgress({done:0,total:0});return()=>escrowRequest.current?.abort();},[receipts]);
+ useEffect(()=>{escrowRequest.current?.abort();setEscrowRecords({});escrowAttempts.current={};setEscrowBusy(false);setEscrowProgress({done:0,total:0});return()=>escrowRequest.current?.abort();},[receipts]);
  const journeys=useMemo(()=>buildManagementJourney(rows,wallets,links,movements,today,economicAvailable),[rows,wallets,links,movements,today,economicAvailable]);
  const stats=summarizeJourney(journeys);
  const estimateRows=journeys.map(r=>refs?.[r.orderId]).filter((x):x is RefEstimate=>!!x),b1Rows=estimateRows.filter(r=>r.b1Known!==null),b5Rows=estimateRows.filter(r=>r.b5Base!==null);
@@ -91,14 +94,15 @@ export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economic
   marginZero:openEscrowOrders.filter(r=>marginSignals[r.orderId].state==='zero_net').length,
   marginMissing:openEscrowOrders.filter(r=>marginSignals[r.orderId].state==='unavailable').length
  };
- const marginLabel=(id:string)=>{const signal=marginSignals[id];return signal?.marginPct==null?(signal?.state==='zero_net'?'Escrow zero · margem não aplicável':'Margem parcial não apurada'):signal.marginPct.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+'% parcial'+(signal.state==='below_target'?' · abaixo da meta':' · ainda não é lucro');};
+ const marginLabel=(id:string)=>{const signal=marginSignals[id];return signal?.marginPct==null?(signal?.state==='zero_net'?'Escrow zero · margem não aplicável':'Margem parcial não apurada'):signal.marginPct.toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+'% parcial · B1 '+(refs?.[id]?.b1Complete?'completo':'incompleto')+(signal.state==='below_target'?' · abaixo da meta':' · ainda não é lucro');};
  const marginTone=(id:string)=>marginSignals[id]?.state==='below_target'||marginSignals[id]?.state==='zero_net'?'text-red-700 font-medium':'text-muted-foreground';
- const pendingEscrowOrders=openEscrowOrders.filter(r=>!escrowRecords[r.orderId]);
+ const escrowPlan=planEscrowBatch(openEscrowOrders.map(r=>r.orderId),escrowRecords,escrowAttempts.current);
  const escrowAfterB1=(id:string)=>{const o=selectEscrowObservation(id,escrowRecords),b1=refs?.[id]?.b1Known;return o&&b1!=null?o.platformEscrowCents/100-b1:null;};
  async function consultEscrowRecorte(){
   if(escrowBusy||import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED!=='true')return;
-  const ids=(pendingEscrowOrders.length?pendingEscrowOrders:openEscrowOrders).slice(0,ESCROW_BATCH_LIMIT).map(r=>r.orderId);
+  const ids=escrowPlan.ids;
   if(!ids.length)return;
+  for(const id of ids)escrowAttempts.current[id]=(escrowAttempts.current[id]??0)+1;
   escrowRequest.current?.abort();const controller=new AbortController();escrowRequest.current=controller;setEscrowBusy(true);setEscrowProgress({done:0,total:ids.length});
   try{const {data,error}=await supabase.auth.getSession();if(error||!data.session?.access_token)throw Error('Sessão indisponível');
    const token=data.session.access_token;
@@ -111,6 +115,7 @@ export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economic
  if(filter==='marginBelow'||filter==='marginPartial')rowsFiltered.sort((a,b)=>(marginSignals[a.orderId]?.marginPct??Infinity)-(marginSignals[b.orderId]?.marginPct??Infinity));
  const pages=Math.max(1,Math.ceil(rowsFiltered.length/10)),effectivePage=Math.min(page,pages-1);
  const visibleShopIds=new Set(journeys.map(r=>r.shopId)),observedShops=[...visibleShopIds].filter(id=>wallets[id]?.status==='available').length;
+ function refreshWallet(){if(walletBusy||!visibleShopIds.size)return;walletRequest.current?.abort();const controller=new AbortController();walletRequest.current=controller;setWalletBusy(true);setWallets(previous=>Object.fromEntries(Object.entries(previous).filter(([id])=>!visibleShopIds.has(id))));void readWallets([...visibleShopIds],controller);}
  const actions=[{key:'economic' as const,label:'Previsão a completar',count:stats.actions.economic},{key:'overdue' as const,label:'Vencidos',count:stats.actions.overdue},{key:'review' as const,label:'Divergências',count:stats.actions.review},{key:'payout' as const,label:'Identificar repasse',count:stats.actions.payout},{key:'bank' as const,label:'Conferir banco',count:stats.actions.bank}];
  const steps=[
   {n:'01',label:'Recebível registrado',value:money(stats.registered),detail:stats.orders+' pedidos · '+money(stats.open)+' em aberto',icon:CalendarClock,tone:'border-blue-200 bg-blue-50 text-blue-950'},
@@ -120,17 +125,17 @@ export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economic
  ];
  return <section className="space-y-4" aria-label="Jornada financeira e prioridades">
   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 md:p-4 space-y-3 text-slate-900">
-   <div className="flex items-start justify-between gap-2"><div><h4 className="font-semibold text-base">Jornada financeira dos pedidos</h4><p className="text-xs text-slate-600">Siga os valores de cada pedido, do previsto ao banco. As etapas são fatos independentes e seus valores não devem ser somados.</p></div><BarChart3 className="w-5 h-5 shrink-0 text-slate-600"/></div>
+   <div className="flex items-start justify-between gap-2"><div><h4 className="font-semibold text-base">Jornada financeira dos pedidos</h4><p className="text-xs text-slate-600">Siga os valores de cada pedido, do previsto ao banco. As etapas são fatos independentes e seus valores não devem ser somados.</p></div><Button variant="outline" size="sm" onClick={refreshWallet} disabled={walletBusy||!visibleShopIds.size||import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED!=='true'}>{walletBusy?'Consultando carteira…':'Atualizar carteira'}</Button></div>
    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{steps.map(({icon:Icon,...s})=><div className={'rounded-xl border p-3 space-y-2 '+s.tone} key={s.n}><div className="flex justify-between items-center"><span className="text-[11px] font-semibold tracking-wide">ETAPA {s.n}</span><Icon className="w-5 h-5"/></div><p className="font-medium text-xs">{s.label}</p><strong className="block text-lg leading-tight break-words">{s.value}</strong><p className="text-[11px] opacity-80">{s.detail}</p></div>)}</div>
-   <div className="rounded-xl border border-indigo-200 bg-white p-3 space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><div><h5 className="font-semibold text-sm text-indigo-950">Previsão líquida oficial Shopee · escrow</h5><p className="text-xs text-slate-600">Em aberto, no recorte selecionado. Consulta por lote limitada a {ESCROW_BATCH_LIMIT} pedidos; observações desta sessão e não valores recebidos.</p></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={consultEscrowRecorte} disabled={escrowBusy||!openEscrowOrders.length||import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED!=='true'}>{escrowBusy?('Consultando '+escrowProgress.done+'/'+escrowProgress.total):pendingEscrowOrders.length?'Consultar valores oficiais':'Atualizar valores oficiais'}</Button>{escrowBusy&&<Button variant="ghost" size="sm" onClick={()=>{escrowRequest.current?.abort();setEscrowBusy(false);}}>Parar</Button>}</div></div><div className="grid gap-2 sm:grid-cols-3"><div className="rounded border bg-indigo-50 p-2"><p className="text-xs">Escrow observado</p><strong className="text-lg">{money(escrowSummary.official)}</strong><p className="text-xs">{escrowSummary.observed}/{escrowSummary.total} pedidos</p></div><div className="rounded border p-2"><p className="text-xs">Base registrada dos mesmos pedidos</p><strong>{money(escrowSummary.registered)}</strong><p className="text-xs">Diferença: {money(escrowSummary.difference)}</p></div><div className="rounded border p-2"><p className="text-xs">Escrow menos B1 conhecido</p><strong>{money(escrowSummary.partialBalance)}</strong><p className="text-xs">{escrowSummary.costCovered} pedidos · saldo parcial, não lucro</p></div></div><p className="text-xs text-slate-600">{escrowSummary.different} diferenças nas bases observadas · {escrowSummary.unavailable} fontes indisponíveis · {escrowSummary.notConsulted} pedidos não consultados. Não extrapolar para lojas/pedidos sem evidência, nem tratar estas diferenças como taxa.</p>{escrowSummary.observed>0&&<ShopeeEscrowAccountingDetail observations={openEscrowOrders.flatMap(r=>{const o=selectEscrowObservation(r.orderId,escrowRecords);return o?[o]:[];})} expected={escrowSummary.total}/>}</div>
-   {!walletBusy&&shopIds.some(id=>wallets[id]?.status==='unavailable')&&<div className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"><strong>Carteira Shopee: consulta não concluída</strong>{shopIds.flatMap(id=>{const result=wallets[id];if(result?.status!=='unavailable')return [];return [<p key={id}>{journeys.find(r=>r.shopId===id)?.shopName??'Loja'}: {result.reason??'Fonte indisponível; não significa saldo zero.'}</p>];})}</div>}
+   <div className="rounded-xl border border-indigo-200 bg-white p-3 space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><div><h5 className="font-semibold text-sm text-indigo-950">Previsão líquida oficial Shopee · escrow</h5><p className="text-xs text-slate-600">Em aberto, no recorte selecionado. Consulta por lote limitada a {ESCROW_BATCH_LIMIT} pedidos; observações desta sessão e não valores recebidos.</p></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={consultEscrowRecorte} disabled={escrowBusy||!openEscrowOrders.length||import.meta.env.VITE_SHOPEE_FINANCE_EVIDENCE_ENABLED!=='true'}>{escrowBusy?('Consultando '+escrowProgress.done+'/'+escrowProgress.total):escrowPlan.mode==='pending'?'Consultar valores oficiais':escrowPlan.mode==='retry'?'Tentar consultas indisponíveis':'Atualizar valores oficiais'}</Button>{escrowBusy&&<Button variant="ghost" size="sm" onClick={()=>{escrowRequest.current?.abort();setEscrowBusy(false);}}>Parar</Button>}</div></div><div className="grid gap-2 sm:grid-cols-3"><div className="rounded border bg-indigo-50 p-2"><p className="text-xs">Escrow observado</p><strong className="text-lg">{money(escrowSummary.official)}</strong><p className="text-xs">{escrowSummary.observed}/{escrowSummary.total} pedidos</p></div><div className="rounded border p-2"><p className="text-xs">Base registrada dos mesmos pedidos</p><strong>{money(escrowSummary.registered)}</strong><p className="text-xs">Diferença: {money(escrowSummary.difference)}</p></div><div className="rounded border p-2"><p className="text-xs">Escrow menos B1 conhecido</p><strong>{money(escrowSummary.partialBalance)}</strong><p className="text-xs">{escrowSummary.costCovered} pedidos · saldo parcial, não lucro</p></div></div><p className="text-xs text-slate-600">{escrowSummary.different} diferenças nas bases observadas · {escrowSummary.unavailable} fontes indisponíveis · {escrowSummary.notConsulted} pedidos não consultados. Não extrapolar para lojas/pedidos sem evidência, nem tratar estas diferenças como taxa.</p>{escrowSummary.observed>0&&<ShopeeEscrowAccountingDetail observations={openEscrowOrders.flatMap(r=>{const o=selectEscrowObservation(r.orderId,escrowRecords);return o?[o]:[];})} expected={escrowSummary.total}/>}</div>
+   {!walletBusy&&[...visibleShopIds].some(id=>wallets[id]?.status==='unavailable')&&<div className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"><strong>Carteira Shopee: consulta não concluída</strong>{[...visibleShopIds].flatMap(id=>{const result=wallets[id];if(result?.status!=='unavailable')return [];return [<p key={id}>{journeys.find(r=>r.shopId===id)?.shopName??'Loja'}: {result.reason??'Fonte indisponível; não significa saldo zero.'}</p>];})}</div>}
    <p className="text-xs text-slate-600">Carteira: janela oficial {day(from)} a {day(today)}. Sem observação na janela ou fonte indisponível não significa saldo zero. Repasse cadastrado não prova crédito bancário; a confirmação exige evidência correspondente.</p>
   </div>
   <div className="rounded-xl border p-3 md:p-4 space-y-3">
    <div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="font-semibold">Rentabilidade e decisões do gestor</h4><p className="text-xs text-muted-foreground">Meta gerencial: 30% de margem sobre repasse. Não confundir margem prevista e realizada.</p></div><Button variant="outline" size="sm" asChild><Link to={COST_MANAGEMENT_PATH}>Abrir custos B1–B9 <ArrowRight className="w-4 h-4 ml-1"/></Link></Button></div>
    <div className="grid sm:grid-cols-3 gap-2">
     <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Previsão vinculada</p><strong className="text-xl">{economicAvailable?stats.economicLinked+'/'+stats.orders:'Indisponível'}</strong><p className="text-xs">Pedidos com revisão e snapshot da loja</p></div>
-    <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Custos B1 de referência conhecidos</p><strong className="text-xl">{refsBusy?'Apurando…':refMoney(sum(b1Rows.map(x=>x.b1Known)))}</strong><p className="text-xs">{b1Rows.length}/{stats.orders} pedidos com algum custo B1 · parcial</p></div>
+    <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Custos B1 de referência conhecidos</p><strong className="text-xl">{refsBusy?'Apurando…':refMoney(sum(b1Rows.map(x=>x.b1Known)))}</strong><p className="text-xs">{b1Rows.length}/{stats.orders} com B1 conhecido · {b1Rows.filter(x=>x.b1Complete).length} completos</p></div>
     <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">Tarifa-base Shopee simulada</p><strong className="text-xl">{refsBusy?'Apurando…':refMoney(sum(b5Rows.map(x=>x.b5Base)))}</strong><p className="text-xs">{b5Rows.length}/{stats.orders} pedidos com regra-base vigente e base comercial compatível</p></div>
    </div>
    <p className="text-xs text-muted-foreground">A referência econômica é calculada no momento da consulta, usando a composição física do pedido e os motores econômicos vigentes, sem alterar snapshots. O saldo após custos conhecidos não é margem final; B2–B9 e líquido oficial permanecem necessários.</p>
