@@ -5,6 +5,8 @@ export type WalletObservation={status:'wallet_observed_readonly';channelAccountI
 export type SelectedWalletWithdrawal={code:string;created:string;completed:string;amount:string;observation:WalletObservation;withdrawal:Withdrawal};
 
 const walletMessages:Record<string,string>={
+ permission_denied:'Seu perfil não tem permissão para consulta financeira oficial.',
+ session_required:'Sessão expirada ou não autenticada. Entre novamente no Painel.',
  provider_http:'A Shopee respondeu com falha HTTP.',
  provider_rejected:'A Shopee recusou a consulta da carteira.',
  response_invalid:'Formato de resposta oficial não reconhecido.',
@@ -31,6 +33,8 @@ export async function fetchWalletObservation(shop:string,from:string,to:string,j
  const url=new URL('/finance/shopee/wallet',SHOPEE_ESCROW_GATEWAY);
  url.search=new URLSearchParams({channel_account_id:shop,date_from:from,date_to:to}).toString();
  const response=await request(url,{method:'GET',headers:{Authorization:'Bearer '+jwt},cache:'no-store',credentials:'omit',redirect:'error',signal});
+ if(response.status===403)throw new WalletReadError('permission_denied');
+ if(response.status===401)throw new WalletReadError('session_required');
  let r:WalletObservation&{reason?:unknown};try{r=await response.json();}catch{throw new WalletReadError('frontend_contract');}
  if(!response.ok||r?.status!=='wallet_observed_readonly'){const reason=typeof r?.reason==='string'&&Object.prototype.hasOwnProperty.call(walletMessages,r.reason)?r.reason:'source_unavailable';throw new WalletReadError(reason);}
  if(r?.status!=='wallet_observed_readonly'||r.channelAccountId!==shop||r.from!==from||r.to!==to||r.eligibleForBankWrite!==false||!goodDate(r.observedAt)||
