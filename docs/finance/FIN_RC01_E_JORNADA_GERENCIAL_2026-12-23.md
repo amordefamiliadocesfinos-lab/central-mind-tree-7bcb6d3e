@@ -58,3 +58,9 @@ Viviane: 25/25 pedidos com composição oficial e escrow R$ 781,34 sobre base re
 - O percentual após B1 é parcial; distinguir B1 de referência completo e incompleto. Nenhum grupo de margem parcial certifica resultado final.
 - A leitura direta oficial exige perfil Administrador atualmente. Testar a sessão real destinada ao gestor antes de declarar cobertura por perfil; não ampliar permissões por conveniência. Respostas 401/403 precisam ser exibidas como sessão ou permissão, não como saldo zero.
 - A futura conciliação agrupada deve reconhecer a evidência documental do grupo 0064 e as parcelas por pedido, sem copiar o hash do crédito nem somar repasse integral a cada pedido. O rascunho #1880 permanece sem ativação até prova oficial e suportes de valores/reversão.
+
+## 7. Prazo gerencial e independência das prioridades (25/12)
+
+- D+21 é referência gerencial de previsão, não promessa do canal. Comparar pelo vencimento registrado e pela última data de crédito bancário diretamente documentado, somente quando baixa, repasse e crédito forem compatíveis. Não usar data de importação, carteira ou conclusão do saque. Mostrar cobertura e dias corridos antes/na data/depois; ausência de extrato vinculado é incerteza, não ausência de pagamento. O recorte segue o vencimento e não é um relatório de caixa realizado por data de crédito.
+- Separar próxima ação financeira, atraso e previsão econômica: falhas da fonte de custos não mudam a conclusão financeira. Um pedido pode integrar diversas prioridades. Não alterar previsão persistida, escrituração, Hub ou B1–B9.
+- A janela padrão da carteira é móvel (15 dias); a referência histórica de Priscila de 11/12 não estará necessariamente na janela a partir de 26/12. A leitura da janela não certifica recebimento nem inexistência de eventos antigos.
