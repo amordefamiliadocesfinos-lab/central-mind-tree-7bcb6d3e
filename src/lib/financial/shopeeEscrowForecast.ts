@@ -54,6 +54,16 @@ export function escrowMarginSignal(orderId:string,records:Record<string,EscrowFo
  return {state:ratio<MANAGEMENT_TARGET_PCT/100?'below_target':'at_or_above_partial',netCents:net,balanceCents:balance,marginPct:ratio*100};
 }
 
+// Distance to the target in cents, only for comparable B1 references.
+// A screening amount, not a loss, price change, or fully realized margin.
+export function escrowMarginGapCents(signal:EscrowMarginSignal,b1Complete:boolean):number|null{
+ if(!b1Complete||signal.netCents===null||signal.netCents<=0||!Number.isSafeInteger(signal.netCents)||signal.balanceCents===null||!Number.isSafeInteger(signal.balanceCents))return null;
+ // Split quotient and remainder to avoid an unsafe scaled integer.
+ const target=Math.floor(signal.netCents/100)*MANAGEMENT_TARGET_PCT+Math.ceil((signal.netCents%100)*MANAGEMENT_TARGET_PCT/100);
+ const result=Math.max(0,target-signal.balanceCents);
+ return Number.isSafeInteger(result)?result:null;
+}
+
 // Never starve a failed or later order behind the first 50.
 // Unconsulted first, then failed, then oldest-attempted observations.
 export function planEscrowBatch(orderIds:string[],records:Record<string,EscrowForecastRecord>,attempts:Record<string,number>={}){
