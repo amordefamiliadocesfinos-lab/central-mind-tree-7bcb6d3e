@@ -36,6 +36,7 @@ interface Order {
   channel?: string | null;
   marketplace_account?: string | null;
   payment_status?: 'pendente' | 'pago' | 'parcial' | null;
+  financial_loss_reason?: 'avaria' | null;
   order_date: string;
   due_date?: string | null;
   total_value?: number | null;
@@ -61,7 +62,7 @@ export function OrderCard({ order, orderStatus, orderChannels, onStatusChange, o
   const orderReference = getOrderReference(order);
   const channelLabel = order.channel ? orderChannels[order.channel] : undefined;
   const operationalOrigin = getOrderOperationalOrigin(order);
-  const payment = getOrderPaymentPresentation(order.payment_status);
+  const payment = getOrderPaymentPresentation(order.payment_status, order.financial_loss_reason);
 
   return (
     <Card
