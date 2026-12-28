@@ -10,10 +10,13 @@ export type JourneyRow=ForecastRow&{
  walletIncome:number|null;walletDebit:number|null;walletDate:string|null;
  payoutState:'unavailable'|'not_linked'|'linked'|'review';payoutAmount:number|null;payoutDate:string|null;
  bankState:'unavailable'|'not_linked'|'documented'|'review';bankAmount:number|null;bankDate:string|null;
- action:'review'|'overdue'|'economic'|'payout'|'bank'|'monitor'|'closed';
+ action:'review'|'payout'|'bank'|'monitor'|'closed';
+ economicState:'linked'|'pending'|'unavailable';
+ overdueDays:number|null; bankTimingDays:number|null;
 };
 const datetime=(d:string)=>Number.isFinite(Date.parse(d));
-const dayValid=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&datetime(d);
+const dayValid=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&datetime(d)&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
+const daysBetween=(from:string,to:string)=>dayValid(from)&&dayValid(to)?(Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000:null;
 const safe=(v:number)=>Number.isSafeInteger(v);
 const maxDate=(rows:string[])=>rows.sort().at(-1)??null;
 export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,ShopWalletResult>,links:JourneyLink[]|null,movements:JourneyMovement[]|null,today:string,economicAvailable=true):JourneyRow[]{
@@ -56,12 +59,15 @@ export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,
   }
   let action:JourneyRow['action']='monitor';
   if([walletState,payoutState,bankState].includes('review'))action='review';
-  else if(row.open>0&&row.dueDate<today)action='overdue';
-  else if(row.open===0&&(!economicAvailable||row.predictionLinked)&&payoutState==='linked'&&bankState==='documented'&&bankAmount===row.paid&&bankAmount===payoutAmount)action='closed';
+  else if(row.open===0&&payoutState==='linked'&&bankState==='documented'&&bankAmount===row.paid&&bankAmount===payoutAmount)action='closed';
   else if(payoutState==='linked'&&(bankState!=='documented'||bankAmount!==payoutAmount))action='bank';
   else if(walletState==='observed'&&(walletIncome??0)>0&&payoutState==='not_linked')action='payout';
-  else if(economicAvailable&&!row.predictionLinked)action='economic';
-  return {...row,walletState,walletIncome,walletDebit,walletDate,payoutState,payoutAmount,payoutDate,bankState,bankAmount,bankDate,action};
+  const elapsed=daysBetween(row.dueDate,today);
+  const overdueDays=row.open>0&&elapsed!==null&&elapsed>0?elapsed:null;
+  // Compare the final documented bank posting, never the Wallet or import timestamp.
+  const bankTimingDays=action==='closed'&&bankDate&&bankDate<=today?daysBetween(row.dueDate,bankDate):null;
+  const economicState:JourneyRow['economicState']=!economicAvailable?'unavailable':row.predictionLinked?'linked':'pending';
+  return {...row,walletState,walletIncome,walletDebit,walletDate,payoutState,payoutAmount,payoutDate,bankState,bankAmount,bankDate,action,economicState,overdueDays,bankTimingDays};
  });
 }
 export function summarizeJourney(rows:JourneyRow[]){
@@ -69,5 +75,6 @@ export function summarizeJourney(rows:JourneyRow[]){
  const metric=(values:(number|null)[])=>{const known=values.filter((v):v is number=>v!==null);return {count:known.length,value:known.length?sum(known):null};};
  return {orders:rows.length,registered:sum(rows.map(r=>r.registered)),open:sum(rows.map(r=>r.open)),
   wallet:metric(rows.map(r=>r.walletIncome)),walletDebit:metric(rows.map(r=>r.walletDebit)),payout:metric(rows.map(r=>r.payoutAmount)),bank:metric(rows.map(r=>r.bankAmount)),
-  actions:{economic:rows.filter(r=>r.action==='economic').length,overdue:rows.filter(r=>r.action==='overdue').length,review:rows.filter(r=>r.action==='review').length,payout:rows.filter(r=>r.action==='payout').length,bank:rows.filter(r=>r.action==='bank').length},economicLinked:rows.filter(r=>r.predictionLinked).length};
+  timing:{early:rows.filter(r=>r.bankTimingDays!==null&&r.bankTimingDays<0).length,onDate:rows.filter(r=>r.bankTimingDays===0).length,late:rows.filter(r=>r.bankTimingDays!==null&&r.bankTimingDays>0).length,count:rows.filter(r=>r.bankTimingDays!==null).length},
+  actions:{economic:rows.filter(r=>r.economicState==='pending').length,overdue:rows.filter(r=>r.overdueDays!==null).length,review:rows.filter(r=>r.action==='review').length,payout:rows.filter(r=>r.action==='payout').length,bank:rows.filter(r=>r.action==='bank').length},economicLinked:rows.filter(r=>r.predictionLinked).length};
 }
