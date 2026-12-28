@@ -11,6 +11,7 @@ import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 import { catalogCostCandidates } from '@/lib/economic-engine/costReference';
+import { preferredPresentationConfiguration } from '@/lib/economic-engine/presentationDefaults';
 
 const db = supabase as any;
 
@@ -67,6 +68,7 @@ export function useEconomicB2B3(
   volumeCount: number | null = null,
   estimate?: {input:PreparationEstimateInput;physicalQty:number},
   kitComponentVariantIds?: readonly string[],
+  autoSuggestion?: { channel: string|null|undefined; destination: string|null|undefined },
 ) {
   const kitVariantKey = kitComponentVariantIds?.join(',') ?? null;
   const identityKey = JSON.stringify([productId, variantId, commercialPresentationId, kitVariantKey]);
@@ -193,10 +195,16 @@ export function useEconomicB2B3(
   }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey]);
 
   const resolved = useMemo(() => {
-    if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], preparationResources: [] as PreparationResource[], b2: null, b3: null };
+    if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], preparationResources: [] as PreparationResource[], b2: null, b3: null, recommendedB2: null as string|null, recommendedB3: null as string|null, selectedB2: null as string|null, selectedB3: null as string|null };
     const b2Configurations = configurations.filter((row) => row.block === 'B2').map(toConfiguration);
     const b3Configurations = configurations.filter((row) => row.block === 'B3').map(toConfiguration);
     if(productId && estimate) b3Configurations.push(preparationEstimateConfiguration(productId,variantId));
+    const recommendedB2 = autoSuggestion
+      ? preferredPresentationConfiguration(b2Configurations,'B2',commercialPresentationId,commercialQuantityQ,autoSuggestion) : null;
+    const recommendedB3 = autoSuggestion
+      ? preferredPresentationConfiguration(b3Configurations,'B3',commercialPresentationId,commercialQuantityQ,autoSuggestion) : null;
+    const selectedB2 = b2ConfigurationId === null && autoSuggestion ? recommendedB2 : b2ConfigurationId;
+    const selectedB3 = b3ConfigurationId === null && autoSuggestion ? recommendedB3 : b3ConfigurationId;
 
     const preparationResources:PreparationResource[]=[];
     const cutoff=effectiveAt?effectiveAt.slice(0,10)+'T23:59:59.999Z':new Date().toISOString();
@@ -268,8 +276,9 @@ export function useEconomicB2B3(
       b2Configurations,
       b3Configurations,
       preparationResources,
-      b2: resolve(b2ConfigurationId, 'B2'),
-      b3: resolve(b3ConfigurationId, 'B3'),
+      recommendedB2,recommendedB3,selectedB2,selectedB3,
+      b2: resolve(selectedB2, 'B2'),
+      b3: resolve(selectedB3, 'B3'),
     };
   }, [
     configurations,
@@ -280,6 +289,7 @@ export function useEconomicB2B3(
     b3ConfigurationId,
     commercialQuantityQ,
     volumeCount, loadedKey, identityKey, estimate, productId, variantId, kitVariantKey,
+    autoSuggestion?.channel,autoSuggestion?.destination,
   ]);
 
   return { loading: loading || (!!productId && loadedKey !== identityKey && !error), error, ...resolved };
