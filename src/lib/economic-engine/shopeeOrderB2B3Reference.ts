@@ -7,7 +7,7 @@ import {preparationEvidence,type PreparationObservation} from './preparationEvid
 import type {Acquisition} from '../financial/industrialEvidence';
 import type {SeparationSourceItem} from '../orders/separationDisplay';
 export type ReferenceBlock={known:number|null;complete:boolean;source:'matrix'|'observation'|'pending'};
-export type B2B3Reference={b2:ReferenceBlock;b3:ReferenceBlock;offers:number;matched:number};
+export type B2B3Reference={b2:ReferenceBlock;b3:ReferenceBlock;offers:number;matched:number;singlePresentation?:{id:string;name:string;productId:string}};
 type Mapping=Parameters<typeof resolveShopeeOfferPresentation>[1]&{channel_account_id:string|null;marketplace_account:string|null};
 type Order={id:string;channel:string;channel_account_id:string|null;marketplace_account:string|null;operational_destination:string|null};
 type Sources={mappings:Mapping[];presentations:CanonicalPresentation[];configurations:EconomicConfiguration[];lines:Record<string,EconomicConfigurationLine[]>;observations:PreparationObservation[];purchases:Acquisition[];b1Materials:Set<string>};
@@ -41,6 +41,10 @@ export function orderB2B3Reference(order:Order,items:SeparationSourceItem[],sour
   return scope;
  });
  result.matched=scopes.filter(Boolean).length;
+ if(scopes.length===1&&scopes[0]){
+  const presentation=sources.presentations.find(p=>p.id===scopes[0]!.presentationId);
+  if(presentation)result.singlePresentation={id:presentation.id,name:presentation.name,productId:presentation.product_id};
+ }
  const b2MaterialIds=new Set<string>();
  const config=(scope:Scope,block:'B2'|'B3')=>{
   const options=sources.configurations.filter(c=>c.productId===scope.productId&&matchesEconomicConfigurationScope(c,{variantId:scope.variantId,commercialPresentationId:scope.presentationId,isCompositeKit:scope.kind==='kit'}));

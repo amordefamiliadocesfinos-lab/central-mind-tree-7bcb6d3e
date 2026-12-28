@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {buildMarginPriority,groupMarginPriority,summarizeMarginPriority} from './shopeeMarginPriority.ts';
+const row=(id,shop='A',open=10000)=>({id,orderId:id,orderSn:id,shopId:shop,shopName:shop,dueDate:'2027-01-01',registered:10000,open,paid:0,predictionLinked:false});
+const read=(id,n)=>({status:'observed',observation:{status:'escrow_observed_not_settled',orderId:id,platformEscrowCents:n,commercialGrossCents:10000,observedAt:'2026-12-28T12:00:00Z'}});
+const presentation={id:'p-1',name:'Kit',productId:'prod-1'};
+const costs=(b1,b2,b3,p=presentation)=>({b1Known:b1,b1Complete:true,b2b3:{b2:{known:b2,complete:true},b3:{known:b3,complete:false},singlePresentation:p}});
+const rows=[row('a'),row('b'),row('c','B'),row('d','B'),row('e','B'),row('f','B'),row('g','B',0),row('h')];
+const observed={a:read('a',10000),b:read('b',10000),c:read('c',5000),d:read('d',0),e:read('e',10000),g:read('g',10000),h:read('wrong',10000)};
+const refs={a:costs(60,10,10),b:costs(30,10,10),c:costs(50,10,10,null),d:costs(5,1,1),e:costs(10,null,1),f:costs(1,1,1),g:costs(1,1,1),h:costs(1,1,1)};
+const r=buildMarginPriority(rows,observed,refs);assert.equal(r.length,7);
+assert.deepEqual(r.map(x=>x.state),['below','at_or_above','negative','zero_net','unavailable','unavailable','unavailable']);
+assert.equal(r[0].gapCents,1000);assert.equal(r[1].gapCents,0);assert.equal(r[2].gapCents,3500);assert.equal(r[3].marginPct,null);assert.equal(r[4].costCents,null);
+assert.deepEqual(r[4].missing,['B2']);assert.deepEqual(r[5].missing,['Escrow']);
+const group=summarizeMarginPriority(r);assert.equal(group.comparable,3);assert.equal(group.net,25000);assert.equal(group.balance,5000);assert.equal(group.marginPct,20);assert.equal(group.gap,4500);assert.equal(group.complete,0);
+const grouped=groupMarginPriority(r);assert.equal(grouped.unattributed,1);assert.equal(grouped.shops[0].id,'B');assert.equal(grouped.presentations.length,2);assert.equal(grouped.presentations.find(p=>p.shopId==='B').comparable,0);
+const rounding=buildMarginPriority([row('a')],{a:read('a',10001)},{a:costs(50,10.002,10.004)})[0];assert.equal(rounding.costCents,7001);assert.equal(rounding.gapCents,1);
+assert.throws(()=>buildMarginPriority([row('a'),row('a')],{},{}));
+console.log('PASS: weighted comparable cohorts, no cross-shop/offer allocation, no net-zero percentages, exact gap and missing costs.');
