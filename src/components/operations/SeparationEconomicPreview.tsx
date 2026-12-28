@@ -26,7 +26,8 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
     scope.productId,scope.variantId,scope.presentationId,null,b2,b3,
     scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},
     isKit ? scope.componentVariantIds : undefined,
-    {channel:order.channel,destination:order.operational_destination},
+    {channel:order.channel,destination:order.operational_destination,
+     physicalPerPresentation:scope.physicalQuantity/scope.commercialQuantity},
   );
   const selectedB2=data.selectedB2??'';
   const selectedB3=data.selectedB3??'';
