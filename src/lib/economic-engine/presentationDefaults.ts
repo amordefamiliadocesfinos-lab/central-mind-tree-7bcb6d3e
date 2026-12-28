@@ -1,4 +1,5 @@
 import type { EconomicConfiguration } from './configuration';
+import type { EconomicComponent } from './domain';
 
 type Delivery = {channel:string|null|undefined;destination:string|null|undefined};
 type Choice = Pick<EconomicConfiguration,'id'|'code'|'block'|'commercialPresentationId'|'isZeroConfirmed'>;
@@ -32,4 +33,62 @@ export function preferredPresentationConfiguration(
   const candidates=choices.filter(c=>c.block===block && c.commercialPresentationId===presentationId
     && c.isZeroConfirmed!==true && c.code.startsWith(prefix));
   return candidates.length===1 ? candidates[0].id : null;
+}
+
+export type MaterialConfigurationRow={
+ configuration_id:string;component_product_id:string;component_variant_id:string|null;
+ quantity:number;incidence:string;
+};
+
+/** Prepara um rascunho físico a partir da mesma configuração usada no cálculo.
+ * Falha fechada para qualquer incidência cujo direcionador não esteja comprovado.
+ * Não registra consumo nem cria movimento de estoque.
+ */
+export function materialDraftFromConfiguration(
+ rows:readonly MaterialConfigurationRow[],selected:{b2:string|null;b3:string|null},
+ commercialQuantity:number,
+):Array<{key:string;block:'B2'|'B3';quantity:string}>|null {
+ if(!Number.isSafeInteger(commercialQuantity)||commercialQuantity<1)return null;
+ if(!rows.length)return null;
+ const draft:Array<{key:string;block:'B2'|'B3';quantity:string}>=[];
+ for(const row of rows){
+  const block=row.configuration_id===selected.b2?'B2':row.configuration_id===selected.b3?'B3':null;
+  const factor=row.incidence==='I-A'?commercialQuantity:row.incidence==='I-P'?1:null;
+  const quantity=Number(row.quantity)*(factor??NaN);
+  if(!block||!row.component_product_id||factor===null||!Number.isFinite(quantity)||quantity<=0)return null;
+  const key=row.component_variant_id??row.component_product_id;
+  if(draft.some(line=>line.block===block&&line.key===key))return null;
+  draft.push({key,block,quantity:String(quantity)});
+ }
+ return draft;
+}
+
+/**
+ * A matriz V1.1 informa fita em metros e tinta por impressão estimada, mas o
+ * catálogo contém rolos em unidades e tinta em litros. Enquanto não houver
+ * fonte de conversão/custo, esses componentes são pendências econômicas reais.
+ * Usado em todos os consumidores do motor, não apenas na interface.
+ */
+export function pendingMatrixB3Costs(configuration:Pick<EconomicConfiguration,'id'|'block'|'notes'>):EconomicComponent[] {
+ if(configuration.block!=='B3'||!configuration.notes?.includes('[B3-PARCIAL]'))return [];
+ return ([
+  ['fita','Fita frágil — conversão de metros para rolo pendente'],
+  ['tinta','Tinta preta — valor até R$ 0,03 por impressão é estimativa, não custo realizado'],
+ ] as const).map(([code,label])=>({
+  id:'cfg-b3-pending:'+configuration.id+':'+code,
+  economicKey:'cfg-b3-pending:'+configuration.id+':'+code,
+  block:'B3' as const,
+  itemName:label,
+  amount:null,
+  currency:'BRL',
+  numericNature:'FUTURE_UNDEFINED' as const,
+  costState:'APPLICABLE_VALUE_PENDING' as const,
+  knowledgeState:'UNKNOWN' as const,
+  incidence:'I-P' as const,
+  effect:'COST' as const,
+  sourceDomain:'Operações/Separação',
+  sourceEntity:'economic_cost_configurations',
+  sourceId:configuration.id,
+  notes:configuration.notes,
+ }));
 }

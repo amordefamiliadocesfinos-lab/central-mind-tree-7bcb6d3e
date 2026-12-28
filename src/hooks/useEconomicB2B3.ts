@@ -11,7 +11,7 @@ import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 import { catalogCostCandidates } from '@/lib/economic-engine/costReference';
-import { preferredPresentationConfiguration } from '@/lib/economic-engine/presentationDefaults';
+import { preferredPresentationConfiguration,pendingMatrixB3Costs } from '@/lib/economic-engine/presentationDefaults';
 
 const db = supabase as any;
 
@@ -263,11 +263,10 @@ export function useEconomicB2B3(
       // One simulated order; volumes are not inferred from item quantity.
       const kitB2 = kitVariantKey !== null && block === 'B2';
       const occurrences = { presentations: commercialQuantityQ, orders: kitB2 ? null : 1, volumes: kitB2 ? null : volumeCount };
-      const components = buildConfiguredBlockComponents({
-        configuration,
-        lines,
-        occurrences,
-      });
+      const components = [
+        ...buildConfiguredBlockComponents({ configuration, lines, occurrences }),
+        ...pendingMatrixB3Costs(configuration),
+      ];
       const composition = composeEconomicResult({ components });
       return { configuration, components, composition };
     };
