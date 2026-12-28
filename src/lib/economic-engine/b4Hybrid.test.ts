@@ -1,4 +1,4 @@
-import {allocateHybridPool,buildHybridReport,cubageFromPackages,type HybridOrder,type DispatchPolicy,type PackageDimension} from './b4Hybrid';
+import {allocateHybridPool,buildHybridReport,cubageFromPackages,estimateFamilyCubage,type HybridOrder,type DispatchPolicy,type PackageDimension} from './b4Hybrid';
 const eq=(a:unknown,b:unknown,msg:string)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(msg+': '+JSON.stringify(a));};
 const policy:DispatchPolicy={fixedPct:30,envelopeDepthCm:5,fallbackOrderLiters:null};
 const order=(id:string,liters:number|null,eligibility:HybridOrder['eligibility']='eligible'):HybridOrder=>({id,reference:id,channel:'shopee',account:'a',date:'2026-12-28',eligibility,cubage:{liters,source:liters===null?'unknown':'matrix_estimate'}});
@@ -15,6 +15,10 @@ const catalog:PackageDimension[]=[{productId:'box',variantId:'24',kind:'box',wid
 eq(cubageFromPackages([{productId:'box',variantId:'24',quantity:2}],catalog,policy,'observed_packaging',2),{liters:6.144,source:'observed_packaging'},'duas caixas reais');
 eq(cubageFromPackages([{productId:'box',variantId:'24',quantity:2}],catalog,policy,'observed_packaging',1).liters,null,'divergência volume não presume');
 eq(cubageFromPackages([{productId:'b865c95d-9a36-4580-bbb4-2e483019acc8',variantId:null,quantity:1}],catalog,policy,'matrix_estimate'),{liters:3,source:'envelope_estimate'},'espessura estimada rotulada');
+const familyProfiles=[{productId:'trufa',unit:'un',physical:120,liters:18},{productId:'po',unit:'g',physical:1000,liters:3}];
+eq(estimateFamilyCubage([{productId:'trufa',unit:'un',quantity:480}],familyProfiles),{liters:72,source:'family_estimate'},'pedido grande estimado pela mesma família, não mesmo peso de pedido pequeno');
+eq(estimateFamilyCubage([{productId:'trufa',unit:'un',quantity:120},{productId:'po',unit:'g',quantity:1000}],familyProfiles),{liters:21,source:'family_estimate'},'combina proxies em litros, não unidades');
+eq(estimateFamilyCubage([{productId:'trufa',unit:'g',quantity:480}],familyProfiles).liters,null,'não cruza unidade');
 let report=buildHybridReport([{id:'m1',entryId:'e1',cents:10000,routeId:null,directlyLinked:false},{id:'m2',entryId:'e2',cents:5000,routeId:'route',directlyLinked:false},{id:'m3',entryId:'e3',cents:2000,routeId:'route',directlyLinked:true}], [a,b],new Map([['route',[a,b]]]),policy);
 eq([report.totalCents,report.allocatedCents,report.explicitlyAssociatedCents,report.pendingCents],[17000,15000,2000,0],'pool mensal e rota disjuntos e vínculo direto preservado');
 console.log('b4Hybrid.test: rateio e cubagem comprovados');

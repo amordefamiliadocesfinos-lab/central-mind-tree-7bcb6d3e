@@ -4,10 +4,10 @@ import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {readDispatchCategoryIds,readDispatchMovements} from './useOrderDispatchCost';
 import {financialMonth,resolveDispatchApplicability} from '@/lib/economic-engine/b4Dispatch';
-import {buildHybridReport,cubageFromPackages,validateDispatchPolicy,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage} from '@/lib/economic-engine/b4Hybrid';
+import {buildHybridReport,cubageFromPackages,estimateFamilyCubage,validateDispatchPolicy,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile} from '@/lib/economic-engine/b4Hybrid';
 import {singleShopeeOfferKey,resolveShopeeOfferPresentation,partitionEconomicOffers,type CanonicalPresentation} from '@/lib/economic-engine/channelOfferPresentation';
 import {separationEconomicScope,separationEconomicKitId,type EconomicKitPresentation} from '@/lib/economic-engine/separationScope';
-import {matrixChoiceFromRow,preferredPresentationConfiguration} from '@/lib/economic-engine/presentationDefaults';
+import {matrixChoiceFromRow,preferredPresentationConfiguration,matrixShippingFamily} from '@/lib/economic-engine/presentationDefaults';
 import type {SeparationSourceItem} from '@/lib/orders/separationDisplay';
 const db=supabase as any;
 const unique=(values:(string|null|undefined)[])=>[...new Set(values.filter((v):v is string=>!!v))];
@@ -98,6 +98,14 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
  const itemGroups=groupBy(items,i=>i.order_id),observationGroups=groupBy(observations,o=>o.order_id),mappingGroups=groupBy(mappingComponents,m=>m.mapping_id);
  const accountById=new Map(accounts.map(a=>[a.id,a])),orderById=new Map(orders.map(o=>[o.id,o])),mappingById=new Map(mappings.map(m=>[m.id,m]));
  const choices=configs.map(matrixChoiceFromRow);
+ const unitByProduct=new Map<string,Set<string>>();for(const i of items){const unit=i.physical_unit_label??i.variant?.unit??i.product?.unit; if(unit){const u=unitByProduct.get(i.product_id)??new Set<string>();u.add(unit);unitByProduct.set(i.product_id,u);}}
+ const familyProfiles:FamilyProfile[]=[];
+ for(const cp of presentations){const factor=Number(cp.conversion_factor),family=matrixShippingFamily({productId:cp.product_id,physicalPerPresentation:factor},cp.id);if(!family||!['A','T','P'].includes(family[0]))continue;
+  const units=unitByProduct.get(cp.product_id);if(!units||units.size!==1)continue;const unit=[...units][0];if(!['un','g'].includes(unit))continue;
+  const id=preferredPresentationConfiguration(choices,'B3',cp.id,1,{channel:'shopee',destination:null},{productId:cp.product_id,physicalPerPresentation:factor});const cfg=configs.find(c=>c.id===id);if(!cfg||cfg.notes?.includes('[B3-EMBALAGEM-NAO-INFORMADA]'))continue;
+  const lines=external.filter(l=>l.configuration_id===id).map(l=>({productId:l.component_product_id,variantId:l.component_variant_id,quantity:Number(l.quantity)}));const v=cubageFromPackages(lines,dimensions,policy.parameters,'matrix_estimate');
+  if(v.liters!==null&&!familyProfiles.some(p=>p.productId===cp.product_id&&p.physical===factor&&p.unit===unit&&p.liters===v.liters))familyProfiles.push({productId:cp.product_id,unit,physical:factor,liters:v.liters});}
+ function familyEstimate(o:OrderRow){return estimateFamilyCubage((itemGroups.get(o.id)??[]).map(i=>({productId:i.product_id,unit:i.physical_unit_label??i.variant?.unit??i.product?.unit??null,quantity:Number(i.quantity)})),familyProfiles);}
  function estimateFor(o:OrderRow):Cubage{
   const history=(observationGroups.get(o.id)??[]).sort((a,b)=>b.revision-a.revision);
   const observation=history[0];
@@ -134,7 +142,7 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
     accountMode:account?.dispatch_default_mode,accountActive:!!account?.is_active,platformMode:account?.platform?.dispatch_default_mode,
     platformActive:!!account?.platform?.is_active,orderStatus:o.status,operationalStatus:'finalized',allowFinalizedEstimate:true});
   const eligibility=o.deleted_at||o.status==='cancelado'||o.operational_status==='cancelled'||mode.eligibility==='pickup'||mode.eligibility==='no_company_trip'?'excluded':(!confirmedRoute&&o.operational_status!=='finalized')?'uncertain':mode.eligibility==='candidate'||confirmedRoute?'eligible':'uncertain';
-  if(!cubageCache.has(o.id)&&eligibility==='eligible')cubageCache.set(o.id,estimateFor(o));
+  if(!cubageCache.has(o.id)&&eligibility==='eligible'){const exact=estimateFor(o);cubageCache.set(o.id,exact.liters===null?familyEstimate(o):exact);}
   return {id:o.id,reference:o.internal_order_number??o.order_number??o.id,channel:o.channel,account:account?.name??'Sem conta',date,cubage:cubageCache.get(o.id)??pendingCubage,eligibility};
  }
  // Internal separation finalization is only a proxy for dispatch-date coverage.

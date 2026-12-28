@@ -8,7 +8,7 @@ import {formatCurrency} from '@/lib/utils';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 const money=(n:number|null)=>n===null?'Não apurado':formatCurrency(n/100);
-const sourceLabel={observed_packaging:'Embalagem observada',matrix_estimate:'Estimativa B3',envelope_estimate:'Envelope — espessura estimada',policy_estimate:'Estimativa gerencial',unknown:'Cubagem pendente'};
+const sourceLabel={observed_packaging:'Embalagem observada',matrix_estimate:'Estimativa B3',envelope_estimate:'Envelope — espessura estimada',family_estimate:'Estimativa de cubagem pela família',policy_estimate:'Estimativa gerencial',unknown:'Cubagem pendente'};
 export function DispatchHybridAllocationPanel({month}:{month:string}){
  const {appUser}=useAuth();const manager=appUser?.role?.trim().toLocaleUpperCase('pt-BR')==='ADMINISTRADOR';
  const query=useDispatchHybrid(month);const client=useQueryClient();const data=query.data;const report=data?.report;
@@ -41,7 +41,7 @@ export function DispatchHybridAllocationPanel({month}:{month:string}){
     <div className="border rounded p-2">Saldo não distribuído<strong className="block">{report.totalCents?money(report.pendingCents):'Não apurado'}</strong></div>
    </div>
    <p>Mensal: {report.month.eligible} pedidos elegíveis · {report.month.uncertain} modalidade(s) a confirmar · {report.month.measured} cubagem por embalagem observada · {report.month.estimated} estimadas · {report.month.unknown} pendentes.</p>
-   <p className="text-xs text-muted-foreground">Política {data.policy.rule_version}: {data.policy.parameters.fixedPct}% por pedido, {100-data.policy.parameters.fixedPct}% por cubagem. Se faltam pesos volumétricos ou elegibilidade, a parte variável permanece não distribuída. As estimativas podem ser corrigidas; pedidos retirados e cancelados são excluídos.</p>
+   <p className="text-xs text-muted-foreground">Política {data.policy.rule_version}: {data.policy.parameters.fixedPct}% por pedido, {100-data.policy.parameters.fixedPct}% por cubagem. Quando necessário, a cubagem usa referência proporcional da mesma família física, sem gravar embalagens. Se faltam pesos volumétricos ou elegibilidade, a parte variável permanece não distribuída. As estimativas podem ser corrigidas; pedidos retirados e cancelados são excluídos.</p>
    {manager&&isCurrent&&<details className="rounded border p-2 space-y-2"><summary className="cursor-pointer font-medium">Ajustar metodologia (gestão)</summary>
      <p className="text-xs">A nova versão vale a partir do mês atual. Meses anteriores não são reescritos. Espessura do envelope 20×30 é uma estimativa editável; a referência genérica por pedido é opcional, não medida física.</p>
      <div className="grid sm:grid-cols-3 gap-2">

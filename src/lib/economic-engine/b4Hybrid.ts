@@ -1,6 +1,6 @@
 // Reference allocation only. No financial or inventory writer.
 export type DispatchPolicy={fixedPct:number;envelopeDepthCm:number|null;fallbackOrderLiters:number|null};
-export type Cubage={liters:number|null;source:'observed_packaging'|'matrix_estimate'|'envelope_estimate'|'policy_estimate'|'unknown'};
+export type Cubage={liters:number|null;source:'observed_packaging'|'matrix_estimate'|'envelope_estimate'|'family_estimate'|'policy_estimate'|'unknown'};
 export type PackageLine={productId:string;variantId:string|null;quantity:number};
 export type PackageDimension={productId:string;variantId:string|null;kind:'box'|'envelope';widthCm:unknown;heightCm:unknown;lengthCm:unknown};
 export type HybridOrder={id:string;reference:string;channel:string;account:string;date:string;routeId?:string|null;cubage:Cubage;eligibility:'eligible'|'excluded'|'uncertain'};
@@ -32,6 +32,26 @@ export function cubageFromPackages(lines:readonly PackageLine[],catalog:readonly
  }
  if(volumeCount!=null&&(!Number.isSafeInteger(volumeCount)||volumeCount!==count))return unknown();
  return {liters:Math.round(liters*1000000)/1000000,source:estimatedEnvelope?'envelope_estimate':source};
+}
+export type FamilyProfile={productId:string;unit:string;physical:number;liters:number};
+export type PhysicalLoad={productId:string;unit:string|null;quantity:number};
+// Rateio only: interpolate occupied-space proxy within the SAME physical
+// product/unit, using its validated shipping profiles. Never generates B3
+// materials, multiplies commercial packs or compares unlike product units.
+export function estimateFamilyCubage(items:readonly PhysicalLoad[],profiles:readonly FamilyProfile[]):Cubage{
+ if(!items.length)return unknown();
+ const groups=new Map<string,{productId:string;unit:string;quantity:number}>();
+ for(const i of items){if(!i.productId||!['un','g'].includes(i.unit??'')||!positive(i.quantity))return unknown();
+  const key=i.productId+'|'+i.unit; const current=groups.get(key)??{productId:i.productId,unit:i.unit!,quantity:0};current.quantity+=i.quantity;groups.set(key,current);}
+ let liters=0;
+ for(const g of groups.values()){
+  const matches=profiles.filter(p=>p.productId===g.productId&&p.unit===g.unit&&positive(p.physical)&&positive(p.liters));
+  if(!matches.length)return unknown();
+  // Nearest validated presentation on ratio scale; ties prefer larger profile.
+  const chosen=[...matches].sort((a,b)=>Math.abs(Math.log(a.physical/g.quantity))-Math.abs(Math.log(b.physical/g.quantity))||b.physical-a.physical)[0];
+  liters+=chosen.liters*g.quantity/chosen.physical;
+ }
+ return positive(liters)?{liters:Math.round(liters*1000000)/1000000,source:'family_estimate'}:unknown();
 }
 export function withPolicyCubage(c:Cubage,p:DispatchPolicy):Cubage{
  return positive(c.liters)?c:positive(p.fallbackOrderLiters)?{liters:p.fallbackOrderLiters,source:'policy_estimate'}:unknown();

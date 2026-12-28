@@ -69,7 +69,10 @@ categoria financeira, e seu rateio por pedido requer vínculo comprovado.
   B3 por unidades vendidas). Caixa com dimensões = comprimento × largura × altura.
   Envelope 20×30: espessura inicial gerencial estimada 5 cm, editável ou removível;
   jamais tratar como medida. Sem cubagem, o gestor pode configurar referência
-  provisória em litros/pedido; padrão inicial ausente. Parte fixa é referência
+  provisória em litros/pedido; padrão inicial ausente. Antes do fallback geral,
+  uma estimativa de cubagem proporcional da mesma família física (Alfajor, Trufas,
+  Du Porto) utiliza o perfil de expedição comprovado mais próximo, sem converter
+  ingredientes ou apresentações de produtos distintos e sem escrever materiais B3. Parte fixa é referência
   provisória entre elegíveis conhecidos; se modalidade ou cubagem incompleta,
   a parte variável fica pendente, em vez de distribuir desproporcionalmente.
   Centavos distribuídos por maiores restos, totais conservados. Não somar
