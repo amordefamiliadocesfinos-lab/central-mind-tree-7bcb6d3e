@@ -24,11 +24,13 @@ export type B9CapitalMethod =
 const validNonNegative = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
-export function calculateB9CapitalCost(input: {
-  capitalBaseValue: number;
-  annualRatePct: number;
-  days: number;
-}) {
+export function calculateB9CapitalCost(input: {capitalBaseValue:number;annualRatePct:number;days:number}|{capitalBaseValue:number;monthlyRatePct:number}) {
+  // The monthly policy is a distinct period rate, not an annualized or realized charge.
+  if ('monthlyRatePct' in input) {
+    if (!validNonNegative(input.capitalBaseValue)||!validNonNegative(input.monthlyRatePct)) return null;
+    const amount=input.capitalBaseValue*(input.monthlyRatePct/100);
+    return Number.isFinite(amount)?amount:null;
+  }
   if (
     !validNonNegative(input.capitalBaseValue) ||
     !validNonNegative(input.annualRatePct) ||

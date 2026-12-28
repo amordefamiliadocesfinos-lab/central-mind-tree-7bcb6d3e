@@ -1,0 +1,42 @@
+name: OPE B9 working capital
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0125_ope_b9_working_capital.sql'
+      - 'src/lib/economic-engine/b9*'
+      - 'src/hooks/useCapitalMonthly.ts'
+      - 'src/components/financial/CapitalMonthlyPanel.tsx'
+      - 'tests/operations/b9_capital_*'
+      - '.github/workflows/ope-b9-capital.yml'
+permissions:
+  contents: read
+jobs:
+  b9:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test src/lib/economic-engine/b9Monthly.test.ts
+      - name: Verify snapshots, evidence, context, privacy and policy version
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b9_capital_fixture.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0125_ope_b9_working_capital.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0125_ope_b9_working_capital.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b9_capital_assertions.sql
