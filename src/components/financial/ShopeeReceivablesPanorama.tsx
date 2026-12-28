@@ -60,7 +60,7 @@ export function ShopeeReceivablesPanorama(){
     <div className="overflow-x-auto"><h4 className="font-medium text-sm">Por data de recebimento prevista</h4><div className="max-h-56 overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{['Vencimento','Pedidos','Em aberto'].map(h=><th className="p-1" key={h}>{h}</th>)}</tr></thead><tbody>{report.byDate.map(x=><tr key={x.date} className="border-t"><td className="p-1"><button className="underline" aria-pressed={date===x.date} onClick={()=>{setDate(x.date);}}>{br(x.date)}</button>{x.date<source.today?' · vencido':''}</td><td className="p-1">{x.count}</td><td className="p-1 min-w-28"><strong>{money(x.open)}</strong><div className="mt-1 h-1.5 rounded-full bg-muted"><div className="h-full rounded-full bg-emerald-500" style={{width:((x.open/maxDay)*100)+"%"}}/></div></td></tr>)}</tbody></table></div></div>
    </div>
    {date&&<div className="flex items-center gap-2"><span className="text-xs">Data da lista: {br(date)}</span><Button variant="outline" size="sm" onClick={()=>{setDate('');}}>Todas as datas</Button></div>}
-   <ShopeeManagementJourney receipts={source.receipts} rows={report.journeyRows} today={source.today} dateFilter={date} economicAvailable={source.economicAvailable}/>
+   <ShopeeManagementJourney receipts={source.receipts} rows={report.journeyRows} today={source.today} dateFilter={date} economicAvailable={source.economicAvailable} shops={source.shops} shopFilter={shop}/>
    <p className="text-xs text-muted-foreground">Margem e lucro: não apurados pelo panorama. Custos/receita líquida ausentes permanecem pendentes. Consulta {source.checked}. Nenhuma alteração financeira.</p>
   </>}
  </section>;
