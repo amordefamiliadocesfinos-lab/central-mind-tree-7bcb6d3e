@@ -13,7 +13,6 @@ import { OrderLogisticsEconomicPreview } from './OrderLogisticsEconomicPreview';
 import { PreparationObservationPanel } from './PreparationObservationPanel';
 import { PreparationEstimateInputs } from './PreparationEstimateInputs';
 import { PREPARATION_ESTIMATE_ID, EMPTY_PREPARATION_ESTIMATE } from '@/lib/economic-engine/preparationEstimate';
-import { preferredPresentationConfiguration } from '@/lib/economic-engine/presentationDefaults';
 
 type Ready = Extract<ReturnType<typeof separationEconomicScope>,{ready:true}>;
 function Scenario({scope,order}: {scope:Ready;order:Order}) {
@@ -23,16 +22,18 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
   const [estimate,setEstimate]=useState({...EMPTY_PREPARATION_ESTIMATE});
   const volumes=volume.trim() && Number.isSafeInteger(Number(volume)) && Number(volume)>0 ? Number(volume) : null;
   const isKit = scope.kind === 'kit';
-  const data=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,b2||null,b3||null,scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},isKit ? scope.componentVariantIds : undefined);
-  const delivery={channel:order.channel,destination:order.operational_destination};
-  const recommendedB2=preferredPresentationConfiguration(data.b2Configurations,'B2',scope.presentationId,scope.commercialQuantity,delivery);
-  const recommendedB3=preferredPresentationConfiguration(data.b3Configurations,'B3',scope.presentationId,scope.commercialQuantity,delivery);
-  const selectedB2=b2===null ? (recommendedB2??'') : b2;
-  const selectedB3=b3===null ? (recommendedB3??'') : b3;
-  // Hook must resolve the same effective IDs shown in the controls below.
-  const economic=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,selectedB2||null,selectedB3||null,scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},isKit ? scope.componentVariantIds : undefined);
-  if(data.loading || economic.loading) return <p className="text-xs text-muted-foreground">Consultando configurações existentes…</p>;
-  if(data.error || economic.error) return <p role="alert" className="text-sm text-destructive">{data.error||economic.error}</p>;
+  const data=useEconomicB2B3(
+    scope.productId,scope.variantId,scope.presentationId,null,b2,b3,
+    scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},
+    isKit ? scope.componentVariantIds : undefined,
+    {channel:order.channel,destination:order.operational_destination},
+  );
+  const selectedB2=data.selectedB2??'';
+  const selectedB3=data.selectedB3??'';
+  const recommendedB2=data.recommendedB2;
+  const recommendedB3=data.recommendedB3;
+  if(data.loading) return <p className="text-xs text-muted-foreground">Consultando configurações existentes…</p>;
+  if(data.error) return <p role="alert" className="text-sm text-destructive">{data.error}</p>;
   return <div className="space-y-3 text-sm">
     {isKit && <p className="text-xs text-muted-foreground">Cada kit conta uma vez. As variantes detalham a composição, mas não multiplicam as apresentações.</p>}
     <p>Apresentações registradas: {scope.commercialQuantity} · Total físico: {scope.physicalQuantity} {scope.physicalUnit}</p>
@@ -51,12 +52,12 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
     </label>
     {(selectedB2===recommendedB2 && recommendedB2 || selectedB3===recommendedB3 && recommendedB3) && <p className="text-xs text-muted-foreground">Sugestão automática da matriz validada V1.1. Você pode alterar qualquer seleção; não registra consumo, estoque nem custo histórico.</p>}
     {(b2!==null||b3!==null) && <button type="button" className="text-xs underline" onClick={()=>{setB2(null);setB3(null);}}>Voltar às sugestões canônicas</button>}
-    {selectedB3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} resources={economic.preparationResources} allowHistoricalPreset={!isKit} />}
+    {selectedB3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} resources={data.preparationResources} allowHistoricalPreset={!isKit} />}
     {!isKit && <label className="block">Volumes simulados (opcional)
       <Input type="number" min={1} step={1} value={volume} onChange={e=>setVolume(e.target.value)} placeholder="Não informado" />
     </label>}
     {isKit && <p className="text-xs text-muted-foreground">Na estimativa do kit, informe o total de materiais do pedido. Use a observação de preparo para registrar volumes reais.</p>}
-    {([['B2',economic.b2],['B3',economic.b3]] as const).map(([block,result])=>{
+    {([['B2',data.b2],['B3',data.b3]] as const).map(([block,result])=>{
       const summary=result?.composition.blocks[block];
       return <section key={block} className="rounded border p-2">
         <strong>{block}: {result?.configuration.notes?.includes('[B3-PARCIAL]') ? 'Parcial — faltam fita e tinta' : (summary?.amount!=null ? formatCurrency(summary.amount) : 'Pendente')}</strong>
