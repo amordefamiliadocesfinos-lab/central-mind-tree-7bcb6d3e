@@ -848,6 +848,13 @@
       "when": 1798485300000,
       "tag": "0119_ope_b2b3_purchased_packages",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1798486500000,
+      "tag": "0120_ope_labels_and_tape",
+      "breakpoints": true
     }
   ]
 }
