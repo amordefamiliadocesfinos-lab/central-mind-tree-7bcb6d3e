@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {buildManagementJourney,summarizeJourney} from './shopeeManagementJourney.ts';
+import {buildManagementJourney,summarizeJourney,summarizeWalletWithdrawals} from './shopeeManagementJourney.ts';
 const row={id:'entry1',orderId:'order1',orderSn:'ORDER-A',shopId:'shop-a',shopName:'Loja A',dueDate:'2027-01-11',registered:10000,open:0,paid:8000,predictionLinked:true};
 const row2={...row,id:'entry2',orderId:'order2',orderSn:'ORDER-A',shopId:'shop-b',shopName:'Loja B',open:5000,paid:0,predictionLinked:false};
 const wallet={status:'available',observation:{channelAccountId:'shop-a',transactions:[{transactionId:'1',orderSn:'ORDER-A',kind:'order_income',status:'COMPLETED',amountCents:8000,createdAt:'2026-12-22T12:00:00Z'},{transactionId:'2',orderSn:'OTHER',kind:'order_income',status:'COMPLETED',amountCents:8000,createdAt:'2026-12-22T15:00:00Z'}]}};
@@ -25,3 +25,13 @@ assert.equal(overdue.action,'bank');assert.equal(overdue.overdueDays,4);assert.e
 assert.deepEqual(summarizeJourney([overdue]).actions,{economic:1,overdue:1,review:0,payout:0,bank:1});
 const noCredit=buildManagementJourney([row],{},[link],null,'2027-01-15')[0];assert.equal(noCredit.bankTimingDays,null);assert.equal(noCredit.action,'bank');
 console.log('PASS: financial and economic priorities independent; timing uses only complete documented bank credit and recorded due date.');
+
+// Independent shop-wide wallet totals: no reuse of completed/created event amount or due-date cohort.
+const w=(id,status,amountCents,createdAt,completedAt)=>({withdrawalId:id,status,amountCents,createdAt,completedAt,bankDestinationVerified:false,membershipVerified:false});
+const from='2026-12-14',to='2026-12-28',start='2026-12-23T13:15:00Z',end='2026-12-24T12:09:00Z';
+const withdrawalObservation={status:'wallet_observed_readonly',channelAccountId:'shop-a',from,to,observedAt:end,eligibleForBankWrite:false,transactions:[{},{}],withdrawals:[
+ w('1','observed_completed',177365,start,end),w('2','observed_created',33718,start,null),w('3','needs_review',null,null,end),w('4','cancelled',500,start,end)]};
+assert.deepEqual(summarizeWalletWithdrawals(withdrawalObservation,'shop-a',from,to),{events:2,codes:4,completed:1,completedCents:177365,created:1,createdCents:33718,review:1,cancelled:1});
+assert.equal(summarizeWalletWithdrawals(withdrawalObservation,'other',from,to),null);
+assert.equal(summarizeWalletWithdrawals({...withdrawalObservation,withdrawals:[...withdrawalObservation.withdrawals,withdrawalObservation.withdrawals[0]]},'shop-a',from,to),null);
+console.log('PASS: shop-wide payouts, independently classified, exact scope and duplicate rejection.');
