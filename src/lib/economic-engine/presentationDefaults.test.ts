@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preferredPresentationConfiguration as choose} from './presentationDefaults.ts';
+import {preferredPresentationConfiguration as choose,materialDraftFromConfiguration} from './presentationDefaults.ts';
 
 const cp='cp-A02';
 const b2={id:'label',code:'B2-MATRIZ-V11-A02',block:'B2' as const,commercialPresentationId:cp,isZeroConfirmed:false};
@@ -27,4 +27,23 @@ test('no blind selection for missing identity, inactive method, duplicated rules
  assert.equal(choose(options,'B2',cp,0,shopee),null);
  assert.equal(choose([old,zero],'B2',cp,1,shopee),null);
  assert.equal(choose([...options,{...b3,id:'duplicate'}],'B3',cp,1,shopee),null);
+});
+
+test('suggested physical materials are an editable draft, not a persisted observation',()=>{
+ const rows=[
+  {configuration_id:'label',component_product_id:'rotulo',component_variant_id:'alfajor',incidence:'I-A',quantity:1},
+  {configuration_id:'box',component_product_id:'caixa',component_variant_id:'24x16x8',incidence:'I-P',quantity:2},
+  {configuration_id:'box',component_product_id:'papelA4',component_variant_id:null,incidence:'I-P',quantity:2},
+ ];
+ const original=structuredClone(rows);
+ const draft=materialDraftFromConfiguration(rows,{b2:'label',b3:'box'},2);
+ assert.deepEqual(draft,[
+  {key:'alfajor',block:'B2',quantity:'2'},
+  {key:'24x16x8',block:'B3',quantity:'2'},
+  {key:'papelA4',block:'B3',quantity:'2'},
+ ]);
+ assert.deepEqual(rows,original,'source settings cannot be mutated');
+ assert.equal(materialDraftFromConfiguration([...rows,{...rows[1],incidence:'I-V'}],{b2:'label',b3:'box'},2),null,'volume without measured count stays pending');
+ assert.equal(materialDraftFromConfiguration([...rows,rows[1]],{b2:'label',b3:'box'},2),null,'duplicate material refuses automatic draft');
+ assert.equal(materialDraftFromConfiguration(rows,{b2:'label',b3:'box'},0),null);
 });
