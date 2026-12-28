@@ -121,7 +121,7 @@ BEGIN
  FROM public.economic_cost_configuration_components c
  JOIN public.economic_cost_configurations cfg ON cfg.id=c.configuration_id
  WHERE cfg.code LIKE 'B_-MATRIZ-V11-%';
- IF actual_configs <> 29 OR actual_lines <> 15*0+ (3*3)+(4*3)+(7*4)+(1*3)
+ IF actual_configs <> 29 OR actual_lines <> 52
  THEN RAISE EXCEPTION 'OPE B2/B3: configuração/linhas divergentes: % configs, % linhas',actual_configs,actual_lines;
  END IF;
 END $verify$;
