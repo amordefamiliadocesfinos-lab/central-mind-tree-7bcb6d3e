@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {orderB2B3Reference} from './shopeeOrderB2B3Reference';
+const productId='62cf9f63-be04-4261-ad11-569028dd1125',variantId='v1',presentationId='p1';
+const order={id:'o',channel:'shopee',channel_account_id:'shop',marketplace_account:null,operational_destination:'marketplace_logistica'};
+const row=(id,q=1,pid=presentationId)=>({id,product_id:productId,variant_id:variantId,quantity:q*6,commercial_presentation_id:pid,commercial_quantity:q,commercial_conversion_factor:6,physical_unit_label:'un'});
+const presentation={id:presentationId,product_id:productId,variant_id:variantId,name:'6 unidades',commercial_unit_label:'kit',conversion_factor:6,is_active:true,composition_mode:'single',components:[]};
+const b2={id:'b2',block:'B2',code:'B2-MATRIZ-V11-A01',name:'B2',productId,variantId,commercialPresentationId:presentationId,isZeroConfirmed:false};
+const b3={id:'b3',block:'B3',code:'B3-MATRIZ-V11-A01',name:'B3',productId,variantId:null,commercialPresentationId:null,isZeroConfirmed:false,notes:'[B3-PARCIAL]'};
+const line=(id,incidence,amount)=>({id,componentProductId:id,componentVariantId:null,componentName:id,unit:'un',quantity:1,incidence,latestPurchase:{source:'latest_purchase',unitCost:amount,sourceId:'purchase'}});
+const sources={mappings:[],presentations:[presentation],configurations:[b2,b3],lines:{b2:[line('pack','I-A',2)],b3:[line('shipping','I-P',3)]},observations:[],purchases:[],b1Materials:new Set()};
+let r=orderB2B3Reference(order,[row('i')],sources);assert.deepEqual(r.b2,{known:2,complete:true,source:'matrix'});assert.deepEqual(r.b3,{known:3,complete:false,source:'matrix'});
+r=orderB2B3Reference(order,[row('i',2)],sources);assert.equal(r.b2.known,4);assert.equal(r.b3.known,null);
+r=orderB2B3Reference(order,[row('i'),row('j')],sources);assert.equal(r.b2.known,4);assert.equal(r.b3.known,null);
+r=orderB2B3Reference(order,[row('i'),row('j',1,'unknown')],sources);assert.equal(r.b2.known,2);assert.equal(r.b2.complete,false);assert.equal(r.b3.known,null);
+r=orderB2B3Reference(order,[row('i')],{...sources,b1Materials:new Set(['pack:base'])});assert.equal(r.b2.known,null);
+r=orderB2B3Reference(order,[row('i')],{...sources,observations:[{id:'obs',order_id:'o',revision:1,observed_at:'2026-12-28T12:00:00Z',materials:[],volume_count:1,preparation_seconds:5,notes:'observed'}]});assert.equal(r.b3.known,null);
+console.log('PASS: B2 by presentation, B3 per order, incomplete costs and no duplications.');
