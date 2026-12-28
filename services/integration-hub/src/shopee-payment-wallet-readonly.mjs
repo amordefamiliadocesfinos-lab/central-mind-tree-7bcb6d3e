@@ -80,7 +80,7 @@ export function groupWalletWithdrawals(transactions){
 export async function readShopeeWalletEvidence({partnerId,partnerKey,accessToken,shopId,channelAccountId,from,to,signal,fetchImpl=globalThis.fetch}){
  const range=walletDateRange(from,to);
  if(!range||!UUID.test(channelAccountId??'')||!Number.isSafeInteger(partnerId)||partnerId<=0||!Number.isSafeInteger(shopId)||shopId<=0||!partnerKey||!accessToken)throw Error('wallet_request_invalid');
- const transactions=[],seen=new Set(),requestIds=[];
+ const transactions=[],seen=new Map(),requestIds=[];
  for(let page=0;page<MAX_PAGES;page++){
   signal?.throwIfAborted();
   const signed=await signShopRequest({partnerId,partnerKey,path:SHOPEE_WALLET_ENDPOINT,accessToken,shopId});
@@ -98,8 +98,16 @@ export async function readShopeeWalletEvidence({partnerId,partnerKey,accessToken
   if(payload.response.more&&!rows.length)return unavailable('page_invalid');
   for(const row of rows){
    let normalized;try{normalized=normalizeTransaction(row,range);}catch{return unavailable('row_invalid');}
-   if(normalized.transactionId&&seen.has(normalized.transactionId))return unavailable('duplicate_transaction');
-   if(normalized.transactionId)seen.add(normalized.transactionId);
+   if(normalized.transactionId){
+    // The provider can repeat an identical movement at the page boundary.
+    // Compare the complete sanitized financial observation, never just amount.
+    const previous=seen.get(normalized.transactionId), fingerprint=JSON.stringify(normalized);
+    if(previous!==undefined){
+     if(previous!==fingerprint)return unavailable('duplicate_transaction');
+     continue; // one identity, one observed event; do not count duplicates.
+    }
+    seen.set(normalized.transactionId,fingerprint);
+   }
    transactions.push(normalized);
   }
   if(text(payload.request_id,120))requestIds.push(payload.request_id);
