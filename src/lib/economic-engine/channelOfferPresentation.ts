@@ -40,8 +40,7 @@ function parseItem(item: SeparationSourceItem) {
   return {mappingId,commercialQuantity,factor,position,item};
 }
 
-// Only one complete offer can currently use the existing separation economic scope.
-// Multiple marketplace offers are deliberately pending, not reinterpreted as one kit.
+// Scope of one complete offer; never merge independent marketplace offers.
 export function singleShopeeOfferKey(items: readonly SeparationSourceItem[]): Evidence | null {
   if (!items.length) return null;
   const parsed=items.map(parseItem);
@@ -50,6 +49,42 @@ export function singleShopeeOfferKey(items: readonly SeparationSourceItem[]): Ev
   if (parsed.some(x=>x!.mappingId!==first.mappingId || x!.commercialQuantity!==first.commercialQuantity)
       || new Set(parsed.map(x=>x!.position)).size!==parsed.length) return null;
   return {mappingId:first.mappingId,commercialQuantity:first.commercialQuantity};
+}
+
+export type EconomicOfferGroup = {key:string;items:SeparationSourceItem[]};
+
+// Partition only by authoritative identity: a persisted group, an independent
+// persisted line, or the original Shopee mapping. No grouping by name or mass.
+// Malformed/mixed provenance cannot safely prove independent groups.
+export function partitionEconomicOffers(
+  items:readonly SeparationSourceItem[], channel:string|null|undefined,
+):EconomicOfferGroup[]|null {
+  if(!items.length || items.some(i=>!i.id) || new Set(items.map(i=>i.id)).size!==items.length)return null;
+  const persisted=items.every(i=>!!i.commercial_presentation_id);
+  const legacy=channel==='shopee'&&items.every(i=>!i.commercial_presentation_id&&!i.commercial_group_id);
+  if(!persisted&&!legacy)return null;
+  const groups=new Map<string,SeparationSourceItem[]>();
+  for(const item of items){
+    const evidence=legacy?parseItem(item):null;
+    if(legacy&&!evidence)return null;
+    const key=persisted
+      ? item.commercial_group_id?'group:'+item.commercial_group_id:'line:'+item.id
+      : 'mapping:'+evidence!.mappingId;
+    const rows=groups.get(key)??[];
+    rows.push(item);groups.set(key,rows);
+  }
+  // Repeated positions or quantity inconsistency remain within the same group;
+  // the existing exact verifier will reject that group instead of guessing.
+  return [...groups].map(([key,items])=>({key,items}));
+}
+
+export type OfferB2Summary={amount:number|null;known:number|null};
+export function summarizeOfferB2(groups:readonly (OfferB2Summary|null|undefined)[]):OfferB2Summary {
+  const known=groups.filter(g=>g?.known!=null).map(g=>g!.known!);
+  const complete=groups.length>0&&groups.every(g=>g?.amount!=null);
+  const round=(n:number)=>Math.round((n+Number.EPSILON)*1_000_000)/1_000_000;
+  return {known:known.length?round(known.reduce((a,b)=>a+b,0)):null,
+    amount:complete?round(groups.reduce((a,g)=>a+g!.amount!,0)):null};
 }
 
 export function resolveShopeeOfferPresentation(

@@ -57,6 +57,16 @@ export type BuildConfiguredBlockInput = {
   occurrences?: { presentations?: number | null; orders?: number | null; volumes?: number | null };
 };
 
+/** A per-offer B2 consultation must never reuse the order/volume drivers.
+ * The ordinary single-order scenario keeps the established behavior. */
+export function configurationOccurrencesForScope(
+  block:'B2'|'B3', presentations:number, volumes:number|null,
+  presentationOnly:boolean,
+) {
+  const groupedB2=block==='B2'&&presentationOnly;
+  return {presentations,orders:groupedB2?null:1,volumes:groupedB2?null:volumes};
+}
+
 function positive(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }

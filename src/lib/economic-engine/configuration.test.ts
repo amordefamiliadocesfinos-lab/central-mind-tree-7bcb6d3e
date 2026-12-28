@@ -1,4 +1,4 @@
-import { buildConfiguredBlockComponents, matchesEconomicConfigurationScope } from './configuration';
+import { buildConfiguredBlockComponents, configurationOccurrencesForScope, matchesEconomicConfigurationScope } from './configuration';
 import { composeEconomicResult } from './composer';
 import { acquisitionReference, type Acquisition } from '../financial/industrialEvidence';
 
@@ -176,3 +176,18 @@ equal(buildConfiguredBlockComponents({configuration:config,lines:[{...line,quant
 equal(buildConfiguredBlockComponents({configuration:config,lines:[{...line,unit:null}],occurrences:{volumes:1}})[0].amount,null,'unknown identity/unit cannot cost');
 equal(buildConfiguredBlockComponents({configuration:config,lines:[{...line,incidence:'I-H'}],occurrences:{orders:1}})[0].amount,null,'hours not inferred');
 equal(buildConfiguredBlockComponents({configuration:{...config,isZeroConfirmed:true},lines:[line],occurrences:{orders:1}})[0].amount,null,'zero config cannot conceal positive component');
+
+
+// Multiple commercial offers reuse the B2 presentation driver, never order
+// or volume drivers (which only belong to the one order preparation).
+const scopeDrivers=configurationOccurrencesForScope('B2',3,2,true);
+const groupedB2=buildConfiguredBlockComponents({configuration:{...config,block:'B2'},lines:[
+ {...line,id:'group-label',incidence:'I-A'},
+ {...line,id:'order-label',incidence:'I-P'},
+ {...line,id:'volume-label',incidence:'I-V'},
+],occurrences:scopeDrivers});
+equal(groupedB2[0].amount,7.5,'B2 presentation count scales only I-A');
+equal(groupedB2[1].amount,null,'B2 offer cannot multiply order incidence');
+equal(groupedB2[2].amount,null,'B2 offer cannot reuse whole-order volumes');
+equal(configurationOccurrencesForScope('B3',3,2,false).orders,1,'one B3 driver for whole order');
+equal(configurationOccurrencesForScope('B2',3,2,false).orders,1,'single order legacy scope unchanged');

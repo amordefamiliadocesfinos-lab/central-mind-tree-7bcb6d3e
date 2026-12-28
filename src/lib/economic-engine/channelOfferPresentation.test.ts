@@ -1,4 +1,4 @@
-import {singleShopeeOfferKey,resolveShopeeOfferPresentation,type CanonicalPresentation} from './channelOfferPresentation.ts';
+import {singleShopeeOfferKey,resolveShopeeOfferPresentation,partitionEconomicOffers,summarizeOfferB2,type CanonicalPresentation} from './channelOfferPresentation.ts';
 import {separationEconomicKitId,separationEconomicScope} from './separationScope.ts';
 
 function assert(v:unknown,m:string):asserts v {if(!v)throw Error(m);}
@@ -69,3 +69,47 @@ equal(massScope.commercialQuantity,1,'uma apresentação, não dois sabores');
 equal(massScope.physicalQuantity,2000,'massa total em gramas');
 equal(massScope.physicalUnit,'g','unidade original');
 equal(massOrigin[0].commercial_presentation_id,undefined,'nenhuma alteração no pedido');
+
+
+// Natural multi-offer shape: one mixed kit + one independent mass offer.
+const otherId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const multi=[...massOrigin,{...unit[0],id:'independent',notes:note(1000,0,1,otherId)}];
+const groups=partitionEconomicOffers(multi,'shopee');
+assert(groups?.length===2,'two mappings are two independent offers');
+equal(groups[0].items.length,2,'mixed offer keeps its two components together');
+equal(groups[1].items.length,1,'independent offer stays separate');
+const a=resolveShopeeOfferPresentation(groups[0].items,massMapping,[massPresentation]);
+const b=resolveShopeeOfferPresentation(groups[1].items,{...m1,id:otherId},[p1]);
+assert(a.status==='matched'&&b.status==='matched','each group resolves independently');
+const aScope=separationEconomicScope(a.items,massPresentation),bScope=separationEconomicScope(b.items);
+assert(aScope.ready&&bScope.ready,'both groups verified independently');
+equal(aScope.commercialQuantity,1,'one mixed presentation');
+equal(bScope.commercialQuantity,1,'one independent presentation');
+equal(aScope.physicalQuantity,2000,'mixed mass is not applied to other mapping');
+equal(bScope.physicalQuantity,1000,'independent physical quantity');
+equal(partitionEconomicOffers(multi,'mercado_livre'),null,'Shopee metadata not reinterpreted in another channel');
+equal(partitionEconomicOffers([...multi,{...multi[0]}],'shopee'),null,'duplicate line ID rejects partition');
+equal(partitionEconomicOffers([...multi,{...multi[0],id:'bad',notes:'malformed'}],'shopee'),null,'malformed origin rejects partition');
+const repeated=partitionEconomicOffers([...multi,{...multi[0],id:'repeat'}],'shopee');
+assert(repeated?.length===2,'same mapping remains one group; never creates fictitious extra offers');
+equal(resolveShopeeOfferPresentation(repeated[0].items,massMapping,[massPresentation]).status,'pending','repeated position cannot become multiple kits');
+const missing=resolveShopeeOfferPresentation(groups[1].items,{...m1,id:otherId},[]);
+equal(missing.status,'pending','missing CP stays pending without invalidating other matching group');
+
+// Persisted commercial snapshots can be partitioned for any channel,
+// but mixed snapshot/unproven origin is never combined.
+const persisted=[...a.items,...b.items];
+const persistedGroups=partitionEconomicOffers(persisted,'mercado_livre');
+assert(persistedGroups?.length===2,'persisted kit and separate line remain independent');
+equal(persistedGroups[0].items.length,2,'kit preserves explicit group id');
+equal(partitionEconomicOffers([...persisted,unit[0]],'shopee'),null,'mixed provenance remains pending');
+
+// B2 is summed by distinct verified offer: including repeated configuration
+// references across offers, no physical total and no B3 occurrence multiplier.
+equal(summarizeOfferB2([{amount:2,known:2},{amount:2,known:2}]).amount,4,'same configuration across two distinct offers counts twice');
+const partial=summarizeOfferB2([{amount:2,known:2},{amount:null,known:1},null]);
+equal(partial.amount,null,'unknown offer prevents final B2 total');
+equal(partial.known,3,'known costs remain partial');
+equal(summarizeOfferB2([null,{amount:null,known:null}]).known,null,'unknown costs never appear as zero');
+equal(summarizeOfferB2([{amount:0,known:0}]).amount,0,'explicit proven zero survives');
+equal(summarizeOfferB2([]).amount,null,'empty scope is not zero');
