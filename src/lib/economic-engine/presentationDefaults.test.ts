@@ -130,3 +130,11 @@ test('missing external packaging stays a separate applicable cost pending, never
  assert.ok(rows.some(x=>x.itemName.includes('Embalagem externa')));
  assert.ok(rows.every(x=>x.amount===null&&x.costState==='APPLICABLE_VALUE_PENDING'));
 });
+
+test('both Separation consumers use the exact commercial presentation before filtering B3 profiles',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const hook=readFileSync(new URL('../../hooks/useEconomicB2B3.ts',import.meta.url),'utf8');
+ const observation=readFileSync(new URL('../../components/operations/PreparationObservationPanel.tsx',import.meta.url),'utf8');
+ assert.ok(hook.includes('matrixShippingFamily({productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation},commercialPresentationId)'));
+ assert.ok(observation.includes('matrixShippingFamily({productId:suggestedProductId,physicalPerPresentation:suggestedFactor},suggestedPresentationId)'));
+});
