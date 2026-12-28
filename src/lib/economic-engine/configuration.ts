@@ -42,8 +42,10 @@ export function matchesEconomicConfigurationScope(
   config: Pick<EconomicConfiguration, 'block' | 'variantId' | 'commercialPresentationId'> & {code?:string},
   scope: { variantId: string | null; commercialPresentationId: string | null; isCompositeKit: boolean },
 ): boolean {
-  if (config.block === 'B2') return config.variantId === scope.variantId
-    && config.commercialPresentationId === scope.commercialPresentationId;
+  if (config.block === 'B2') {
+    if(config.code?.startsWith('B2-MATRIZ-V11-ROTULO-'))return config.variantId===null&&config.commercialPresentationId===null&&scope.commercialPresentationId!==null;
+    return config.variantId === scope.variantId && config.commercialPresentationId === scope.commercialPresentationId;
+  }
   if (config.commercialPresentationId !== null) return false;
   if (config.code?.startsWith('B3-MATRIZ-V11-')) return config.variantId === null;
   return config.variantId === scope.variantId && !scope.isCompositeKit;
