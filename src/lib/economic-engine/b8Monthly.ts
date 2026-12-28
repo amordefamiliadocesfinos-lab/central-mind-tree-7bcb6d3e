@@ -99,3 +99,37 @@ export function classifyStructuralLoss(paymentStatus:string|null,receivables:{li
  if(paymentStatus==='pago'||paymentStatus==='parcial'||hasLinkedFinancial||receivables.some(r=>r.lifecycle_status==='active')||loss.some(r=>moneyCents(r.value_paid)!==0))return 'pending';
  return 'no_charge';
 }
+
+export type SalaryCostReference={closing_id:string;competence_start:string;contact_id:string|null;name:string;mode:string;gross:unknown;settled_source:unknown;process_reference:unknown;source_count:number;conflict:boolean};
+export type SalaryTerm={contact_id:string;contact_name:string;revision:number;mode:string;monthly_amount:unknown;effective_from:string|null};
+// Operational process values are management references, not extra payroll.
+// Allocate at most the fixed remuneration; absent measurement use the structure provisionally.
+export function salaryCostReference(facts:SalaryCostReference[],terms:SalaryTerm[],period:{start:string;end:string}){
+ const keys=facts.map(f=>f.closing_id+'|'+f.contact_id);
+ if(new Set(keys).size!==keys.length)throw Error('Folha com origem duplicada.');
+ const rows=facts.map(f=>{
+  const gross=moneyCents(f.gross),linked=moneyCents(f.settled_source),reference=moneyCents(f.process_reference);
+  const valid=!f.conflict&&!!f.contact_id&&f.competence_start>=period.start&&f.competence_start<period.end&&gross!==null&&linked===gross&&reference!==null&&Number.isSafeInteger(f.source_count)&&f.source_count>=0&&['fixed','production'].includes(f.mode);
+  const operational=valid&&f.mode==='fixed'?Math.min(gross!,reference!):null;
+  const structure=operational!==null?gross!-operational:null;
+  return {...f,grossCents:gross,referenceCents:reference,operational,structure,valid,excess:valid&&f.mode==='fixed'?Math.max(0,reference!-gross!):0};
+ });
+ const active=new Map<string,SalaryTerm[]>();
+ for(const t of terms){if(t.effective_from&&t.effective_from<period.end){const a=active.get(t.contact_id)??[];a.push(t);active.set(t.contact_id,a);}}
+ const forecast=[...active.values()].flatMap(list=>{
+  const ordered=list.sort((a,b)=>(b.effective_from??'').localeCompare(a.effective_from??'')||b.revision-a.revision);
+  const atStart=ordered.find(t=>t.effective_from!<=period.start),last=ordered[0];
+  if(atStart?.mode!=='fixed'&&last.mode!=='fixed')return [];
+  const consistent=atStart?.mode==='fixed'&&last.mode==='fixed'&&atStart.monthly_amount!==null&&moneyCents(atStart.monthly_amount)===moneyCents(last.monthly_amount)&&!ordered.some(t=>t.effective_from!>period.start&&(t.mode!=='fixed'||moneyCents(t.monthly_amount)!==moneyCents(atStart.monthly_amount)));
+  return [{id:last.contact_id,name:last.contact_name,cents:consistent?moneyCents(last.monthly_amount):null}];
+ });
+ const fixed=rows.filter(r=>r.mode==='fixed'),validFixed=fixed.filter(r=>r.valid);
+ return {rows,forecast,forecastTotal:forecast.length&&forecast.every(f=>f.cents!==null)?sum(forecast.map(f=>f.cents!)):null,
+  confirmedFixed:sum(validFixed.map(r=>r.grossCents!)),operational:sum(validFixed.map(r=>r.operational!)),structure:sum(validFixed.map(r=>r.structure!)),
+  production:sum(rows.filter(r=>r.valid&&r.mode==='production').map(r=>r.grossCents!)),
+  excess:sum(validFixed.map(r=>r.excess)),pending:rows.filter(r=>!r.valid).length,hasFixed:validFixed.length>0};
+}
+export function includeSalaryInStructure(pool:ReturnType<typeof structuralExpensePool>, salary:ReturnType<typeof salaryCostReference>){
+ const total=pool.invalid||salary.pending?null:pool.total!==null||salary.hasFixed?sum([pool.total??0,salary.structure]):null;
+ return {...pool,total,nonPayrollTotal:pool.total,salary};
+}

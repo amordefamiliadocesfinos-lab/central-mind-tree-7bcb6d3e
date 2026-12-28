@@ -24,9 +24,9 @@ export function StructuralMonthlyPanel({initialMonth}:{initialMonth:string}){
   <div className="flex justify-between gap-2"><h4 className="font-semibold">B8 · Rateio estrutural gerencial mensal</h4><Button size="sm" variant="outline" disabled={query.isFetching} onClick={()=>query.refetch()}>Atualizar</Button></div>
   <label className="block">Mês da competência<Input className="max-w-xs" type="month" value={month} onChange={e=>{setMonth(e.target.value);setPage(0);}}/></label>
   <p className="text-xs text-muted-foreground">Despesas estruturais da competência explícita. Receita comercial de mercadorias dos pedidos com data de venda no mês e conclusão operacional, não faturamento fiscal, repasse ou caixa. Preço dos itens após descontos comerciais identificados, sem frete repassado e antes de tarifas; descontos do pedido que a origem não comprova não são presumidos. Método gerencial, revisável; não grava custo realizado ou margem.</p>
-  {query.isFetching?<p role="status">Consultando competências, vendas e vínculos industriais…</p>:query.isError?<p role="alert" className="text-destructive">Não foi possível conferir todas as fontes. Nenhum rateio será presumido.</p>:!data?.rule||!pool||!report?<p>Política não disponível neste mês. Não apurado.</p>:<>
+  {query.isFetching?<p role="status">Consultando competências, vendas e folha salarial…</p>:query.isError?<p role="alert" className="text-destructive">Não foi possível conferir todas as fontes. Nenhum rateio será presumido.</p>:!data?.rule||!pool||!report?<p>Política não disponível neste mês. Não apurado.</p>:<>
    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
-    <div className="border rounded p-2">Estrutura elegível · competência<strong className="block">{money(pool.total)}</strong></div>
+    <div className="border rounded p-2">Estrutura gerencial · competência<strong className="block">{money(pool.total)}</strong></div>
     <div className="border rounded p-2">Receita comercial com fonte<strong className="block">{money(report.knownRevenue)}</strong><span className="text-xs">{report.complete?'Cobertura completa':'Subtotal parcial'}</span></div>
     <div className="border rounded p-2">Rateio gerencial<strong className="block">{money(report.allocated)}</strong></div>
     <div className="border rounded p-2">Saldo elegível não distribuído<strong className="block">{money(report.pending)}</strong></div>
@@ -36,13 +36,26 @@ export function StructuralMonthlyPanel({initialMonth}:{initialMonth:string}){
    {pool.invalid&&<p role="alert">Há obrigação, categoria ou vínculo inválido. Pool pendente de revisão.</p>}
    <div className="grid sm:grid-cols-3 gap-2">
     <div className="border rounded p-2">Sem competência explícita (vencimento no mês)<strong className="block">{pool.missingCount?money(pool.missingCompetence):'Sem candidato'}</strong></div>
-    <div className="border rounded p-2">Folha já atribuída à produção<strong className="block">{money(pool.salaryAlreadyAttributed)}</strong></div>
-    <div className="border rounded p-2">Folha residual a revisar<strong className="block">{money(pool.salaryAwaitingReview)}</strong></div>
+    <div className="border rounded p-2">Vínculos financeiros · competência explícita<strong className="block">{money(pool.salaryAlreadyAttributed)}</strong></div>
+    <div className="border rounded p-2">Lançamentos salariais a revisar<strong className="block">{money(pool.salaryAwaitingReview)}</strong></div>
    </div>
-   <p className="text-xs">Obrigações com vínculo a pedido, compra, deslocamento, outro bloco ou fechamento industrial não entram novamente. A parcela residual de obrigação já vinculada permanece separada, não vira custo estrutural automaticamente. Folha sem vínculo só entra se a gestão incluir essa categoria conscientemente.</p>
+   <p className="text-xs">Obrigações com vínculo direto ou fechamento salarial não entram novamente como despesa individual. Adiantamentos, cartões e saldo são formas de quitação, não apropriação industrial.</p>
+   <h5 className="font-medium">Folha fixa e mão de obra por atividade · apropriação gerencial</h5>
+   <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
+    <div className="border rounded p-2">Previsão mensal fixa · cadastro<strong className="block">{money(pool.salary.forecastTotal)}</strong></div>
+    <div className="border rounded p-2">Folha fixa confirmada na competência<strong className="block">{money(pool.salary.hasFixed?pool.salary.confirmedFixed:null)}</strong></div>
+    <div className="border rounded p-2">Parte operacional (referência)<strong className="block">{money(pool.salary.hasFixed?pool.salary.operational:null)}</strong></div>
+    <div className="border rounded p-2">Saldo fixo na estrutura (provisório)<strong className="block">{money(pool.salary.hasFixed?pool.salary.structure:null)}</strong></div>
+   </div>
+   <p className="text-xs">Estrutura sem folha: {money(pool.nonPayrollTotal)}. Folha por produção confirmada: {money(pool.salary.production)}. O B8 incorpora somente o saldo da remuneração fixa; a atividade mensurada é referência econômica, não pagamento adicional. Sem métrica identificada, o fixo permanece provisoriamente na estrutura. Tempo de separação sem vínculo pessoal não prova apropriação salarial. Não somar novamente uma estimativa de mão de obra como custo realizado.</p>
+   {pool.salary.pending>0&&<p role="alert">{pool.salary.pending} origem(ns) salarial(is) em conflito. Rateio pendente.</p>}
+   {pool.salary.excess>0&&<p role="alert">Referência operacional acima da remuneração fixa: {money(pool.salary.excess)}. Excedente não representa salário extra; revisar métrica.</p>}
+   <details className="border rounded p-2"><summary className="cursor-pointer font-medium">Detalhes por pessoa e quinzena</summary>
+   <div className="overflow-x-auto"><table className="w-full text-xs text-left"><thead><tr><th>Pessoa / competência</th><th>Remuneração confirmada</th><th>Referência de atividade</th><th>Saldo B8</th></tr></thead><tbody>{pool.salary.rows.map(r=><tr key={r.closing_id+'|'+r.contact_id} className="border-t"><td>{r.name}<br/>{r.competence_start} · {r.mode==='fixed'?'Fixo':'Produção'}{!r.valid?' · Revisar':''}</td><td>{money(r.valid?r.grossCents:null)}</td><td>{r.source_count?money(r.referenceCents):'Sem medição'}</td><td>{money(r.structure)}</td></tr>)}</tbody></table></div>
+   <p className="text-xs mt-2">Previsão por pessoa (cadastro salarial vigente): {pool.salary.forecast.map(f=>f.name+': '+money(f.cents)).join(' · ')||'Não apurada'}. Ajustes de salário permanecem no cadastro salarial do Financeiro e valores por processo no cadastro de processos; este painel não cria lançamentos nem contratos. A previsão não entra no rateio como realizada.</p></details>
    {month===currentMonth&&<details className="border rounded p-2"><summary className="cursor-pointer font-medium">Ajustar categorias de estrutura (gestão)</summary>
-    <p className="text-xs my-2">A nova versão vale a partir do mês corrente. Não muda a categoria de nenhum lançamento. Se incluir Salários, somente valores sem vínculo industrial/direto elegíveis por competência poderão entrar; não inclui resíduos de obrigações já vinculadas.</p>
-    <div className="grid sm:grid-cols-2 gap-2">{data.categories.filter(c=>isStructuralOption(c)||selected.includes(c.id)).map(c=><label key={c.id} className="flex items-center gap-2"><input type="checkbox" checked={selected.includes(c.id)} disabled={!isStructuralOption(c)&&!selected.includes(c.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,c.id]:ids.filter(id=>id!==c.id))}/>{c.name}{c.id===B8_SALARY_CATEGORY?' (somente folha indireta sem vínculo)':''}</label>)}</div>
+    <p className="text-xs my-2">A nova versão vale a partir do mês corrente. Não muda a categoria de nenhum lançamento. A folha fixa confirmada é consumida automaticamente, independentemente da seleção; a categoria Salários somente habilita lançamentos avulsos indiretos, sem vínculo, por competência. Não inclui resíduos já vinculados.</p>
+    <div className="grid sm:grid-cols-2 gap-2">{data.categories.filter(c=>isStructuralOption(c)||selected.includes(c.id)).map(c=><label key={c.id} className="flex items-center gap-2"><input type="checkbox" checked={selected.includes(c.id)} disabled={!isStructuralOption(c)&&!selected.includes(c.id)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,c.id]:ids.filter(id=>id!==c.id))}/>{c.name}{c.id===B8_SALARY_CATEGORY?' (somente lançamento avulso indireto)':''}</label>)}</div>
     <Button className="mt-2" size="sm" disabled={saving||!selected.length} onClick={()=>void save()}>Salvar categorias</Button>
    </details>}
    <h5 className="font-medium">Categorias da competência e pendências</h5>
