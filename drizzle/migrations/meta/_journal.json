@@ -841,6 +841,13 @@
       "when": 1798473600000,
       "tag": "0118_ope_b2b3_confirmed_matrix_expansion",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1798485300000,
+      "tag": "0119_ope_b2b3_purchased_packages",
+      "breakpoints": true
     }
   ]
 }

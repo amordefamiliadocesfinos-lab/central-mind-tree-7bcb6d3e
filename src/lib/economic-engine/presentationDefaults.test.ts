@@ -104,3 +104,37 @@ test('matrix extension matches all confirmed product/size groups; no cross-famil
  assert.ok(pending.some(x=>x.itemName.includes('uso não informado')));
  assert.ok(pending.every(x=>x.amount===null));
 });
+
+test('exact purchased package profiles never equate different weights sharing one physical factor',()=>{
+ const expected=[["908ee0d8-c603-4e71-afb2-133994e89e7a","6e757550-a9b6-4644-8164-8c802760e373",2,"G07"],["7fe94e4f-a5f3-45b0-837f-b103b724ed5e","6e757550-a9b6-4644-8164-8c802760e373",2,"G09"],["c53b2af6-a106-4e71-8b2e-d51810b50ac8","6e757550-a9b6-4644-8164-8c802760e373",1,"G06"],["835c11b2-71e2-4f93-ab9a-d434dedf48a6","6e757550-a9b6-4644-8164-8c802760e373",1,"G10"],["cd0d4412-77ee-4629-b803-60f3b9df8aab","6e757550-a9b6-4644-8164-8c802760e373",1,"G08"],["d095c86c-a1b8-4675-ab1a-f8189e01d567","788f7d5a-276c-49c8-8171-cccf7621e2fe",1,"G04"],["8d3b07cf-21bf-4718-9193-9c12755495d6","788f7d5a-276c-49c8-8171-cccf7621e2fe",1,"G02"],["92b78b4a-0fad-4fbf-bae1-7bce6fd236c8","788f7d5a-276c-49c8-8171-cccf7621e2fe",1,"G05"],["c8c13269-ef16-4e46-ae94-5bb7dfad0fe7","788f7d5a-276c-49c8-8171-cccf7621e2fe",1,"G01"],["436f829d-d7a2-4c9f-96b9-cef094acc754","788f7d5a-276c-49c8-8171-cccf7621e2fe",1,"G03"],["8dd3b126-36bd-4bb2-a695-bdbfefdc8507","92088a70-8cc0-40ef-a39d-564603df6866",25000,"G12"],["99b06603-c353-4ac6-91ae-ec8a94c65600","c4580ad6-e53a-4a36-9696-a65f2a95da00",1,"B02"],["fe7a5361-d53e-44ba-a340-1ba3079a3b5b","c4580ad6-e53a-4a36-9696-a65f2a95da00",1,"B02"],["df51e803-6c4f-4937-ab89-d539e656673f","c4580ad6-e53a-4a36-9696-a65f2a95da00",22,"B01"],["7d58e96e-9ba6-462d-a27a-625d0f4de9bf","c4580ad6-e53a-4a36-9696-a65f2a95da00",22,"B01"]] as const;
+ for(const [id,productId,factor,family] of expected){
+  const evidence={productId,physicalPerPresentation:factor};
+  const cfg={id:family,code:'B3-MATRIZ-V11-'+family,block:'B3' as const,commercialPresentationId:null,isZeroConfirmed:false};
+  assert.equal(matrixShippingFamily(evidence,id),family);
+  assert.equal(choose([cfg],'B3',id,1,shopee,evidence),family);
+  assert.equal(choose([cfg],'B3',id,1,shopee,{...evidence,physicalPerPresentation:factor+1}),null);
+  assert.equal(choose([cfg],'B3',id,1,shopee,{...evidence,productId:'other'}),null);
+  assert.equal(choose([cfg],'B3',id,1,{channel:'direto',destination:'retirada_fabrica'},evidence),null);
+  assert.equal(choose([cfg],'B3',id,2,shopee,evidence),null);
+  assert.equal(choose([cfg],'B3','unknown',1,shopee,evidence),null);
+ }
+ const gel={productId:'6e757550-a9b6-4644-8164-8c802760e373',physicalPerPresentation:2};
+ assert.equal(matrixShippingFamily(gel,'908ee0d8-c603-4e71-afb2-133994e89e7a'),'G07');
+ assert.equal(matrixShippingFamily(gel,'7fe94e4f-a5f3-45b0-837f-b103b724ed5e'),'G09');
+ assert.equal(matrixShippingFamily(gel),null);
+ assert.equal(matrixShippingFamily({productId:'92088a70-8cc0-40ef-a39d-564603df6866',physicalPerPresentation:1},'8dd3b126-36bd-4bb2-a695-bdbfefdc8507'),null,'old sack factor must never suggest the 25kg profile');
+});
+test('missing external packaging stays a separate applicable cost pending, never zero',()=>{
+ const rows=pendingMatrixB3Costs({id:'G03',block:'B3',notes:'[B3-PARCIAL] [B3-FITA-NAO-INFORMADA] [B3-EMBALAGEM-NAO-INFORMADA]'});
+ assert.equal(rows.length,3);
+ assert.ok(rows.some(x=>x.itemName.includes('Embalagem externa')));
+ assert.ok(rows.every(x=>x.amount===null&&x.costState==='APPLICABLE_VALUE_PENDING'));
+});
+
+test('both Separation consumers use the exact commercial presentation before filtering B3 profiles',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const hook=readFileSync(new URL('../../hooks/useEconomicB2B3.ts',import.meta.url),'utf8');
+ const observation=readFileSync(new URL('../../components/operations/PreparationObservationPanel.tsx',import.meta.url),'utf8');
+ assert.ok(hook.includes('matrixShippingFamily({productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation},commercialPresentationId)'));
+ assert.ok(observation.includes('matrixShippingFamily({productId:suggestedProductId,physicalPerPresentation:suggestedFactor},suggestedPresentationId)'));
+});

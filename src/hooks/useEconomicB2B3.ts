@@ -118,7 +118,7 @@ export function useEconomicB2B3(
         return;
       }
 
-      const shippingFamily=matrixShippingFamily({productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation});
+      const shippingFamily=matrixShippingFamily({productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation},commercialPresentationId);
       const rows = ((configurationResult.data ?? []) as ConfigurationRow[]).filter((row) => {
         if (!matchesEconomicConfigurationScope(
           { block: row.block, code:row.code, variantId: row.variant_id, commercialPresentationId: row.commercial_presentation_id },

@@ -1,0 +1,47 @@
+name: OPE matrix purchased packages
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0119_ope_b2b3_purchased_packages.sql'
+      - 'tests/operations/ope-purchased-packages-*.sql'
+      - '.github/workflows/ope-purchased-packages.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ope_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Physical identity, historical guard, repeated application and completeness
+        run: |
+          set -euo pipefail
+          PSQL=(psql -X -h 127.0.0.1 -U postgres -d ope_fixture -v ON_ERROR_STOP=1)
+          MIG=drizzle/migrations/0119_ope_b2b3_purchased_packages.sql
+          "${PSQL[@]}" -f tests/operations/ope-purchased-packages-fixture.sql
+          "${PSQL[@]}" -c "INSERT INTO order_items(commercial_presentation_id) VALUES('8dd3b126-36bd-4bb2-a695-bdbfefdc8507')"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'Historical guard accepted'; exit 1; fi
+          "${PSQL[@]}" -c "DELETE FROM order_items"
+          "${PSQL[@]}" -c "UPDATE commercial_presentation_components SET quantity=3 WHERE presentation_id='908ee0d8-c603-4e71-afb2-133994e89e7a'"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'Wrong composition accepted'; exit 1; fi
+          "${PSQL[@]}" -c "UPDATE commercial_presentation_components SET quantity=2 WHERE presentation_id='908ee0d8-c603-4e71-afb2-133994e89e7a'"
+          "${PSQL[@]}" -c "SELECT 1/(CASE WHEN conversion_factor=1 THEN 1 ELSE 0 END) FROM commercial_presentations WHERE id='8dd3b126-36bd-4bb2-a695-bdbfefdc8507'"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f tests/operations/ope-purchased-packages-verify.sql
+          "${PSQL[@]}" -c "INSERT INTO public.product_components VALUES('c4580ad6-e53a-4a36-9696-a65f2a95da00','fe46fcd4-7e2a-484e-a60c-eab4e9a9fa86','d3d9291b-e408-4c80-bc04-05d4284cac8d')"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'B1 overlap accepted'; exit 1; fi
+          "${PSQL[@]}" -c "DELETE FROM public.product_components"
+          "${PSQL[@]}" -f tests/operations/ope-purchased-packages-verify.sql
