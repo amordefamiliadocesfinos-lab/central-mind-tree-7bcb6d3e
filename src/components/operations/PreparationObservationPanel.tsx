@@ -56,7 +56,7 @@ export function PreparationObservationPanel({orderId,canRecord,suggestionScope,s
     .eq('product_id',suggestedProductId)
     .eq('is_active',true).in('block',['B2','B3']);
    if(!alive||a.error)return;
-   const family=matrixShippingFamily({productId:suggestedProductId,physicalPerPresentation:suggestedFactor});
+   const family=matrixShippingFamily({productId:suggestedProductId,physicalPerPresentation:suggestedFactor},suggestedPresentationId);
    const configs=(a.data??[]).filter((v:any)=>v.block==='B2'
      ? (v.commercial_presentation_id===suggestedPresentationId && v.variant_id===suggestedVariantId)
      : (v.commercial_presentation_id===null && v.variant_id===null && !!family
