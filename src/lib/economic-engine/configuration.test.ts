@@ -10,21 +10,21 @@ function equal(actual: unknown, expected: unknown, message: string) {
   assert(Object.is(actual, expected), message + ': esperado ' + String(expected) + ', recebido ' + String(actual));
 }
 
-// OPE B2/B3: uma configuração B3 pode ser vinculada à apresentação comercial
-// sem herdar perfil de retirada/zero genérico dentro de kit composto.
+// OPE B2/B3: o contrato do banco proíbe B3 com CP FK.
+// B2 pertence à apresentação. B3 é perfil de pedido, compartilhado entre
+// sabores/variantes, com escolha de família feita por evidência física à parte.
 const scope = (variantId:string|null,commercialPresentationId:string|null,isCompositeKit:boolean) =>
   ({variantId,commercialPresentationId,isCompositeKit});
-const applicability = (block:'B2'|'B3',variantId:string|null,commercialPresentationId:string|null) =>
-  ({block,variantId,commercialPresentationId});
+const applicability = (block:'B2'|'B3',variantId:string|null,commercialPresentationId:string|null,code='LEGADO') =>
+  ({block,variantId,commercialPresentationId,code});
 assert(matchesEconomicConfigurationScope(applicability('B2','branco','ap18'),scope('branco','ap18',false)),'B2 aceita apresentação exata');
-assert(!matchesEconomicConfigurationScope(applicability('B2','branco','ap18'),scope('branco','ap36',false)),'B2 não herda apresentação de outro kit');
-assert(!matchesEconomicConfigurationScope(applicability('B3','branco','ap18'),scope('branco','ap36',false)),'B3 específica não migra entre apresentações');
-assert(matchesEconomicConfigurationScope(applicability('B3','branco','ap18'),scope('branco','ap18',false)),'B3 selecionável pela apresentação exata');
-assert(matchesEconomicConfigurationScope(applicability('B3','branco',null),scope('branco','ap18',false)),'B3 genérica antiga continua opção para apresentação simples');
-assert(!matchesEconomicConfigurationScope(applicability('B3','branco',null),scope('branco','ap18',true)),'B3 genérica não herda kit composto');
-assert(matchesEconomicConfigurationScope(applicability('B3',null,'kit-misto'),scope(null,'kit-misto',true)),'B3 específica do kit composto fica disponível');
-assert(!matchesEconomicConfigurationScope(applicability('B3',null,'kit-misto'),scope(null,'kit-diferente',true)),'B3 de kit diferente nunca migra');
-assert(!matchesEconomicConfigurationScope(applicability('B3','preto','ap18'),scope('branco','ap18',false)),'B3 não cruza variante física');
+assert(!matchesEconomicConfigurationScope(applicability('B2','branco','ap18'),scope('branco','ap36',false)),'B2 não herda outra apresentação');
+assert(!matchesEconomicConfigurationScope(applicability('B3','branco','ap18'),scope('branco','ap18',false)),'B3 com FK comercial é sempre inválida');
+assert(matchesEconomicConfigurationScope(applicability('B3',null,null,'B3-MATRIZ-V11-A02'),scope('branco','ap18',false)),'B3 V1.1 pertence ao pedido e serve variante simples');
+assert(matchesEconomicConfigurationScope(applicability('B3',null,null,'B3-MATRIZ-V11-A02'),scope(null,'kit18',true)),'B3 V1.1 pode servir kit composto após prova do perfil');
+assert(!matchesEconomicConfigurationScope(applicability('B3','branco',null),scope('branco','kit18',true)),'B3 genérica legada não herda kit composto');
+assert(matchesEconomicConfigurationScope(applicability('B3','branco',null),scope('branco','ap18',false)),'B3 genérica antiga ainda é opção em simples');
+assert(!matchesEconomicConfigurationScope(applicability('B3','preto',null),scope('branco','ap18',false)),'B3 genérica não cruza variante');
 
 const b2 = buildConfiguredBlockComponents({
   configuration: {
