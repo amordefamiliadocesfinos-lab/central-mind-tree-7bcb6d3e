@@ -181,3 +181,25 @@ test('draft and consultative hook share the label resolver and normalized row ke
  assert.ok(observation.includes("preferredPresentationConfiguration(normalized,'B2'"));
  assert.ok(observation.includes('tapeQuantityFromDisplay(e.target.value,tapeLength(l.key))'));
 });
+
+test('configured-cost reader uses the actual generated database FK hints',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const hook=readFileSync(new URL('../../hooks/useEconomicB2B3.ts',import.meta.url),'utf8');
+ const schema=readFileSync(new URL('../../integrations/supabase/types.ts',import.meta.url),'utf8');
+ const table=schema.slice(schema.indexOf('economic_cost_configuration_components: {'),schema.indexOf('economic_cost_configurations: {'));
+ const actual=[...table.matchAll(/foreignKeyName: "([^"]+)"/g)].map(m=>m[1]);
+ const product=hook.match(/component:products!([\w_]+)\(/)?.[1];
+ const variant=hook.match(/component_variant:product_variants!([\w_]+)\(/)?.[1];
+ assert.ok(product&&actual.includes(product),'products relationship hint matches generated DB metadata');
+ assert.ok(variant&&actual.includes(variant),'variant relationship hint matches generated DB metadata');
+ assert.ok(table.includes('columns: ["component_product_id"]'));
+ assert.ok(table.includes('columns: ["component_variant_id"]'));
+});
+test('verified presentation and incomplete subtotal use non-contradictory UI language',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const ui=readFileSync(new URL('../../components/operations/SeparationEconomicPreview.tsx',import.meta.url),'utf8');
+ assert.ok(ui.includes('Apresentação reconhecida na consulta'));
+ assert.ok(ui.includes('verification?.orderId===order.id'));
+ assert.ok(!ui.includes('formatCurrency(summary?.knownNetAmount??0)'));
+ assert.ok(!ui.includes('faltam fita e tinta'));
+});

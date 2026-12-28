@@ -141,8 +141,8 @@ export function useEconomicB2B3(
           .from('economic_cost_configuration_components')
           .select(`
             id,configuration_id,component_product_id,component_variant_id,subcategory,quantity,incidence,notes,
-            component:products!economic_cost_configuration_components_component_product_id_fkey(id,name,unit,cost,is_active,variation_mode),
-            component_variant:product_variants!economic_cost_configuration_components_component_variant_id_fkey(id,variant_name,unit,cost_override,is_active,product_id)
+            component:products!economic_cost_configuration_component_component_product_id_fkey(id,name,unit,cost,is_active,variation_mode),
+            component_variant:product_variants!economic_cost_configuration_component_component_variant_id_fkey(id,variant_name,unit,cost_override,is_active,product_id)
           `)
           .in('configuration_id', configurationIds)
           .order('sort_order');
