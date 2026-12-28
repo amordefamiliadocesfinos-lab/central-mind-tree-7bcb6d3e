@@ -8,19 +8,21 @@ export type VerifiedPresentationPhysics={
   physicalPerPresentation:number|null|undefined;
 };
 
-/** Deriva somente a família do piloto a partir de escopo comercial já comprovado.
- * A apresentação continua sendo a autoridade B2; este código identifica o perfil
- * de expedição B3 pertencente ao PEDIDO, não uma FK para a apresentação. */
-export function matrixShippingFamily(evidence?:VerifiedPresentationPhysics):'A01'|'A02'|'T02'|'G11'|null {
+/** Perfis comprovados pela matriz V1.1: produto/quantidade física da
+ * apresentação previamente validada. B3 pertence ao pedido, não à oferta. */
+const SHIPPING_FAMILIES = {
+ '62cf9f63-be04-4261-ad11-569028dd1125': {6:'A01',18:'A02',36:'A03',72:'A04'},
+ '183c7829-8537-439c-9a90-1a762766c089': {8:'T01',30:'T02',60:'T03',120:'T04'},
+ '141908ce-a550-47c6-b19a-095cd3ee18e7': {7:'T06',30:'T07',60:'T08',120:'T09'},
+ '92088a70-8cc0-40ef-a39d-564603df6866': {1000:'G11'},
+ 'f56418bc-9e5b-4291-971d-df2d70e1cba9': {1000:'P01',2000:'P02',3000:'P03',5000:'P04',10000:'P05',15000:'P06',25000:'P07'},
+} as const;
+type ShippingFamily = 'A01'|'A02'|'A03'|'A04'|'T01'|'T02'|'T03'|'T04'|'T06'|'T07'|'T08'|'T09'|'G11'|'P01'|'P02'|'P03'|'P04'|'P05'|'P06'|'P07';
+export function matrixShippingFamily(evidence?:VerifiedPresentationPhysics):ShippingFamily|null {
   const f=evidence?.physicalPerPresentation;
-  if(typeof f!=='number'||!Number.isFinite(f)||f<=0)return null;
-  if(evidence?.productId==='62cf9f63-be04-4261-ad11-569028dd1125') {
-    if(f===6)return 'A01';
-    if(f===18)return 'A02';
-  }
-  if(evidence?.productId==='183c7829-8537-439c-9a90-1a762766c089' && f===30)return 'T02';
-  if(evidence?.productId==='92088a70-8cc0-40ef-a39d-564603df6866' && f===1000)return 'G11';
-  return null;
+  if(typeof f!=='number'||!Number.isFinite(f)||f<=0||!evidence?.productId)return null;
+  const families:Record<string,Readonly<Record<number,ShippingFamily>>> = SHIPPING_FAMILIES;
+  return families[evidence.productId]?.[f]??null;
 }
 
 /**
@@ -96,7 +98,7 @@ export function materialDraftFromConfiguration(
 export function pendingMatrixB3Costs(configuration:Pick<EconomicConfiguration,'id'|'block'|'notes'>):EconomicComponent[] {
  if(configuration.block!=='B3'||!configuration.notes?.includes('[B3-PARCIAL]'))return [];
  return ([
-  ['fita','Fita frágil — conversão de metros para rolo pendente'],
+  ['fita',configuration.notes?.includes('[B3-FITA-NAO-INFORMADA]')?'Fita frágil — uso não informado no padrão':'Fita frágil — conversão de metros para rolo pendente'],
   ['tinta','Tinta preta — valor até R$ 0,03 por impressão é estimativa, não custo realizado'],
  ] as const).map(([code,label])=>({
   id:'cfg-b3-pending:'+configuration.id+':'+code,
