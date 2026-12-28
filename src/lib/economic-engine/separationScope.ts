@@ -47,8 +47,13 @@ export function separationEconomicScope(items: readonly SeparationSourceItem[], 
     return pending('A apresentação composta não está confirmada no cadastro.');
   }
 
-  // Pilot: one complete group, variants of the same product, measured in whole physical units.
-  // The catalog must confirm each variant and its units per kit, not just the total.
+  // One complete group of variants of the same product. Whole units and whole grams
+  // are distinct native grains; no unit conversion or cross-grain summation is inferred.
+  const physicalUnit = label(item.physical_unit_label);
+  if (physicalUnit !== 'un' && physicalUnit !== 'g') {
+    return pending('Unidade física da apresentação composta fora do recorte comprovado.');
+  }
+  // The catalog must confirm each variant and its quantity per kit, not just the total.
   const expected = new Map<string, number>();
   for (const c of kit.components) {
     const units = Number(c.quantity);
@@ -70,7 +75,7 @@ export function separationEconomicScope(items: readonly SeparationSourceItem[], 
     const units = variant ? expected.get(variant) : undefined;
     if (!variant || variants.has(variant) || units === undefined || i.product_id !== kit.product_id
       || Number(i.commercial_quantity) !== q || Number(i.commercial_conversion_factor) !== units
-      || Number(i.quantity) !== units * q || label(i.physical_unit_label) !== 'un'
+      || Number(i.quantity) !== units * q || label(i.physical_unit_label) !== physicalUnit
       || label(i.commercial_unit_label) !== label(kit.commercial_unit_label)) {
       return pending('As variantes, unidades ou quantidades do kit divergem do cadastro.');
     }
@@ -79,5 +84,5 @@ export function separationEconomicScope(items: readonly SeparationSourceItem[], 
 
   return { ready: true as const, kind: 'kit' as const, productId: kit.product_id, variantId: kit.variant_id,
     presentationId: kit.id, commercialQuantity: q, physicalQuantity: unitsPerKit * q,
-    physicalUnit: 'un', componentVariantIds: [...variants].sort() };
+    physicalUnit, componentVariantIds: [...variants].sort() };
 }
