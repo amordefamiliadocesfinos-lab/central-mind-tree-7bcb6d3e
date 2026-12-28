@@ -91,3 +91,11 @@ Consulta Viviane 14–28/12 após #1910: 124 eventos, 9 códigos; 6 concluídos 
 - Painel de prioridades distingue saldo conhecido negativo, abaixo da meta parcial, percentual parcial na meta ou acima, escrow zero e fonte incompleta. Classificação por distância em R$ ou menor percentual; acesso direto aos detalhes do pedido.
 - Comparação ponderada por loja e por apresentação comercial canônica somente para pedido de uma única oferta verificada. Não atribuir o líquido de pedidos multi-oferta a cada produto, nem misturar lojas. Dados ausentes e escrow zero ficam fora da média; cobertura parcial fica explícita e não substitui os demais blocos.
 - Disponível usando os dados já consultados no panorama; nenhuma chamada adicional ao Hub ou Core, nenhuma escrita, alteração de preços, recebíveis, histórico, D11 ou valores produtivos.
+
+## 13. Reaproveitamento de crédito já registrado (28/12)
+
+Decisão do proprietário: não exigir reimportar extrato apenas para agregar hash ao movimento já registrado. Preservar identidade, caixa e lançamento existente. Crédito de Viviane R$ 1.773,65, em 23/12, lançado pago no PagBank correto, identificado por FITID registrado e único na conta, vinculado à loja, sem pedido e sem hash canônico. Saque oficial 263463554613515719 (criado 23/12, concluído 24/12).
+
+- A conferência da Wallet e de candidatos é somente leitura e não exige preenchimento novamente dos quatro dígitos da conta; confirmação do destino permanece independente, opcional nesta consulta.
+- A revisão de crédito com hash canônico permanece intacta. Um registro pago, avulso, com loja, conta, janela, valor e identificador externo único comprovado no cadastro pode ser apresentado como candidato, sem fabricar hash. Se outro crédito também for compatível, classificar ambiguidade.
+- Candidato não equivale a conciliação: conferir composição por pedido, uso prévio, referência do saque e destino antes de qualquer baixa. Mostrar cobertura da composição inferida por sequência de saldos (não vínculo declarado pela plataforma); não gerar nova entrada ou recriar histórico. Sem alteração de Hub, migration ou escrita financeira.
