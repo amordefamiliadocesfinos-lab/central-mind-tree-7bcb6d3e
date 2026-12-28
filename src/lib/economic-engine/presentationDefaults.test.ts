@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preferredPresentationConfiguration as choose,materialDraftFromConfiguration} from './presentationDefaults.ts';
+import {preferredPresentationConfiguration as choose,materialDraftFromConfiguration,pendingMatrixB3Costs} from './presentationDefaults.ts';
 
 const cp='cp-A02';
 const b2={id:'label',code:'B2-MATRIZ-V11-A02',block:'B2' as const,commercialPresentationId:cp,isZeroConfirmed:false};
@@ -46,4 +46,13 @@ test('suggested physical materials are an editable draft, not a persisted observ
  assert.equal(materialDraftFromConfiguration([...rows,{...rows[1],incidence:'I-V'}],{b2:'label',b3:'box'},2),null,'volume without measured count stays pending');
  assert.equal(materialDraftFromConfiguration([...rows,rows[1]],{b2:'label',b3:'box'},2),null,'duplicate material refuses automatic draft');
  assert.equal(materialDraftFromConfiguration(rows,{b2:'label',b3:'box'},0),null);
+});
+
+test('unknown tape and ink cost block a false B3 complete amount across consumers',()=>{
+ const rows=pendingMatrixB3Costs({id:'pilot-a02',block:'B3',notes:'[B3-PARCIAL] falta comprovar fita e tinta'});
+ assert.equal(rows.length,2);
+ assert.ok(rows.every(x=>x.block==='B3'&&x.amount===null&&x.costState==='APPLICABLE_VALUE_PENDING'&&x.knowledgeState==='UNKNOWN'));
+ assert.equal(new Set(rows.map(x=>x.economicKey)).size,2);
+ assert.deepEqual(pendingMatrixB3Costs({id:'no',block:'B2',notes:'[B3-PARCIAL]'}),[]);
+ assert.deepEqual(pendingMatrixB3Costs({id:'complete',block:'B3',notes:null}),[]);
 });
