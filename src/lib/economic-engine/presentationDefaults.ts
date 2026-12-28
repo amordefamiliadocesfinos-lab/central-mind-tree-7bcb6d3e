@@ -3,6 +3,10 @@ import type { EconomicComponent } from './domain';
 
 type Delivery = {channel:string|null|undefined;destination:string|null|undefined};
 type Choice = Pick<EconomicConfiguration,'id'|'code'|'block'|'commercialPresentationId'|'isZeroConfirmed'>;
+/** Normalize the database row once; the selection contract uses camelCase. */
+export function matrixChoiceFromRow(row:{id:string;code:string;block:'B2'|'B3';commercial_presentation_id:string|null;is_zero_confirmed:boolean}):Choice {
+ return {id:row.id,code:row.code,block:row.block,commercialPresentationId:row.commercial_presentation_id,isZeroConfirmed:row.is_zero_confirmed};
+}
 export type VerifiedPresentationPhysics={
   productId:string|null|undefined;
   physicalPerPresentation:number|null|undefined;
@@ -48,6 +52,21 @@ export function matrixShippingFamily(evidence?:VerifiedPresentationPhysics,prese
   return families[evidence.productId]?.[f]??null;
 }
 
+/** Rótulos confirmados por família de produto: um por apresentação da matriz.
+ * As identidades cadastradas são reutilizadas sem replicar 166 configurações.
+ * Não amplia propagações para composições ainda não validadas. */
+export function matrixProductLabelCode(evidence?:VerifiedPresentationPhysics,presentationId?:string|null):string|null {
+ if(!presentationId)return null;
+ const family=matrixShippingFamily(evidence,presentationId);
+ if(!family)return null;
+ const group=family.startsWith('P')?'DUPORTO':
+  family==='B01'||family==='B02'?'BISCOITOS':
+  ['G01','G02','G03','G04','G05'].includes(family)?'GLUCOSE':
+  ['G06','G07','G08','G09','G10'].includes(family)?'PORTOGEL':
+  ['G11','G12'].includes(family)?'GLUCODRY':null;
+ return group?'B2-MATRIZ-V11-ROTULO-'+group:null;
+}
+
 /**
  * Sugere apenas a regra V1.1 já cadastrada na autoridade econômica existente.
  * Não deduz material por título, quantidade física ou canal. Ausência ou
@@ -74,14 +93,45 @@ export function preferredPresentationConfiguration(
       (delivery.destination == null && ['shopee','mercado_livre'].includes(delivery.channel ?? ''));
     if (!shipped) return null;
   }
-  const family=block==='B3'?matrixShippingFamily(verified,presentationId):null;
-  if(block==='B3'&&!family)return null;
-  const candidates=choices.filter(c=>c.block===block && c.isZeroConfirmed!==true && (
-    block==='B2'
-      ? c.commercialPresentationId===presentationId && c.code.startsWith('B2-MATRIZ-V11-')
-      : c.commercialPresentationId===null && c.code==='B3-MATRIZ-V11-'+family
-  ));
+  if(block==='B2'){
+    const exact=choices.filter(c=>c.block==='B2'&&c.commercialPresentationId===presentationId);
+    const matrix=exact.filter(c=>c.isZeroConfirmed!==true&&c.code.startsWith('B2-MATRIZ-V11-'));
+    if(matrix.length)return matrix.length===1?matrix[0].id:null;
+    // An explicit, non-matrix setting (including confirmed zero) must not
+    // be silently overridden by a family fallback.
+    if(exact.length)return null;
+    const labelCode=matrixProductLabelCode(verified,presentationId);
+    if(!labelCode)return null;
+    const label=choices.filter(c=>c.block==='B2'&&c.commercialPresentationId===null&&c.code===labelCode&&c.isZeroConfirmed!==true);
+    return label.length===1?label[0].id:null;
+  }
+  const family=matrixShippingFamily(verified,presentationId);
+  if(!family)return null;
+  const candidates=choices.filter(c=>c.block===block && c.isZeroConfirmed!==true &&
+    c.commercialPresentationId===null && c.code==='B3-MATRIZ-V11-'+family);
   return candidates.length===1 ? candidates[0].id : null;
+}
+
+export const FRAGILE_TAPE_PRODUCT_ID='f58c1c71-bcd6-4105-b642-59bd989783e8';
+/** Only this explicitly confirmed tape identity uses roll-to-metre entry.
+ * Other units and unconfirmed lengths are not inferred from product titles. */
+export function hasConvertedTapeLine(lines:readonly {componentProductId:string;componentVariantId:string|null;unit:string|null;incidence:string;quantity:number}[]):boolean {
+ return lines.some(l=>l.componentProductId===FRAGILE_TAPE_PRODUCT_ID&&l.componentVariantId===null&&l.unit==='un'&&l.incidence==='I-P'&&Number.isFinite(l.quantity)&&l.quantity>0);
+}
+export function confirmedTapeRollLength(productId:string,unit:string,attrs:unknown):number|null {
+ if(productId!==FRAGILE_TAPE_PRODUCT_ID||unit!=='un'||!attrs||typeof attrs!=='object')return null;
+ const length=(attrs as Record<string,unknown>).comprimento_rolo_m;
+ return typeof length==='number'&&Number.isFinite(length)&&length>0?length:null;
+}
+export function tapeQuantityForDisplay(rolls:string,length:number|null):string {
+ if(!length||rolls.trim()==='')return rolls;
+ const n=Number(rolls);
+ return Number.isFinite(n)?String(Math.round(n*length*1e6)/1e6):rolls;
+}
+export function tapeQuantityFromDisplay(metres:string,length:number|null):string {
+ if(!length||metres.trim()==='')return metres;
+ const n=Number(metres);
+ return Number.isFinite(n)?String(Math.round(n/length*1e12)/1e12):metres;
 }
 
 export type MaterialConfigurationRow={
@@ -118,12 +168,11 @@ export function materialDraftFromConfiguration(
  * fonte de conversão/custo, esses componentes são pendências econômicas reais.
  * Usado em todos os consumidores do motor, não apenas na interface.
  */
-export function pendingMatrixB3Costs(configuration:Pick<EconomicConfiguration,'id'|'block'|'notes'>):EconomicComponent[] {
+export function pendingMatrixB3Costs(configuration:Pick<EconomicConfiguration,'id'|'block'|'notes'>,hasConvertedTape=false):EconomicComponent[] {
  if(configuration.block!=='B3'||!configuration.notes?.includes('[B3-PARCIAL]'))return [];
- const pending:[string,string][]=[
-  ['fita',configuration.notes?.includes('[B3-FITA-NAO-INFORMADA]')?'Fita frágil — uso não informado no padrão':'Fita frágil — conversão de metros para rolo pendente'],
-  ['tinta','Tinta preta — valor até R$ 0,03 por impressão é estimativa, não custo realizado'],
- ];
+ const pending:[string,string][]=[];
+ if(!configuration.notes?.includes('[B3-FITA-CONVERTIDA]')||!hasConvertedTape)pending.push(['fita',configuration.notes?.includes('[B3-FITA-NAO-INFORMADA]')?'Fita frágil — uso não informado no padrão':'Fita frágil — conversão de metros para rolo pendente']);
+ pending.push(['tinta','Tinta preta — valor até R$ 0,03 por impressão é estimativa, não custo realizado']);
  if(configuration.notes?.includes('[B3-EMBALAGEM-NAO-INFORMADA]'))pending.push(['embalagem','Embalagem externa — material e quantidade não informados no padrão']);
  return pending.map(([code,label])=>({
   id:'cfg-b3-pending:'+configuration.id+':'+code,

@@ -109,6 +109,10 @@ jobs:
         run: node --experimental-strip-types --test src/lib/economic-engine/channelOfferPresentation.test.ts
       - name: Verify B2/B3 V1.1 auto suggestion without hidden defaults
         run: node --experimental-strip-types --test src/lib/economic-engine/presentationDefaults.test.ts
+      - name: Verify Finance reader reuses the same B2/B3 physical reference
+        run: |
+          ./node_modules/.bin/esbuild src/lib/economic-engine/shopeeOrderB2B3Reference.test.ts --bundle --platform=node --format=esm --outfile="$RUNNER_TEMP/ope-shared-b2b3.test.mjs"
+          node "$RUNNER_TEMP/ope-shared-b2b3.test.mjs"
       - name: Verify observed preparation economic evidence
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-preparation" src/lib/economic-engine/preparationEvidence.test.ts
