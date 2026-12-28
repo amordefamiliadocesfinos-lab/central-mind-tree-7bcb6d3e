@@ -1,6 +1,6 @@
 -- OPE B2/B3 V1.1 | piloto de composições comerciais já confirmadas pelo proprietário.
 -- Sem schema, motor, permissionamento ou movimentação de estoque novos.
--- Autoridade: commercial_presentations + economic_cost_configurations(+components).
+-- Autoridade: B2 por apresentação; B3 por pedido (sem FK de apresentação, conforme trigger canônico).
 -- A02: somente 1 rótulo, SEM BANDEJA H-18 automática. H18 legada permanece como escolha opcional.
 -- G11: B2 fica pendente por inexistência de rótulo inequívoco para Glucodry.
 -- B3 é PARCIAL: fita 1,5m/rolo não convertida; tinta preta até R$0,03/impressão
@@ -39,38 +39,46 @@ BEGIN
 END $preflight$;
 
 --> statement-breakpoint
-WITH profile AS (
- SELECT cp.*,CASE
- WHEN cp.product_id='62cf9f63-be04-4261-ad11-569028dd1125'::uuid AND cp.conversion_factor=6 THEN 'A01'
- WHEN cp.product_id='62cf9f63-be04-4261-ad11-569028dd1125'::uuid AND cp.conversion_factor=18 THEN 'A02'
- WHEN cp.product_id='183c7829-8537-439c-9a90-1a762766c089'::uuid AND cp.conversion_factor=30 THEN 'T02'
- WHEN cp.product_id='92088a70-8cc0-40ef-a39d-564603df6866'::uuid AND cp.conversion_factor=1000 THEN 'G11'
- ELSE NULL END AS family
- FROM public.commercial_presentations cp WHERE cp.is_active=true
-), combinations AS (
- SELECT p.id,p.product_id,p.variant_id,p.name AS presentation_name,p.family,c.block
- FROM profile p CROSS JOIN (VALUES ('B2'),('B3')) AS c(block)
- WHERE p.family IS NOT NULL AND (p.family <> 'G11' OR c.block='B3')
+WITH presentation AS (
+ SELECT cp.*, CASE
+  WHEN cp.product_id='62cf9f63-be04-4261-ad11-569028dd1125'::uuid AND cp.conversion_factor=6 THEN 'A01'
+  WHEN cp.product_id='62cf9f63-be04-4261-ad11-569028dd1125'::uuid AND cp.conversion_factor=18 THEN 'A02'
+  WHEN cp.product_id='183c7829-8537-439c-9a90-1a762766c089'::uuid AND cp.conversion_factor=30 THEN 'T02'
+  WHEN cp.product_id='92088a70-8cc0-40ef-a39d-564603df6866'::uuid AND cp.conversion_factor=1000 THEN 'G11'
+  ELSE NULL END family
+ FROM public.commercial_presentations cp WHERE cp.is_active
+),
+profiles AS (
+ -- B2 is a child of the exact commercial presentation, preserving each variant.
+ SELECT 'B2'::text block,p.product_id,p.variant_id,p.id presentation_id,p.family,
+        p.name presentation_name
+ FROM presentation p WHERE p.family IS NOT NULL AND p.family <> 'G11'
+ UNION ALL
+ -- B3 is ONE order-level fulfillment profile per family/size, shared by
+ -- variants and compositions. No presentation or variant FK in B3.
+ SELECT 'B3'::text block,p.product_id,NULL::uuid variant_id,NULL::uuid presentation_id,
+        p.family,'Padrão de expedição '||p.family presentation_name
+ FROM (SELECT DISTINCT product_id,family FROM presentation WHERE family IS NOT NULL) p
 )
 INSERT INTO public.economic_cost_configurations (
  block,product_id,variant_id,commercial_presentation_id,code,name,is_active,is_zero_confirmed,notes
 )
-SELECT q.block,q.product_id,q.variant_id,q.id,
+SELECT q.block,q.product_id,q.variant_id,q.presentation_id,
  q.block||'-MATRIZ-V11-'||q.family,
  q.block||' padrão confirmado '||q.family||' — '||q.presentation_name,
  true,false,
  CASE WHEN q.block='B2' THEN
  'Matriz V1.1: 1 rótulo por apresentação. A02 não inclui bandeja H18; H18 opcional por decisão do cliente/operador.'
  ELSE
- '[B3-PARCIAL] Envio por transportadora/Shopee/ML: componentes físicos informados (caixas/papel/cartela/PP) por UMA oferta. Falta precificar fita frágil 1,5 m e tinta preta de até R$0,03/impressão (estimativa, não litros). Não aplicar em retirada na fábrica. Múltiplas ofertas precisam conferência do operador.'
+ '[B3-PARCIAL] Perfil de fulfillment do pedido para UMA oferta, sugerido somente após apresentação comercial verificada e modo de expedição aplicável. Materiais físicos: caixas/papel/cartela/PP. Fita frágil em metros sem conversão para rolo; tinta preta até R$0,03/impressão é estimativa, não litros. Retirada, múltiplas ofertas e alterações reais dependem do operador.'
  END
-FROM combinations q
+FROM profiles q
 WHERE NOT EXISTS (
  SELECT 1 FROM public.economic_cost_configurations c
- WHERE c.commercial_presentation_id=q.id
- AND c.block=q.block AND c.code=q.block||'-MATRIZ-V11-'||q.family
+ WHERE c.block=q.block AND c.product_id=q.product_id AND c.code=q.block||'-MATRIZ-V11-'||q.family
+ AND c.variant_id IS NOT DISTINCT FROM q.variant_id
+ AND c.commercial_presentation_id IS NOT DISTINCT FROM q.presentation_id
 );
-
 --> statement-breakpoint
 WITH components(family,block,component_product_id,component_variant_id,qty,incidence,subcategory,sort_order) AS (
  VALUES
@@ -99,11 +107,28 @@ WITH components(family,block,component_product_id,component_variant_id,qty,incid
 INSERT INTO public.economic_cost_configuration_components (
  configuration_id,component_product_id,component_variant_id,quantity,incidence,subcategory,notes,sort_order
 )
-SELECT cfg.id,x.component_product_id,x.component_variant_id,x.qty,x.incidence,x.subcategory,
+SELECT DISTINCT cfg.id,x.component_product_id,x.component_variant_id,x.qty,x.incidence,x.subcategory,
  'Fonte: confirmação V1.1 do proprietário. Não constitui observação de consumo do pedido.',x.sort_order
-FROM profile p JOIN components x ON x.family=p.family
-JOIN public.economic_cost_configurations cfg ON cfg.commercial_presentation_id=p.id
+FROM (
+ -- Exactly one B2 per commercial presentation; one B3 per product + family.
+ SELECT cp.id presentation_id,cp.product_id,cp.variant_id,
+        CASE
+        WHEN cp.product_id='62cf9f63-be04-4261-ad11-569028dd1125'::uuid AND cp.conversion_factor=6 THEN 'A01'
+        WHEN cp.product_id='62cf9f63-be04-4261-ad11-569028dd1125'::uuid AND cp.conversion_factor=18 THEN 'A02'
+        WHEN cp.product_id='183c7829-8537-439c-9a90-1a762766c089'::uuid AND cp.conversion_factor=30 THEN 'T02'
+        WHEN cp.product_id='92088a70-8cc0-40ef-a39d-564603df6866'::uuid AND cp.conversion_factor=1000 THEN 'G11'
+        ELSE NULL END family
+ FROM public.commercial_presentations cp WHERE cp.is_active
+) p
+JOIN components x ON x.family=p.family
+JOIN public.economic_cost_configurations cfg ON cfg.product_id=p.product_id
  AND cfg.block=x.block AND cfg.code=x.block||'-MATRIZ-V11-'||p.family
+ AND (
+   (x.block='B2' AND cfg.commercial_presentation_id=p.presentation_id
+        AND cfg.variant_id IS NOT DISTINCT FROM p.variant_id)
+   OR
+   (x.block='B3' AND cfg.commercial_presentation_id IS NULL AND cfg.variant_id IS NULL)
+ )
 WHERE NOT EXISTS (
  SELECT 1 FROM public.economic_cost_configuration_components cc
  WHERE cc.configuration_id=cfg.id AND cc.component_product_id=x.component_product_id
@@ -121,7 +146,11 @@ BEGIN
  FROM public.economic_cost_configuration_components c
  JOIN public.economic_cost_configurations cfg ON cfg.id=c.configuration_id
  WHERE cfg.code LIKE 'B_-MATRIZ-V11-%';
- IF actual_configs <> 29 OR actual_lines <> 52
+ IF actual_configs <> 18 OR actual_lines <> 24
  THEN RAISE EXCEPTION 'OPE B2/B3: configuração/linhas divergentes: % configs, % linhas',actual_configs,actual_lines;
+ END IF;
+IF EXISTS (SELECT 1 FROM public.economic_cost_configurations WHERE code LIKE 'B3-MATRIZ-V11-%'
+ AND (commercial_presentation_id IS NOT NULL OR variant_id IS NOT NULL)) THEN
+ RAISE EXCEPTION 'OPE B3: configuração por pedido não pode pertencer à apresentação/variante';
  END IF;
 END $verify$;
