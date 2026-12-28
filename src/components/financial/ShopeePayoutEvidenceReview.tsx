@@ -83,7 +83,7 @@ export function ShopeePayoutEvidenceReview({shop,account,receivableOrderNumbers}
  const edit=(setter:(v:string)=>void,value:string)=>{invalidate();setVerified(false);setWalletConfirmed(false);setter(value);};
  const bankLabel=(s:string)=>s==='candidate_requires_uniqueness_review'?'Crédito importado candidato (a conferir identidade)':
   s==='ambiguous_candidates'?'Mais de um crédito candidato: não atribuir automaticamente':
-  s==='duplicate_candidate_input'?'Identidade bancária duplicada: revisar':'Nenhum crédito importado candidato com identidade suficiente neste intervalo';
+  s==='duplicate_candidate_input'?'Identidade bancária duplicada: revisar':'Nenhum crédito importado candidato com identidade suficiente neste intervalo; cobertura do extrato não confirmada';
  return <details className="rounded border p-3 space-y-3"><summary className="cursor-pointer font-semibold">Conferir saque oficial Shopee</summary>
  <p className="text-sm text-muted-foreground">Cruze a carteira oficial via Hub ou um relatório de renda com os créditos que já existem na conta do Painel. Não cria lançamento, baixa nem repasse. O arquivo é lido somente neste navegador.</p>
  {(!shop||!account)&&<p className="text-sm">Selecione a loja e a conta bancária acima para começar.</p>}
