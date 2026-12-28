@@ -91,6 +91,7 @@ export interface Order {
   delivery_date?: string | null;
   financial_due_date?: string | null;
   payment_status?: 'pendente' | 'pago' | 'parcial';
+  financial_loss_reason?: 'avaria' | null;
   payment_method?: string | null;
   financial_account_id?: string | null;
   discount_amount?: number;
@@ -159,7 +160,29 @@ export function useOrders() {
         items: order.order_items || [],
       }));
 
-      setOrders(ordersWithItems as Order[]);
+      // Apenas apresentação: avaria não é recebimento nem dívida ativa.
+      const orderIds = ordersWithItems.map(order => order.id);
+      const lossOrderIds = new Set<string>();
+      for (let offset = 0; offset < orderIds.length; offset += 200) {
+        const { data: lossEntries, error: lossError } = await scopeBusinessQuery(
+          supabase.from('financial_entries').select('order_id')
+        )
+          .in('order_id', orderIds.slice(offset, offset + 200))
+          .eq('type', 'receber')
+          .eq('lifecycle_status', 'cancelled')
+          .ilike('cancelled_reason', '%avaria%');
+        if (lossError) {
+          console.error('Error fetching order loss presentation:', lossError);
+          continue;
+        }
+        for (const entry of lossEntries || []) {
+          if (entry.order_id) lossOrderIds.add(entry.order_id);
+        }
+      }
+      setOrders(ordersWithItems.map(order => ({
+        ...order,
+        financial_loss_reason: lossOrderIds.has(order.id) ? 'avaria' as const : null,
+      })) as Order[]);
     } catch (err) {
       console.error('Error in fetchOrders:', err);
     }
