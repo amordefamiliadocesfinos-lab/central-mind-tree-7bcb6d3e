@@ -78,3 +78,21 @@ export function summarizeJourney(rows:JourneyRow[]){
   timing:{early:rows.filter(r=>r.bankTimingDays!==null&&r.bankTimingDays<0).length,onDate:rows.filter(r=>r.bankTimingDays===0).length,late:rows.filter(r=>r.bankTimingDays!==null&&r.bankTimingDays>0).length,count:rows.filter(r=>r.bankTimingDays!==null).length},
   actions:{economic:rows.filter(r=>r.economicState==='pending').length,overdue:rows.filter(r=>r.overdueDays!==null).length,review:rows.filter(r=>r.action==='review').length,payout:rows.filter(r=>r.action==='payout').length,bank:rows.filter(r=>r.action==='bank').length},economicLinked:rows.filter(r=>r.predictionLinked).length};
 }
+
+/** Shop-wide observations for the exact wallet window, not the order/due-date cohort. */
+export function summarizeWalletWithdrawals(wallet:WalletObservation,shopId:string,from:string,to:string){
+ if(wallet.status!=='wallet_observed_readonly'||wallet.channelAccountId!==shopId||wallet.from!==from||wallet.to!==to||wallet.eligibleForBankWrite!==false)return null;
+ const seen=new Set<string>();let completed=0,completedCents=0,created=0,createdCents=0,review=0,cancelled=0;
+ for(const w of wallet.withdrawals){
+  if(!w.withdrawalId||seen.has(w.withdrawalId))return null;
+  seen.add(w.withdrawalId);
+  const validAmount=w.amountCents!==null&&safe(w.amountCents)&&w.amountCents>0;
+  const validCreation=!!w.createdAt&&datetime(w.createdAt);
+  if(w.status==='observed_completed'&&validAmount&&validCreation&&w.completedAt&&datetime(w.completedAt)&&Date.parse(w.completedAt)>=Date.parse(w.createdAt!)){completed++;completedCents+=w.amountCents!;}
+  else if(w.status==='observed_created'&&validAmount&&validCreation&&!w.completedAt){created++;createdCents+=w.amountCents!;}
+  else if(w.status==='cancelled')cancelled++;
+  else review++;
+ }
+ if(!safe(completedCents)||!safe(createdCents))return null;
+ return {events:wallet.transactions.length,codes:seen.size,completed,completedCents,created,createdCents,review,cancelled};
+}
