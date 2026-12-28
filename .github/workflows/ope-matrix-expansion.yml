@@ -1,0 +1,40 @@
+name: OPE matrix expansion
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0118_ope_b2b3_confirmed_matrix_expansion.sql'
+      - 'tests/operations/ope-matrix-expansion-*.sql'
+      - '.github/workflows/ope-matrix-expansion.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ope_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exact matrix, identity guards, repeated apply and BOM exclusion
+        run: |
+          set -euo pipefail
+          PSQL=(psql -X -h 127.0.0.1 -U postgres -d ope_fixture -v ON_ERROR_STOP=1)
+          MIG=drizzle/migrations/0118_ope_b2b3_confirmed_matrix_expansion.sql
+          "${PSQL[@]}" -f tests/operations/ope-matrix-expansion-fixture.sql
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f tests/operations/ope-matrix-expansion-verify.sql
+          "${PSQL[@]}" -c "INSERT INTO public.product_components VALUES('62cf9f63-be04-4261-ad11-569028dd1125','0e1e0847-27c0-44b7-be72-1b4e031306bf','267a1567-491a-444e-a8bb-1cd9b7463544')"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'B1 overlap accepted'; exit 1; fi
+          "${PSQL[@]}" -c "DELETE FROM public.product_components"
+          "${PSQL[@]}" -f tests/operations/ope-matrix-expansion-verify.sql
