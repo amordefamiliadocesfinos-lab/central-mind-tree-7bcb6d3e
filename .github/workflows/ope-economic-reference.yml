@@ -133,6 +133,10 @@ jobs:
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-dispatch" src/lib/economic-engine/b4Dispatch.test.ts
           node "$RUNNER_TEMP/ope-dispatch/b4Dispatch.test.js"
+      - name: Verify hybrid dispatch allocation and volume
+        run: |
+          ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-dispatch-hybrid" src/lib/economic-engine/b4Hybrid.test.ts
+          node "$RUNNER_TEMP/ope-dispatch-hybrid/b4Hybrid.test.js"
       - name: Verify channel documentary evidence and gross comparison
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-channel" src/lib/financial/orderChannelEvidence.test.ts

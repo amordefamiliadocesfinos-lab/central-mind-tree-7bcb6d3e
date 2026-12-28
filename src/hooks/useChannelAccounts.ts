@@ -29,6 +29,7 @@ function isDuplicateError(error: { code?: string; message?: string } | null): bo
  */
 export function useChannelAccounts(platformId: string | null) {
   const queryClient = useQueryClient();
+  const [platformMode,setPlatformMode]=useState<DispatchMode|null>(null);
   const [accounts, setAccounts] = useState<ChannelAccount[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -36,14 +37,14 @@ export function useChannelAccounts(platformId: string | null) {
   const fetchAccounts = useCallback(async () => {
     if (!platformId) {
       setAccounts([]);
+      setPlatformMode(null);
       return;
     }
     setLoading(true);
-    const { data, error } = await (supabase as any)
-      .from('channel_accounts')
-      .select('*')
-      .eq('platform_id', platformId)
-      .order('name');
+    const [{ data, error }, platform] = await Promise.all([(supabase as any)
+      .from('channel_accounts').select('*').eq('platform_id', platformId).order('name'),
+      (supabase as any).from('digital_platforms').select('dispatch_default_mode').eq('id',platformId).maybeSingle()]);
+    setPlatformMode(platform.error?null:platform.data?.dispatch_default_mode??null);
 
     if (error) {
       console.error('Error fetching channel accounts:', error);
@@ -125,9 +126,23 @@ export function useChannelAccounts(platformId: string | null) {
     }
     toast.success('Padrão de deslocamento atualizado.');
     void queryClient.invalidateQueries({queryKey:['order-dispatch-account',id]});
+    void queryClient.invalidateQueries({queryKey:['dispatch-hybrid']});
     void fetchAccounts();
     return true;
   }, [platformId, fetchAccounts, queryClient]);
+
+  const updatePlatformDispatchMode = useCallback(async (mode:DispatchMode|null)=>{
+    if(!platformId)return;
+    setSaving(true);
+    const {data,error}=await (supabase as any).from('digital_platforms')
+      .update({dispatch_default_mode:mode}).eq('id',platformId).select('id').maybeSingle();
+    setSaving(false);
+    if(error||!data){toast.error('Não foi possível atualizar o padrão da plataforma.');return;}
+    toast.success('Padrão de expedição atualizado.');
+    void queryClient.invalidateQueries({queryKey:['order-dispatch-account']});
+    void queryClient.invalidateQueries({queryKey:['dispatch-hybrid']});
+    void fetchAccounts();
+  },[platformId,fetchAccounts,queryClient]);
 
   const toggleAccountActive = useCallback(async (id: string, isActive: boolean) => {
     const { error } = await (supabase as any)
@@ -152,6 +167,8 @@ export function useChannelAccounts(platformId: string | null) {
 
   return {
     accounts,
+    platformMode,
+    updatePlatformDispatchMode,
     loading,
     saving,
     createAccount,

@@ -1,0 +1,45 @@
+name: OPE B4 hybrid allocation
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0122_ope_dispatch_hybrid_allocation.sql'
+      - 'tests/operations/ope-b4-hybrid-*.sql'
+      - 'src/lib/economic-engine/b4Hybrid*'
+      - '.github/workflows/ope-b4-hybrid.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ope_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify deterministic hybrid allocation
+        run: |
+          sed "s|'./b4Hybrid'|'./b4Hybrid.ts'|" src/lib/economic-engine/b4Hybrid.test.ts > src/lib/economic-engine/b4Hybrid.localtest.ts
+          node src/lib/economic-engine/b4Hybrid.localtest.ts
+          rm src/lib/economic-engine/b4Hybrid.localtest.ts
+      - name: Verify platform inheritance and versioned route and policy contracts
+        run: |
+          set -euo pipefail
+          PSQL=(psql -X -h 127.0.0.1 -U postgres -d ope_fixture -v ON_ERROR_STOP=1)
+          MIG=drizzle/migrations/0122_ope_dispatch_hybrid_allocation.sql
+          "${PSQL[@]}" -f tests/operations/ope-b4-hybrid-fixture.sql
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f tests/operations/ope-b4-hybrid-verify.sql
