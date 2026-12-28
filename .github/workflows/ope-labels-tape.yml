@@ -1,0 +1,42 @@
+name: OPE confirmed labels and tape
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0120_ope_labels_and_tape.sql'
+      - 'tests/operations/ope-labels-tape-*.sql'
+      - '.github/workflows/ope-labels-tape.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ope_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify label identities, tape conversion, atomicity and repeat
+        run: |
+          set -euo pipefail
+          PSQL=(psql -X -h 127.0.0.1 -U postgres -d ope_fixture -v ON_ERROR_STOP=1)
+          MIG=drizzle/migrations/0120_ope_labels_and_tape.sql
+          "${PSQL[@]}" -f tests/operations/ope-labels-tape-fixture.sql
+          "${PSQL[@]}" -c "UPDATE products SET attributes='{\"comprimento_rolo_m\":100}' WHERE id='f58c1c71-bcd6-4105-b642-59bd989783e8'"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'Wrong tape identity accepted'; exit 1; fi
+          "${PSQL[@]}" -c "UPDATE products SET attributes='{}' WHERE id='f58c1c71-bcd6-4105-b642-59bd989783e8'"
+          "${PSQL[@]}" -c "INSERT INTO product_components VALUES('62cf9f63-be04-4261-ad11-569028dd1125','f58c1c71-bcd6-4105-b642-59bd989783e8',NULL)"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'B1 overlap accepted'; exit 1; fi
+          "${PSQL[@]}" -c "DELETE FROM product_components"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f tests/operations/ope-labels-tape-verify.sql
