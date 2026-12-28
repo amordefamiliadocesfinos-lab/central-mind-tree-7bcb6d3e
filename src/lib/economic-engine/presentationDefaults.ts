@@ -115,6 +115,9 @@ export function preferredPresentationConfiguration(
 export const FRAGILE_TAPE_PRODUCT_ID='f58c1c71-bcd6-4105-b642-59bd989783e8';
 /** Only this explicitly confirmed tape identity uses roll-to-metre entry.
  * Other units and unconfirmed lengths are not inferred from product titles. */
+export function hasConvertedTapeLine(lines:readonly {componentProductId:string;componentVariantId:string|null;unit:string|null;incidence:string;quantity:number}[]):boolean {
+ return lines.some(l=>l.componentProductId===FRAGILE_TAPE_PRODUCT_ID&&l.componentVariantId===null&&l.unit==='un'&&l.incidence==='I-P'&&Number.isFinite(l.quantity)&&l.quantity>0);
+}
 export function confirmedTapeRollLength(productId:string,unit:string,attrs:unknown):number|null {
  if(productId!==FRAGILE_TAPE_PRODUCT_ID||unit!=='un'||!attrs||typeof attrs!=='object')return null;
  const length=(attrs as Record<string,unknown>).comprimento_rolo_m;
