@@ -869,6 +869,13 @@
       "when": 1798495200000,
       "tag": "0122_ope_dispatch_hybrid_allocation",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1798497600000,
+      "tag": "0123_ope_structural_monthly_allocation",
+      "breakpoints": true
     }
   ]
 }

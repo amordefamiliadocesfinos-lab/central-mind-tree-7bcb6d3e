@@ -1,3 +1,4 @@
+import {StructuralMonthlyPanel} from './StructuralMonthlyPanel';
 import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useState} from 'react';
 import {format,startOfMonth,endOfMonth} from 'date-fns';
@@ -34,11 +35,12 @@ export function StructuralEvidencePanel({filters}:{filters:FinancialFilters}){
  const typeLabel=(v:string)=>v==='material_shortage'?'Falta de material':v==='stock_shortage'?'Falta de estoque':v;
  return <section className="rounded border p-3 space-y-3">
  <div className="flex justify-between"><h3 className="font-semibold">Estrutura e ocorrências econômicas</h3><Button size="sm" variant="outline" onClick={()=>setRevision(r=>r+1)}>Atualizar</Button></div>
- <p className="text-xs">Candidatos estruturais por vencimento: {start} a {end}. Não aplica filtros de canal ou conta. Classificação por categoria é provisória; não é rateio nem custo homologado.</p>
+ <StructuralMonthlyPanel initialMonth={start.slice(0,7)}/>
+ <p className="text-xs">Comparativo estrutural por vencimento: {start} a {end}. Não aplica filtros de canal ou conta. Classificação por categoria é provisória; não é rateio nem custo homologado.</p>
  {error&&<p role="alert">{error}</p>}{!data&&!error&&<p role="status">Consultando…</p>}
  {data&&<>
  <div className="space-y-1">{data.structure.map(g=><details key={g.name} className="border rounded p-2"><summary>{g.name} · devido {formatCurrency(g.due)} · pago acumulado {formatCurrency(g.paid)} · {g.ids.length} obrigação(ões)</summary>{g.ids.map(id=><p key={id} className="text-xs break-all">{id}</p>)}</details>)}</div>
- <p>Subtotal candidato: {data.structure.length?formatCurrency(subtotal):'Não identificado'}. Absorção pendente de metodologia aprovada.</p>
+ <p>Subtotal candidato: {data.structure.length?formatCurrency(subtotal):'Não identificado'}. Base de vencimento apenas comparativa; não é o pool por competência.</p>
  <div className="rounded border p-3 space-y-2">
  <h4 className="font-medium">Simular absorção pela receita</h4>
  <p className="text-xs text-muted-foreground">Hipótese de planejamento, sem gravação. Usa apenas o subtotal candidato por vencimento, não a despesa integral por competência. Informe uma receita hipotética positiva para o mesmo período, sem separador de milhares. Não é margem, rateio aprovado, custo real nem indicador persistido.</p>
