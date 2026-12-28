@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {buildLiquidCalendar} from './shopeeLiquidCalendar.ts';
+const row=(id,shop,date,open=10000,registered=10000,paid=0)=>({id,orderId:id,orderSn:id,shopId:shop,shopName:shop,dueDate:date,open,registered,paid,predictionLinked:false});
+const read=(id,n)=>({status:'observed',observation:{status:'escrow_observed_not_settled',orderId:id,platformEscrowCents:n,commercialGrossCents:10000,observedAt:'2026-12-28T12:00:00Z'}});
+const rows=[row('a','A','2027-01-01'),row('b','B','2027-01-01'),row('c','A','2027-01-02'),row('d','B','2027-01-02',5000,10000,5000),row('e','B','2027-01-02',0,10000,10000)];
+const result=buildLiquidCalendar(rows,{a:read('a',5000),b:read('b',0),d:read('d',6000)});
+assert.deepEqual(result.total,{orders:4,nominal:35000,net:5000,covered:2,missing:1,review:1});
+assert.equal(result.dates[0].net,5000);assert.equal(result.dates[1].net,null);
+assert.equal(result.shops[1].net,0);assert.equal(result.dates[0].shops[1].net,0);
+assert.throws(()=>buildLiquidCalendar([rows[0],rows[0]],{}));
+console.log('PASS: calendar by shop and date, null vs zero, partial settlement excluded, independent totals.');
