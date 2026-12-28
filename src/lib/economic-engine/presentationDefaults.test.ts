@@ -73,7 +73,6 @@ test('matrix extension matches all confirmed product/size groups; no cross-famil
  const expected=[
   ["62cf9f63-be04-4261-ad11-569028dd1125",36,"A03"],
   ["62cf9f63-be04-4261-ad11-569028dd1125",72,"A04"],
-  ["183c7829-8537-439c-9a90-1a762766c089",8,"T01"],
   ["183c7829-8537-439c-9a90-1a762766c089",60,"T03"],
   ["183c7829-8537-439c-9a90-1a762766c089",120,"T04"],
   ["141908ce-a550-47c6-b19a-095cd3ee18e7",7,"T06"],
@@ -97,6 +96,7 @@ test('matrix extension matches all confirmed product/size groups; no cross-famil
   assert.equal(choose([cfg],'B3','cp',1,{channel:'shopee',destination:'retirada_fabrica'},verified),null);
   assert.equal(choose([cfg],'B3','cp',1,shopee,{...verified,productId:'other'}),null);
  }
+ assert.equal(matrixShippingFamily({productId:'183c7829-8537-439c-9a90-1a762766c089',physicalPerPresentation:8}),null,'cross-product degustation remains pending');
  assert.equal(matrixShippingFamily({productId:'62cf9f63-be04-4261-ad11-569028dd1125',physicalPerPresentation:108}),null,'108 requires its own B3 evidence');
  assert.equal(matrixShippingFamily({productId:'141908ce-a550-47c6-b19a-095cd3ee18e7',physicalPerPresentation:720}),null,'unconfirmed wholesale stays pending');
  assert.equal(matrixShippingFamily({productId:'92088a70-8cc0-40ef-a39d-564603df6866',physicalPerPresentation:3000}),null,'Glucodry 3 kg does not inherit P03');

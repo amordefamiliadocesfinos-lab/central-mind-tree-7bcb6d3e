@@ -12,12 +12,12 @@ export type VerifiedPresentationPhysics={
  * apresentação previamente validada. B3 pertence ao pedido, não à oferta. */
 const SHIPPING_FAMILIES = {
  '62cf9f63-be04-4261-ad11-569028dd1125': {6:'A01',18:'A02',36:'A03',72:'A04'},
- '183c7829-8537-439c-9a90-1a762766c089': {8:'T01',30:'T02',60:'T03',120:'T04'},
+ '183c7829-8537-439c-9a90-1a762766c089': {30:'T02',60:'T03',120:'T04'},
  '141908ce-a550-47c6-b19a-095cd3ee18e7': {7:'T06',30:'T07',60:'T08',120:'T09'},
  '92088a70-8cc0-40ef-a39d-564603df6866': {1000:'G11'},
  'f56418bc-9e5b-4291-971d-df2d70e1cba9': {1000:'P01',2000:'P02',3000:'P03',5000:'P04',10000:'P05',15000:'P06',25000:'P07'},
 } as const;
-type ShippingFamily = 'A01'|'A02'|'A03'|'A04'|'T01'|'T02'|'T03'|'T04'|'T06'|'T07'|'T08'|'T09'|'G11'|'P01'|'P02'|'P03'|'P04'|'P05'|'P06'|'P07';
+type ShippingFamily = 'A01'|'A02'|'A03'|'A04'|'T02'|'T03'|'T04'|'T06'|'T07'|'T08'|'T09'|'G11'|'P01'|'P02'|'P03'|'P04'|'P05'|'P06'|'P07';
 export function matrixShippingFamily(evidence?:VerifiedPresentationPhysics):ShippingFamily|null {
   const f=evidence?.physicalPerPresentation;
   if(typeof f!=='number'||!Number.isFinite(f)||f<=0||!evidence?.productId)return null;
