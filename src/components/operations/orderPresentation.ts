@@ -81,7 +81,10 @@ export function getOrderCustomerName(order: OrderIdentity): string {
 
 type PaymentStatus = 'pendente' | 'pago' | 'parcial' | null | undefined;
 
-export function getOrderPaymentPresentation(status: PaymentStatus) {
+export function getOrderPaymentPresentation(status: PaymentStatus, financialLossReason?: 'avaria' | null) {
+  if (financialLossReason === 'avaria' && status !== 'pago' && status !== 'parcial') {
+    return { label: 'PERDA POR AVARIA · SEM COBRANÇA', className: 'border-slate-500/30 bg-slate-500/10 text-slate-700' };
+  }
   if (status === 'pago') return { label: 'PAGO', className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700' };
   if (status === 'parcial') return { label: 'PARCIAL', className: 'border-amber-500/30 bg-amber-500/10 text-amber-700' };
   return { label: 'PENDENTE', className: 'border-rose-500/30 bg-rose-500/10 text-rose-700' };
