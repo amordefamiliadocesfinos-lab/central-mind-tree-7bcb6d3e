@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
+import type { DispatchMode } from '@/lib/economic-engine/b4Dispatch';
+import { useQueryClient } from '@tanstack/react-query';
 
 export interface ChannelAccount {
   id: string;
@@ -9,6 +11,7 @@ export interface ChannelAccount {
   external_identifier: string | null;
   is_active: boolean;
   metadata: Record<string, unknown>;
+  dispatch_default_mode?: DispatchMode | null;
   created_at: string;
   updated_at: string;
 }
@@ -25,6 +28,7 @@ function isDuplicateError(error: { code?: string; message?: string } | null): bo
  * Fonte única consumida pelos demais módulos (ex.: importador Shopee).
  */
 export function useChannelAccounts(platformId: string | null) {
+  const queryClient = useQueryClient();
   const [accounts, setAccounts] = useState<ChannelAccount[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -108,6 +112,23 @@ export function useChannelAccounts(platformId: string | null) {
     return true;
   }, [fetchAccounts]);
 
+  const updateDispatchMode = useCallback(async (id: string, mode: DispatchMode | null): Promise<boolean> => {
+    if (!platformId) return false;
+    setSaving(true);
+    const { data, error } = await (supabase as any).from('channel_accounts')
+      .update({ dispatch_default_mode: mode }).eq('id', id).eq('platform_id', platformId)
+      .select('id').maybeSingle();
+    setSaving(false);
+    if (error || !data) {
+      toast.error('Não foi possível atualizar o padrão de deslocamento.');
+      return false;
+    }
+    toast.success('Padrão de deslocamento atualizado.');
+    void queryClient.invalidateQueries({queryKey:['order-dispatch-account',id]});
+    void fetchAccounts();
+    return true;
+  }, [platformId, fetchAccounts, queryClient]);
+
   const toggleAccountActive = useCallback(async (id: string, isActive: boolean) => {
     const { error } = await (supabase as any)
       .from('channel_accounts')
@@ -121,8 +142,9 @@ export function useChannelAccounts(platformId: string | null) {
     }
 
     toast.success(isActive ? 'Conta/Loja ativada' : 'Conta/Loja desativada');
+    void queryClient.invalidateQueries({queryKey:['order-dispatch-account',id]});
     fetchAccounts();
-  }, [fetchAccounts]);
+  }, [fetchAccounts, queryClient]);
 
   useEffect(() => {
     fetchAccounts();
@@ -134,6 +156,7 @@ export function useChannelAccounts(platformId: string | null) {
     saving,
     createAccount,
     updateAccountName,
+    updateDispatchMode,
     toggleAccountActive,
     refetch: fetchAccounts,
   };

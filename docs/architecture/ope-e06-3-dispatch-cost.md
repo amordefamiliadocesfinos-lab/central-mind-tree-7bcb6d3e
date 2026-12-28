@@ -24,3 +24,17 @@ Operações, na separação física, no envio ou na geração de lançamentos.
 - A categoria é um cadastro normal de despesas empresariais; se ainda não
   existir, o sistema funciona sem valor. A visualização gerencial completa
   continua para depois do fechamento dos blocos, não pertence a esta entrega.
+
+## Homologação do gatilho por conta — 28/12/2026
+O proprietário confirmou que Viviane e Priscila levam os pedidos ao ponto de coleta.
+O padrão editável em Contas/Lojas (`channel_accounts.dispatch_default_mode`) é consultado
+somente para pedidos abertos sem destino específico. Nenhum importador, rota de envio,
+pedido histórico ou movimentação financeira é regravado. Um pedido pode informar
+uma exceção própria em Destino operacional (`operational_destination_details.dispatch_mode`).
+Retirada na fábrica tem precedência; demais destinos explícitos mantêm a regra
+de aplicabilidade anterior, a menos que a modalidade específica seja informada.
+Coleta pela transportadora na fábrica sinaliza ausência de deslocamento próprio
+previsto, não retirada pelo cliente, nem custo zero confirmado. Conta inativa,
+ausente ou sem padrão e pedidos históricos permanecem sem inferência.
+O gatilho é apenas aplicabilidade prevista: o gasto real continua vindo da
+categoria financeira, e seu rateio por pedido requer vínculo comprovado.

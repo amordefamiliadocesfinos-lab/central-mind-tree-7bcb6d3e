@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Store, Plus, Edit2, Loader2, Check, X } from 'lucide-react';
+import { DISPATCH_MODES, DISPATCH_MODE_LABELS, isDispatchMode } from '@/lib/economic-engine/b4Dispatch';
 
 interface ChannelAccountsDialogProps {
   platform: Platform | null;
@@ -18,10 +19,10 @@ interface ChannelAccountsDialogProps {
 
 /**
  * Gestão simples das Contas/Lojas canônicas (channel_accounts) de uma Plataforma.
- * Escopo mínimo: listar, adicionar (somente nome), renomear e ativar/desativar.
+ * Cadastro da conta e padrão de deslocamento futuro (B4), sem registrar despesas.
  */
 export function ChannelAccountsDialog({ platform, open, onOpenChange }: ChannelAccountsDialogProps) {
-  const { accounts, loading, saving, createAccount, updateAccountName, toggleAccountActive } =
+  const { accounts, loading, saving, createAccount, updateAccountName, updateDispatchMode, toggleAccountActive } =
     useChannelAccounts(open ? platform?.id ?? null : null);
 
   const [newName, setNewName] = useState('');
@@ -109,8 +110,9 @@ export function ChannelAccountsDialog({ platform, open, onOpenChange }: ChannelA
                 return (
                   <div
                     key={account.id}
-                    className="flex items-center justify-between gap-2 p-3 rounded-lg border"
+                    className="space-y-2 p-3 rounded-lg border"
                   >
+                    <div className="flex items-center justify-between gap-2">
                     {isEditing ? (
                       <div className="flex flex-1 items-center gap-2">
                         <Input
@@ -174,6 +176,18 @@ export function ChannelAccountsDialog({ platform, open, onOpenChange }: ChannelA
                         </div>
                       </>
                     )}
+                    </div>
+                    <label className="block text-xs text-muted-foreground">
+                      Deslocamento padrão para expedição (B4)
+                      <select className="mt-1 block w-full rounded-md border bg-background p-2 text-sm text-foreground"
+                        aria-label={'Deslocamento padrão — '+account.name} disabled={saving}
+                        value={account.dispatch_default_mode ?? ''}
+                        onChange={e => {const v=e.target.value; if(v===''||isDispatchMode(v)) void updateDispatchMode(account.id,v===''?null:v);}}>
+                        <option value="">Sem padrão</option>
+                        {DISPATCH_MODES.map(v=><option key={v} value={v}>{DISPATCH_MODE_LABELS[v]}</option>)}
+                      </select>
+                      <span className="mt-1 block">Previsão para pedidos em aberto sem destino específico; não registra frete, viagem ou despesa.</span>
+                    </label>
                   </div>
                 );
               })}

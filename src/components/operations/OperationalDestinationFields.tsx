@@ -4,6 +4,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { OPERATIONAL_DESTINATION_LABELS } from '@/lib/orders/operationalDestination';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
+import { DISPATCH_MODES, DISPATCH_MODE_LABELS, isDispatchMode } from '@/lib/economic-engine/b4Dispatch';
 
 interface OperationalDestinationFieldsProps {
   destination: OperationalDestination | null | undefined;
@@ -24,6 +25,7 @@ export function OperationalDestinationFields({
 }: OperationalDestinationFieldsProps) {
   const notes = typeof details?.notes === 'string' ? details.notes : '';
   const currentValue = destination ?? '__undefined__';
+  const dispatchMode = isDispatchMode(details?.dispatch_mode) ? details.dispatch_mode : '';
 
   const emit = (next: Partial<{
     destination: OperationalDestination | null;
@@ -55,8 +57,17 @@ export function OperationalDestinationFields({
       <Input id="operational-logistics-mode" className="mt-1 h-10" value={logisticsMode ?? ''} onChange={event => emit({ logisticsMode: event.target.value })} placeholder="Ex.: entrega agendada" />
     </div>
     <div>
+      <Label htmlFor="operational-dispatch-mode" className="text-xs">Deslocamento para expedição (opcional)</Label>
+      <select id="operational-dispatch-mode" className="mt-1 block h-10 w-full rounded-md border bg-background px-3 text-sm" value={dispatchMode}
+        onChange={event => {const next={...(details??{})};const v=event.target.value;if(isDispatchMode(v))next.dispatch_mode=v;else delete next.dispatch_mode;emit({details:next});}}>
+        <option value="">Automático pelo destino/padrão da conta</option>
+        {DISPATCH_MODES.map(v=><option key={v} value={v}>{DISPATCH_MODE_LABELS[v]}</option>)}
+      </select>
+      <p className="text-xs text-muted-foreground mt-1">Altere apenas quando a modalidade do pedido for diferente do padrão. Retirada pelo cliente não sinaliza viagem.</p>
+    </div>
+    <div>
       <Label htmlFor="operational-destination-details" className="text-xs">Detalhes do destino</Label>
-      <Textarea id="operational-destination-details" className="mt-1" value={notes} onChange={event => emit({ details: event.target.value.trim() ? { notes: event.target.value } : {} })} placeholder="Ex.: Cliente solicitou envio após as 18h" rows={2} />
+      <Textarea id="operational-destination-details" className="mt-1" value={notes} onChange={event => {const next={...(details??{})};if(event.target.value.trim())next.notes=event.target.value;else delete next.notes;emit({details:next});}} placeholder="Ex.: Cliente solicitou envio após as 18h" rows={2} />
     </div>
   </section>;
 }

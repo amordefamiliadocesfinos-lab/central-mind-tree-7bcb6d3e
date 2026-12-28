@@ -1,4 +1,4 @@
-import { attributedDispatchPaid, dispatchEligibility, dispatchPeriodPaid, financialMonth,
+import { attributedDispatchPaid, dispatchEligibility, resolveDispatchApplicability, dispatchPeriodPaid, financialMonth,
   type DispatchAllocation, type DispatchAttribution, type DispatchEntry, type DispatchMovement,
 } from './b4Dispatch';
 
@@ -35,4 +35,19 @@ eq(period,{start:'2026-12-01',end:'2027-01-01'},'virada de mês com data civil')
 eq(dispatchPeriodPaid([cash],period),60,'real do mês sem rateio no pedido');
 eq(dispatchPeriodPaid([],period),null,'sem gasto apurado não é zero');
 eq(dispatchPeriodPaid([{...cash,movement_date:'2027-01-01'}],period),null,'outro período não integra');
-console.log('b4Dispatch.test: 23 verificações OK');
+const active={accountActive:true,accountMode:'company_dropoff',operationalStatus:'preparing'};
+eq(resolveDispatchApplicability(active),{eligibility:'candidate',source:'account_default',mode:'company_dropoff'},'conta ativa e pedido aberto disparam previsão');
+eq(resolveDispatchApplicability({...active,destination:'retirada_fabrica'}).eligibility,'pickup','retirada explícita nunca herda a viagem');
+eq(resolveDispatchApplicability({...active,destination:'transportadora'}).eligibility,'verify','destino explícito ambíguo não é sobrescrito');
+eq(resolveDispatchApplicability({...active,destination:'academia_ponto_logistico'}).source,'order_destination','ponto explícito prevalece');
+eq(resolveDispatchApplicability({...active,orderMode:'carrier_pickup'}),{eligibility:'no_company_trip',source:'order_mode',mode:'carrier_pickup'},'exceção no pedido não implica retirada pelo cliente');
+eq(resolveDispatchApplicability({...active,orderMode:'unknown'}).eligibility,'unknown','exceção incerta bloqueia apenas inferência');
+eq(resolveDispatchApplicability({...active,accountMode:'carrier_pickup'}).eligibility,'no_company_trip','mudança de padrão sem deslocamento previsto');
+eq(resolveDispatchApplicability({...active,accountActive:false}).eligibility,'unknown','conta inativa não aplica padrão');
+eq(resolveDispatchApplicability({...active,accountMode:null}).eligibility,'unknown','conta nova sem configuração não presume');
+eq(resolveDispatchApplicability({...active,operationalStatus:'finalized'}).source,'unresolved','padrão atual não reescreve histórico');
+eq(resolveDispatchApplicability({...active,orderStatus:'cancelado'}).eligibility,'unknown','cancelamento não dispara');
+eq(resolveDispatchApplicability({...active,operationalStatus:'cancelled'}).eligibility,'unknown','cancelamento operacional não dispara');
+eq(resolveDispatchApplicability({...active,operationalStatus:'todo'}).eligibility,'candidate','pedido a fazer também recebe previsão');
+eq(run([{...entry,order_id:null}]).amount,null,'gatilho não cria rateio ou custo unitário');
+console.log('b4Dispatch.test: verificações de valores e modalidade OK');
