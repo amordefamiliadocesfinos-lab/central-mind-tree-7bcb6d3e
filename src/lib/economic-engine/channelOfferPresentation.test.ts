@@ -113,3 +113,21 @@ equal(partial.known,3,'known costs remain partial');
 equal(summarizeOfferB2([null,{amount:null,known:null}]).known,null,'unknown costs never appear as zero');
 equal(summarizeOfferB2([{amount:0,known:0}]).amount,0,'explicit proven zero survives');
 equal(summarizeOfferB2([]).amount,null,'empty scope is not zero');
+
+// Confirmed sale-unit bundles: one commercial offer, with explicit number of inner presentations.
+const gdMapping={id:'6b03462f-f0c3-486e-b278-55a47d77ce76',marketplace:'shopee',product_id:'glucodry',variant_id:null,physical_multiplier:3000,components:[]};
+const gdOrder=[{id:'gd',product_id:'glucodry',variant_id:null,quantity:3000,notes:note(3000,0,1,gdMapping.id),product:{name:'Glucodry',unit:'g'}}];
+const gdBase:CanonicalPresentation={id:'kg',product_id:'glucodry',variant_id:null,name:'kg',commercial_unit_label:'kg',conversion_factor:1000,is_active:true,composition_mode:'single',components:[]};
+const gdBundle:CanonicalPresentation={...gdBase,id:'d29c40bf-f93a-4d35-9788-1a24d1e73f54',name:'Kit 3 pacotes de 1 kg',commercial_unit_label:'kit',conversion_factor:3000};
+equal(resolveShopeeOfferPresentation(gdOrder,gdMapping,[gdBase]).status,'pending','no inference of packaging from 3000 grams alone');
+const gdMatched=resolveShopeeOfferPresentation(gdOrder,gdMapping,[gdBase,gdBundle]);
+assert(gdMatched.status==='matched','confirmed three-package presentation exact match');
+const gdScope=separationEconomicScope(gdMatched.items);
+assert(gdScope.ready&&gdScope.commercialQuantity===1&&gdScope.physicalQuantity===3000,'one offer equals 3 kg; no quantity rewriting');
+const alfMapping={...mapping,id:'726eb5c6-2e12-45fa-a9ec-a0fff1338882',physical_multiplier:54,components:mapping.components.map(c=>({...c,physical_multiplier:54}))};
+const alfOrder=original.map((i,j)=>({...i,quantity:54,notes:note(54,j,1,alfMapping.id)}));
+const alfBundle:CanonicalPresentation={...cp,id:'b46b3f52-1fac-4fad-b12a-b8b798d6ff98',name:'Alfajor 60g — Kit 6 apresentações de 18 (9 Branco + 9 Meio Amargo)',conversion_factor:108,components:cp.components.map(c=>({...c,quantity:54}))};
+const alfMatched=resolveShopeeOfferPresentation(alfOrder,alfMapping,[cp,alfBundle]);
+assert(alfMatched.status==='matched','confirmed six 18-unit presentations match one marketplace offer');
+const alfScope=separationEconomicScope(alfMatched.items,alfBundle);
+assert(alfScope.ready&&alfScope.commercialQuantity===1&&alfScope.physicalQuantity===108,'one offer, 54+54; B2 config stores six labels, not 108');
