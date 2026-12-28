@@ -1,0 +1,84 @@
+// Reference allocation only. No financial or inventory writer.
+export type DispatchPolicy={fixedPct:number;envelopeDepthCm:number|null;fallbackOrderLiters:number|null};
+export type Cubage={liters:number|null;source:'observed_packaging'|'matrix_estimate'|'envelope_estimate'|'policy_estimate'|'unknown'};
+export type PackageLine={productId:string;variantId:string|null;quantity:number};
+export type PackageDimension={productId:string;variantId:string|null;kind:'box'|'envelope';widthCm:unknown;heightCm:unknown;lengthCm:unknown};
+export type HybridOrder={id:string;reference:string;channel:string;account:string;date:string;routeId?:string|null;cubage:Cubage;eligibility:'eligible'|'excluded'|'uncertain'};
+export type HybridMovement={id:string;entryId:string;cents:number;routeId:string|null;directlyLinked:boolean};
+export const OPE_ENVELOPE_ID='b865c95d-9a36-4580-bbb4-2e483019acc8';
+const positive=(n:unknown)=>typeof n==='number'&&Number.isFinite(n)&&n>0;
+const numeric=(n:unknown)=>n===null||n===undefined||n===''?NaN:Number(n);
+const unknown=():Cubage=>({liters:null,source:'unknown'});
+export function validateDispatchPolicy(p:DispatchPolicy):boolean{
+ return Number.isInteger(p.fixedPct)&&p.fixedPct>=0&&p.fixedPct<=100&&
+  (p.envelopeDepthCm===null||positive(p.envelopeDepthCm)&&p.envelopeDepthCm<=100)&&
+  (p.fallbackOrderLiters===null||positive(p.fallbackOrderLiters)&&p.fallbackOrderLiters<=100000);
+}
+export function cubageFromPackages(lines:readonly PackageLine[],catalog:readonly PackageDimension[],policy:DispatchPolicy,source:'observed_packaging'|'matrix_estimate',volumeCount?:number|null):Cubage{
+ if(!lines.length)return unknown();
+ let liters=0,count=0,estimatedEnvelope=false;
+ for(const line of lines){
+   if(!Number.isSafeInteger(line.quantity)||line.quantity<1)return unknown();
+   const exact=catalog.filter(c=>c.productId===line.productId&&c.variantId===line.variantId);
+   if(exact.length!==1)return unknown();
+   const p=exact[0];let w=numeric(p.widthCm),h=numeric(p.heightCm),l=numeric(p.lengthCm);
+   // Only confirmed 20×30 envelope identity; depth is an editable estimate, not a measured dimension.
+   if(p.kind==='envelope'&&p.productId===OPE_ENVELOPE_ID&&p.variantId===null&&(!positive(w)||!positive(l)||!positive(h))){
+     if(!positive(policy.envelopeDepthCm))return unknown();
+     w=20;l=30;h=policy.envelopeDepthCm!;estimatedEnvelope=true;
+   }
+   if(!positive(w)||!positive(h)||!positive(l))return unknown();
+   liters+=line.quantity*w*h*l/1000;count+=line.quantity;
+ }
+ if(volumeCount!=null&&(!Number.isSafeInteger(volumeCount)||volumeCount!==count))return unknown();
+ return {liters:Math.round(liters*1000000)/1000000,source:estimatedEnvelope?'envelope_estimate':source};
+}
+export function withPolicyCubage(c:Cubage,p:DispatchPolicy):Cubage{
+ return positive(c.liters)?c:positive(p.fallbackOrderLiters)?{liters:p.fallbackOrderLiters,source:'policy_estimate'}:unknown();
+}
+function splitCents(total:number,weights:readonly {id:string;weight:number}[]):Map<string,number>{
+ const denominator=weights.reduce((s,w)=>s+w.weight,0);
+ if(!Number.isSafeInteger(total)||total<0||!positive(denominator)||weights.some(w=>!positive(w.weight)))return new Map();
+ const portions=weights.map(w=>{const raw=total*w.weight/denominator;const floor=Math.floor(raw);return {id:w.id,cents:floor,remainder:raw-floor};});
+ let residual=total-portions.reduce((s,w)=>s+w.cents,0);
+ portions.sort((a,b)=>b.remainder-a.remainder||a.id.localeCompare(b.id));
+ if(residual<0||residual>portions.length)throw Error('Distribuição monetária inconsistente');
+ for(let i=0;i<residual;i++)portions[i].cents++;
+ return new Map(portions.map(w=>[w.id,w.cents]));
+}
+export function allocateHybridPool(totalCents:number,orders:readonly HybridOrder[],policy:DispatchPolicy){
+ if(!validateDispatchPolicy(policy)||!Number.isSafeInteger(totalCents)||totalCents<0||new Set(orders.map(o=>o.id)).size!==orders.length)throw Error('Pool de rateio inválido.');
+ const eligible=orders.filter(o=>o.eligibility==='eligible');
+ const unresolved=orders.filter(o=>o.eligibility==='uncertain').length;
+ const weights=eligible.map(o=>({id:o.id,cubage:withPolicyCubage(o.cubage,policy)}));
+ const fixedCents=Math.round(totalCents*policy.fixedPct/100);
+ // The fixed part is a provisional management reference among known eligible
+ // orders. Uncertain eligibility/weight holds the variable part; no final claim.
+ const fixed=totalCents>0?splitCents(fixedCents,eligible.map(o=>({id:o.id,weight:1}))):new Map<string,number>();
+ const completeVolume=unresolved===0&&weights.length>0&&weights.every(w=>positive(w.cubage.liters));
+ const variable=totalCents>0&&completeVolume?splitCents(totalCents-fixedCents,weights.map(w=>({id:w.id,weight:w.cubage.liters!}))):new Map<string,number>();
+ const rows=eligible.map(o=>({id:o.id,reference:o.reference,channel:o.channel,account:o.account,cubage:weights.find(w=>w.id===o.id)!.cubage,
+   fixedCents:fixed.get(o.id)??null,variableCents:variable.get(o.id)??null,
+   amountCents:fixed.has(o.id)||variable.has(o.id)?(fixed.get(o.id)??0)+(variable.get(o.id)??0):null}));
+ const allocated=rows.reduce((s,r)=>s+(r.amountCents??0),0);
+ return {totalCents,allocatedCents:allocated,pendingCents:totalCents-allocated,rows,eligible:eligible.length,uncertain:unresolved,
+   measured:weights.filter(w=>w.cubage.source==='observed_packaging').length,
+   estimated:weights.filter(w=>w.cubage.liters!==null&&w.cubage.source!=='observed_packaging').length,
+   unknown:weights.filter(w=>w.cubage.liters===null).length};
+}
+export function buildHybridReport(movements:readonly HybridMovement[],monthlyOrders:readonly HybridOrder[],routeOrders:ReadonlyMap<string,readonly HybridOrder[]>,policy:DispatchPolicy){
+ if(new Set(movements.map(m=>m.id)).size!==movements.length||movements.some(m=>!Number.isSafeInteger(m.cents)||m.cents<=0))throw Error('Movimentos inválidos ou repetidos.');
+ const valid=movements.filter(m=>!m.directlyLinked);
+ const associated=movements.filter(m=>m.directlyLinked).reduce((s,m)=>s+m.cents,0);
+ const monthPool=valid.filter(m=>m.routeId===null);
+ const routeGroups=[...new Set(valid.flatMap(m=>m.routeId?[m.routeId]:[]))].map(routeId=>({
+   routeId,pool:allocateHybridPool(valid.filter(m=>m.routeId===routeId).reduce((s,m)=>s+m.cents,0),routeOrders.get(routeId)??[],policy),
+ }));
+ // Route costs and monthly unlinked expenses are disjoint financial sources.
+ // All eligible monthly orders, including those with routes, share only the
+ // genuinely shared residual expenses in the month.
+ const month=allocateHybridPool(monthPool.reduce((s,m)=>s+m.cents,0),monthlyOrders,policy);
+ const total=movements.reduce((s,m)=>s+m.cents,0);
+ const allocated=month.allocatedCents+routeGroups.reduce((s,r)=>s+r.pool.allocatedCents,0);
+ return {totalCents:total,explicitlyAssociatedCents:associated,allocatedCents:allocated,pendingCents:total-associated-allocated,month,routeGroups};
+}

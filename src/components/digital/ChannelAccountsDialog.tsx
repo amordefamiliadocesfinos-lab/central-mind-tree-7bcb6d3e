@@ -22,7 +22,7 @@ interface ChannelAccountsDialogProps {
  * Cadastro da conta e padrão de deslocamento futuro (B4), sem registrar despesas.
  */
 export function ChannelAccountsDialog({ platform, open, onOpenChange }: ChannelAccountsDialogProps) {
-  const { accounts, loading, saving, createAccount, updateAccountName, updateDispatchMode, toggleAccountActive } =
+  const { accounts, platformMode, updatePlatformDispatchMode, loading, saving, createAccount, updateAccountName, updateDispatchMode, toggleAccountActive } =
     useChannelAccounts(open ? platform?.id ?? null : null);
 
   const [newName, setNewName] = useState('');
@@ -66,6 +66,14 @@ export function ChannelAccountsDialog({ platform, open, onOpenChange }: ChannelA
           </span>
         </div>
 
+        <label className="block text-sm">
+          Padrão da plataforma (B4) — herdado por contas sem exceção
+          <select className="mt-1 block w-full rounded-md border bg-background p-2 text-sm" disabled={saving||loading} value={platformMode??''}
+            onChange={e=>{const v=e.target.value;if(v===''||isDispatchMode(v))void updatePlatformDispatchMode(v===''?null:v);}}>
+            <option value="">Não definido</option>
+            {DISPATCH_MODES.map(v=><option key={v} value={v}>{DISPATCH_MODE_LABELS[v]}</option>)}
+          </select>
+        </label>
         {/* Nova conta */}
         <div className="space-y-2">
           <Label htmlFor="new-account-name">Nova Conta/Loja</Label>
@@ -183,7 +191,7 @@ export function ChannelAccountsDialog({ platform, open, onOpenChange }: ChannelA
                         aria-label={'Deslocamento padrão — '+account.name} disabled={saving}
                         value={account.dispatch_default_mode ?? ''}
                         onChange={e => {const v=e.target.value; if(v===''||isDispatchMode(v)) void updateDispatchMode(account.id,v===''?null:v);}}>
-                        <option value="">Sem padrão</option>
+                        <option value="">Herdar padrão da plataforma</option>
                         {DISPATCH_MODES.map(v=><option key={v} value={v}>{DISPATCH_MODE_LABELS[v]}</option>)}
                       </select>
                       <span className="mt-1 block">Previsão para pedidos em aberto sem destino específico; não registra frete, viagem ou despesa.</span>

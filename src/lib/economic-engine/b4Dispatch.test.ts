@@ -38,7 +38,11 @@ eq(dispatchPeriodPaid([{...cash,movement_date:'2027-01-01'}],period),null,'outro
 const active={accountActive:true,accountMode:'company_dropoff',operationalStatus:'preparing'};
 eq(resolveDispatchApplicability(active),{eligibility:'candidate',source:'account_default',mode:'company_dropoff'},'conta ativa e pedido aberto disparam previsão');
 eq(resolveDispatchApplicability({...active,destination:'retirada_fabrica'}).eligibility,'pickup','retirada explícita nunca herda a viagem');
-eq(resolveDispatchApplicability({...active,destination:'transportadora'}).eligibility,'verify','destino explícito ambíguo não é sobrescrito');
+eq(resolveDispatchApplicability({...active,destination:'transportadora'}).eligibility,'candidate','regra de transportadora confirmada pelo proprietário');
+eq(resolveDispatchApplicability({...active,destination:'uber_entrega'}).eligibility,'no_company_trip','Uber solicitado pelo cliente não gera viagem própria');
+eq(resolveDispatchApplicability({...active,accountMode:null,platformMode:'company_dropoff',platformActive:true,destination:'marketplace_logistica'}).source,'platform_default','nova conta herda plataforma');
+eq(resolveDispatchApplicability({...active,accountMode:'carrier_pickup',platformMode:'company_dropoff',platformActive:true}).source,'account_default','exceção da conta prevalece');
+eq(resolveDispatchApplicability({...active,operationalStatus:'finalized',allowFinalizedEstimate:true}).source,'account_default','histórico somente para estimativa identificada');
 eq(resolveDispatchApplicability({...active,destination:'academia_ponto_logistico'}).source,'order_destination','ponto explícito prevalece');
 eq(resolveDispatchApplicability({...active,orderMode:'carrier_pickup'}),{eligibility:'no_company_trip',source:'order_mode',mode:'carrier_pickup'},'exceção no pedido não implica retirada pelo cliente');
 eq(resolveDispatchApplicability({...active,orderMode:'unknown'}).eligibility,'unknown','exceção incerta bloqueia apenas inferência');

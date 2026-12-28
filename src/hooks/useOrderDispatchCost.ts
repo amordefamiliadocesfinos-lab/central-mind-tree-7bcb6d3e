@@ -22,7 +22,7 @@ export async function readDispatchCategoryIds(signal?:AbortSignal) {
 
 // Shared by the order detail and management view; the month is a cash
 // reference, never an allocation to an order.
-async function readDispatchMovements(categoryIds:string[], period:{start:string;end:string}, signal?:AbortSignal) {
+export async function readDispatchMovements(categoryIds:string[], period:{start:string;end:string}, signal?:AbortSignal) {
   return readFinancialPages<DispatchMovement>((from,to)=>scopeBusinessQuery(db.from('financial_movements')
     .select(movementFields+',expense:financial_entries!financial_movements_entry_id_fkey!inner(id)',{count:'exact'}))
     .eq('expense.context_id', BUSINESS_FINANCIAL_CONTEXT_ID)

@@ -13,11 +13,12 @@ export function dispatchEligibility(destination: string|null|undefined) {
   return 'unknown';
 }
 
-export const DISPATCH_MODES = ['company_dropoff','carrier_pickup','unknown'] as const;
+export const DISPATCH_MODES = ['company_dropoff','carrier_pickup','customer_uber','unknown'] as const;
 export type DispatchMode = typeof DISPATCH_MODES[number];
 export const DISPATCH_MODE_LABELS: Record<DispatchMode,string> = {
   company_dropoff:'Empresa leva ao ponto de coleta',
   carrier_pickup:'Transportadora coleta na fábrica',
+  customer_uber:'Cliente solicita Uber / retirada por terceiro',
   unknown:'Modalidade a confirmar',
 };
 export function isDispatchMode(value: unknown): value is DispatchMode {
@@ -28,20 +29,29 @@ export function isDispatchMode(value: unknown): value is DispatchMode {
 // A modalidade específica é independente do frete e prevalece sobre o cadastro da conta.
 export function resolveDispatchApplicability(input:{
   destination?:string|null; orderMode?:unknown; accountMode?:unknown;
-  accountActive?:boolean; operationalStatus?:string|null; orderStatus?:string|null;
-}):{eligibility:ReturnType<typeof dispatchEligibility>|'no_company_trip';source:'order_mode'|'order_destination'|'account_default'|'unresolved';mode:DispatchMode|null} {
-  const {destination,orderMode,accountMode,accountActive,operationalStatus,orderStatus}=input;
+  accountActive?:boolean; platformMode?:unknown; platformActive?:boolean;
+  operationalStatus?:string|null; orderStatus?:string|null; allowFinalizedEstimate?:boolean;
+}):{eligibility:ReturnType<typeof dispatchEligibility>|'no_company_trip';source:'order_mode'|'order_destination'|'account_default'|'platform_default'|'unresolved';mode:DispatchMode|null} {
+  const {destination,orderMode,accountMode,accountActive,platformMode,platformActive,operationalStatus,orderStatus,allowFinalizedEstimate}=input;
   if (orderStatus==='cancelado'||operationalStatus==='cancelled')
     return {eligibility:'unknown',source:'unresolved',mode:null};
-  const fromMode=(mode:DispatchMode,source:'order_mode'|'account_default') => ({
-    eligibility:mode==='company_dropoff'?'candidate' as const:mode==='carrier_pickup'?'no_company_trip' as const:'unknown' as const,
+  const fromMode=(mode:DispatchMode,source:'order_mode'|'account_default'|'order_destination'|'platform_default') => ({
+    eligibility:mode==='company_dropoff'?'candidate' as const:(mode==='carrier_pickup'||mode==='customer_uber')?'no_company_trip' as const:'unknown' as const,
     source,mode,
   });
   if (destination==='retirada_fabrica') return {eligibility:'pickup',source:'order_destination',mode:null};
   if (isDispatchMode(orderMode)) return fromMode(orderMode,'order_mode');
-  if (destination) return {eligibility:dispatchEligibility(destination),source:'order_destination',mode:null};
-  if (accountActive===true && ['todo','preparing'].includes(operationalStatus??'') && isDispatchMode(accountMode))
-    return fromMode(accountMode,'account_default');
+  // Proprietário confirmou que transportadoras recebem no ponto e Uber solicitado
+  // pelo cliente retira na fábrica; eventual exceção é a modalidade específica.
+  if (destination==='transportadora') return fromMode('company_dropoff','order_destination');
+  if (destination==='uber_entrega') return fromMode('customer_uber','order_destination');
+  if (destination&&destination!=='marketplace_logistica') return {eligibility:dispatchEligibility(destination),source:'order_destination',mode:null};
+  const usable=['todo','preparing'].includes(operationalStatus??'')||(allowFinalizedEstimate===true&&operationalStatus==='finalized');
+  if ((accountActive===true||allowFinalizedEstimate===true) && usable) {
+    if(isDispatchMode(accountMode)) return fromMode(accountMode,'account_default');
+    if(platformActive===true&&isDispatchMode(platformMode)) return fromMode(platformMode,'platform_default');
+  }
+  if(destination) return {eligibility:dispatchEligibility(destination),source:'order_destination',mode:null};
   return {eligibility:'unknown',source:'unresolved',mode:null};
 }
 
