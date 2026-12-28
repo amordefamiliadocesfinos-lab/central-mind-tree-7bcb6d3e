@@ -5,7 +5,7 @@ import {Input} from '@/components/ui/input';
 import {formatCurrency} from '@/lib/utils';
 import {preparationEvidence,type PreparationObservation,type PreparationMaterial} from '@/lib/economic-engine/preparationEvidence';
 import type {Acquisition} from '@/lib/financial/industrialEvidence';
-import {preferredPresentationConfiguration} from '@/lib/economic-engine/presentationDefaults';
+import {preferredPresentationConfiguration,materialDraftFromConfiguration} from '@/lib/economic-engine/presentationDefaults';
 import type {separationEconomicScope} from '@/lib/economic-engine/separationScope';
 
 const db=supabase as any;
@@ -64,17 +64,8 @@ export function PreparationObservationPanel({orderId,canRecord,suggestionScope,s
     .select('configuration_id,component_product_id,component_variant_id,quantity,incidence')
     .in('configuration_id',ids).order('sort_order');
    if(!alive||b.error)return;
-   const lines:Line[]=[];
-   let valid=true;
-   for(const x of b.data??[]){
-    const block=x.configuration_id===b2?'B2' as const:'B3' as const;
-    const multiplier=x.incidence==='I-A'?suggestedQuantity:x.incidence==='I-P'?1:null;
-    const qty=Number(x.quantity);
-    if(multiplier===null||!Number.isFinite(qty)||qty<=0){valid=false;break;}
-    lines.push({key:x.component_variant_id??x.component_product_id,block,quantity:String(qty*multiplier)});
-   }
-   // Unknown incidence or incomplete catalogue never becomes a prefilled fact.
-   if(!valid||!lines.length)return;
+   const lines=materialDraftFromConfiguration(b.data??[],{b2,b3},suggestedQuantity);
+   if(!lines?.length)return;
    const selected=configs.filter((v:any)=>ids.includes(v.id));
    setSuggestion({lines,codes:selected.map((v:any)=>String(v.code)),partial:selected.some((v:any)=>String(v.notes??'').includes('[B3-PARCIAL]'))});
   }catch{/* A failed consultative read must not prevent manual observation. */}
