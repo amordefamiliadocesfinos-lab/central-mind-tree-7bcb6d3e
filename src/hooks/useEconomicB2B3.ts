@@ -12,7 +12,7 @@ import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 import { catalogCostCandidates } from '@/lib/economic-engine/costReference';
-import { preferredPresentationConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode } from '@/lib/economic-engine/presentationDefaults';
+import { preferredPresentationConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode,hasConvertedTapeLine } from '@/lib/economic-engine/presentationDefaults';
 
 const db = supabase as any;
 
@@ -274,7 +274,7 @@ export function useEconomicB2B3(
       const occurrences = configurationOccurrencesForScope(block,commercialQuantityQ,volumeCount,presentationOnly||kitVariantKey!==null);
       const components = [
         ...buildConfiguredBlockComponents({ configuration, lines, occurrences }),
-        ...pendingMatrixB3Costs(configuration,lines.some(l=>l.componentProductId==='f58c1c71-bcd6-4105-b642-59bd989783e8'&&l.componentVariantId===null&&l.unit==='un'&&l.incidence==='I-P'&&l.quantity>0)),
+        ...pendingMatrixB3Costs(configuration,hasConvertedTapeLine(lines)),
       ];
       const composition = composeEconomicResult({ components });
       return { configuration, components, composition };
