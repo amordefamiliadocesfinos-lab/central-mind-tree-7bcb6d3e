@@ -43,7 +43,7 @@ function Scenario({scope,order,presentationOnly=false,onB2Summary}: {scope:Ready
   if(data.error) return <p role="alert" className="text-sm text-destructive">{data.error}</p>;
   return <div className="space-y-3 text-sm">
     {isKit && <p className="text-xs text-muted-foreground">Cada kit conta uma vez. As variantes detalham a composição, mas não multiplicam as apresentações.</p>}
-    <p>Apresentações registradas: {scope.commercialQuantity} · Total físico: {scope.physicalQuantity} {scope.physicalUnit}</p>
+    <p>Apresentações verificadas: {scope.commercialQuantity} · Total físico: {scope.physicalQuantity} {scope.physicalUnit}</p>
     <p className="text-xs text-muted-foreground">Referências correntes, não custo histórico do pedido {order.internal_order_number??order.order_number??''}.</p>
     <label className="block">B2 — Apresentação comercial
       <select className="mt-1 w-full rounded border bg-background p-2" value={selectedB2} onChange={e=>setB2(e.target.value)}>
@@ -67,8 +67,8 @@ function Scenario({scope,order,presentationOnly=false,onB2Summary}: {scope:Ready
     {([['B2',data.b2],['B3',data.b3]] as const).filter(([block])=>!presentationOnly||block==='B2').map(([block,result])=>{
       const summary=result?.composition.blocks[block];
       return <section key={block} className="rounded border p-2">
-        <strong>{block}: {result?.configuration.notes?.includes('[B3-PARCIAL]') ? 'Parcial — faltam fita e tinta' : (summary?.amount!=null ? formatCurrency(summary.amount) : 'Pendente')}</strong>
-        {result?.configuration.notes?.includes('[B3-PARCIAL]') && <p className="text-xs text-muted-foreground">Subtotal identificado: {formatCurrency(summary?.knownNetAmount??0)}. Fita em metros e tinta estimada não foram convertidas em consumo nem incluídas no custo. {result.configuration.notes}</p>}
+        <strong>{block}: {result?.configuration.notes?.includes('[B3-PARCIAL]') ? 'Parcial — referências ou materiais pendentes' : (summary?.amount!=null ? formatCurrency(summary.amount) : 'Pendente')}</strong>
+        {result?.configuration.notes?.includes('[B3-PARCIAL]') && <p className="text-xs text-muted-foreground">Subtotal identificado: {summary?.countedComponentIds.length?formatCurrency(summary.knownNetAmount):'Pendente'}. Materiais e referências ainda não apurados permanecem pendentes. {result.configuration.notes}</p>}
         {summary && summary.amount===null && summary.countedComponentIds.length>0 && <p>Subtotal conhecido: {formatCurrency(summary.knownNetAmount)} (incompleto)</p>}
         {result?.components.map(c=><p className="text-xs text-muted-foreground" key={c.id}>{c.itemName} · {c.incidence} · {c.amount===null?'Pendente':formatCurrency(c.amount)} · {c.notes}</p>)}
         {!result && <p className="text-xs text-muted-foreground">{block==='B2' && isKit && data.b2Configurations.length===0
@@ -195,17 +195,19 @@ function MultiOfferPreview({order,offers}:{order:Order;offers:EconomicOfferGroup
 export function SeparationEconomicPreview({order,separation}:{order:Order;separation:OrderSeparation|undefined}) {
   const items=order.items??[];
   const groups=createSeparationDisplayEntries(items);
-  const [verifiedScope,setVerifiedScope]=useState<Ready|null>(null);
+  const [verification,setVerification]=useState<{orderId:string;scope:Ready|null}|null>(null);
+  const verifiedScope=verification?.orderId===order.id?verification.scope:null;
+  const onScopeReady=useCallback((scope:Ready|null)=>setVerification({orderId:order.id,scope}),[order.id]);
   const partition=partitionEconomicOffers(items,order.channel);
   const offers=partition&&partition.length>1?partition:null;
   return <div className="space-y-3">
     <p className="text-sm">Separação registrada: {separation?.separation_status??'Sem registro'}{separation?.finalized_at?' · '+new Date(separation.finalized_at).toLocaleString('pt-BR'):''}</p>
     <p className="text-xs text-muted-foreground">Finalização operacional não comprova embalagem, volumes ou horas efetivamente usados. Custo realizado permanece pendente.</p>
-    {!offers&&groups.map(g=><div key={g.key} className="border-b pb-1 text-sm"><strong>{g.productName}</strong> · {g.commercialSummary??'Apresentação não confirmada'}{g.composition?' · '+g.composition:''}</div>)}
+    {!offers&&groups.map(g=><div key={g.key} className="border-b pb-1 text-sm"><strong>{g.productName}</strong> · {g.commercialSummary??(verifiedScope&&groups.length===1? `Apresentação reconhecida na consulta: ${verifiedScope.commercialQuantity} · ${verifiedScope.physicalQuantity.toLocaleString('pt-BR')} ${verifiedScope.physicalUnit}`:'Apresentação não confirmada')}{g.composition?' · '+g.composition:''}</div>)}
     <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'}
       suggestionScope={offers?null:verifiedScope} suggestionDelivery={{channel:order.channel,destination:order.operational_destination}}/>
     <OrderLogisticsEconomicPreview key={'b4:'+order.id} order={order}/>
     <OrderChannelEconomicPreview key={'b5:'+order.id} order={order}/>
-    {offers?<MultiOfferPreview key={JSON.stringify([order.id,offers])} order={order} offers={offers}/>:<EconomicScopePreview key={'b2-b3:'+order.id} order={order} items={items} onScopeReady={setVerifiedScope} />}
+    {offers?<MultiOfferPreview key={JSON.stringify([order.id,offers])} order={order} offers={offers}/>:<EconomicScopePreview key={'b2-b3:'+order.id} order={order} items={items} onScopeReady={onScopeReady} />}
   </div>;
 }
