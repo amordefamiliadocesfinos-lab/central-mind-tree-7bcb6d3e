@@ -57,10 +57,14 @@ export function escrowMarginSignal(orderId:string,records:Record<string,EscrowFo
 // Distance to the target in cents, only for comparable B1 references.
 // A screening amount, not a loss, price change, or fully realized margin.
 export function escrowMarginGapCents(signal:EscrowMarginSignal,b1Complete:boolean):number|null{
- if(!b1Complete||signal.netCents===null||signal.netCents<=0||!Number.isSafeInteger(signal.netCents)||signal.balanceCents===null||!Number.isSafeInteger(signal.balanceCents))return null;
+ if(!b1Complete)return null;
+ return marginTargetDistanceCents(signal.netCents,signal.balanceCents);
+}
+export function marginTargetDistanceCents(netCents:number|null,balanceCents:number|null):number|null{
+ if(netCents===null||netCents<=0||!Number.isSafeInteger(netCents)||balanceCents===null||!Number.isSafeInteger(balanceCents))return null;
  // Split quotient and remainder to avoid an unsafe scaled integer.
- const target=Math.floor(signal.netCents/100)*MANAGEMENT_TARGET_PCT+Math.ceil((signal.netCents%100)*MANAGEMENT_TARGET_PCT/100);
- const result=Math.max(0,target-signal.balanceCents);
+ const target=Math.floor(netCents/100)*MANAGEMENT_TARGET_PCT+Math.ceil((netCents%100)*MANAGEMENT_TARGET_PCT/100);
+ const result=Math.max(0,target-balanceCents);
  return Number.isSafeInteger(result)?result:null;
 }
 
