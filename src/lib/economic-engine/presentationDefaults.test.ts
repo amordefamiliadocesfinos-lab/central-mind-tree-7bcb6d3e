@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preferredPresentationConfiguration as choose,materialDraftFromConfiguration,pendingMatrixB3Costs,matrixShippingFamily} from './presentationDefaults.ts';
+import {preferredPresentationConfiguration as choose,materialDraftFromConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode,matrixChoiceFromRow,confirmedTapeRollLength,tapeQuantityForDisplay,tapeQuantityFromDisplay,FRAGILE_TAPE_PRODUCT_ID} from './presentationDefaults.ts';
 
 const cp='cp-A02';
 const b2={id:'label',code:'B2-MATRIZ-V11-A02',block:'B2' as const,commercialPresentationId:cp,isZeroConfirmed:false};
@@ -137,4 +137,47 @@ test('both Separation consumers use the exact commercial presentation before fil
  const observation=readFileSync(new URL('../../components/operations/PreparationObservationPanel.tsx',import.meta.url),'utf8');
  assert.ok(hook.includes('matrixShippingFamily({productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation},commercialPresentationId)'));
  assert.ok(observation.includes('matrixShippingFamily({productId:suggestedProductId,physicalPerPresentation:suggestedFactor},suggestedPresentationId)'));
+});
+
+test('family labels use one reusable physical identity without overwriting specific configurations',()=>{
+ const gel={productId:'6e757550-a9b6-4644-8164-8c802760e373',physicalPerPresentation:2};
+ const id='908ee0d8-c603-4e71-afb2-133994e89e7a';
+ const label=matrixChoiceFromRow({id:'universal',code:'B2-MATRIZ-V11-ROTULO-PORTOGEL',block:'B2',commercial_presentation_id:null,is_zero_confirmed:false});
+ assert.equal(matrixProductLabelCode(gel,id),label.code);
+ assert.equal(choose([label],'B2',id,2,shopee,gel),'universal');
+ assert.equal(choose([label],'B2',id,1,{channel:'direto',destination:'retirada_fabrica'},gel),'universal');
+ assert.equal(choose([label],'B2','unknown',1,shopee,gel),null);
+ assert.equal(choose([label],'B2',id,1,shopee,{...gel,physicalPerPresentation:1}),null);
+ assert.equal(choose([label],'B2',id,1,shopee),null);
+ assert.equal(choose([label,{...label,id:'duplicate'}],'B2',id,1,shopee,gel),null);
+ const specific={id:'specific',code:'B2-MATRIZ-V11-SPECIFIC',block:'B2' as const,commercialPresentationId:id,isZeroConfirmed:false};
+ assert.equal(choose([label,specific],'B2',id,1,shopee,gel),'specific');
+ assert.equal(choose([label,{...specific,isZeroConfirmed:true}],'B2',id,1,shopee,gel),null);
+ assert.equal(matrixProductLabelCode({productId:'92088a70-8cc0-40ef-a39d-564603df6866',physicalPerPresentation:3000},'d29c40bf-f93a-4d35-9788-1a24d1e73f54'),null,'kit 3×1 needs separate quantity evidence');
+ assert.equal(matrixProductLabelCode({productId:'f56418bc-9e5b-4291-971d-df2d70e1cba9',physicalPerPresentation:3000},'verified-du-porto'),'B2-MATRIZ-V11-ROTULO-DUPORTO');
+});
+test('confirmed tape length displays metres and persists roll fractions without inventing cost',()=>{
+ const length=confirmedTapeRollLength(FRAGILE_TAPE_PRODUCT_ID,'un',{comprimento_rolo_m:300});
+ assert.equal(length,300);
+ assert.equal(confirmedTapeRollLength('other','un',{comprimento_rolo_m:300}),null);
+ assert.equal(confirmedTapeRollLength(FRAGILE_TAPE_PRODUCT_ID,'m',{comprimento_rolo_m:300}),null);
+ assert.equal(confirmedTapeRollLength(FRAGILE_TAPE_PRODUCT_ID,'un',{}),null);
+ assert.equal(tapeQuantityFromDisplay('1.5',length),'0.005');
+ assert.equal(tapeQuantityFromDisplay('2',length),'0.006666666667');
+ assert.equal(tapeQuantityForDisplay('0.006666666667',length),'2');
+ assert.equal(tapeQuantityFromDisplay('',length),'');
+ assert.equal(tapeQuantityForDisplay('0.005',length),'1.5');
+ const cfg={id:'p',block:'B3',notes:'[B3-PARCIAL] [B3-FITA-CONVERTIDA]'} as const;
+ assert.equal(pendingMatrixB3Costs(cfg,true).length,1);
+ assert.equal(pendingMatrixB3Costs(cfg,false).length,2,'missing physical line must not silently clear tape');
+ assert.ok(pendingMatrixB3Costs(cfg,true).every(x=>x.amount===null));
+});
+test('draft and consultative hook share the label resolver and normalized row keys',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const hook=readFileSync(new URL('../../hooks/useEconomicB2B3.ts',import.meta.url),'utf8');
+ const observation=readFileSync(new URL('../../components/operations/PreparationObservationPanel.tsx',import.meta.url),'utf8');
+ assert.ok(hook.includes('matrixProductLabelCode(proof,commercialPresentationId)'));
+ assert.ok(observation.includes('const normalized=configs.map(matrixChoiceFromRow)'));
+ assert.ok(observation.includes("preferredPresentationConfiguration(normalized,'B2'"));
+ assert.ok(observation.includes('tapeQuantityFromDisplay(e.target.value,tapeLength(l.key))'));
 });
