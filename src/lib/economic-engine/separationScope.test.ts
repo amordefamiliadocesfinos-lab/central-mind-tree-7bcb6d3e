@@ -51,3 +51,30 @@ test('reject mixed groups, variant substitution, duplicate lines, and inconsiste
  assert.equal(separationEconomicScope([mixed[0],mixed[1],{...item,id:'3'}],kit).ready,false);
  assert.equal(separationEconomicScope([mixed[0]],kit).ready,false);
 });
+
+const massKit: EconomicKitPresentation = {
+ id:'powder-mix',product_id:'powder',variant_id:null,is_active:true,composition_mode:'composite',
+ commercial_unit_label:'kit',conversion_factor:2000,
+ components:[{product_id:'powder',variant_id:'strawberry',quantity:1000},{product_id:'powder',variant_id:'lime',quantity:1000}],
+};
+const massLines=massKit.components.map((component,index)=>({
+ ...item,id:String(index+1),product_id:'powder',variant_id:component.variant_id,
+ commercial_group_id:'powder-group',commercial_presentation_id:massKit.id,
+ commercial_unit_label:'kit',commercial_quantity:1,commercial_conversion_factor:1000,
+ quantity:1000,physical_unit_label:'g',
+}));
+test('one mixed 2 kg offer counts one presentation and 2000 g, not 2000 presentations',()=>{
+ assert.deepEqual(separationEconomicScope(massLines,massKit),{
+  ready:true,kind:'kit',productId:'powder',variantId:null,presentationId:massKit.id,
+  commercialQuantity:1,physicalQuantity:2000,physicalUnit:'g',componentVariantIds:['lime','strawberry'],
+ });
+ const multiple=separationEconomicScope(massLines.map(i=>({...i,commercial_quantity:3,quantity:3000})),massKit);
+ assert.equal(multiple.ready,true);
+ if(multiple.ready){assert.equal(multiple.commercialQuantity,3);assert.equal(multiple.physicalQuantity,6000);assert.equal(multiple.physicalUnit,'g');}
+});
+test('mass kits never mix grams with units or infer kilograms and must match every component',()=>{
+ for(const patch of [{physical_unit_label:'un'},{physical_unit_label:'kg'},{physical_unit_label:null},{quantity:999},{commercial_conversion_factor:999},{variant_id:'strawberry'}])
+  assert.equal(separationEconomicScope([massLines[0],{...massLines[1],...patch}],massKit).ready,false);
+ assert.equal(separationEconomicScope(massLines.map(i=>({...i,physical_unit_label:'kg'})),massKit).ready,false);
+ assert.equal(separationEconomicScope(massLines,{...massKit,conversion_factor:1999}).ready,false);
+});

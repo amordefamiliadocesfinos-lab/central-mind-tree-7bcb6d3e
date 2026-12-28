@@ -50,3 +50,22 @@ equal(resolveShopeeOfferPresentation(original,mapping,[{...cp,components:[{produ
 const two=[unit[0],{...unit[0],id:'second',notes:note(1000,0,1,'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')}];
 equal(singleShopeeOfferKey(two),null,'pedido com várias ofertas não é um kit');
 console.log('channelOfferPresentation.test: OK');
+
+// Same real-world presentation pattern as 2 kg mixed powder, in two 1000 g variants.
+const massOrigin=[{...unit[0],id:'m0',variant_id:'strawberry',notes:note(1000,0),variant:{variant_name:'Morango',unit:'g'}},
+ {...unit[0],id:'m1',variant_id:'lime',notes:note(1000,1),variant:{variant_name:'Limão',unit:'g'}}];
+const massMapping={...m1,variant_id:'strawberry',components:[
+ {product_id:'p',variant_id:'strawberry',physical_multiplier:1000,position:0},
+ {product_id:'p',variant_id:'lime',physical_multiplier:1000,position:1},
+]};
+const massPresentation:CanonicalPresentation={...p1,variant_id:null,name:'2KG|MORANGO+LIMÃO',commercial_unit_label:'configuração',conversion_factor:2000,composition_mode:'composite',components:[
+ {product_id:'p',variant_id:'strawberry',quantity:1000}, {product_id:'p',variant_id:'lime',quantity:1000},
+]};
+const massResult=resolveShopeeOfferPresentation(massOrigin,massMapping,[massPresentation]);
+assert(massResult.status==='matched','mapping de duas variantes em g reconhecido');
+const massScope=separationEconomicScope(massResult.items,massPresentation);
+assert(massScope.ready&&massScope.kind==='kit','kit de massa entra na prévia existente');
+equal(massScope.commercialQuantity,1,'uma apresentação, não dois sabores');
+equal(massScope.physicalQuantity,2000,'massa total em gramas');
+equal(massScope.physicalUnit,'g','unidade original');
+equal(massOrigin[0].commercial_presentation_id,undefined,'nenhuma alteração no pedido');
