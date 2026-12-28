@@ -12,7 +12,7 @@ import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 import { catalogCostCandidates } from '@/lib/economic-engine/costReference';
-import { preferredPresentationConfiguration,pendingMatrixB3Costs,matrixShippingFamily } from '@/lib/economic-engine/presentationDefaults';
+import { preferredPresentationConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode } from '@/lib/economic-engine/presentationDefaults';
 
 const db = supabase as any;
 
@@ -118,12 +118,15 @@ export function useEconomicB2B3(
         return;
       }
 
+      const proof={productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation};
       const shippingFamily=matrixShippingFamily({productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation},commercialPresentationId);
+      const labelFamily=matrixProductLabelCode(proof,commercialPresentationId);
       const rows = ((configurationResult.data ?? []) as ConfigurationRow[]).filter((row) => {
         if (!matchesEconomicConfigurationScope(
           { block: row.block, code:row.code, variantId: row.variant_id, commercialPresentationId: row.commercial_presentation_id },
           { variantId, commercialPresentationId, isCompositeKit: kitVariantKey !== null },
         )) return false;
+        if(row.code.startsWith('B2-MATRIZ-V11-ROTULO-'))return row.code===labelFamily;
         // The B3 fulfillment profile belongs to the order: choose exactly the
         // family verified from commercial scope, not every flavor/size profile.
         return !row.code.startsWith('B3-MATRIZ-V11-') ||
@@ -271,7 +274,7 @@ export function useEconomicB2B3(
       const occurrences = configurationOccurrencesForScope(block,commercialQuantityQ,volumeCount,presentationOnly||kitVariantKey!==null);
       const components = [
         ...buildConfiguredBlockComponents({ configuration, lines, occurrences }),
-        ...pendingMatrixB3Costs(configuration),
+        ...pendingMatrixB3Costs(configuration,lines.some(l=>l.componentProductId==='f58c1c71-bcd6-4105-b642-59bd989783e8'&&l.componentVariantId===null&&l.unit==='un'&&l.incidence==='I-P'&&l.quantity>0)),
       ];
       const composition = composeEconomicResult({ components });
       return { configuration, components, composition };
