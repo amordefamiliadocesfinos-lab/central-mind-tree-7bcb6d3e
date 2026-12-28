@@ -1,0 +1,40 @@
+name: OPE dispatch mode default
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0121_ope_dispatch_channel_default.sql'
+      - 'tests/operations/ope-dispatch-default-*.sql'
+      - '.github/workflows/ope-dispatch-default.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ope_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify account configuration, atomicity and repeat
+        run: |
+          set -euo pipefail
+          PSQL=(psql -X -h 127.0.0.1 -U postgres -d ope_fixture -v ON_ERROR_STOP=1)
+          MIG=drizzle/migrations/0121_ope_dispatch_channel_default.sql
+          "${PSQL[@]}" -f tests/operations/ope-dispatch-default-fixture.sql
+          "${PSQL[@]}" -c "UPDATE channel_accounts SET is_active=false WHERE name='SHOPEE VIVIANE'"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'Unconfirmed account accepted'; exit 1; fi
+          "${PSQL[@]}" -c "UPDATE channel_accounts SET is_active=true WHERE name='SHOPEE VIVIANE'"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f tests/operations/ope-dispatch-default-verify.sql
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -c "DO \$\$ BEGIN IF (SELECT count(*) FROM channel_accounts WHERE name='SHOPEE VIVIANE' AND dispatch_default_mode IS NULL)<>1 OR (SELECT count(*) FROM channel_accounts WHERE name='SHOPEE PRISCILA' AND dispatch_default_mode='carrier_pickup')<>1 THEN RAISE EXCEPTION 'Repeat replaced manager settings'; END IF; END \$\$;"

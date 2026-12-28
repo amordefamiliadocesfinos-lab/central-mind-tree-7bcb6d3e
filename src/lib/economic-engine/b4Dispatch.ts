@@ -13,6 +13,38 @@ export function dispatchEligibility(destination: string|null|undefined) {
   return 'unknown';
 }
 
+export const DISPATCH_MODES = ['company_dropoff','carrier_pickup','unknown'] as const;
+export type DispatchMode = typeof DISPATCH_MODES[number];
+export const DISPATCH_MODE_LABELS: Record<DispatchMode,string> = {
+  company_dropoff:'Empresa leva ao ponto de coleta',
+  carrier_pickup:'Transportadora coleta na fábrica',
+  unknown:'Modalidade a confirmar',
+};
+export function isDispatchMode(value: unknown): value is DispatchMode {
+  return typeof value==='string' && DISPATCH_MODES.includes(value as DispatchMode);
+}
+
+// A rota padrão é previsão para pedidos abertos, jamais prova de viagem ou de custo.
+// A modalidade específica é independente do frete e prevalece sobre o cadastro da conta.
+export function resolveDispatchApplicability(input:{
+  destination?:string|null; orderMode?:unknown; accountMode?:unknown;
+  accountActive?:boolean; operationalStatus?:string|null; orderStatus?:string|null;
+}):{eligibility:ReturnType<typeof dispatchEligibility>|'no_company_trip';source:'order_mode'|'order_destination'|'account_default'|'unresolved';mode:DispatchMode|null} {
+  const {destination,orderMode,accountMode,accountActive,operationalStatus,orderStatus}=input;
+  if (orderStatus==='cancelado'||operationalStatus==='cancelled')
+    return {eligibility:'unknown',source:'unresolved',mode:null};
+  const fromMode=(mode:DispatchMode,source:'order_mode'|'account_default') => ({
+    eligibility:mode==='company_dropoff'?'candidate' as const:mode==='carrier_pickup'?'no_company_trip' as const:'unknown' as const,
+    source,mode,
+  });
+  if (destination==='retirada_fabrica') return {eligibility:'pickup',source:'order_destination',mode:null};
+  if (isDispatchMode(orderMode)) return fromMode(orderMode,'order_mode');
+  if (destination) return {eligibility:dispatchEligibility(destination),source:'order_destination',mode:null};
+  if (accountActive===true && ['todo','preparing'].includes(operationalStatus??'') && isDispatchMode(accountMode))
+    return fromMode(accountMode,'account_default');
+  return {eligibility:'unknown',source:'unresolved',mode:null};
+}
+
 export function financialMonth(date: string|null|undefined): {start:string;end:string}|null {
   if (!date || !/^\d{4}-(0[1-9]|1[0-2])-\d\d(?:$|T)/.test(date)) return null;
   const year = Number(date.slice(0,4)), month = Number(date.slice(5,7));
