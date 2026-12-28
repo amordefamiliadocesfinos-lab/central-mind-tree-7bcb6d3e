@@ -5,7 +5,7 @@ import {Input} from '@/components/ui/input';
 import {formatCurrency} from '@/lib/utils';
 import {preparationEvidence,type PreparationObservation,type PreparationMaterial} from '@/lib/economic-engine/preparationEvidence';
 import type {Acquisition} from '@/lib/financial/industrialEvidence';
-import {preferredPresentationConfiguration,materialDraftFromConfiguration} from '@/lib/economic-engine/presentationDefaults';
+import {preferredPresentationConfiguration,materialDraftFromConfiguration,matrixShippingFamily} from '@/lib/economic-engine/presentationDefaults';
 import type {separationEconomicScope} from '@/lib/economic-engine/separationScope';
 
 const db=supabase as any;
@@ -47,17 +47,23 @@ export function PreparationObservationPanel({orderId,canRecord,suggestionScope,s
  const suggestedProductId=suggestionScope?.productId??null;
  const suggestedVariantId=suggestionScope?.variantId??null;
  const suggestedQuantity=suggestionScope?.commercialQuantity??0;
+ const suggestedFactor=suggestionScope&&suggestedQuantity>0?suggestionScope.physicalQuantity/suggestedQuantity:null;
  useEffect(()=>{let alive=true;setSuggestion(null);
   if(!suggestedProductId||!suggestedPresentationId||!suggestionDelivery)return()=>{alive=false;};
   void (async()=>{try{
    const a=await db.from('economic_cost_configurations')
     .select('id,code,name,block,commercial_presentation_id,variant_id,is_zero_confirmed,notes')
-    .eq('product_id',suggestedProductId).eq('commercial_presentation_id',suggestedPresentationId)
+    .eq('product_id',suggestedProductId)
     .eq('is_active',true).in('block',['B2','B3']);
    if(!alive||a.error)return;
-   const configs=(a.data??[]).filter((v:any)=>v.variant_id===suggestedVariantId);
-   const b2=preferredPresentationConfiguration(configs,'B2',suggestedPresentationId,suggestedQuantity,suggestionDelivery);
-   const b3=preferredPresentationConfiguration(configs,'B3',suggestedPresentationId,suggestedQuantity,suggestionDelivery);
+   const family=matrixShippingFamily({productId:suggestedProductId,physicalPerPresentation:suggestedFactor});
+   const configs=(a.data??[]).filter((v:any)=>v.block==='B2'
+     ? (v.commercial_presentation_id===suggestedPresentationId && v.variant_id===suggestedVariantId)
+     : (v.commercial_presentation_id===null && v.variant_id===null && !!family
+        && v.code==='B3-MATRIZ-V11-'+family));
+   const verified={productId:suggestedProductId,physicalPerPresentation:suggestedFactor};
+   const b2=preferredPresentationConfiguration(configs,'B2',suggestedPresentationId,suggestedQuantity,suggestionDelivery,verified);
+   const b3=preferredPresentationConfiguration(configs,'B3',suggestedPresentationId,suggestedQuantity,suggestionDelivery,verified);
    const ids=[b2,b3].filter((id):id is string=>!!id);
    if(!ids.length)return;
    const b=await db.from('economic_cost_configuration_components')
@@ -71,7 +77,7 @@ export function PreparationObservationPanel({orderId,canRecord,suggestionScope,s
   }catch{/* A failed consultative read must not prevent manual observation. */}
   })();
   return()=>{alive=false;};
- },[orderId,suggestedPresentationId,suggestedProductId,suggestedVariantId,suggestedQuantity,suggestionDelivery?.channel,suggestionDelivery?.destination]);
+ },[orderId,suggestedPresentationId,suggestedProductId,suggestedVariantId,suggestedQuantity,suggestedFactor,suggestionDelivery?.channel,suggestionDelivery?.destination]);
  function start(){setLines(latest?.materials.map(m=>({key:m.variant_id??m.product_id,block:m.block,quantity:String(m.quantity)}))??suggestion?.lines??[]);setVolumes(latest?.volume_count==null?'':String(latest.volume_count));setSeconds(latest?.preparation_seconds==null?'':String(latest.preparation_seconds));setAt(latest?new Date(new Date(latest.observed_at).getTime()-new Date(latest.observed_at).getTimezoneOffset()*60000).toISOString().slice(0,19):localNow());setNotes('');pending.current=null;setEditing(true);}
  function edit(i:number,patch:Partial<Line>){setLines(rows=>rows.map((r,j)=>i===j?{...r,...patch}:r));}
  async function save(){if(saving||!canRecord)return;setError('');

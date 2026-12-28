@@ -32,19 +32,21 @@ export type EconomicConfigurationLine = {
 };
 
 /**
- * Resolve uma configuração existente no escopo comercial sem criar perfis paralelos.
- * B2 depende de apresentação exata. B3 aceita a apresentação exata e,
- * apenas para itens não compostos, mantém a opção genérica preexistente.
- * A correspondência não seleciona nem aplica a configuração automaticamente.
+ * B2 é filha da apresentação canônica. B3 é sempre fulfillment por PEDIDO:
+ * o trigger produtivo proíbe commercial_presentation_id em B3.
+ * Perfis do piloto V1.1 compartilham produto, sem variant_id e sem CP FK;
+ * a seleção da família exata acontece separadamente por escopo físico comprovado.
+ * B3 genérica legada permanece restrita à variante e fora de kits compostos.
  */
 export function matchesEconomicConfigurationScope(
-  config: Pick<EconomicConfiguration, 'block' | 'variantId' | 'commercialPresentationId'>,
+  config: Pick<EconomicConfiguration, 'block' | 'variantId' | 'commercialPresentationId'> & {code?:string},
   scope: { variantId: string | null; commercialPresentationId: string | null; isCompositeKit: boolean },
 ): boolean {
-  if (config.variantId !== scope.variantId) return false;
-  if (config.block === 'B2') return config.commercialPresentationId === scope.commercialPresentationId;
-  if (config.commercialPresentationId !== null) return config.commercialPresentationId === scope.commercialPresentationId;
-  return !scope.isCompositeKit;
+  if (config.block === 'B2') return config.variantId === scope.variantId
+    && config.commercialPresentationId === scope.commercialPresentationId;
+  if (config.commercialPresentationId !== null) return false;
+  if (config.code?.startsWith('B3-MATRIZ-V11-')) return config.variantId === null;
+  return config.variantId === scope.variantId && !scope.isCompositeKit;
 }
 
 export type BuildConfiguredBlockInput = {

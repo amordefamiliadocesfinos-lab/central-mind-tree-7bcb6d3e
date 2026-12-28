@@ -3,6 +3,25 @@ import type { EconomicComponent } from './domain';
 
 type Delivery = {channel:string|null|undefined;destination:string|null|undefined};
 type Choice = Pick<EconomicConfiguration,'id'|'code'|'block'|'commercialPresentationId'|'isZeroConfirmed'>;
+export type VerifiedPresentationPhysics={
+  productId:string|null|undefined;
+  physicalPerPresentation:number|null|undefined;
+};
+
+/** Deriva somente a família do piloto a partir de escopo comercial já comprovado.
+ * A apresentação continua sendo a autoridade B2; este código identifica o perfil
+ * de expedição B3 pertencente ao PEDIDO, não uma FK para a apresentação. */
+export function matrixShippingFamily(evidence?:VerifiedPresentationPhysics):'A01'|'A02'|'T02'|'G11'|null {
+  const f=evidence?.physicalPerPresentation;
+  if(typeof f!=='number'||!Number.isFinite(f)||f<=0)return null;
+  if(evidence?.productId==='62cf9f63-be04-4261-ad11-569028dd1125') {
+    if(f===6)return 'A01';
+    if(f===18)return 'A02';
+  }
+  if(evidence?.productId==='183c7829-8537-439c-9a90-1a762766c089' && f===30)return 'T02';
+  if(evidence?.productId==='92088a70-8cc0-40ef-a39d-564603df6866' && f===1000)return 'G11';
+  return null;
+}
 
 /**
  * Sugere apenas a regra V1.1 já cadastrada na autoridade econômica existente.
@@ -15,6 +34,7 @@ export function preferredPresentationConfiguration(
   presentationId: string|null,
   commercialQuantity: number,
   delivery: Delivery,
+  verified?: VerifiedPresentationPhysics,
 ): string|null {
   if (!presentationId || !Number.isSafeInteger(commercialQuantity) || commercialQuantity < 1) return null;
   if (block === 'B3') {
@@ -29,9 +49,13 @@ export function preferredPresentationConfiguration(
       (delivery.destination == null && ['shopee','mercado_livre'].includes(delivery.channel ?? ''));
     if (!shipped) return null;
   }
-  const prefix = block+'-MATRIZ-V11-';
-  const candidates=choices.filter(c=>c.block===block && c.commercialPresentationId===presentationId
-    && c.isZeroConfirmed!==true && c.code.startsWith(prefix));
+  const family=block==='B3'?matrixShippingFamily(verified):null;
+  if(block==='B3'&&!family)return null;
+  const candidates=choices.filter(c=>c.block===block && c.isZeroConfirmed!==true && (
+    block==='B2'
+      ? c.commercialPresentationId===presentationId && c.code.startsWith('B2-MATRIZ-V11-')
+      : c.commercialPresentationId===null && c.code==='B3-MATRIZ-V11-'+family
+  ));
   return candidates.length===1 ? candidates[0].id : null;
 }
 

@@ -11,7 +11,7 @@ import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 import { catalogCostCandidates } from '@/lib/economic-engine/costReference';
-import { preferredPresentationConfiguration,pendingMatrixB3Costs } from '@/lib/economic-engine/presentationDefaults';
+import { preferredPresentationConfiguration,pendingMatrixB3Costs,matrixShippingFamily } from '@/lib/economic-engine/presentationDefaults';
 
 const db = supabase as any;
 
@@ -68,7 +68,7 @@ export function useEconomicB2B3(
   volumeCount: number | null = null,
   estimate?: {input:PreparationEstimateInput;physicalQty:number},
   kitComponentVariantIds?: readonly string[],
-  autoSuggestion?: { channel: string|null|undefined; destination: string|null|undefined },
+  autoSuggestion?: { channel: string|null|undefined; destination: string|null|undefined; physicalPerPresentation:number|null },
 ) {
   const kitVariantKey = kitComponentVariantIds?.join(',') ?? null;
   const identityKey = JSON.stringify([productId, variantId, commercialPresentationId, kitVariantKey]);
@@ -116,12 +116,17 @@ export function useEconomicB2B3(
         return;
       }
 
-      const rows = ((configurationResult.data ?? []) as ConfigurationRow[]).filter((row) =>
-        matchesEconomicConfigurationScope(
-          { block: row.block, variantId: row.variant_id, commercialPresentationId: row.commercial_presentation_id },
+      const shippingFamily=matrixShippingFamily({productId,physicalPerPresentation:autoSuggestion?.physicalPerPresentation});
+      const rows = ((configurationResult.data ?? []) as ConfigurationRow[]).filter((row) => {
+        if (!matchesEconomicConfigurationScope(
+          { block: row.block, code:row.code, variantId: row.variant_id, commercialPresentationId: row.commercial_presentation_id },
           { variantId, commercialPresentationId, isCompositeKit: kitVariantKey !== null },
-        ),
-      );
+        )) return false;
+        // The B3 fulfillment profile belongs to the order: choose exactly the
+        // family verified from commercial scope, not every flavor/size profile.
+        return !row.code.startsWith('B3-MATRIZ-V11-') ||
+          (!!shippingFamily && row.code==='B3-MATRIZ-V11-'+shippingFamily);
+      });
 
       const configurationIds = rows.map((row) => row.id);
       let componentRows: ConfigurationComponentRow[] = [];
@@ -192,7 +197,7 @@ export function useEconomicB2B3(
 
     void load();
     return () => { cancelled = true; };
-  }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey]);
+  }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey, autoSuggestion?.physicalPerPresentation]);
 
   const resolved = useMemo(() => {
     if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], preparationResources: [] as PreparationResource[], b2: null, b3: null, recommendedB2: null as string|null, recommendedB3: null as string|null, selectedB2: null as string|null, selectedB3: null as string|null };
@@ -200,9 +205,9 @@ export function useEconomicB2B3(
     const b3Configurations = configurations.filter((row) => row.block === 'B3').map(toConfiguration);
     if(productId && estimate) b3Configurations.push(preparationEstimateConfiguration(productId,variantId));
     const recommendedB2 = autoSuggestion
-      ? preferredPresentationConfiguration(b2Configurations,'B2',commercialPresentationId,commercialQuantityQ,autoSuggestion) : null;
+      ? preferredPresentationConfiguration(b2Configurations,'B2',commercialPresentationId,commercialQuantityQ,autoSuggestion,{productId,physicalPerPresentation:autoSuggestion.physicalPerPresentation}) : null;
     const recommendedB3 = autoSuggestion
-      ? preferredPresentationConfiguration(b3Configurations,'B3',commercialPresentationId,commercialQuantityQ,autoSuggestion) : null;
+      ? preferredPresentationConfiguration(b3Configurations,'B3',commercialPresentationId,commercialQuantityQ,autoSuggestion,{productId,physicalPerPresentation:autoSuggestion.physicalPerPresentation}) : null;
     const selectedB2 = b2ConfigurationId === null && autoSuggestion ? recommendedB2 : b2ConfigurationId;
     const selectedB3 = b3ConfigurationId === null && autoSuggestion ? recommendedB3 : b3ConfigurationId;
 
@@ -288,7 +293,7 @@ export function useEconomicB2B3(
     b3ConfigurationId,
     commercialQuantityQ,
     volumeCount, loadedKey, identityKey, estimate, productId, variantId, kitVariantKey,
-    autoSuggestion?.channel,autoSuggestion?.destination,
+    autoSuggestion?.channel,autoSuggestion?.destination,autoSuggestion?.physicalPerPresentation,
   ]);
 
   return { loading: loading || (!!productId && loadedKey !== identityKey && !error), error, ...resolved };
