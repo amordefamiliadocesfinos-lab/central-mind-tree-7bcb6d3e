@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import {
   buildConfiguredBlockComponents,
+  configurationOccurrencesForScope,
   matchesEconomicConfigurationScope,
   type EconomicConfiguration,
   type EconomicConfigurationLine,
@@ -69,9 +70,10 @@ export function useEconomicB2B3(
   estimate?: {input:PreparationEstimateInput;physicalQty:number},
   kitComponentVariantIds?: readonly string[],
   autoSuggestion?: { channel: string|null|undefined; destination: string|null|undefined; physicalPerPresentation:number|null },
+  presentationOnly = false,
 ) {
   const kitVariantKey = kitComponentVariantIds?.join(',') ?? null;
-  const identityKey = JSON.stringify([productId, variantId, commercialPresentationId, kitVariantKey]);
+  const identityKey = JSON.stringify([productId, variantId, commercialPresentationId, kitVariantKey, presentationOnly]);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +107,7 @@ export function useEconomicB2B3(
         .select('*')
         .eq('product_id', productId)
         .eq('is_active', true)
-        .in('block', ['B2', 'B3'])
+        .in('block', presentationOnly ? ['B2'] : ['B2', 'B3'])
         .order('block')
         .order('name');
 
@@ -152,7 +154,7 @@ export function useEconomicB2B3(
       }
 
       // Read canonical catalogue and the actual BOM before offering additional resources.
-      const [shipping,bom] = await Promise.all([
+      const [shipping,bom] = presentationOnly ? [{data:[],error:null},{data:[],error:null}] : await Promise.all([
         db.from('products').select('id,name,unit,cost,variation_mode,variants:product_variants(id,product_id,variant_name,unit,cost_override,is_active)').in('id',SHIPPING_RESOURCE_PRODUCTS).eq('is_active',true).eq('category','Embalagens').is('deleted_at',null),
         db.from('product_components').select('component_id,variant_id,product_variant_id').eq('product_id',productId),
       ]);
@@ -197,16 +199,16 @@ export function useEconomicB2B3(
 
     void load();
     return () => { cancelled = true; };
-  }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey, autoSuggestion?.physicalPerPresentation]);
+  }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey, autoSuggestion?.physicalPerPresentation, presentationOnly]);
 
   const resolved = useMemo(() => {
     if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], preparationResources: [] as PreparationResource[], b2: null, b3: null, recommendedB2: null as string|null, recommendedB3: null as string|null, selectedB2: null as string|null, selectedB3: null as string|null };
     const b2Configurations = configurations.filter((row) => row.block === 'B2').map(toConfiguration);
     const b3Configurations = configurations.filter((row) => row.block === 'B3').map(toConfiguration);
-    if(productId && estimate) b3Configurations.push(preparationEstimateConfiguration(productId,variantId));
+    if(!presentationOnly && productId && estimate) b3Configurations.push(preparationEstimateConfiguration(productId,variantId));
     const recommendedB2 = autoSuggestion
       ? preferredPresentationConfiguration(b2Configurations,'B2',commercialPresentationId,commercialQuantityQ,autoSuggestion,{productId,physicalPerPresentation:autoSuggestion.physicalPerPresentation}) : null;
-    const recommendedB3 = autoSuggestion
+    const recommendedB3 = !presentationOnly && autoSuggestion
       ? preferredPresentationConfiguration(b3Configurations,'B3',commercialPresentationId,commercialQuantityQ,autoSuggestion,{productId,physicalPerPresentation:autoSuggestion.physicalPerPresentation}) : null;
     const selectedB2 = b2ConfigurationId === null && autoSuggestion ? recommendedB2 : b2ConfigurationId;
     const selectedB3 = b3ConfigurationId === null && autoSuggestion ? recommendedB3 : b3ConfigurationId;
@@ -266,8 +268,7 @@ export function useEconomicB2B3(
 
       const configuration = toConfiguration(row);
       // One simulated order; volumes are not inferred from item quantity.
-      const kitB2 = kitVariantKey !== null && block === 'B2';
-      const occurrences = { presentations: commercialQuantityQ, orders: kitB2 ? null : 1, volumes: kitB2 ? null : volumeCount };
+      const occurrences = configurationOccurrencesForScope(block,commercialQuantityQ,volumeCount,presentationOnly||kitVariantKey!==null);
       const components = [
         ...buildConfiguredBlockComponents({ configuration, lines, occurrences }),
         ...pendingMatrixB3Costs(configuration),
@@ -282,7 +283,7 @@ export function useEconomicB2B3(
       preparationResources,
       recommendedB2,recommendedB3,selectedB2,selectedB3,
       b2: resolve(selectedB2, 'B2'),
-      b3: resolve(selectedB3, 'B3'),
+      b3: presentationOnly ? null : resolve(selectedB3, 'B3'),
     };
   }, [
     configurations,
@@ -293,7 +294,7 @@ export function useEconomicB2B3(
     b3ConfigurationId,
     commercialQuantityQ,
     volumeCount, loadedKey, identityKey, estimate, productId, variantId, kitVariantKey,
-    autoSuggestion?.channel,autoSuggestion?.destination,autoSuggestion?.physicalPerPresentation,
+    autoSuggestion?.channel,autoSuggestion?.destination,autoSuggestion?.physicalPerPresentation,presentationOnly,
   ]);
 
   return { loading: loading || (!!productId && loadedKey !== identityKey && !error), error, ...resolved };
