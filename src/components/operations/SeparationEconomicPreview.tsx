@@ -16,13 +16,22 @@ import { PREPARATION_ESTIMATE_ID, EMPTY_PREPARATION_ESTIMATE } from '@/lib/econo
 
 type Ready = Extract<ReturnType<typeof separationEconomicScope>,{ready:true}>;
 function Scenario({scope,order}: {scope:Ready;order:Order}) {
-  const [b2,setB2]=useState('');
-  const [b3,setB3]=useState('');
+  const [b2,setB2]=useState<string|null>(null);
+  const [b3,setB3]=useState<string|null>(null);
   const [volume,setVolume]=useState('');
   const [estimate,setEstimate]=useState({...EMPTY_PREPARATION_ESTIMATE});
   const volumes=volume.trim() && Number.isSafeInteger(Number(volume)) && Number(volume)>0 ? Number(volume) : null;
   const isKit = scope.kind === 'kit';
-  const data=useEconomicB2B3(scope.productId,scope.variantId,scope.presentationId,null,b2||null,b3||null,scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},isKit ? scope.componentVariantIds : undefined);
+  const data=useEconomicB2B3(
+    scope.productId,scope.variantId,scope.presentationId,null,b2,b3,
+    scope.commercialQuantity,volumes,{input:estimate,physicalQty:scope.physicalQuantity},
+    isKit ? scope.componentVariantIds : undefined,
+    {channel:order.channel,destination:order.operational_destination},
+  );
+  const selectedB2=data.selectedB2??'';
+  const selectedB3=data.selectedB3??'';
+  const recommendedB2=data.recommendedB2;
+  const recommendedB3=data.recommendedB3;
   if(data.loading) return <p className="text-xs text-muted-foreground">Consultando configurações existentes…</p>;
   if(data.error) return <p role="alert" className="text-sm text-destructive">{data.error}</p>;
   return <div className="space-y-3 text-sm">
@@ -30,18 +39,20 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
     <p>Apresentações registradas: {scope.commercialQuantity} · Total físico: {scope.physicalQuantity} {scope.physicalUnit}</p>
     <p className="text-xs text-muted-foreground">Referências correntes, não custo histórico do pedido {order.internal_order_number??order.order_number??''}.</p>
     <label className="block">B2 — Apresentação comercial
-      <select className="mt-1 w-full rounded border bg-background p-2" value={b2} onChange={e=>setB2(e.target.value)}>
+      <select className="mt-1 w-full rounded border bg-background p-2" value={selectedB2} onChange={e=>setB2(e.target.value)}>
         <option value="">Não confirmada</option>
         {data.b2Configurations.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
     </label>
     <label className="block">B3 — Preparação / expedição
-      <select className="mt-1 w-full rounded border bg-background p-2" value={b3} onChange={e=>setB3(e.target.value)}>
+      <select className="mt-1 w-full rounded border bg-background p-2" value={selectedB3} onChange={e=>setB3(e.target.value)}>
         <option value="">Não confirmada</option>
         {data.b3Configurations.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
     </label>
-    {b3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} resources={data.preparationResources} allowHistoricalPreset={!isKit} />}
+    {(selectedB2===recommendedB2 && recommendedB2 || selectedB3===recommendedB3 && recommendedB3) && <p className="text-xs text-muted-foreground">Sugestão automática da matriz validada V1.1. Você pode alterar qualquer seleção; não registra consumo, estoque nem custo histórico.</p>}
+    {(b2!==null||b3!==null) && <button type="button" className="text-xs underline" onClick={()=>{setB2(null);setB3(null);}}>Voltar às sugestões canônicas</button>}
+    {selectedB3===PREPARATION_ESTIMATE_ID && <PreparationEstimateInputs value={estimate} onChange={setEstimate} productId={scope.productId} physicalQty={scope.physicalQuantity} resources={data.preparationResources} allowHistoricalPreset={!isKit} />}
     {!isKit && <label className="block">Volumes simulados (opcional)
       <Input type="number" min={1} step={1} value={volume} onChange={e=>setVolume(e.target.value)} placeholder="Não informado" />
     </label>}
@@ -49,7 +60,8 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
     {([['B2',data.b2],['B3',data.b3]] as const).map(([block,result])=>{
       const summary=result?.composition.blocks[block];
       return <section key={block} className="rounded border p-2">
-        <strong>{block}: {summary?.amount!=null ? formatCurrency(summary.amount) : 'Pendente'}</strong>
+        <strong>{block}: {result?.configuration.notes?.includes('[B3-PARCIAL]') ? 'Parcial — faltam fita e tinta' : (summary?.amount!=null ? formatCurrency(summary.amount) : 'Pendente')}</strong>
+        {result?.configuration.notes?.includes('[B3-PARCIAL]') && <p className="text-xs text-muted-foreground">Subtotal identificado: {formatCurrency(summary?.knownNetAmount??0)}. Fita em metros e tinta estimada não foram convertidas em consumo nem incluídas no custo. {result.configuration.notes}</p>}
         {summary && summary.amount===null && <p>Subtotal conhecido: {formatCurrency(summary.knownNetAmount)} (incompleto)</p>}
         {result?.components.map(c=><p className="text-xs text-muted-foreground" key={c.id}>{c.itemName} · {c.incidence} · {c.amount===null?'Pendente':formatCurrency(c.amount)} · {c.notes}</p>)}
         {!result && <p className="text-xs text-muted-foreground">{block==='B2' && isKit && data.b2Configurations.length===0
