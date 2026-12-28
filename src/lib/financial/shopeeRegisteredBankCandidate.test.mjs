@@ -12,3 +12,9 @@ assert.equal(run([m],{status:'candidate_requires_uniqueness_review',movementId:'
 assert.equal(run([m],canonical,{...p,withdrawalStatus:'created'}).status,'unverified_candidate');
 assert.equal(run([],{status:'candidate_requires_uniqueness_review',movementId:'canonical',eligibleForBankWrite:false}).movementId,'canonical');
 console.log('PASS: existing paid registered credit, no hash requirement for review, exact shop/account/date, external ID uniqueness and ambiguity; no write.');
+
+// FK names verified in pg_constraint of the official Core; no guessed/truncated names.
+import {readFileSync} from 'node:fs';
+const loader=readFileSync(new URL('./readShopeeOrderEconomicReferences.ts',import.meta.url),'utf8');
+assert.match(loader,/products!economic_cost_configuration_component_component_product_id_fkey\(/);
+assert.match(loader,/product_variants!economic_cost_configuration_component_component_variant_id_fkey\(/);
