@@ -3,7 +3,7 @@ import {supabase} from '@/integrations/supabase/client';
 import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {financialMonth} from '@/lib/economic-engine/b4Dispatch';
-import {allocateMonthlyStructure,classifyStructuralLoss,directRevenue,moneyCents,structuralExpensePool,validateStructuralPolicy,B8_SALARY_CATEGORY,type MonthlyExpense,type StructuralCategory,type StructuralPolicy,type SalaryLink,type RevenueOrder} from '@/lib/economic-engine/b8Monthly';
+import {allocateMonthlyStructure,classifyStructuralLoss,directRevenue,moneyCents,structuralExpensePool,salaryCostReference,includeSalaryInStructure,validateStructuralPolicy,B8_SALARY_CATEGORY,type MonthlyExpense,type StructuralCategory,type StructuralPolicy,type SalaryLink,type SalaryCostReference,type SalaryTerm,type RevenueOrder} from '@/lib/economic-engine/b8Monthly';
 import {orderChannelEvidence,type ChannelEvidenceOrder,type ChannelSettlement} from '@/lib/financial/orderChannelEvidence';
 const db=supabase as any;
 type Rule={id:string;rule_version:string;parameters:unknown};
@@ -58,7 +58,13 @@ export async function readStructuralMonthly(month:string,signal?:AbortSignal){
  const mlKeys=new Map<string,number>();
  const mlKey=(o:Order)=>{const d=(o.marketplace_metadata as any)?.fin_op_marketplace_v1;const id=d?.sale_report_order_id;return o.channel_account_id&&id!=null&&String(id).trim()?o.channel_account_id+'|'+String(id):null;};
  for(const o of mlOrders){const k=mlKey(o);if(k)mlKeys.set(k,(mlKeys.get(k)??0)+1);}
- const pool=structuralExpensePool(expenses,categories,rule.parameters,new Set([...orderLinks,...attributions,...routeLinks].map(l=>l.financial_entry_id)),salaryLinks,period);
+ const [salaryResult,termsResult]=await Promise.all([
+  db.rpc('ope_b8_salary_cost_reference',{p_month:period.start}).abortSignal(signal),
+  db.rpc('list_financial_salary_terms').abortSignal(signal),
+ ]);
+ if(salaryResult.error||termsResult.error||!Array.isArray(salaryResult.data)||!Array.isArray(termsResult.data))throw Error('Fonte salarial indisponível.');
+ const salary=salaryCostReference(salaryResult.data as SalaryCostReference[],termsResult.data as SalaryTerm[],period);
+ const pool=includeSalaryInStructure(structuralExpensePool(expenses,categories,rule.parameters,new Set([...orderLinks,...attributions,...routeLinks].map(l=>l.financial_entry_id)),salaryLinks,period),salary);
  const rows:RevenueOrder[]=finalized.map(o=>{
   let revenueCents:number|null=null,source='Base comercial sem comprovação';
   if(lossById.get(o.id)==='pending')source='Avaria com evidência financeira conflitante';

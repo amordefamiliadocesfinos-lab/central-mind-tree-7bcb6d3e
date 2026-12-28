@@ -23,3 +23,28 @@ DO $$ BEGIN
  IF (SELECT count(*) FROM public.economic_rule_versions WHERE engine_key='ope-structural-allocation')<>2 THEN RAISE EXCEPTION 'version not idempotent'; END IF;
  IF (SELECT count(*) FROM public.economic_rule_versions WHERE engine_key='ope-structural-allocation' AND status='active' AND effective_from<=date_trunc('month',now() AT TIME ZONE 'America/Sao_Paulo')::date AND (effective_to IS NULL OR effective_to>=date_trunc('month',now() AT TIME ZONE 'America/Sao_Paulo')::date))<>1 THEN RAISE EXCEPTION 'policy overlap'; END IF;
 END $$;
+
+DO $$ BEGIN
+ IF has_function_privilege('anon','public.ope_b8_salary_cost_reference(date)','EXECUTE') THEN RAISE EXCEPTION 'salary anon grant'; END IF;
+ IF has_table_privilege('authenticated','public.production_salary_assessments','SELECT') THEN RAISE EXCEPTION 'salary details exposed'; END IF;
+END $$;
+SET ROLE authenticated;
+SELECT set_config('test.uid','22222222-2222-4222-8222-222222222222',false);
+DO $$ BEGIN
+ BEGIN PERFORM * FROM public.ope_b8_salary_cost_reference('2026-12-01');RAISE EXCEPTION 'unexpected'; EXCEPTION WHEN OTHERS THEN IF SQLERRM='unexpected' THEN RAISE; END IF; END;
+END $$;
+SELECT set_config('test.uid','11111111-1111-1111-1111-111111111111',false);
+DO $$ BEGIN
+ IF (SELECT count(*) FROM public.ope_b8_salary_cost_reference('2026-12-01'))<>2 THEN RAISE EXCEPTION 'salary row count'; END IF;
+ IF (SELECT sum(gross::numeric) FROM public.ope_b8_salary_cost_reference('2026-12-01'))<>3000 THEN RAISE EXCEPTION 'salary repeated'; END IF;
+ IF (SELECT sum(process_reference::numeric) FROM public.ope_b8_salary_cost_reference('2026-12-01'))<>420 THEN RAISE EXCEPTION 'wrong process reference'; END IF;
+ IF EXISTS(SELECT 1 FROM public.ope_b8_salary_cost_reference('2026-12-01') WHERE conflict) THEN RAISE EXCEPTION 'valid salary marked conflicting'; END IF;
+ IF EXISTS(SELECT 1 FROM public.ope_b8_salary_cost_reference('2026-11-01')) THEN RAISE EXCEPTION 'wrong competence'; END IF;
+END $$;
+RESET ROLE;
+UPDATE public.financial_entries SET lifecycle_status='cancelled' WHERE id='ffffffff-ffff-4fff-8fff-ffffffffffff';
+SET ROLE authenticated;
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.ope_b8_salary_cost_reference('2026-12-01') WHERE conflict) THEN RAISE EXCEPTION 'cancelled salary accepted'; END IF;
+END $$;
+RESET ROLE;

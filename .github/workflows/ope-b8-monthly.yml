@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'drizzle/migrations/0123_ope_structural_monthly_allocation.sql'
+      - 'drizzle/migrations/0124_ope_b8_salary_cost_reference.sql'
       - 'src/lib/economic-engine/b8Monthly*'
       - 'src/hooks/useStructuralMonthly.ts'
       - 'src/components/financial/StructuralMonthlyPanel.tsx'
@@ -39,4 +40,6 @@ jobs:
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b8_monthly_fixture.sql
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0123_ope_structural_monthly_allocation.sql
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0123_ope_structural_monthly_allocation.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0124_ope_b8_salary_cost_reference.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0124_ope_b8_salary_cost_reference.sql
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b8_monthly_assertions.sql

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {allocateMonthlyStructure,structuralExpensePool,classifyStructuralLoss,directRevenue,moneyCents,validateStructuralPolicy,B8_SALARY_CATEGORY,type MonthlyExpense,type RevenueOrder} from './b8Monthly.ts';
+import {allocateMonthlyStructure,structuralExpensePool,classifyStructuralLoss,directRevenue,moneyCents,validateStructuralPolicy,B8_SALARY_CATEGORY,salaryCostReference,includeSalaryInStructure,type SalaryCostReference,type MonthlyExpense,type RevenueOrder} from './b8Monthly.ts';
 const software='68202a84-20cd-403f-b1b8-b6ab872d5259',utility='d88f74e0-c672-499b-a943-02717d826c76';
 const categories=[{id:software,name:'SOFTWARE',is_active:true},{id:utility,name:'Utilidades',is_active:true},{id:B8_SALARY_CATEGORY,name:'Salários',is_active:true}];
 const policy={categoryIds:[software,utility],driver:'commercial_revenue' as const};
@@ -51,4 +51,18 @@ test('explicit avaria without collection is not commercial revenue; conflict sta
  assert.equal(classifyStructuralLoss('pendente',[r,{...r,lifecycle_status:'active'}],false),'pending');
  assert.equal(classifyStructuralLoss('pendente',[{...r,value_paid:10}],false),'pending');
  assert.equal(classifyStructuralLoss('pendente',[],false),'normal');
+});
+
+test('salary closure is not industrial attribution; fixed residual uses confirmed gross once',()=>{
+ const fixed=(id:string,reference:number,extra:Partial<SalaryCostReference>={}):SalaryCostReference=>({closing_id:'h1',competence_start:'2026-12-01',contact_id:id,name:id,mode:'fixed',gross:'1500',settled_source:'1500',process_reference:String(reference),source_count:reference?2:0,conflict:false,...extra});
+ const terms=[{contact_id:'a',contact_name:'A',revision:2,mode:'fixed',monthly_amount:'3000',effective_from:'2026-12-01'},{contact_id:'b',contact_name:'B',revision:1,mode:'fixed',monthly_amount:'3000',effective_from:'2026-12-01'}];
+ const results=salaryCostReference([fixed('a',0),fixed('b',420),fixed('c',288.54,{mode:'production',gross:'288.54',settled_source:'288.54'})],terms,period);
+ assert.equal(results.confirmedFixed,300000);assert.equal(results.operational,42000);assert.equal(results.structure,258000);assert.equal(results.production,28854);assert.equal(results.forecastTotal,600000);
+ const expensePool=structuralExpensePool([expense('s',software,'483.30'),expense('salary',B8_SALARY_CATEGORY,'1500')],categories,policy,new Set(),[{id:'l',financial_entry_id:'salary',salary_attributed_value:1500}],period);
+ assert.equal(includeSalaryInStructure(expensePool,results).total,306330);
+ const over=salaryCostReference([fixed('a',1700)],terms,period);assert.equal(over.structure,0);assert.equal(over.operational,150000);assert.equal(over.excess,20000);
+ const conflict=salaryCostReference([fixed('a',0,{settled_source:'1499'})],terms,period);assert.equal(conflict.pending,1);assert.equal(includeSalaryInStructure(expensePool,conflict).total,null);
+ assert.throws(()=>salaryCostReference([fixed('a',0),fixed('a',0)],terms,period));
+ const revised=salaryCostReference([], [...terms,{...terms[0],revision:3,effective_from:'2026-12-16',monthly_amount:3500}],period);assert.equal(revised.forecastTotal,null);
+ assert.equal(salaryCostReference([],terms,period).forecastTotal,600000);
 });
