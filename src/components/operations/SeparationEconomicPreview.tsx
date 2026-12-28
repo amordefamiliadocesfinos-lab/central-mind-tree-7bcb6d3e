@@ -72,7 +72,7 @@ function Scenario({scope,order}: {scope:Ready;order:Order}) {
     <p className="text-xs text-muted-foreground">Simulação local; não registra embalagem utilizada, não cria previsão congelada e não movimenta estoque.</p>
   </div>;
 }
-function EconomicScopePreview({order}:{order:Order}) {
+function EconomicScopePreview({order,onScopeReady}:{order:Order;onScopeReady:(scope:Ready|null)=>void}) {
   const items = order.items ?? [];
   const offerKey = order.channel === 'shopee' && items.every(item=>!item.commercial_presentation_id)
     ? singleShopeeOfferKey(items) : null;
@@ -133,9 +133,16 @@ function EconomicScopePreview({order}:{order:Order}) {
     })();
     return () => { active = false; };
   },[kitId,retry]);
-  if (kitId && lookup?.id !== kitId) return <p role="status" className="text-sm text-muted-foreground">Conferindo a composição do kit…</p>;
-  if (kitId && lookup?.failed) return <p role="alert" className="text-sm text-destructive">Não foi possível conferir a composição do kit. <button type="button" className="underline" onClick={() => { setLookup(null); setRetry(n=>n+1); }}>Tentar novamente</button></p>;
-  const scope = separationEconomicScope(scopedItems,kitId ? lookup?.kit : null);
+  const kitAwaiting=Boolean(kitId && lookup?.id !== kitId);
+  const kitFailed=Boolean(kitId && lookup?.failed);
+  const scope=kitAwaiting||kitFailed?null:separationEconomicScope(scopedItems,kitId ? lookup?.kit : null);
+  const scopeSnapshot=JSON.stringify(scope);
+  useEffect(()=>{
+    onScopeReady(scope?.ready===true?scope:null);
+  // The stable snapshot avoids republishing an equivalent presentation every render.
+  },[onScopeReady,scopeSnapshot]);
+  if (kitAwaiting) return <p role="status" className="text-sm text-muted-foreground">Conferindo a composição do kit…</p>;
+  if (kitFailed) return <p role="alert" className="text-sm text-destructive">Não foi possível conferir a composição do kit. <button type="button" className="underline" onClick={() => { setLookup(null); setRetry(n=>n+1); }}>Tentar novamente</button></p>;
   return <div className="space-y-1">
     {evidence?.status==='matched'&&<p className="text-xs text-muted-foreground">
       Apresentação reconhecida por mapping Shopee e catálogo: {evidence.presentation.name}.
@@ -150,13 +157,15 @@ function EconomicScopePreview({order}:{order:Order}) {
 export function SeparationEconomicPreview({order,separation}:{order:Order;separation:OrderSeparation|undefined}) {
   const items=order.items??[];
   const groups=createSeparationDisplayEntries(items);
+  const [verifiedScope,setVerifiedScope]=useState<Ready|null>(null);
   return <div className="space-y-3">
     <p className="text-sm">Separação registrada: {separation?.separation_status??'Sem registro'}{separation?.finalized_at?' · '+new Date(separation.finalized_at).toLocaleString('pt-BR'):''}</p>
     <p className="text-xs text-muted-foreground">Finalização operacional não comprova embalagem, volumes ou horas efetivamente usados. Custo realizado permanece pendente.</p>
     {groups.map(g=><div key={g.key} className="border-b pb-1 text-sm"><strong>{g.productName}</strong> · {g.commercialSummary??'Apresentação não confirmada'}{g.composition?' · '+g.composition:''}</div>)}
-    <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'} />
+    <PreparationObservationPanel key={order.id} orderId={order.id} canRecord={separation?.separation_status==='preparing'||separation?.separation_status==='finalized'}
+      suggestionScope={verifiedScope} suggestionDelivery={{channel:order.channel,destination:order.operational_destination}}/>
     <OrderLogisticsEconomicPreview key={'b4:'+order.id} order={order}/>
     <OrderChannelEconomicPreview key={'b5:'+order.id} order={order}/>
-    <EconomicScopePreview key={'b2-b3:'+order.id} order={order} />
+    <EconomicScopePreview key={'b2-b3:'+order.id} order={order} onScopeReady={setVerifiedScope} />
   </div>;
 }
