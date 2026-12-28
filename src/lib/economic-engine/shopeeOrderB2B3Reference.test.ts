@@ -15,3 +15,11 @@ r=orderB2B3Reference(order,[row('i'),row('j',1,'unknown')],sources);assert.equal
 r=orderB2B3Reference(order,[row('i')],{...sources,b1Materials:new Set(['pack:base'])});assert.equal(r.b2.known,null);
 r=orderB2B3Reference(order,[row('i')],{...sources,observations:[{id:'obs',order_id:'o',revision:1,observed_at:'2026-12-28T12:00:00Z',materials:[],volume_count:1,preparation_seconds:5,notes:'observed'}]});assert.equal(r.b3.known,null);
 console.log('PASS: B2 by presentation, B3 per order, incomplete costs and no duplications.');
+
+const purchasedProduct='6e757550-a9b6-4644-8164-8c802760e373';
+const purchasedVariant='ae7c8013-de6c-4806-9450-abcab2202aa9';
+const purchasedPresentation='c53b2af6-a106-4e71-8b2e-d51810b50ac8';
+const gelSources={...sources,presentations:[{...presentation,id:purchasedPresentation,product_id:purchasedProduct,variant_id:purchasedVariant,conversion_factor:1,commercial_unit_label:'embalagem'}],configurations:[{...b2,id:'universal',code:'B2-MATRIZ-V11-ROTULO-PORTOGEL',productId:purchasedProduct,variantId:null,commercialPresentationId:null}],lines:{universal:[line('rotulo-universal','I-A',0.01)]}};
+r=orderB2B3Reference(order,[{...row('gel'),product_id:purchasedProduct,variant_id:purchasedVariant,commercial_presentation_id:purchasedPresentation,commercial_conversion_factor:1,quantity:1}],gelSources);
+assert.deepEqual(r.b2,{known:0.01,complete:true,source:'matrix'});
+console.log('PASS: shared family label uses verified CP, no separate Finance settings.');
