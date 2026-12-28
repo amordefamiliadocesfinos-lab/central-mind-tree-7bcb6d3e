@@ -1,0 +1,44 @@
+name: OPE confirmed bundle presentations
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0117_ope_confirmed_bundle_presentations.sql'
+      - 'tests/operations/ope-confirmed-bundles-*.sql'
+      - '.github/workflows/ope-confirmed-bundle-presentations.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ope_fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify identity triggers, predecessor, exact incidence and idempotence
+        run: |
+          set -euo pipefail
+          PSQL=(psql -X -h 127.0.0.1 -U postgres -d ope_fixture -v ON_ERROR_STOP=1)
+          MIG=drizzle/migrations/0117_ope_confirmed_bundle_presentations.sql
+          "${PSQL[@]}" -f tests/operations/ope-confirmed-bundles-fixture.sql
+          if "${PSQL[@]}" -f "$MIG"; then echo 'missing predecessor accepted'; exit 1; fi
+          "${PSQL[@]}" -c "INSERT INTO drizzle.__drizzle_migrations(hash,created_at) VALUES('5d59c0865c96b022895b906bd6e78211291440338e401ae363245416fc134885',1798467300000)"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f "$MIG"
+          "${PSQL[@]}" -f tests/operations/ope-confirmed-bundles-verify.sql
+          "${PSQL[@]}" -c "INSERT INTO commercial_presentations(product_id,name,commercial_unit_label,conversion_factor,composition_mode,is_active) VALUES('92088a70-8cc0-40ef-a39d-564603df6866','Equivalent','kit',3000,'single',true)"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'ambiguous catalog accepted'; exit 1; fi
+          "${PSQL[@]}" -c "DELETE FROM commercial_presentations WHERE name='Equivalent'"
+          "${PSQL[@]}" -c "UPDATE marketplace_product_mappings SET physical_multiplier=2999 WHERE id='6b03462f-f0c3-486e-b278-55a47d77ce76'"
+          if "${PSQL[@]}" -f "$MIG"; then echo 'changed mapping accepted'; exit 1; fi
+          "${PSQL[@]}" -f tests/operations/ope-confirmed-bundles-verify.sql
