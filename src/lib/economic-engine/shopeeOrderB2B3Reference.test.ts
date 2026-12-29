@@ -23,3 +23,13 @@ const gelSources={...sources,presentations:[{...presentation,id:purchasedPresent
 r=orderB2B3Reference(order,[{...row('gel'),product_id:purchasedProduct,variant_id:purchasedVariant,commercial_presentation_id:purchasedPresentation,commercial_conversion_factor:1,quantity:1}],gelSources);
 assert.deepEqual(r.b2,{known:0.01,complete:true,source:'matrix'});
 console.log('PASS: shared family label uses verified CP, no separate Finance settings.');
+
+const paperId='e1c58323-86d6-48d9-9753-0059fc72cf68';
+const withPrint={...sources,lines:{...sources.lines,b3:[...sources.lines.b3,{...line(paperId,'I-P',.06),quantity:2}]},printReference:{id:'rate',version:'v1',cents:3,effectiveFrom:'2026-12-29'}};
+r=orderB2B3Reference(order,[row('i')],withPrint);
+assert.ok(Math.abs(r.b3.known!-3.15)<1e-8);assert.equal(r.b3.source,'matrix');
+r=orderB2B3Reference(order,[row('i'),row('j')],withPrint);assert.equal(r.b3.known,null);
+r=orderB2B3Reference({...order,operational_destination:'retirada_fabrica'},[row('i')],withPrint);assert.equal(r.b3.known,null);
+r=orderB2B3Reference(order,[row('i')],{...withPrint,observations:[{id:'obs',order_id:'o',revision:1,observed_at:'2026-12-29T12:00:00Z',materials:[{block:'B3',product_id:paperId,variant_id:null,quantity:2,unit:'un'}],volume_count:1,preparation_seconds:5,notes:'observed'}]});
+assert.equal(r.b3.known,null,'current projected ink must never become an observed material expense');
+console.log('PASS: shared print estimate, one per eligible order, no physical observation mutation.');

@@ -1,7 +1,7 @@
 import {partitionEconomicOffers,singleShopeeOfferKey,resolveShopeeOfferPresentation,summarizeOfferB2,type CanonicalPresentation,type OfferB2Summary} from './channelOfferPresentation';
 import {separationEconomicScope,type EconomicKitPresentation} from './separationScope';
 import {buildConfiguredBlockComponents,configurationOccurrencesForScope,matchesEconomicConfigurationScope,type EconomicConfiguration,type EconomicConfigurationLine} from './configuration';
-import {preferredPresentationConfiguration,pendingMatrixB3Costs,hasConvertedTapeLine} from './presentationDefaults';
+import {preferredPresentationConfiguration,pendingMatrixB3Costs,hasConvertedTapeLine,type PrintReference} from './presentationDefaults';
 import {composeEconomicResult} from './composer';
 import {preparationEvidence,type PreparationObservation} from './preparationEvidence';
 import type {Acquisition} from '../financial/industrialEvidence';
@@ -10,7 +10,7 @@ export type ReferenceBlock={known:number|null;complete:boolean;source:'matrix'|'
 export type B2B3Reference={b2:ReferenceBlock;b3:ReferenceBlock;offers:number;matched:number;singlePresentation?:{id:string;name:string;productId:string}};
 type Mapping=Parameters<typeof resolveShopeeOfferPresentation>[1]&{channel_account_id:string|null;marketplace_account:string|null};
 type Order={id:string;channel:string;channel_account_id:string|null;marketplace_account:string|null;operational_destination:string|null};
-type Sources={mappings:Mapping[];presentations:CanonicalPresentation[];configurations:EconomicConfiguration[];lines:Record<string,EconomicConfigurationLine[]>;observations:PreparationObservation[];purchases:Acquisition[];b1Materials:Set<string>};
+type Sources={mappings:Mapping[];presentations:CanonicalPresentation[];configurations:EconomicConfiguration[];lines:Record<string,EconomicConfigurationLine[]>;observations:PreparationObservation[];purchases:Acquisition[];b1Materials:Set<string>;printReference?:PrintReference|null};
 type Scope=Extract<ReturnType<typeof separationEconomicScope>,{ready:true}>;
 const pending=():ReferenceBlock=>({known:null,complete:false,source:'pending'});
 const identity=(product:string,variant:string|null|undefined)=>product+':'+(variant??'base');
@@ -55,7 +55,7 @@ export function orderB2B3Reference(order:Order,items:SeparationSourceItem[],sour
   // Don't count a material again if its B1 BOM or the other reference block already covers it.
   if(lines.some(l=>sources.b1Materials.has(identity(l.componentProductId,l.componentVariantId))||block==='B3'&&b2MaterialIds.has(identity(l.componentProductId,l.componentVariantId))))return pending();
   if(block==='B2')for(const l of lines)b2MaterialIds.add(identity(l.componentProductId,l.componentVariantId));
-  const components=[...buildConfiguredBlockComponents({configuration:c,lines,occurrences:configurationOccurrencesForScope(block,scope.commercialQuantity,null,true)}),...pendingMatrixB3Costs(c,hasConvertedTapeLine(lines))];
+  const components=[...buildConfiguredBlockComponents({configuration:c,lines,occurrences:configurationOccurrencesForScope(block,scope.commercialQuantity,null,true)}),...pendingMatrixB3Costs(c,hasConvertedTapeLine(lines),{rate:sources.printReference??null,lines})];
   return blockSummary(composeEconomicResult({components}).blocks[block],'matrix');
  };
  const summaries:OfferB2Summary[]=scopes.map(scope=>{const b=scope?config(scope,'B2'):pending();return {known:b.known,amount:b.complete?b.known:null};});

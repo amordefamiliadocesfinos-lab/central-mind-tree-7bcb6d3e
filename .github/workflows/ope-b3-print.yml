@@ -1,0 +1,42 @@
+name: OPE preparation print reference
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0129_ope_b3_print_reference.sql'
+      - 'src/lib/economic-engine/presentationDefaults*'
+      - 'src/lib/economic-engine/materialReferenceCoverage*'
+      - 'src/components/financial/MaterialReferenceCostManagementPanel.tsx'
+      - 'tests/operations/b3_print_*'
+      - '.github/workflows/ope-b3-print.yml'
+permissions:
+  contents: read
+jobs:
+  b3:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify editable, versioned print reference and permissions
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b8_monthly_fixture.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b3_print_fixture.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0129_ope_b3_print_reference.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0129_ope_b3_print_reference.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b3_print_assertions.sql

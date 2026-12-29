@@ -170,9 +170,9 @@ export function buildConfiguredBlockComponents(
       numericNature: resolved.source === 'latest_purchase'
         ? 'DERIVED'
         : resolved.source === 'variant_override'
-          ? 'OBSERVED_CURRENT'
+          ? 'ESTIMATED'
           : resolved.source === 'product_cost'
-            ? 'OBSERVED_CURRENT'
+            ? 'ESTIMATED'
             : 'FUTURE_UNDEFINED',
       costState: known ? 'APPLICABLE_WITH_VALUE' : !methodKnown ? 'METHODOLOGY_PENDING' : 'APPLICABLE_VALUE_PENDING',
       knowledgeState: known ? 'KNOWN' : 'UNKNOWN',
@@ -197,8 +197,8 @@ export function buildConfiguredBlockComponents(
             : 'economic_cost_configuration_components',
       sourceId: resolved.sourceId ?? line.id,
       observedAt: resolved.occurredAt ?? null,
-      notes: !methodKnown ? 'Quantidade, unidade ou incidência sem driver comprovado no cenário.' : resolved.source === 'product_cost'
-        ? 'Referência cadastral operacional usada até existir evidência de aquisição mais atual.'
+      notes: !methodKnown ? 'Quantidade, unidade ou incidência sem driver comprovado no cenário.' : ['product_cost','variant_override'].includes(resolved.source)
+        ? 'Referência cadastral estimada usada até existir evidência de aquisição válida.'
         : known
           ? 'Custo resolvido para componente da configuração econômica.'
           : 'Componente configurado sem custo econômico resolvido.',

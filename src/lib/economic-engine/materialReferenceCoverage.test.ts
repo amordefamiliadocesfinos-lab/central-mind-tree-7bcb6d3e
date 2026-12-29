@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {materialReferenceCoverage,type MaterialLine,type MaterialConfig} from './materialReferenceCoverage';
+import type {Acquisition} from '../financial/industrialEvidence';
+const config:MaterialConfig[]=[{id:'c1',block:'B2',code:'B2'},{id:'c2',block:'B3',code:'B3'}];
+const line=(id:string,price:number|null):MaterialLine=>({id,configuration_id:'c1',component_product_id:id,component_variant_id:null,component:{id,name:id,unit:'un',is_active:true,cost:price,variation_mode:'sem_variacao'},component_variant:null});
+const rows=[line('paper',.08),{...line('paper',.08),id:'paper2',configuration_id:'c2'},line('envelope',.15),line('tape',null),{...line('invalid',3),component_variant_id:'foreign'},line('future',.7)];
+const purchase=(id:string,product_id:string,price:number,status='recebido',billing_status='invoiced',billed_at='2026-12-01T00:00:00Z'):Acquisition=>({id,product_id,variant_id:null,unit_price:price,conversion_factor:500,stock_unit_label:'un',order:{status,billing_status,billed_at}});
+const purchases=[purchase('p1','paper',29.99),purchase('pending','envelope',20,'recebido','pending'),purchase('future','future',30,'recebido','invoiced','2027-01-01T00:00:00Z'),purchase('wrongVariant','tape',12)];
+purchases[3].variant_id='unrelated';
+const data=materialReferenceCoverage(config,rows,purchases,'2026-12-29T00:00:00Z');
+assert.equal(data.length,5);
+const paper=data.find(x=>x.key==='paper:base')!;
+assert.equal(paper.state,'documental');assert.equal(paper.unitCost,29.99/500);assert.equal(paper.uses,2);assert.equal(paper.blocks,'B2/B3');assert.equal(paper.sourceId,'p1');
+assert.equal(data.find(x=>x.key==='envelope:base')!.state,'estimativa');
+assert.equal(data.find(x=>x.key==='future:base')!.unitCost,.7);
+assert.equal(data.find(x=>x.key==='tape:base')!.unitCost,null);
+assert.equal(data.find(x=>x.key==='invalid:foreign')!.state,'pendente');
+console.log('PASS: canonical material identities, acquisition priority, estimates, missing and date cutoff.');
