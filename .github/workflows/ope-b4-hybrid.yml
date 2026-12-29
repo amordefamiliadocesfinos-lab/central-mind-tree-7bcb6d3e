@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'drizzle/migrations/0122_ope_dispatch_hybrid_allocation.sql'
+      - 'drizzle/migrations/0134_ope_dispatch_physical_patterns.sql'
       - 'tests/operations/ope-b4-hybrid-*.sql'
       - 'src/lib/economic-engine/b4Hybrid*'
       - '.github/workflows/ope-b4-hybrid.yml'
@@ -43,3 +44,6 @@ jobs:
           "${PSQL[@]}" -f "$MIG"
           "${PSQL[@]}" -f "$MIG"
           "${PSQL[@]}" -f tests/operations/ope-b4-hybrid-verify.sql
+      - name: Verify confirmed physical rules and single historical mode in isolated database
+        run: |
+          psql -X -h 127.0.0.1 -U postgres -d ope_fixture -v ON_ERROR_STOP=1 -f tests/operations/ope-b4-hybrid-r7.sql
