@@ -883,6 +883,13 @@
       "when": 1798499700000,
       "tag": "0124_ope_b8_salary_cost_reference",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1798501200000,
+      "tag": "0125_ope_b9_working_capital",
+      "breakpoints": true
     }
   ]
 }
