@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ShopeeReceivablesPanorama } from './ShopeeReceivablesPanorama';
+import { ChannelReceivablesSection } from './MultichannelReceivables';
 import { format, parseISO, isValid, differenceInCalendarDays, startOfDay } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from 'recharts';
@@ -245,7 +245,7 @@ export function FinancialIllustratedOverview({
           <AlertCircle size={17} /> {readError ? 'Indicadores de lançamentos indisponíveis. Confira a leitura antes de interpretar resultados.' : 'Carregando lançamentos financeiros…'}
         </div>
       )}
-      <ShopeeReceivablesPanorama />
+      <ChannelReceivablesSection />
       <section className="finux09-priority finux05-surface" aria-label="Prioridades operacionais no período consultado">
         <div className="finux05-card-heading">
           <span className="finux05-card-symbol"><ListChecks size={19}/></span>
