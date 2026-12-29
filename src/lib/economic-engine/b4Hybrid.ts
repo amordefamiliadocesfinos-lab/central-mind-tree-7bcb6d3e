@@ -116,7 +116,7 @@ export function estimateFamilyCubage(items:readonly PhysicalLoad[],profiles:read
  * they never establish B3 consumption, commercial composition or a stock exit.
  * A single pattern can consume an exact multi-product physical fingerprint. */
 export type DispatchPhysicalPart={productId:string;variantIds:(string|null)[];unit:'un'|'g';quantity:number};
-export type DispatchPhysicalRule={parts:DispatchPhysicalPart[];packageProfileCode?:string;packages?:PackageLine[]};
+export type DispatchPhysicalRule={parts:DispatchPhysicalPart[];packageProfileCode?:string;packages?:PackageLine[];estimatedDimensions?:{widthCm:number;heightCm:number;lengthCm:number;sourceUrl:string}};
 export function parseDispatchPhysicalRules(raw:unknown):DispatchPhysicalRule[] {
  if(!raw||typeof raw!=='object'||!Array.isArray((raw as {rules?:unknown}).rules))return [];
  const rules=(raw as {rules:unknown[]}).rules;
@@ -128,9 +128,23 @@ export function parseDispatchPhysicalRules(raw:unknown):DispatchPhysicalRule[] {
     &&new Set(p.variantIds).size===p.variantIds.length)
   &&((typeof rule.packageProfileCode==='string'&&rule.packageProfileCode.startsWith('B3-')&&rule.packages===undefined)
     ||(rule.packageProfileCode===undefined&&Array.isArray(rule.packages)&&rule.packages.length>0
-      &&rule.packages.every((p:any)=>p&&uuid(p.productId)&&(p.variantId===null||uuid(p.variantId))&&Number.isSafeInteger(p.quantity)&&p.quantity>0))));
+      &&rule.packages.every((p:any)=>p&&uuid(p.productId)&&(p.variantId===null||uuid(p.variantId))&&Number.isSafeInteger(p.quantity)&&p.quantity>0)))
+  &&(rule.estimatedDimensions===undefined||(rule.packages?.length===1&&rule.packages[0].quantity===1&&rule.parts.length===1&&rule.parts[0].quantity===1&&rule.parts[0].unit==='un'&&rule.parts[0].variantIds.length===1&&rule.parts[0].productId===rule.packages[0].productId&&rule.parts[0].variantIds[0]===rule.packages[0].variantId&&rule.estimatedDimensions&&positive(rule.estimatedDimensions.widthCm)&&positive(rule.estimatedDimensions.heightCm)&&positive(rule.estimatedDimensions.lengthCm)&&typeof rule.estimatedDimensions.sourceUrl==='string'&&rule.estimatedDimensions.sourceUrl.startsWith('https://'))));
  return valid?rules as DispatchPhysicalRule[]:[];
 }
+/** Explicit analogue dimensions are consulted only when the original sealed
+ * variant exists with all three dimensions absent. A partially filled or
+ * invalid actual measurement remains pending; don't mix real and proxy values. */
+export function cubageForPhysicalRule(rule:DispatchPhysicalRule,catalog:readonly PackageDimension[],policy:DispatchPolicy):Cubage{
+ if(!rule.packages)return unknown();
+ const exact=cubageFromPackages(rule.packages,catalog,policy,'matrix_estimate');
+ if(exact.liters!==null||!rule.estimatedDimensions||rule.packages.length!==1)return exact;
+ const p=rule.packages[0];
+ const dims=catalog.filter(d=>d.productId===p.productId&&d.variantId===p.variantId);
+ if(dims.length!==1||[dims[0].widthCm,dims[0].heightCm,dims[0].lengthCm].some(v=>v!==null&&v!==undefined&&v!==''))return exact;
+ return cubageFromPackages(rule.packages,[{...dims[0],...rule.estimatedDimensions}],policy,'matrix_estimate');
+}
+
 /** Exact quantities and catalog units required. Unknown, overlapping or partial
  * patterns never substitute a package or claim actual consolidated volumes. */
 export function estimatePhysicalRuleCubage(items:readonly PhysicalLoad[],rules:readonly DispatchPhysicalRule[],
