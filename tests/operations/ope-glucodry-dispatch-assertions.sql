@@ -1,3 +1,4 @@
+DO $$ BEGIN IF (SELECT sacks FROM public.glucodry_sealed_stock)<>2 OR (SELECT quantity FROM public.inventory WHERE product_id='92088a70-8cc0-40ef-a39d-564603df6866')<>0 OR EXISTS(SELECT 1 FROM public.inventory_movements WHERE product_id='92088a70-8cc0-40ef-a39d-564603df6866') THEN RAISE EXCEPTION 'migration mutated inventory'; END IF; END $$;
 
 -- Historical list equivalent: prove four loose orders can consume a single original sack.
 SELECT public.fixture_gd_order(696,2); SELECT public.fixture_gd_order(731,4); SELECT public.fixture_gd_order(759,1); SELECT public.fixture_gd_order(760,3);
@@ -67,3 +68,22 @@ SELECT public.glucodry_convert_physical_stock('open',1,'eeeeeeee-eeee-4eee-8eee-
 SELECT public.glucodry_convert_physical_stock('open',1,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','glucodry:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',true);
 RESET ROLE;
 DO $$ BEGIN IF (SELECT sacks FROM public.glucodry_sealed_stock)<>0 OR (SELECT quantity FROM public.inventory WHERE product_id='92088a70-8cc0-40ef-a39d-564603df6866')<>48000 THEN RAISE EXCEPTION 'manual conversion conserved total incorrectly or replayed'; END IF; END $$;
+
+-- Mixed direct order: reserve original sack first, then open the minimum 2 for 80kg loose.
+SELECT public.glucodry_move_sealed_internal('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',3,'purchase_receipt',gen_random_uuid(),'fixture-receipt-mixed','Disposable fixture only');
+SELECT public.fixture_gd_order(805,25,'whatsapp',true);
+INSERT INTO public.order_items(order_id,product_id,quantity,physical_unit_label) VALUES('90000000-0000-4000-8000-000000000805','92088a70-8cc0-40ef-a39d-564603df6866',80000,'g');
+SELECT public.finalize_order_separation_unguarded_01b('90000000-0000-4000-8000-000000000805');
+DO $$ BEGIN
+ IF (SELECT sacks FROM public.glucodry_sealed_stock)<>0 OR (SELECT quantity FROM public.inventory WHERE product_id='92088a70-8cc0-40ef-a39d-564603df6866')<>18000
+ OR (SELECT sum(sacks) FROM public.glucodry_sealed_events WHERE event_key LIKE 'glucodry:order:90000000-0000-4000-8000-000000000805:%')<>2
+ OR (SELECT count(*) FROM public.glucodry_sealed_events WHERE reference_type='order_stock_event' AND reference_id='90000000-0000-4000-8000-000000000805')<>1
+ OR (SELECT sum(quantity) FROM public.inventory_movements WHERE reference_id='90000000-0000-4000-8000-000000000805' AND reference_type='order_stock_event')<>80000
+ THEN RAISE EXCEPTION 'mixed original/loose 123kg ->18kg invariant'; END IF;
+END $$;
+SET ROLE authenticated;
+SELECT set_config('test.uid','22222222-2222-4222-8222-222222222222',false);
+DO $$ BEGIN
+ BEGIN PERFORM public.glucodry_convert_physical_stock('open',1,'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee','glucodry:cccccccc-cccc-4ccc-8ccc-cccccccccccc',true); RAISE EXCEPTION 'unexpected privilege'; EXCEPTION WHEN OTHERS THEN IF SQLERRM<>'inventory_manager_required' THEN RAISE; END IF; END;
+END $$;
+RESET ROLE;
