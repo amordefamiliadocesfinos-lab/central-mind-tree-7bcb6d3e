@@ -1,0 +1,38 @@
+name: OPE Glucodry dispatch opening
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0132_ope_glucodry_dispatch_opening.sql'
+      - 'tests/operations/ope-glucodry-dispatch-*.sql'
+      - '.github/workflows/ope-glucodry-dispatch-opening.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Existing E08 schema and exact canonical writer
+        run: |
+          psql -X -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/ope-shopee-dispatch-fixture.sql
+          psql -X -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0131_ope_shopee_confirmed_dispatch.sql
+          psql -X -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/ope-glucodry-dispatch-fixture.sql
+      - name: Canonical opening, conservation, rollback, repeat, original sack, direct and prospective
+        run: |
+          psql -X -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0132_ope_glucodry_dispatch_opening.sql
+          psql -X -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/ope-glucodry-dispatch-assertions.sql
