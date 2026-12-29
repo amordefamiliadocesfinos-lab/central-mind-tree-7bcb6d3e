@@ -1,0 +1,38 @@
+name: OPE B7 cancelled loss reader
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0127_ope_b7_cancelled_loss_reader.sql'
+      - 'src/lib/financial/readB7LossEvidence.ts'
+      - 'tests/operations/b7_loss_reader_*'
+      - '.github/workflows/ope-b7-loss-reader.yml'
+permissions:
+  contents: read
+jobs:
+  b7:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify cancelled-only projection, role isolation, sibling evidence
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b8_monthly_fixture.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0123_ope_structural_monthly_allocation.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b7_loss_reader_fixture.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0127_ope_b7_cancelled_loss_reader.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0127_ope_b7_cancelled_loss_reader.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b7_loss_reader_assertions.sql
