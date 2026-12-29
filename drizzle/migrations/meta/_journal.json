@@ -890,6 +890,13 @@
       "when": 1798501200000,
       "tag": "0125_ope_b9_working_capital",
       "breakpoints": true
+    },
+    {
+      "idx": 127,
+      "version": "7",
+      "when": 1798556880000,
+      "tag": "0126_ope_b3_labor_reference",
+      "breakpoints": true
     }
   ]
 }

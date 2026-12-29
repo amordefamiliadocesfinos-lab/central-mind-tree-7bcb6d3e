@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useState} from 'react';
+import {Link} from 'react-router-dom';
 import {useQueryClient} from '@tanstack/react-query';
 import {toast} from 'sonner';
 import {useAuth} from '@/contexts/AuthContext';
@@ -47,7 +48,7 @@ export function StructuralMonthlyPanel({initialMonth}:{initialMonth:string}){
     <div className="border rounded p-2">Parte operacional (referência)<strong className="block">{money(pool.salary.hasFixed?pool.salary.operational:null)}</strong></div>
     <div className="border rounded p-2">Saldo fixo na estrutura (provisório)<strong className="block">{money(pool.salary.hasFixed?pool.salary.structure:null)}</strong></div>
    </div>
-   <p className="text-xs">Estrutura sem folha: {money(pool.nonPayrollTotal)}. Folha por produção confirmada: {money(pool.salary.production)}. O B8 incorpora somente o saldo da remuneração fixa; a atividade mensurada é referência econômica, não pagamento adicional. Sem métrica identificada, o fixo permanece provisoriamente na estrutura. Tempo de separação sem vínculo pessoal não prova apropriação salarial. Não somar novamente uma estimativa de mão de obra como custo realizado.</p>
+   <p className="text-xs">Estrutura sem folha: {money(pool.nonPayrollTotal)}. Folha por produção confirmada: {money(pool.salary.production)}. O B8 incorpora somente o saldo da remuneração fixa; a atividade mensurada é referência econômica, não pagamento adicional. Sem métrica identificada, o fixo permanece provisoriamente na estrutura. Tempo de separação sem vínculo pessoal não prova apropriação salarial. Não somar novamente uma estimativa de mão de obra como custo realizado. <Link className="underline" to="/financeiro?custos=1&area=orders">Consultar referência B3 de mão de obra da preparação</Link>.</p>
    {pool.salary.pending>0&&<p role="alert">{pool.salary.pending} origem(ns) salarial(is) em conflito. Rateio pendente.</p>}
    {pool.salary.excess>0&&<p role="alert">Referência operacional acima da remuneração fixa: {money(pool.salary.excess)}. Excedente não representa salário extra; revisar métrica.</p>}
    <details className="border rounded p-2"><summary className="cursor-pointer font-medium">Detalhes por pessoa e quinzena</summary>
