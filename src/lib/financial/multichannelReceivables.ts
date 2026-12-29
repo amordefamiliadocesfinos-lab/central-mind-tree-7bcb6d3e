@@ -7,7 +7,7 @@ type Money=string|number|null;
 type MLFinance={release_state?:string;reported_release_date?:string|null;mp_report_net?:Money;product_gross?:Money;actual_release_date?:string;actual_credit_amount?:Money;actual_reference_id?:string;actual_bank_account?:string;existing_movement_id?:string|null};
 type MLMeta={schema?:string;mp_operation_id?:string;mp_report_order_id?:string;financial?:MLFinance};
 export type ChannelReceipt={id:string;order_id:string;parent_entry_id:string|null;channel_account_id:string|null;sales_channel:string|null;value:Money;value_paid:Money;value_supplier_credit:Money;value_historical_settlement:Money;due_date:string;payment_date:string|null;is_conciliated:boolean;import_source:string|null;import_external_id:string|null;order:{id:string;channel:string;channel_account_id:string|null;internal_order_number:string|null;order_number:string|null;status:string;operational_status:string|null;deleted_at:string|null;total_value:Money;ml:MLMeta|null}|null};
-export type ChannelShop={id:string;name:string;platform:{name:string}|null};
+export type ChannelShop={id:string;name:string;is_active?:boolean;platform:{name:string}|null};
 export type ChannelMove={id:string;entry_id:string;account_id:string|null;movement_date:string;value:Money;import_source:string|null;import_hash:string|null;import_external_id:string|null;account:{name:string;type:string}|null};
 export type MovementIdentity=Pick<ChannelMove,'id'|'account_id'|'import_external_id'|'import_hash'>;
 export type ChannelRow={id:string;orderId:string;orderNumber:string;channel:Channel;shopId:string|null;shopName:string;dueDate:string;forecastDate:string;registered:number;open:number;paid:number;historical:number;gross:number|null;netForecast:number|null;operation:string|null;received:number|null;reconciled:number|null;creditDate:string|null;timingDays:number|null;creditKind:'statement'|'compensated'|'registered'|'allocation'|null;state:'open'|'forecast'|'received'|'conciliated'|'review'|'historic';reason:string;movements:{id:string;date:string;cents:number;accountId:string;accountName:string}[]};
@@ -86,7 +86,7 @@ export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelS
    }else if(ms.every(x=>x.account?.type==='banco'&&x.import_source==='extrato_arquivo'&&!!(x.import_hash||x.import_external_id)))row.creditKind='statement';
    if(row.state!=='review'&&e.is_conciliated&&open===0&&day(e.payment_date)&&e.payment_date===row.creditDate&&credit===0){
     row.reconciled=paid;row.state='conciliated';row.reason=row.creditKind==='compensated'?'Conciliação compensada registrada; não é crédito adicional':row.creditKind==='statement'?'Crédito do extrato vinculado e conciliado':'Baixa e conciliação registradas';
-    if(day(forecastDate))row.timingDays=(Date.parse(row.creditDate)-Date.parse(forecastDate))/86400000;
+    if(channel==='mercado_livre'&&reportKnown&&day(f?.reported_release_date))row.timingDays=(Date.parse(row.creditDate)-Date.parse(f.reported_release_date))/86400000;
    }else if(e.is_conciliated&&row.state!=='review'){row.state='review';row.reason='Conciliação sinalizada, mas baixa/data não fecham integralmente';}
   }
   results.push(row);
