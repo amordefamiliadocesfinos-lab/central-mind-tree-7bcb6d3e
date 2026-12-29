@@ -135,7 +135,7 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
   return estimateFamilyCubage((itemGroups.get(o.id)??[]).map(i=>{
    const explicit=i.commercial_presentation_id?presentationById.get(i.commercial_presentation_id):null;
    const f=explicit?physicalFamily(explicit):null;
-   const incompatiblePresentation=!!i.commercial_presentation_id&&(!explicit||explicit.product_id!==i.product_id||explicit.variant_id!==(i.variant_id??null)||explicit.composition_mode!=='single'||f==='B02'||f==='G12')||
+   const incompatiblePresentation=!!i.commercial_presentation_id&&(!explicit||explicit.product_id!==i.product_id||explicit.variant_id!==(i.variant_id??null)||explicit.composition_mode!=='single'||f==='B02'||f==='G12'||['caixa','saco'].includes(explicit.commercial_unit_label))||
     ['caixa','saco'].includes(i.commercial_unit_label??'');
    return {productId:i.product_id,variantId:i.variant_id??null,unit:i.physical_unit_label??i.variant?.unit??i.product?.unit??null,catalogUnit:catalogUnit(i),quantity:Number(i.quantity),incompatiblePresentation};
   }),familyProfiles);
