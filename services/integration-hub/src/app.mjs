@@ -1,3 +1,4 @@
+import {createShopeeFinanceAutoRateio} from './shopee-finance-auto-rateio.mjs';
 import { createShopeeFinanceOrderEvidenceRoute, SHOPEE_FINANCE_PATH, SHOPEE_FINANCE_WALLET_PATH } from './shopee-finance-order-evidence-route.mjs';
 import { previewAlfajorAdaoMappings } from './shopee-alfajor-adao-mapping-diagnostic.mjs';
 import { previewAdaoMappings70 } from './shopee-adao-70-mapping-diagnostic.mjs';
@@ -92,6 +93,14 @@ export async function handleRequest(
 
   const normalizedPath = String(request.path ?? '/');
   const normalizedMethod = String(request.method ?? 'GET').toUpperCase();
+
+  // Existing private Cloud Run service; only the finance tag enables this route.
+  if(normalizedPath==='/internal/finance/shopee/rateio/run'){
+    if(normalizedMethod!=='POST')return json(405,{error:'method_not_allowed'});
+    if(Object.keys(request.query??{}).length||request.headers?.['transfer-encoding']||Number(request.headers?.['content-length']??0)!==0||(request.body!=null&&request.body!==''))return json(400,{error:'invalid_request'});
+    if(getEnv('SHOPEE_FINANCE_AUTO_ENABLED')!=='true')return json(503,{status:'disabled'});
+    try{const r=await createShopeeFinanceAutoRateio({getEnv})();return json(r.ok?200:503,r);}catch{return json(503,{status:'unavailable'});}
+  }
 
   // Private Cloud Tasks invocation. IAM must remain enabled; only a persisted
   // event key is accepted, never a caller-selected account/order/effect.
@@ -1149,3 +1158,4 @@ export function routeRequest({ method, path }) {
 
   return json(404, { error: 'route_not_found' });
 }
+

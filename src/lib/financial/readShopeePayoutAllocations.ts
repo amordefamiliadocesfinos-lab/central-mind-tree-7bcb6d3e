@@ -1,7 +1,7 @@
 // Sanitized persisted allocation readback; financial writes are explicit owner actions only.
 import {supabase} from '@/integrations/supabase/client';
 export type AllocationPart={orderId:string;receiptId:string;orderSn:string;forecastCents:number;netCents:number;movementId:string};
-export type AllocationGroup={groupId:string;shopId:string;payout:string;sourceMovementId:string;bankDate:string;account:string;creditCents:number;residualCents:number;allocatedCents:number;state:'documented'|'review';orders:AllocationPart[]};
+export type AllocationGroup={groupId:string;shopId:string;payout:string;sourceMovementId:string;bankDate:string;account:string;creditCents:number;residualCents:number;allocatedCents:number;state:'documented'|'review';method?:'automatic'|'owner';orders:AllocationPart[]};
 const text=(x:unknown):x is string=>typeof x==='string'&&x.length>0;
 const cents=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 const date=(x:unknown):x is string=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x));
@@ -28,4 +28,12 @@ export async function readPayoutAllocations(shopIds:string[],from:string|null,to
 export async function ownerCanConfirmPayout(signal:AbortSignal){
  const {data,error}=await (supabase as any).rpc('fin_rc01_owner_can_confirm_v1').abortSignal(signal);
  return !error&&data===true;
+}
+
+
+export type AutoPayoutStatus={shopId:string;enabled:boolean;lastCheckedAt:string|null;status:'ok'|'idle'|'requires_review'|'unavailable'|null;summary:{applied?:number;review?:number}|null};
+export async function readAutoPayoutStatus(shopIds:string[],signal:AbortSignal):Promise<AutoPayoutStatus[]|null>{
+ const {data,error}=await (supabase as any).rpc('fin_rc01_auto_status_v1',{p_shop_ids:shopIds}).abortSignal(signal);
+ if(error||signal.aborted||!Array.isArray(data)||!data.every((r:any)=>text(r.shopId)&&typeof r.enabled==='boolean'))return null;
+ return data;
 }

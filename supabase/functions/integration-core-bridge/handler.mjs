@@ -1,3 +1,4 @@
+import { FIN_RC01_AUTO_ACTIONS,validateFinanceAutoPayload } from './finance-rc01-auto.mjs';
 import { DIRECTED_ACTION, validateDirectedPayload } from './directed-shadow-bridge.mjs';
 import { U03_ACTIONS, validateU03Payload } from './u03-engine-bridge.mjs';
 import { D11_ACTIONS, validateD11Payload } from './d11-bridge.mjs';
@@ -16,6 +17,7 @@ const encoder = new TextEncoder();
 const LIVE_ACTIONS = new Set([
   DIRECTED_ACTION,
   ...D11_ACTIONS,
+  ...FIN_RC01_AUTO_ACTIONS,
   ...U03_ACTIONS,
   'shopee.cycle.acquire',
   'shopee.cycle.finish',
@@ -99,6 +101,7 @@ function validateActionPayload(payload, nowMs, universalAdmission = false) {
   }
 
   if (!LIVE_ACTIONS.has(payload.action)) return false;
+  if (FIN_RC01_AUTO_ACTIONS.includes(payload.action)) return validateFinanceAutoPayload(payload);
   if (payload.action === DIRECTED_ACTION) return validateDirectedPayload(payload);
   if (U03_ACTIONS.includes(payload.action)) return validateU03Payload(payload);
   if (D11_ACTIONS.includes(payload.action)) {
@@ -554,3 +557,4 @@ export function createBridgeHandler({
 }
 
 export const BRIDGE_LIVE_ACTIONS = Object.freeze([...LIVE_ACTIONS]);
+
