@@ -1,5 +1,7 @@
 import {singleShopeeOfferKey,resolveShopeeOfferPresentation,partitionEconomicOffers,summarizeOfferB2,type CanonicalPresentation} from './channelOfferPresentation.ts';
 import {separationEconomicKitId,separationEconomicScope} from './separationScope.ts';
+import {preferredPresentationConfiguration} from './presentationDefaults.ts';
+import {cubageFromPackages,OPE_ENVELOPE_ID} from './b4Hybrid.ts';
 
 function assert(v:unknown,m:string):asserts v {if(!v)throw Error(m);}
 function equal(a:unknown,b:unknown,m:string){assert(Object.is(a,b),m+': '+String(a)+' vs '+String(b));}
@@ -131,3 +133,41 @@ const alfMatched=resolveShopeeOfferPresentation(alfOrder,alfMapping,[cp,alfBundl
 assert(alfMatched.status==='matched','confirmed six 18-unit presentations match one marketplace offer');
 const alfScope=separationEconomicScope(alfMatched.items,alfBundle);
 assert(alfScope.ready&&alfScope.commercialQuantity===1&&alfScope.physicalQuantity===108,'one offer, 54+54; B2 config stores six labels, not 108');
+
+// E08-R6: PED-00642 has one physical row with two identical sealed 1kg
+// variants. The original mapping has one component, quantity two; the CP is
+// composite. A single row must not force a single-presentation identity.
+const portoProduct='6e757550-a9b6-4644-8164-8c802760e373',portoUnit='ae7c8013-de6c-4806-9450-abcab2202aa9';
+const portoMappingId='d759e99e-81a9-4ea1-9487-f2f29a850689';
+const portoItems=[{id:'porto',product_id:portoProduct,variant_id:portoUnit,quantity:2,
+ notes:note(2,0,1,portoMappingId),product:{name:'Porto Gel',unit:'g'},variant:{variant_name:'1 kg fechada',unit:'un'}}];
+const portoMapping={id:portoMappingId,marketplace:'shopee',product_id:portoProduct,variant_id:portoUnit,physical_multiplier:2,components:[
+ {product_id:portoProduct,variant_id:portoUnit,physical_multiplier:2,position:0}]};
+const portoCP:CanonicalPresentation={id:'908ee0d8-c603-4e71-afb2-133994e89e7a',product_id:portoProduct,variant_id:null,name:'Composição 2kg (2x1kg)',
+ commercial_unit_label:'kit',conversion_factor:2,is_active:true,composition_mode:'composite',
+ components:[{product_id:portoProduct,variant_id:portoUnit,quantity:2}]};
+const oneCP:CanonicalPresentation={...portoCP,id:'c53b2af6-a106-4e71-8b2e-d51810b50ac8',variant_id:portoUnit,name:'1 kg fechada',commercial_unit_label:'embalagem',conversion_factor:1,composition_mode:'single',components:[]};
+const portoMatch=resolveShopeeOfferPresentation(portoItems,portoMapping,[oneCP,portoCP]);
+assert(portoMatch.status==='matched','one source row with complete composite vector resolves');
+equal(portoMatch.presentation.id,portoCP.id,'never collapse two closed packs into one 1 kg presentation');
+equal(portoMatch.items[0].commercial_group_id,'shopee-mapping:'+portoMappingId,'one physical row retains the composite group');
+equal(separationEconomicKitId(portoMatch.items),portoCP.id,'one grouped item exposes the canonical kit');
+const portoScope=separationEconomicScope(portoMatch.items,portoCP);
+assert(portoScope.ready&&portoScope.kind==='kit','scope validates one complete component with two packs');
+equal(portoScope.physicalQuantity,2,'two physical packs, no conversion to loose grams');
+equal(portoScope.physicalUnit,'un','physical unit stays un');
+equal(portoScope.commercialQuantity,1,'one bought offer');
+equal(portoItems[0].commercial_presentation_id,undefined,'source order unchanged');
+const choice={id:'G07',code:'B3-MATRIZ-V11-G07',block:'B3' as const,commercialPresentationId:null,isZeroConfirmed:false};
+equal(preferredPresentationConfiguration([choice],'B3',portoScope.presentationId,portoScope.commercialQuantity,{channel:'shopee',destination:null},{productId:portoScope.productId,physicalPerPresentation:portoScope.physicalQuantity/portoScope.commercialQuantity}),'G07','B4 uses the existing exact 2kg shipping profile');
+const cubage=cubageFromPackages([{productId:OPE_ENVELOPE_ID,variantId:null,quantity:1}],[{productId:OPE_ENVELOPE_ID,variantId:null,kind:'envelope',widthCm:null,heightCm:null,lengthCm:null}],{fixedPct:30,envelopeDepthCm:5,fallbackOrderLiters:null},'matrix_estimate');
+equal(cubage.liters,3,'approved G07 envelope gives estimated cubage, not actual consumption');
+equal(cubage.source,'envelope_estimate','envelope thickness remains estimated');
+equal(resolveShopeeOfferPresentation(portoItems,portoMapping,[oneCP]).status,'pending','never infer two 1kg offers from one source offer');
+equal(resolveShopeeOfferPresentation(portoItems,portoMapping,[{...portoCP,components:[{...portoCP.components[0],quantity:1}]}]).status,'pending','incomplete component');
+equal(resolveShopeeOfferPresentation(portoItems,portoMapping,[{...portoCP,components:[{...portoCP.components[0],variant_id:'wrong'}]}]).status,'pending','different sealed variant');
+equal(resolveShopeeOfferPresentation(portoItems,portoMapping,[portoCP,{...oneCP,conversion_factor:2}]).status,'pending','same fingerprint two active presentations ambiguous');
+equal(resolveShopeeOfferPresentation(portoItems,portoMapping,[{...portoCP,is_active:false}]).status,'pending','inactive kit');
+equal(separationEconomicScope(portoMatch.items,{...portoCP,components:[...portoCP.components,{product_id:portoProduct,variant_id:'three-kg',quantity:1}]}).ready,false,'one-row kit cannot stand for missing component');
+equal(separationEconomicScope(portoMatch.items,{...portoCP,composition_mode:'single'}).ready,false,'group cannot use simple presentation');
+console.log('PASS E08-R6: one-row composite Porto Gel 2kg -> G07, envelope cubage, no stock or commercial writes');
