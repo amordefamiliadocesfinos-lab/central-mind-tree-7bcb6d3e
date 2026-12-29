@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {autoCandidates,createShopeeFinanceAutoRateio} from '../src/shopee-finance-auto-rateio.mjs';
+import {autoCandidates,createShopeeFinanceAutoRateio,summarizeNonAutomaticCreditReview} from '../src/shopee-finance-auto-rateio.mjs';
 import {validateFinanceAutoPayload,executeFinanceAutoAction} from '../../../supabase/functions/integration-core-bridge/finance-rc01-auto.mjs';
 const shop='8a8ad166-0317-4597-8be6-e43fb46b4d1b',bank='5e7576dc-9e91-4de9-8d1d-23020a381353';
 const orderId='90000000-0000-4000-8000-000000000009',entry='80000000-0000-4000-8000-000000000009',creditId='70000000-0000-4000-8000-000000000009';
@@ -33,3 +33,36 @@ escrow=12.33;const second=await run();assert.equal(second.applied,0);assert.equa
 assert.equal(validateFinanceAutoPayload({action:'shopee.finance.auto.apply',...applied[0],p_evidence:{method:'owner_confirmed_live_wallet_escrow'}}),false);
 const denied=await executeFinanceAutoAction({rpc:()=>{throw Error('must not invoke')}},{action:'shopee.finance.auto.apply'});assert.equal(denied.status,400);
 console.log('PASS: server-only wallet/escrow matching, exact cents, duplicate/competing credit, absent orders, reversed/replayed groups, wrong escrow and restricted signed bridge.');
+
+// Pre-activation credits: the same wallet can support read-only recovery
+// diagnostics, but no automatic ledger write is permitted.
+const historicalScope={...scope,credits:[{...credit,eligible:false}],receipts:[]};
+const previousHistorical=summarizeNonAutomaticCreditReview(base,{...historicalScope,previous:[{payout,source:creditId}]},shop,from,to);
+assert.equal(previousHistorical.existingPayoutGroups,1);
+assert.equal(previousHistorical.writeAuthorized,false);
+const historicalReports=[];
+let historicalEscrowReads=0;
+const runHistorical=createShopeeFinanceAutoRateio({
+ getEnv:k=>env[k],now:()=>Date.parse(time),
+ callCore:async({action,data})=>{
+  if(action.endsWith('.scope'))return {ok:true,payload:{scope:historicalScope}};
+  if(action.endsWith('.report')){historicalReports.push(data);return {ok:true,payload:{recorded:true}};}
+  throw Error('historical credit must never trigger automatic allocation');
+ },
+ readConnection:async()=>({ok:true,payload:{shop_id:531736366,channel_account_id:shop,partner_id:2047685,access_token_expires_at:'2026-12-29T23:00:00Z',access_token_ciphertext:'fake'}}),
+ decryptToken:async()=> 'fake',readWallet:async()=>base,
+ readEscrow:async()=>{historicalEscrowReads++;throw Error('historical escrow must not be called by auto-writer');},
+ logger:()=>{},
+});
+const historic=await runHistorical();
+assert.equal(historic.applied,0);
+assert.equal(historic.nonEligibleCredits,1);
+assert.equal(historic.nonEligiblePayoutMatches,1);
+assert.equal(historicalEscrowReads,0);
+assert.equal(historicalReports.length,1);
+assert.equal(historicalReports[0].status,'requires_review');
+assert.deepEqual(historicalReports[0].summary.nonAutomaticCredits,{
+ nonEligibleBankCredits:1,uniquelyMatchedPayouts:1,walletCompositionCandidates:1,
+ unmatchedBankCredits:0,existingPayoutGroups:0,writeAuthorized:false,
+});
+console.log('PASS: pre-activation bank credit is inspected and reported without touching escrow or ledger; prior group preserved.');
