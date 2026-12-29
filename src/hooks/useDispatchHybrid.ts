@@ -4,7 +4,7 @@ import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {readDispatchCategoryIds} from './useOrderDispatchCost';
 import {financialMonth,resolveDispatchApplicability} from '@/lib/economic-engine/b4Dispatch';
-import {selectDispatchEconomicExpenses,buildHybridReport,cubageFromPackages,estimateFamilyCubage,estimatePhysicalRuleCubage,parseDispatchPhysicalRules,scopedLooseDispatchProfile,validateDispatchPolicy,type DispatchEconomicEntry,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile,type DispatchPhysicalRule} from '@/lib/economic-engine/b4Hybrid';
+import {selectDispatchEconomicExpenses,buildHybridReport,cubageFromPackages,cubageForPhysicalRule,estimateFamilyCubage,estimatePhysicalRuleCubage,parseDispatchPhysicalRules,scopedLooseDispatchProfile,validateDispatchPolicy,type DispatchEconomicEntry,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile,type DispatchPhysicalRule} from '@/lib/economic-engine/b4Hybrid';
 import {singleShopeeOfferKey,resolveShopeeOfferPresentation,partitionEconomicOffers,type CanonicalPresentation} from '@/lib/economic-engine/channelOfferPresentation';
 import {separationEconomicScope,separationEconomicKitId,type EconomicKitPresentation} from '@/lib/economic-engine/separationScope';
 import {matrixChoiceFromRow,preferredPresentationConfiguration,matrixShippingFamily} from '@/lib/economic-engine/presentationDefaults';
@@ -106,7 +106,7 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
   dimensions.push({productId:p.productId,variantId:p.variantId,kind:'box',widthCm:dim.width_cm,heightCm:dim.height_cm,lengthCm:dim.length_cm});
  }
  function ruleCubage(rule:DispatchPhysicalRule):Cubage{
-  if(rule.packages)return cubageFromPackages(rule.packages,dimensions,policy.parameters,'matrix_estimate');
+  if(rule.packages)return cubageForPhysicalRule(rule,dimensions,policy.parameters);
   const matches=configs.filter(c=>c.code===rule.packageProfileCode&&!c.is_zero_confirmed&&!c.notes?.includes('[B3-EMBALAGEM-NAO-INFORMADA]'));
   if(matches.length!==1)return pendingCubage;
   const lines=external.filter(l=>l.configuration_id===matches[0].id).map(l=>({productId:l.component_product_id,variantId:l.component_variant_id,quantity:Number(l.quantity)}));
