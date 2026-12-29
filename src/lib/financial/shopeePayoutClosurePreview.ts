@@ -1,7 +1,7 @@
 // FIN-RC01-D: net settlement preparation, without creating or changing cash.
 import type {buildShopPayoutRateio} from './shopeeShopPayoutRateio';
-import {payoutOrderKey,resolvePayoutOrder,type PayoutOrderStatus} from './shopeePayoutOrderStatus';
-import {selectEscrowObservation,type EscrowForecastRecord} from './shopeeEscrowForecast';
+import {payoutOrderKey,resolvePayoutOrder,type PayoutOrderStatus} from './shopeePayoutOrderStatus.ts';
+import {selectEscrowObservation,type EscrowForecastRecord} from './shopeeEscrowForecast.ts';
 type RateioRow=NonNullable<ReturnType<typeof buildShopPayoutRateio>>[number];
 export type ClosureOrder={orderId:string;receiptId:string;orderSn:string;internalNumber:string|null;forecast:number;net:number;operationalStatus:string|null;receiptSource:string|null;state:'consult'|'review'|'consistent';reason:string;escrow:number|null;grossBasis:number|null;difference:number;creditId:string;bankDate:string;payout:string;shopId:string};
 export function closureInputs(shopId:string,rateio:RateioRow[],statuses:Record<string,PayoutOrderStatus>){
