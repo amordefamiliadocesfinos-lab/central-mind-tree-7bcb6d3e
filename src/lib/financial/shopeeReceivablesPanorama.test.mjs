@@ -8,3 +8,10 @@ const q=shopeeReceivablesPanorama(rows,shops,reviews,predictions,'2026-12-23','2
 const dup=shopeeReceivablesPanorama([...rows,{...rows[0],id:'fake-dup'}],shops,reviews,predictions,'2026-12-23','2027-01-22');assert.equal(dup.exceptions,2);assert.equal(dup.total.open,5001);
 assert.throws(()=>shopeeReceivablesPanorama([...rows,rows[0]],shops,reviews,predictions,'2026-12-23','2027-01-22'),/duplicado/);
 console.log('Focused test passed: forecast, exact cents, overdue, shop isolation, linked prediction and duplicates.');
+
+const allocatedReadback=shopeeReceivablesPanorama([base('pilot','s1','2027-01-09','15.6100000000000000','15.6100000000000000')],shops,[],[],'2026-12-29','2027-01-22');
+assert.equal(allocatedReadback.journeyRows.length,1);
+assert.equal(allocatedReadback.journeyRows[0].paid,1561);
+assert.equal(allocatedReadback.journeyRows[0].open,0);
+const fractionalReadback=shopeeReceivablesPanorama([base('pilot','s1','2027-01-09','15.6100000000000001','15.61')],shops,[],[],'2026-12-29','2027-01-22');
+assert.equal(fractionalReadback.exceptions,1);

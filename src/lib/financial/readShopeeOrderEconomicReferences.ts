@@ -84,7 +84,9 @@ export async function readShopeeOrderEconomicReferences(receipts:ForecastReceipt
    const identity=(p:string,v:string|null|undefined)=>p+':'+(v??'base');
    const b1Materials=new Set([...selected.map(i=>identity(i.product_id,i.variant_id)),...bom.filter(b=>selected.some(i=>i.product_id===b.product_id&&(b.product_variant_id===null||b.product_variant_id===i.variant_id))).map(b=>identity(b.component_id,b.variant_id))]);
    previous.b2b3=orderB2B3Reference(o,selected,{mappings,presentations:catalog.map(p=>({...p,components:p.components??[]})),configurations,lines:lineMap,observations,purchases:acquisitionRows,b1Materials,printReference});
+   previous.presentationProductName=products.find(p=>p.id===previous.b2b3?.singlePresentation?.productId)?.name??null;
   }
  }catch{signal.throwIfAborted();/* Supplemental coverage unavailable; B1/B5 remain usable. */}
  return result;
 }
+

@@ -7,6 +7,18 @@ export function moneyCents(value:number|string):number|null{
  const cents=Number(whole)*100+Number(fraction.padEnd(2,'0'));
  return Number.isSafeInteger(cents)&&cents>=0&&cents/100===Number(raw)?cents:null;
 }
+// Postgres numeric readback may serialize exact cents with trailing zeroes
+// (15.6100000000000000). Strip ONLY insignificant fractional zeroes.
+// Preserve the strict manual input boundary and reject fractional cents.
+export function storedMoneyCents(value:unknown):number|null{
+ if(typeof value!=='number'&&typeof value!=='string')return null;
+ const raw=String(value).trim().replace(',','.');
+ const m=/^(\d+)(?:\.(\d+))?$/.exec(raw);
+ if(!m)return null;
+ const fraction=m[2]??'';
+ if(fraction.slice(2).replace(/0/g,''))return null;
+ return moneyCents(m[1]+'.'+fraction.slice(0,2).padEnd(2,'0'));
+}
 export function remainingCents(value:number|string,paid:number|string):number|null{
  const principal=moneyCents(value),settled=moneyCents(paid);
  return principal===null||settled===null||settled>principal?null:principal-settled;
@@ -35,3 +47,4 @@ export function balanceAdjustment(current:number|string,target:number|string){
  if(!Number.isSafeInteger(delta))throw Error('Diferença fora da precisão suportada.');
  return {type:delta>=0?'receber' as const:'pagar' as const,value:Math.abs(delta)/100,target:after/100};
 }
+

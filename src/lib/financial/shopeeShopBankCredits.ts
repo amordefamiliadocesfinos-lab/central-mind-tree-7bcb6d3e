@@ -1,6 +1,6 @@
 // FIN-RC01: recorded bank credits by shop, independent of the order cohort.
 // These are existing ledger movements, not a payout-to-order allocation or a bank-write authorization.
-import {moneyCents} from './manualMoney.ts';
+import {storedMoneyCents as moneyCents} from './manualMoney.ts';
 export type ShopBankMovement={
  id:string;entry_id:string;account_id:string;value:string|number;movement_date:string;
  import_hash:string|null;import_external_id:string|null;import_source:string|null;imported_at:string|null;
@@ -52,3 +52,4 @@ export function summarizeShopBankCredits(shopIds:string[],movements:ShopBankMove
  for(const group of Object.values(result))group.credits.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
  return result;
 }
+

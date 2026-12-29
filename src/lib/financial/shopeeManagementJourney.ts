@@ -1,5 +1,5 @@
 // Gerencial: fatos independentes e cobertura; nunca autoriza baixa.
-import {moneyCents} from './manualMoney.ts';
+import {storedMoneyCents as moneyCents} from './manualMoney.ts';
 import type {ForecastRow} from './shopeeReceivablesPanorama';
 import type {WalletObservation} from './shopeeWalletScreen';
 import type {AllocationGroup} from './readShopeePayoutAllocations';
@@ -107,3 +107,4 @@ export function summarizeWalletWithdrawals(wallet:WalletObservation,shopId:strin
  if(!safe(completedCents)||!safe(createdCents))return null;
  return {events:wallet.transactions.length,codes:seen.size,completed,completedCents,created,createdCents,review,cancelled};
 }
+
