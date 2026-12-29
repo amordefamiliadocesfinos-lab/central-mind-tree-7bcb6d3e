@@ -1,23 +1,24 @@
 // FIN-RC01-E3: one read-only projection over existing order receipts and movements.
 import {storedMoneyCents as cents} from './manualMoney.ts';
-export const CHANNELS=['shopee','mercado_livre','whatsapp','direto','ecommerce','marketplace'] as const;
-export type Channel=typeof CHANNELS[number];
-export const CHANNEL_LABEL:Record<Channel,string>={shopee:'Shopee',mercado_livre:'Mercado Livre',whatsapp:'WhatsApp',direto:'Venda direta',ecommerce:'E-commerce',marketplace:'Demais marketplaces'};
+import {CANONICAL_ORDER_CHANNELS,ORDER_CHANNEL_LABEL,isCanonicalOrderChannel,channelNeedsAccount,type CanonicalOrderChannel} from '../salesChannels.ts';
+export const CHANNELS=CANONICAL_ORDER_CHANNELS;
+export type Channel=CanonicalOrderChannel;
+export const CHANNEL_LABEL=ORDER_CHANNEL_LABEL;
 type Money=string|number|null;
 type MLFinance={release_state?:string;reported_release_date?:string|null;mp_report_net?:Money;product_gross?:Money;actual_release_date?:string;actual_credit_amount?:Money;actual_reference_id?:string;actual_bank_account?:string;existing_movement_id?:string|null};
 type MLMeta={schema?:string;mp_operation_id?:string;mp_report_order_id?:string;financial?:MLFinance};
-export type ChannelReceipt={id:string;order_id:string;parent_entry_id:string|null;channel_account_id:string|null;sales_channel:string|null;value:Money;value_paid:Money;value_supplier_credit:Money;value_historical_settlement:Money;due_date:string;payment_date:string|null;is_conciliated:boolean;import_source:string|null;import_external_id:string|null;order:{id:string;channel:string;channel_account_id:string|null;internal_order_number:string|null;order_number:string|null;status:string;operational_status:string|null;deleted_at:string|null;total_value:Money;ml:MLMeta|null}|null};
-export type ChannelShop={id:string;name:string;is_active?:boolean;platform:{name:string}|null};
+export type ChannelReceipt={id:string;order_id:string;parent_entry_id:string|null;channel_account_id:string|null;platform_id:string|null;sales_channel:string|null;value:Money;value_paid:Money;value_supplier_credit:Money;value_historical_settlement:Money;due_date:string;payment_date:string|null;is_conciliated:boolean;import_source:string|null;import_external_id:string|null;order:{id:string;channel:string;channel_account_id:string|null;internal_order_number:string|null;order_number:string|null;status:string;operational_status:string|null;deleted_at:string|null;total_value:Money;ml:MLMeta|null}|null};
+export type ChannelShop={id:string;name:string;is_active?:boolean;platform_id:string;platform:{id:string;name:string;group_type:string}|null};
 export type ChannelMove={id:string;entry_id:string;account_id:string|null;movement_date:string;value:Money;import_source:string|null;import_hash:string|null;import_external_id:string|null;account:{name:string;type:string}|null};
 export type MovementIdentity=Pick<ChannelMove,'id'|'account_id'|'import_external_id'|'import_hash'>;
 export type ChannelRow={id:string;orderId:string;orderNumber:string;channel:Channel;shopId:string|null;shopName:string;dueDate:string;forecastDate:string;registered:number;open:number;paid:number;historical:number;gross:number|null;netForecast:number|null;operation:string|null;received:number|null;reconciled:number|null;creditDate:string|null;timingDays:number|null;creditKind:'statement'|'compensated'|'registered'|'allocation'|null;state:'open'|'forecast'|'received'|'conciliated'|'review'|'historic';reason:string;movements:{id:string;date:string;cents:number;accountId:string;accountName:string}[]};
 const day=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const sum=(xs:number[])=>{const n=xs.reduce((s,x)=>s+x,0);if(!Number.isSafeInteger(n))throw Error('Total fora da precisão suportada.');return n;};
 const id=(v:unknown):v is string=>typeof v==='string'&&v.trim()===v&&v.length>0;
-const isChannel=(v:string):v is Channel=>(CHANNELS as readonly string[]).includes(v);
+const isChannel=isCanonicalOrderChannel;
 const isRetail=(c:Channel)=>c==='whatsapp'||c==='direto';
-const norm=(s:string)=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
-const shopMatches=(c:Channel,s:ChannelShop|undefined)=>!!s?.platform&&(c==='mercado_livre'?/mercado livre/.test(norm(s.platform.name)):c==='shopee'?/shopee/.test(norm(s.platform.name)):true);
+// Identity is a persisted FK, not editable platform/account display text.
+const marketplaceScope=(e:ChannelReceipt,s:ChannelShop|undefined)=>!!s?.platform&&s.platform.group_type==='marketplace'&&s.platform.id===s.platform_id&&e.platform_id===s.platform_id&&e.channel_account_id===s.id&&e.order?.channel_account_id===s.id;
 const approvedML=(m:MLMeta|null)=>m&&typeof m.schema==='string'&&m.schema.startsWith('fin_op_marketplace_')&&id(m.mp_report_order_id)&&id(m.mp_operation_id)&&m.financial?m:null;
 
 export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelShop[],moves:ChannelMove[],identities:MovementIdentity[],linkedEntries:Set<string>,documentedShopee:Map<string,{movementId:string;cents:number;bankDate:string;shopId:string}>,today:string){
@@ -25,6 +26,9 @@ export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelS
  const results:ChannelRow[]=[],exceptions:{channel:Channel;reason:string}[]=[];
  const shopMap=new Map(shops.map(s=>[s.id,s])),byOrder=new Map<string,ChannelReceipt[]>(),byEntry=new Map<string,ChannelMove[]>(),identityMap=new Map<string,MovementIdentity>();
  const opOrders=new Map<string,Set<string>>();
+ const platformChannels=new Map<string,Set<Channel>>(),channelPlatforms=new Map<Channel,Set<string>>();
+ for(const e of receipts){const channel=e.order?.channel,s=e.channel_account_id?shopMap.get(e.channel_account_id):undefined;if(!channel||!isChannel(channel)||!channelNeedsAccount(channel)||e.sales_channel!==channel||!marketplaceScope(e,s)||!s)continue;const pc=platformChannels.get(s.platform_id)??new Set<Channel>();pc.add(channel);platformChannels.set(s.platform_id,pc);const cp=channelPlatforms.get(channel)??new Set<string>();cp.add(s.platform_id);channelPlatforms.set(channel,cp);}
+ const canonicalPlatforms=Object.fromEntries([...channelPlatforms].flatMap(([channel,ids])=>ids.size===1&&platformChannels.get([...ids][0])?.size===1?[[channel,[...ids][0]]]:[])) as Partial<Record<Channel,string>>;
  for(const e of receipts){if(e.order_id)byOrder.set(e.order_id,[...(byOrder.get(e.order_id)??[]),e]);const m=approvedML(e.order?.ml??null);if(e.order?.channel==='mercado_livre'&&m?.mp_operation_id){const set=opOrders.get(m.mp_operation_id)??new Set<string>();set.add(e.order_id);opOrders.set(m.mp_operation_id,set);}}
  for(const m of moves)byEntry.set(m.entry_id,[...(byEntry.get(m.entry_id)??[]),m]);
  for(const m of identities){const prior=identityMap.get(m.id);if(prior&&(prior.account_id!==m.account_id||prior.import_external_id!==m.import_external_id||prior.import_hash!==m.import_hash))throw Error('Identidade do movimento alterada durante consulta.');identityMap.set(m.id,m);}
@@ -46,8 +50,8 @@ export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelS
   if(seen.has(e.id)){bad('Recebível duplicado');continue;}seen.add(e.id);
   const all=byOrder.get(e.order_id)??[];
   const installment=all.length===1||isRetail(channel)&&all.some(x=>!x.parent_entry_id)&&all.every(x=>x.id===all.find(y=>!y.parent_entry_id)?.id||x.parent_entry_id===all.find(y=>!y.parent_entry_id)?.id);
-  if((['ecommerce','marketplace'].includes(channel)&&shop?.platform&&/shopee|mercado livre/.test(norm(shop.platform.name)))||o.id!==e.order_id||(!isRetail(channel)&&e.sales_channel!==channel)||(isRetail(channel)&&e.sales_channel!==null&&e.sales_channel!==channel)||o.channel_account_id!==e.channel_account_id||
-   (['shopee','mercado_livre'].includes(channel)&&!shopMatches(channel,shop))||!installment||linkedEntries.has(e.id)||!day(e.due_date)){bad('Identidade, parcelas ou vínculo financeiro a revisar');continue;}
+  if((['ecommerce','marketplace'].includes(channel)&&shop&&platformChannels.has(shop.platform_id))||o.id!==e.order_id||(!isRetail(channel)&&e.sales_channel!==channel)||(isRetail(channel)&&e.sales_channel!==null&&e.sales_channel!==channel)||o.channel_account_id!==e.channel_account_id||
+   (channelNeedsAccount(channel)&&(!marketplaceScope(e,shop)||canonicalPlatforms[channel]!==shop?.platform_id))||!installment||linkedEntries.has(e.id)||!day(e.due_date)){bad('Identidade, parcelas ou vínculo financeiro a revisar');continue;}
   const values=[cents(e.value),cents(e.value_paid),cents(e.value_supplier_credit??0),cents(e.value_historical_settlement??0)];
   if(values.some(v=>v===null)){bad('Centavos ou principal inconsistente');continue;}
   const [registered,paid,credit,historical]=values as number[],open=registered-paid-credit-historical;
@@ -91,7 +95,7 @@ export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelS
   }
   results.push(row);
  }
- return {rows:results,exceptions};
+ return {rows:results,exceptions,canonicalPlatforms};
 }
 export function summarizeChannelRows(rows:ChannelRow[],today:string,until:string,from:string,bank:string){
  const active=rows.filter(r=>r.state!=='historic'),open=active.filter(r=>r.open>0&&r.forecastDate<=until);

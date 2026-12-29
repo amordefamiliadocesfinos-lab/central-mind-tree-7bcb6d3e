@@ -14,6 +14,7 @@ import {formatCurrency} from '@/lib/utils';
 import {ShopeeEscrowAccountingDetail} from './ShopeeEscrowAccountingDetail';
 import {ShopeeEscrowEvidencePanel} from './ShopeeEscrowEvidencePanel';
 import {readShopeeOrderEconomicReferences} from '@/lib/financial/readShopeeOrderEconomicReferences';
+import type {SharedShopeeEvidence} from '@/lib/financial/multichannelMargin';
 import type {RefEstimate} from '@/lib/economic-engine/shopeeOrderEconomicReference';
 import {fetchShopeeEscrowForScreen,type ShopeeEscrowScreenObservation} from '@/lib/financial/shopeeEscrowScreen';
 import {ShopeeMarginDecisions} from './ShopeeMarginDecisions';
@@ -43,7 +44,7 @@ type Filter='all'|'economic'|'overdue'|'review'|'payout'|'bank'|'open'|'cost'|'b
 const refMoney=(v:number|null|undefined)=>v==null?'Não apurado':formatCurrency(v);
 const baseMismatch=(r:RefEstimate|undefined)=>!!r&&r.commercialGross!==null&&r.gross!==null&&Math.round(r.commercialGross*100)!==Math.round(r.gross*100);
 
-export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economicAvailable,shops,shopFilter,onFinancialChange}:{receipts:ForecastReceipt[];rows:ForecastRow[];today:string;dateFilter:string;economicAvailable:boolean;shops:ForecastShop[];shopFilter:string;onFinancialChange:()=>void}){
+export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economicAvailable,shops,shopFilter,onFinancialChange,onEconomicEvidence}:{receipts:ForecastReceipt[];rows:ForecastRow[];today:string;dateFilter:string;economicAvailable:boolean;shops:ForecastShop[];shopFilter:string;onFinancialChange:()=>void;onEconomicEvidence?:(e:SharedShopeeEvidence)=>void}){
  const [wallets,setWallets]=useState<Record<string,ShopWalletResult>>({}),[links,setLinks]=useState<JourneyLink[]|null>(null),[movements,setMovements]=useState<JourneyMovement[]|null>(null),[loading,setLoading]=useState(true),[walletBusy,setWalletBusy]=useState(true);
  const [allocations,setAllocations]=useState<AllocationGroup[]|null>(null);
  const [additional,setAdditional]=useState<Record<string,AdditionalCosts>>({}),[additionalBusy,setAdditionalBusy]=useState(true),[additionalUnavailable,setAdditionalUnavailable]=useState(false),[additionalRevision,setAdditionalRevision]=useState(0),[marginBasis,setMarginBasis]=useState<MarginBasis>('forecast');
@@ -92,6 +93,10 @@ export function ShopeeManagementJourney({receipts,rows,today,dateFilter,economic
  useEffect(()=>{setPage(0);setSelectedId(null);},[rows,dateFilter]);
  useEffect(()=>{escrowRequest.current?.abort();setEscrowRecords({});escrowAttempts.current={};setEscrowBusy(false);setEscrowProgress({done:0,total:0});return()=>escrowRequest.current?.abort();},[receipts]);
  const journeys=useMemo(()=>buildManagementJourney(rows,wallets,links,movements,today,economicAvailable,allocations),[rows,wallets,links,movements,today,economicAvailable,allocations]);
+ // Reuse the exact session observations and economic references in the
+ // consolidated comparison; no extra API calls and no persisted snapshot.
+ useEffect(()=>{if(!onEconomicEvidence)return;const shared:SharedShopeeEvidence={};for(const r of rows){const ref=refs?.[r.orderId],net=selectEscrowObservation(r.orderId,escrowRecords)?.platformEscrowCents??null;shared[r.orderId]={shopId:r.shopId,reference:ref?{cents:ref.b1Known===null?null:Math.round(ref.b1Known*100),complete:ref.b1Complete,lines:ref.itemCount,covered:ref.knownLines,b2b3:ref.b2b3,presentationProductName:ref.presentationProductName??null}:undefined,extra:additional[r.orderId],escrowCents:net};}onEconomicEvidence(shared);},[rows,refs,additional,escrowRecords,onEconomicEvidence]);
+ useEffect(()=>()=>onEconomicEvidence?.({}),[onEconomicEvidence]);
  const stats=summarizeJourney(journeys);
  const estimateRows=journeys.map(r=>refs?.[r.orderId]).filter((x):x is RefEstimate=>!!x),b1Rows=estimateRows.filter(r=>r.b1Known!==null),b5Rows=estimateRows.filter(r=>r.b5Base!==null);
  const sum=(v:(number|null)[])=>v.length?v.reduce<number>((n,x)=>n+(x??0),0):null;

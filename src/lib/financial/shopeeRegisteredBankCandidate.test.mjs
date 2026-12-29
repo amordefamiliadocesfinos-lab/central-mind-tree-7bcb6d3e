@@ -15,6 +15,9 @@ console.log('PASS: existing paid registered credit, no hash requirement for revi
 
 // FK names verified in pg_constraint of the official Core; no guessed/truncated names.
 import {readFileSync} from 'node:fs';
-const loader=readFileSync(new URL('./readShopeeOrderEconomicReferences.ts',import.meta.url),'utf8');
+const shopeeLoader=readFileSync(new URL('./readShopeeOrderEconomicReferences.ts',import.meta.url),'utf8');
+const otherLoader=readFileSync(new URL('./readMultichannelB1.ts',import.meta.url),'utf8');
+assert.match(shopeeLoader,/readOrderPresentationCosts\(/);assert.match(otherLoader,/readOrderPresentationCosts\(/);
+const loader=readFileSync(new URL('./readOrderPresentationCosts.ts',import.meta.url),'utf8');
 assert.match(loader,/products!economic_cost_configuration_component_component_product_id_fkey\(/);
 assert.match(loader,/product_variants!economic_cost_configuration_component_component_variant_id_fkey\(/);
