@@ -12,8 +12,8 @@ export async function readMultichannelReceivables(today:string,signal:AbortSigna
  };
  const unique=(ids:(string|null|undefined)[])=>[...new Set(ids.filter((id):id is string=>!!id))];
  const [receipts,shops]=await Promise.all([
-  all<ChannelReceipt>(scopeBusinessQuery(db.from('financial_entries').select('id,order_id,parent_entry_id,channel_account_id,sales_channel,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date,payment_date,is_conciliated,import_source,import_external_id,order:orders!financial_entries_order_id_fkey!inner(id,channel,channel_account_id,internal_order_number,order_number,status,operational_status,deleted_at,total_value:total_value::text,ml:marketplace_metadata->fin_op_marketplace_v1)',{count:'exact'})).eq('type','receber').eq('lifecycle_status','active').in('order.channel',CHANNELS).is('order.deleted_at',null)),
-  all<ChannelShop>(db.from('channel_accounts').select('id,name,is_active,platform:digital_platforms!inner(name)',{count:'exact'}))
+  all<ChannelReceipt>(scopeBusinessQuery(db.from('financial_entries').select('id,order_id,parent_entry_id,channel_account_id,platform_id,sales_channel,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,due_date,payment_date,is_conciliated,import_source,import_external_id,order:orders!financial_entries_order_id_fkey!inner(id,channel,channel_account_id,internal_order_number,order_number,status,operational_status,deleted_at,total_value:total_value::text,ml:marketplace_metadata->fin_op_marketplace_v1)',{count:'exact'})).eq('type','receber').eq('lifecycle_status','active').in('order.channel',CHANNELS).is('order.deleted_at',null)),
+  all<ChannelShop>(db.from('channel_accounts').select('id,name,is_active,platform_id,platform:digital_platforms!inner(id,name,group_type)',{count:'exact'}))
  ]);
  // Direct/order identity is canonical; historical, cancelled and unrelated rows never become new cash.
  const ids=receipts.map(r=>r.id);

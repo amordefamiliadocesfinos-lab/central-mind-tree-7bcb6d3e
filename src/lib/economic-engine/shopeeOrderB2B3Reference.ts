@@ -17,7 +17,9 @@ const identity=(product:string,variant:string|null|undefined)=>product+':'+(vari
 const blockSummary=(b:ReturnType<typeof composeEconomicResult>['blocks']['B2'],source:ReferenceBlock['source']):ReferenceBlock=>({known:b.completeness!=='BLOCKED'&&b.countedComponentIds.length&&Number.isFinite(b.knownNetAmount)&&b.knownNetAmount>=0?b.knownNetAmount:null,complete:b.completeness==='COMPLETE'&&b.countedComponentIds.length>0,source});
 export function orderB2B3Reference(order:Order,items:SeparationSourceItem[],sources:Sources):B2B3Reference{
  const result:B2B3Reference={b2:pending(),b3:pending(),offers:0,matched:0};
- if(order.channel!=='shopee'||!order.channel_account_id)return result;
+ // Only Shopee legacy mappings use source-specific inference. Other channels
+ // require persisted canonical presentation/group identities through the same scope verifier.
+ if(!['shopee','mercado_livre','whatsapp','direto','ecommerce','marketplace'].includes(order.channel)||(['shopee','mercado_livre'].includes(order.channel)&&!order.channel_account_id))return result;
  const groups=partitionEconomicOffers(items,order.channel);
  if(!groups)return result;
  result.offers=groups.length;

@@ -7,6 +7,7 @@ import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {shopeeReceivablesPanorama,type ForecastReceipt,type EconomicReview,type ForecastPrediction,type ForecastShop} from '@/lib/financial/shopeeReceivablesPanorama';
 import {COST_MANAGEMENT_PATH} from '@/lib/financial/costManagementNavigation';
 import {formatCurrency} from '@/lib/utils';
+import type {SharedShopeeEvidence} from '@/lib/financial/multichannelMargin';
 import {ShopeeManagementJourney} from './ShopeeManagementJourney';
 
 const todayInBrazil=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -15,7 +16,7 @@ const br=(date:string)=>date.split('-').reverse().join('/');
 const money=(cents:number)=>formatCurrency(cents/100);
 type Source={receipts:ForecastReceipt[];shops:ForecastShop[];reviews:EconomicReview[];predictions:ForecastPrediction[];checked:string;today:string;economicAvailable:boolean};
 
-export function ShopeeReceivablesPanorama(){
+export function ShopeeReceivablesPanorama({onEconomicEvidence}:{onEconomicEvidence?:(e:SharedShopeeEvidence)=>void}={}){
  const [source,setSource]=useState<Source|null>(null),[error,setError]=useState(''),[revision,setRevision]=useState(0),[days,setDays]=useState(30),[shop,setShop]=useState(''),[date,setDate]=useState('');
  useEffect(()=>{
   const controller=new AbortController();setSource(null);setError('');setDate('');
@@ -60,7 +61,7 @@ export function ShopeeReceivablesPanorama(){
     <div className="overflow-x-auto"><h4 className="font-medium text-sm">Por data de recebimento prevista</h4><div className="max-h-56 overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{['Vencimento','Pedidos','Em aberto'].map(h=><th className="p-1" key={h}>{h}</th>)}</tr></thead><tbody>{report.byDate.map(x=><tr key={x.date} className="border-t"><td className="p-1"><button className="underline" aria-pressed={date===x.date} onClick={()=>{setDate(x.date);}}>{br(x.date)}</button>{x.date<source.today?' · vencido':''}</td><td className="p-1">{x.count}</td><td className="p-1 min-w-28"><strong>{money(x.open)}</strong><div className="mt-1 h-1.5 rounded-full bg-muted"><div className="h-full rounded-full bg-emerald-500" style={{width:((x.open/maxDay)*100)+"%"}}/></div></td></tr>)}</tbody></table></div></div>
    </div>
    {date&&<div className="flex items-center gap-2"><span className="text-xs">Data da lista: {br(date)}</span><Button variant="outline" size="sm" onClick={()=>{setDate('');}}>Todas as datas</Button></div>}
-   <ShopeeManagementJourney receipts={source.receipts} rows={report.journeyRows} today={source.today} dateFilter={date} economicAvailable={source.economicAvailable} shops={source.shops} shopFilter={shop} onFinancialChange={()=>setRevision(v=>v+1)}/>
+   <ShopeeManagementJourney receipts={source.receipts} rows={report.journeyRows} today={source.today} dateFilter={date} economicAvailable={source.economicAvailable} shops={source.shops} shopFilter={shop} onFinancialChange={()=>setRevision(v=>v+1)} onEconomicEvidence={onEconomicEvidence}/>
    <p className="text-xs text-muted-foreground">Margem e lucro: não apurados pelo panorama. Custos/receita líquida ausentes permanecem pendentes. Consulta {source.checked}. Nenhuma alteração financeira.</p>
   </>}
  </section>;

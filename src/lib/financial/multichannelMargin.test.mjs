@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {multichannelMargin} from './multichannelMargin.ts';
+import {salesChannelFamily} from '../salesChannels.ts';
+assert.equal(salesChannelFamily('whatsapp'),'direct');assert.equal(salesChannelFamily('direto'),'direct');assert.equal(salesChannelFamily('marketplace'),'others');
+const ref={cents:500,complete:true,lines:1,covered:1,b2b3:{b2:{known:1.25,complete:true,source:'matrix'},b3:{known:.50,complete:false,source:'matrix'}}};
+const cost=(cents)=>({cents,nature:cents===null?'pending':'reference',label:'existing source'});
+const extra={B4:cost(200),B6:cost(null),B7:cost(0),B8:cost(90),B9:cost(100)};
+let m=multichannelMargin({channel:'mercado_livre'},{base:900,label:'Líquido MP'},ref,extra);
+assert.equal(m.subtotal,965);assert.equal(m.balance,-65);assert.equal(m.capital,100);assert.equal(m.lines.find(x=>x.block==='B5').nature,'embedded');assert.equal(m.allRequiredComplete,false);
+m=multichannelMargin({channel:'whatsapp'},{base:1000,label:'Principal'},ref,extra);
+assert.equal(m.lines.find(x=>x.block==='B5').nature,'pending');assert.equal(m.lines.find(x=>x.block==='B7').cents,0);
+m=multichannelMargin({channel:'direto'},null,ref,extra);assert.equal(m.balance,null);assert.equal(m.subtotal,965);
+m=multichannelMargin({channel:'shopee'},{base:900,label:'Escrow'},undefined,undefined);assert.equal(m.subtotal,null);assert.equal(m.balance,null);assert.equal(m.lines.find(x=>x.block==='B5').nature,'embedded');
+console.log('PASS: all nine blocks, explicit known zero, no fee duplication, separate capital and incomparable bases.');

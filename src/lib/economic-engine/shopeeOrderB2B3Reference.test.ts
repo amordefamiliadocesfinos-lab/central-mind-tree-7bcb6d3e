@@ -33,3 +33,12 @@ r=orderB2B3Reference({...order,operational_destination:'retirada_fabrica'},[row(
 r=orderB2B3Reference(order,[row('i')],{...withPrint,observations:[{id:'obs',order_id:'o',revision:1,observed_at:'2026-12-29T12:00:00Z',materials:[{block:'B3',product_id:paperId,variant_id:null,quantity:2,unit:'un'}],volume_count:1,preparation_seconds:5,notes:'observed'}]});
 assert.equal(r.b3.known,null,'current projected ink must never become an observed material expense');
 console.log('PASS: shared print estimate, one per eligible order, no physical observation mutation.');
+
+for(const channel of ['mercado_livre','whatsapp','direto','ecommerce','marketplace']){
+ const other={...order,channel,channel_account_id:channel==='mercado_livre'?'shop':null};
+ const projected=orderB2B3Reference(other,[row('x')],sources);
+ assert.equal(projected.b2.known,2,channel+' reuses canonical presentation');
+ assert.equal(orderB2B3Reference(other,[{...row('x'),commercial_presentation_id:null}],sources).b2.known,null,'No name/quantity inference outside Shopee');
+}
+assert.equal(orderB2B3Reference({...order,channel:'mercado_livre',channel_account_id:null},[row('x')],sources).b2.known,null);
+console.log('PASS: canonical presentation-based B2 across order origins, no marketplace without shop identity.');

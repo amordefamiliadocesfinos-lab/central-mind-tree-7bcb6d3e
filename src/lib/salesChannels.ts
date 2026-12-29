@@ -11,3 +11,14 @@ export const salesChannelLabel = (value?: string | null) =>
 
 export const channelNeedsAccount = (value?: string | null) =>
   value === 'shopee' || value === 'mercado_livre';
+
+// Canonical order origins already persisted by Operations. Keep this
+// independent from the older CRM/editor SALES_CHANNELS (which also contains
+// customer segments). Grouping is managerial only; it does not rewrite codes.
+export const CANONICAL_ORDER_CHANNELS=['shopee','mercado_livre','whatsapp','direto','ecommerce','marketplace'] as const;
+export type CanonicalOrderChannel=typeof CANONICAL_ORDER_CHANNELS[number];
+export const ORDER_CHANNEL_LABEL:Record<CanonicalOrderChannel,string>={shopee:'Shopee',mercado_livre:'Mercado Livre',whatsapp:'WhatsApp',direto:'Venda direta',ecommerce:'E-commerce',marketplace:'Marketplace não especificado'};
+export type SalesChannelFamily='shopee'|'mercado_livre'|'direct'|'others';
+export const ORDER_CHANNEL_FAMILY:Record<CanonicalOrderChannel,SalesChannelFamily>={shopee:'shopee',mercado_livre:'mercado_livre',whatsapp:'direct',direto:'direct',ecommerce:'others',marketplace:'others'};
+export const salesChannelFamily=(origin:CanonicalOrderChannel)=>ORDER_CHANNEL_FAMILY[origin];
+export const isCanonicalOrderChannel=(origin:string):origin is CanonicalOrderChannel=>(CANONICAL_ORDER_CHANNELS as readonly string[]).includes(origin);
