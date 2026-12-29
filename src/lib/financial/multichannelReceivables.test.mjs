@@ -28,3 +28,18 @@ assert.equal(buildChannelReceivables([e],[renamed],[],[],new Set(),new Map(),tod
 assert.equal(build([{...e,platform_id:'another'}]).rows.length,0);
 const sho={...e,id:'s',order_id:'other',sales_channel:'shopee',import_source:'fin_rc01_c_shopee_new_order',order:{...e.order,id:'other',channel:'shopee'}};
 assert.equal(build([e,sho]).rows.length,0); // one platform cannot establish two canonical families.
+
+
+// FIN-RC01 canonical review: an old registered baixa without linked cash
+// stays visible, but is not a current-period exception or verified receipt.
+const old={...direct,due_date:'2026-03-01',payment_date:'2026-03-02',is_conciliated:false};
+r=build([old]);assert.equal(r.rows[0].state,'review');assert.equal(r.rows[0].reviewDate,'2026-03-02');assert.equal(r.rows[0].creditDate,null);assert.equal(r.rows[0].received,null);
+assert.equal(summarizeChannelRows(r.rows,today,until,from,'').review,0);
+assert.equal(summarizeChannelRows(r.rows,today,until,from,'').reviewOutside,1);
+assert.equal(summarizeChannelRows(r.rows,today,until,'2026-03-01','').review,1);
+r=build([{...old,payment_date:null}]);assert.equal(summarizeChannelRows(r.rows,today,until,from,'').review,1);
+r=build([{...old,value_paid:'10'}]);assert.equal(summarizeChannelRows(r.rows,today,until,from,'').review,1);
+r=build([old],[payment]);assert.equal(summarizeChannelRows(r.rows,today,until,from,'').review,1);
+r=build([old],[{...payment,movement_date:'invalid'}]);assert.equal(summarizeChannelRows(r.rows,today,until,from,'').review,1);
+r=build([{...direct,sales_channel:'direto'}]);assert.equal(r.exceptions[0].kind,'identity');assert.equal(r.exceptions[0].orderNumber,'PED-00537');
+r=build([{...direct,value:'20.000000000001'}]);assert.equal(r.exceptions[0].kind,'precision');assert.equal(r.rows.length,0);

@@ -87,6 +87,7 @@ import {
   Product as StoreProduct,
   Order as StoreOrder,
 } from '@/stores/appStore';
+import { OPERATIONS_MANUAL_ORDER_ORIGINS, ORDER_CHANNEL_LABEL } from '@/lib/salesChannels';
 import { useStockCheckStore } from '@/stores/stockCheckStore';
 import { getOperationalOrders, useKPIsSelector, useFilteredOrders, useFilteredProducts, useSearchFilters, useStockValueSelector } from '@/stores/selectors';
 import type { Order, OrderItem, Product } from '@/hooks/useOrders';
@@ -1157,7 +1158,7 @@ export default function Operacoes() {
                     />
                   </div>
                   <div>
-                    <Label>Canal</Label>
+                    <Label>Origem comercial</Label>
                     <Select
                       value={newSale.channel}
                       onValueChange={(v) => setNewSale({ ...newSale, channel: v, marketplace_account: '', channel_account_id: '', order_number: '' })}
@@ -1166,8 +1167,8 @@ export default function Operacoes() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {Object.entries(ORDER_CHANNELS).map(([key, label]) => (
-                          <SelectItem key={key} value={key}>{label}</SelectItem>
+                        {OPERATIONS_MANUAL_ORDER_ORIGINS.map(key => (
+                          <SelectItem key={key} value={key}>{ORDER_CHANNEL_LABEL[key]}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
@@ -1267,11 +1268,12 @@ export default function Operacoes() {
                       <p className="text-xs text-muted-foreground">Não use o número interno PED. Quando ausente no PDF, ML-ENV identifica apenas o envio.</p>
                     </div>
                   </div>}
-                  {!isMercadoLivre && (newSale.channel === 'marketplace' || newSale.payment_method === 'marketplace') && <div>
+                  {!isMercadoLivre && newSale.channel === 'marketplace' && <div>
                     <Label>Conta do Marketplace</Label>
                     <Input className="h-12" value={newSale.marketplace_account}
                       onChange={e => setNewSale({ ...newSale, marketplace_account: e.target.value })}
-                      placeholder="Ex.: Shopee Viviane" />
+                      placeholder="Nome do marketplace não formalizado" />
+                    <p className="text-xs text-muted-foreground">Shopee entra pelo Hub; use Mercado Livre com a loja identificada.</p>
                   </div>}
                   </section>
 

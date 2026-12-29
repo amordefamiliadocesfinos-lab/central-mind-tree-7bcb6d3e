@@ -16,10 +16,11 @@ export const ORDER_STATUS = {
 
 export const ORDER_CHANNELS = {
   direto: 'Venda Direta',
-  marketplace: 'Marketplace',
+  marketplace: 'Marketplace não especificado',
   mercado_livre: 'Mercado Livre',
   ecommerce: 'E-commerce',
-  social: 'Redes Sociais',
+  whatsapp: 'WhatsApp',
+  social: 'Redes sociais (legado)',
 } as const;
 
 export const PRODUCT_CATEGORIES = [

@@ -11,7 +11,8 @@ export type ChannelReceipt={id:string;order_id:string;parent_entry_id:string|nul
 export type ChannelShop={id:string;name:string;is_active?:boolean;platform_id:string;platform:{id:string;name:string;group_type:string}|null};
 export type ChannelMove={id:string;entry_id:string;account_id:string|null;movement_date:string;value:Money;import_source:string|null;import_hash:string|null;import_external_id:string|null;account:{name:string;type:string}|null};
 export type MovementIdentity=Pick<ChannelMove,'id'|'account_id'|'import_external_id'|'import_hash'>;
-export type ChannelRow={id:string;orderId:string;orderNumber:string;channel:Channel;shopId:string|null;shopName:string;dueDate:string;forecastDate:string;registered:number;open:number;paid:number;historical:number;gross:number|null;netForecast:number|null;operation:string|null;received:number|null;reconciled:number|null;creditDate:string|null;timingDays:number|null;creditKind:'statement'|'compensated'|'registered'|'allocation'|null;state:'open'|'forecast'|'received'|'conciliated'|'review'|'historic';reason:string;movements:{id:string;date:string;cents:number;accountId:string;accountName:string}[]};
+export type ChannelException={entryId:string;orderId:string;orderNumber:string;channel:Channel;shopId:string|null;recordedPaymentDate:string|null;dueDate:string|null;kind:'identity'|'precision'|'balance'|'link'|'duplicate';reason:string};
+export type ChannelRow={id:string;orderId:string;orderNumber:string;channel:Channel;shopId:string|null;shopName:string;dueDate:string;forecastDate:string;registered:number;open:number;paid:number;historical:number;gross:number|null;netForecast:number|null;operation:string|null;received:number|null;reconciled:number|null;creditDate:string|null;reviewDate:string|null;timingDays:number|null;creditKind:'statement'|'compensated'|'registered'|'allocation'|null;state:'open'|'forecast'|'received'|'conciliated'|'review'|'historic';reason:string;movements:{id:string;date:string;cents:number;accountId:string;accountName:string}[]};
 const day=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const sum=(xs:number[])=>{const n=xs.reduce((s,x)=>s+x,0);if(!Number.isSafeInteger(n))throw Error('Total fora da precisão suportada.');return n;};
 const id=(v:unknown):v is string=>typeof v==='string'&&v.trim()===v&&v.length>0;
@@ -23,7 +24,7 @@ const approvedML=(m:MLMeta|null)=>m&&typeof m.schema==='string'&&m.schema.starts
 
 export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelShop[],moves:ChannelMove[],identities:MovementIdentity[],linkedEntries:Set<string>,documentedShopee:Map<string,{movementId:string;cents:number;bankDate:string;shopId:string}>,today:string){
  if(!day(today))throw Error('Data inválida.');
- const results:ChannelRow[]=[],exceptions:{channel:Channel;reason:string}[]=[];
+ const results:ChannelRow[]=[],exceptions:ChannelException[]=[];
  const shopMap=new Map(shops.map(s=>[s.id,s])),byOrder=new Map<string,ChannelReceipt[]>(),byEntry=new Map<string,ChannelMove[]>(),identityMap=new Map<string,MovementIdentity>();
  const opOrders=new Map<string,Set<string>>();
  const platformChannels=new Map<string,Set<Channel>>(),channelPlatforms=new Map<Channel,Set<string>>();
@@ -46,30 +47,34 @@ export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelS
   const channel=o.channel,shop=e.channel_account_id?shopMap.get(e.channel_account_id):undefined;
   if(channel==='shopee'&&e.import_source!=='fin_rc01_c_shopee_new_order')continue;
   if(o.deleted_at||['cancelado','cancelled','devolvido','refunded'].includes(o.status)||o.operational_status==='cancelled')continue;
-  const bad=(reason:string)=>exceptions.push({channel,reason});
-  if(seen.has(e.id)){bad('Recebível duplicado');continue;}seen.add(e.id);
+  const bad=(kind:ChannelException['kind'],reason:string)=>exceptions.push({entryId:e.id,orderId:o.id,orderNumber:o.internal_order_number??o.order_number??o.id,channel,shopId:o.channel_account_id,recordedPaymentDate:day(e.payment_date)?e.payment_date:null,dueDate:day(e.due_date)?e.due_date:null,kind,reason});
+  if(seen.has(e.id)){bad('duplicate','Recebível duplicado');continue;}seen.add(e.id);
   const all=byOrder.get(e.order_id)??[];
   const installment=all.length===1||isRetail(channel)&&all.some(x=>!x.parent_entry_id)&&all.every(x=>x.id===all.find(y=>!y.parent_entry_id)?.id||x.parent_entry_id===all.find(y=>!y.parent_entry_id)?.id);
-  if((['ecommerce','marketplace'].includes(channel)&&shop&&platformChannels.has(shop.platform_id))||o.id!==e.order_id||(!isRetail(channel)&&e.sales_channel!==channel)||(isRetail(channel)&&e.sales_channel!==null&&e.sales_channel!==channel)||o.channel_account_id!==e.channel_account_id||
-   (channelNeedsAccount(channel)&&(!marketplaceScope(e,shop)||canonicalPlatforms[channel]!==shop?.platform_id))||!installment||linkedEntries.has(e.id)||!day(e.due_date)){bad('Identidade, parcelas ou vínculo financeiro a revisar');continue;}
+  if((!isRetail(channel)&&e.sales_channel!==channel)||(isRetail(channel)&&e.sales_channel!==null&&e.sales_channel!==channel)){bad('identity',`Origem do pedido: ${CHANNEL_LABEL[channel]}; classificação financeira: ${e.sales_channel??'não informada'}`);continue;}
+  if((['ecommerce','marketplace'].includes(channel)&&shop&&platformChannels.has(shop.platform_id))||o.id!==e.order_id||o.channel_account_id!==e.channel_account_id||(channelNeedsAccount(channel)&&(!marketplaceScope(e,shop)||canonicalPlatforms[channel]!==shop?.platform_id))){bad('identity','Identidade do pedido, loja ou plataforma incompatível');continue;}
+  if(!installment||linkedEntries.has(e.id)||!day(e.due_date)){bad('link','Parcelas, vínculo financeiro ou vencimento a revisar');continue;}
   const values=[cents(e.value),cents(e.value_paid),cents(e.value_supplier_credit??0),cents(e.value_historical_settlement??0)];
-  if(values.some(v=>v===null)){bad('Centavos ou principal inconsistente');continue;}
+  if(values.some(v=>v===null)){bad('precision','Valor gravado com precisão incompatível com centavos; não arredondado');continue;}
   const [registered,paid,credit,historical]=values as number[],open=registered-paid-credit-historical;
-  if(registered<=0||open<0){bad('Saldo inconsistente');continue;}
+  if(registered<=0||open<0){bad('balance','Saldo inconsistente');continue;}
   const m=channel==='mercado_livre'?approvedML(o.ml):null,f=m?.financial;
   const op=m?.mp_operation_id??null,uniqueOp=!!op&&opOrders.get(op)?.size===1;
   const reportKnown=uniqueOp&&['forecast_not_bank_confirmed','confirmed_by_existing_statement','bank_confirmed','bank_confirmed_after_adjustments'].includes(f?.release_state??'');
   const forecast=channel==='mercado_livre'&&reportKnown&&day(f?.reported_release_date)&&f?.mp_report_net!=null?cents(f.mp_report_net):null;
   const forecastDate=channel==='mercado_livre'&&uniqueOp&&day(f?.reported_release_date)?f.reported_release_date:e.due_date;
   const gross=channel==='mercado_livre'&&uniqueOp?cents(f?.product_gross):cents(o.total_value);
-  const row:ChannelRow={id:e.id,orderId:o.id,orderNumber:o.internal_order_number??o.order_number??o.id,channel,shopId:e.channel_account_id,shopName:shop?.name??(isRetail(channel)?'Canal direto':'Loja não identificada'),dueDate:e.due_date,forecastDate,registered,open,paid,historical,gross,netForecast:forecast,operation:uniqueOp?op:null,received:null,reconciled:null,creditDate:null,timingDays:null,creditKind:null,state:'open',reason:'Saldo registrado no Painel',movements:[]};
+  const row:ChannelRow={id:e.id,orderId:o.id,orderNumber:o.internal_order_number??o.order_number??o.id,channel,shopId:e.channel_account_id,shopName:shop?.name??(isRetail(channel)?'Canal direto':'Loja não identificada'),dueDate:e.due_date,forecastDate,registered,open,paid,historical,gross,netForecast:forecast,operation:uniqueOp?op:null,received:null,reconciled:null,creditDate:null,reviewDate:day(e.payment_date)&&e.payment_date<=today?e.payment_date:null,timingDays:null,creditKind:null,state:'open',reason:'Saldo registrado no Painel',movements:[]};
   if(historical>0){row.state='historic';row.reason='Quitação histórica administrativa, sem novo caixa';results.push(row);continue;}
   if(channel==='mercado_livre'){row.state=forecast!==null?'forecast':'open';row.reason=forecast!==null?'Líquido e data informados no relatório; não prova liberação':'Sem relatório líquido identificado';if(op&&!uniqueOp){row.state='review';row.reason='Operação repetida em pedidos; não atribuir crédito';}}
   const ms=byEntry.get(e.id)??[];
+  // A data de baixa cadastrada NÃO comprova crédito. Serve apenas para organizar a revisão histórica.
+  // Um movimento inválido, sem data ou posterior ao recorte impede esconder uma exceção atual.
+  if(ms.length)row.reviewDate=ms.every(x=>day(x.movement_date)&&x.movement_date<=today)?[row.reviewDate,...ms.map(x=>x.movement_date)].filter((x):x is string=>!!x).sort().at(-1)!:null;
   if(paid>0||ms.length){
    const amounts=ms.map(x=>cents(x.value));
    const valid=ms.length>0&&new Set(ms.map(x=>x.id)).size===ms.length&&ms.every((x,i)=>id(x.account_id)&&!!x.account&&['banco','caixa'].includes(x.account.type)&&day(x.movement_date)&&x.movement_date<=today&&amounts[i]!==null&&amounts[i]!>0&&uniqueMovement(x))&&sum(amounts.filter((x):x is number=>x!==null))===paid;
-   if(!valid){row.state='review';row.reason='Baixa e movimentos não demonstram o mesmo valor/identidade';results.push(row);continue;}
+   if(!valid){row.state='review';row.reason=ms.length?'Baixa e movimentos não demonstram o mesmo valor/identidade':'Baixa cadastrada sem movimento financeiro vinculado';results.push(row);continue;}
    row.movements=ms.map((x,i)=>({id:x.id,date:x.movement_date,cents:amounts[i]!,accountId:x.account_id!,accountName:x.account!.name}));
    row.received=paid;row.creditDate=ms.map(x=>x.movement_date).sort().at(-1)!;
    row.creditKind='registered';row.state='received';row.reason='Pagamento registrado e movimentos vinculados';
@@ -97,11 +102,15 @@ export function buildChannelReceivables(receipts:ChannelReceipt[],shops:ChannelS
  }
  return {rows:results,exceptions,canonicalPlatforms};
 }
+// Revisões sem data ou com saldo aberto permanecem acionáveis. Baixas antigas sem prova
+// continuam visíveis em fila separada, sem virar dívida, crédito ou quitação administrativa.
+export function isReviewOutsidePeriod(r:ChannelRow,from:string){return r.state==='review'&&r.open===0&&r.paid>0&&!!r.reviewDate&&r.reviewDate<from;}
+export function isReviewInPeriod(r:ChannelRow,today:string,until:string,from:string){return r.state==='review'&&!isReviewOutsidePeriod(r,from)&&(r.open>0&&r.forecastDate<=until||r.creditDate!==null&&r.creditDate>=from&&r.creditDate<=today||r.paid>0&&!r.creditDate);}
 export function summarizeChannelRows(rows:ChannelRow[],today:string,until:string,from:string,bank:string){
  const active=rows.filter(r=>r.state!=='historic'),open=active.filter(r=>r.open>0&&r.forecastDate<=until);
  const period=active.filter(r=>r.state!=='review').flatMap(r=>r.movements.filter(m=>m.date>=from&&m.date<=today&&(!bank||m.accountId===bank)).map(m=>({r,m})));
  const reconciled=period.filter(({r})=>r.reconciled!==null);
  const net=open.filter(r=>r.netForecast!==null&&r.open===r.registered&&r.paid===0&&r.state!=='review');
  const receivedRows=new Set(period.map(x=>x.r.orderId));
- return {open:sum(open.map(r=>r.open)),openOrders:new Set(open.map(r=>r.orderId)).size,overdue:sum(open.filter(r=>r.forecastDate<today).map(r=>r.open)),net:net.length?sum(net.map(r=>r.netForecast!)):null,covered:net.length,received:sum(period.map(x=>x.m.cents)),receivedOrders:receivedRows.size,reconciled:sum(reconciled.map(x=>x.m.cents)),statement:sum(reconciled.filter(x=>x.r.creditKind==='statement').map(x=>x.m.cents)),compensated:sum(reconciled.filter(x=>x.r.creditKind==='compensated').map(x=>x.m.cents)),historic:rows.filter(r=>r.state==='historic').length,review:active.filter(r=>r.state==='review'&&(r.open>0&&r.forecastDate<=until||r.creditDate!==null&&r.creditDate>=from&&r.creditDate<=today||r.paid>0&&!r.creditDate)).length};
+ return {open:sum(open.map(r=>r.open)),openOrders:new Set(open.map(r=>r.orderId)).size,overdue:sum(open.filter(r=>r.forecastDate<today).map(r=>r.open)),net:net.length?sum(net.map(r=>r.netForecast!)):null,covered:net.length,received:sum(period.map(x=>x.m.cents)),receivedOrders:receivedRows.size,reconciled:sum(reconciled.map(x=>x.m.cents)),statement:sum(reconciled.filter(x=>x.r.creditKind==='statement').map(x=>x.m.cents)),compensated:sum(reconciled.filter(x=>x.r.creditKind==='compensated').map(x=>x.m.cents)),historic:rows.filter(r=>r.state==='historic').length,review:new Set(active.filter(r=>isReviewInPeriod(r,today,until,from)).map(r=>r.orderId)).size,reviewOutside:new Set(active.filter(r=>isReviewOutsidePeriod(r,from)).map(r=>r.orderId)).size};
 }

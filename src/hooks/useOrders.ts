@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { resolveStockLocation } from '@/lib/inventoryOps';
 import { notifyInventoryChanged } from '@/hooks/useInventorySync';
 import { toast } from 'sonner';
+import { isCanonicalOrderChannel } from '@/lib/salesChannels';
 import { createUnifiedSale } from '@/lib/unifiedSales';
 import { transitionOrderStatusWithStock } from '@/lib/orderStock';
 import type { OperationalDestination } from '@/lib/orders/operationalDestination';
@@ -569,6 +570,9 @@ export function useOrders() {
           .update({
             description: `Pedido ${updates.order_number || currentOrder?.order_number || orderId.slice(0, 8)} - ${updates.customer_name || currentOrder?.customer_name || 'Cliente'}`,
             value: total,
+            // A deliberate order-origin edit only projects to an open, unpaid receipt.
+            // Historical/paid entries retain their classification for review.
+            ...(updates.channel && updates.channel !== currentOrder?.channel && isCanonicalOrderChannel(updates.channel) ? { sales_channel: updates.channel } : {}),
             due_date: updates.due_date || currentOrder?.due_date || new Date().toISOString().split('T')[0],
             updated_at: new Date().toISOString(),
           }))
