@@ -44,9 +44,9 @@ IMAGE="$R-docker.pkg.dev/$P/cloud-run-source-deploy/integration-hub:$REV"
 jq -n --arg img "$IMAGE" '{steps:[{name:"gcr.io/cloud-builders/docker",args:["build","-f","services/integration-hub/Dockerfile","-t",$img,"."]}],images:[$img]}' > "$SRC/build.json"
 gcloud builds submit "$SRC" --project="$P" --region="$R" --config="$SRC/build.json" --quiet
 [[ "$(state)" == "$BEFORE" && "$(active)" == "$G" && "$(target)" == "$OLD" && "$(service | jq -er '.status.latestCreatedRevisionName')" == "$OLD" ]]
-gcloud run deploy "$S" --project="$P" --region="$R" --image="$IMAGE" --revision-suffix="$REV" --no-traffic --update-env-vars=SHOPEE_FINANCE_AUTO_ENABLED=true --quiet
+gcloud run deploy "$S" --project="$P" --region="$R" --image="$IMAGE" --revision-suffix="$REV" --timeout=180s --no-traffic --update-env-vars=SHOPEE_FINANCE_AUTO_ENABLED=true --quiet
 scope_ok "$S-$REV"
-gcloud run revisions describe "$S-$REV" --project="$P" --region="$R" --format=json | jq -e 'any(.spec.containers[0].env[]; .name=="SHOPEE_FINANCE_AUTO_ENABLED" and .value=="true") and ((.spec.timeoutSeconds // 300)|tonumber)>=120' >/dev/null
+gcloud run revisions describe "$S-$REV" --project="$P" --region="$R" --format=json | jq -e 'any(.spec.containers[0].env[]; .name=="SHOPEE_FINANCE_AUTO_ENABLED" and .value=="true") and ((.spec.timeoutSeconds // 300)|tonumber)>=150' >/dev/null
 [[ "$(state)" == "$BEFORE" && "$(active)" == "$G" && "$(target)" == "$OLD" ]]
 gcloud run services update-traffic "$S" --project="$P" --region="$R" --update-tags="$TAG=$S-$REV" --quiet
 [[ "$(state)" == "$BEFORE" && "$(active)" == "$G" && "$(target)" == "$S-$REV" ]]
