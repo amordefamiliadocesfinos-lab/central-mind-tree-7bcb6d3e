@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {summarizeDueJourney,observedWalletBalance,summarizeBankJourney} from './shopeeConsolidatedJourney.ts';
+const from='2026-12-15',to='2026-12-29',shop='viviane';
+const event=(id,kind,amountCents,balanceCents,createdAt,extra={})=>({transactionId:id,kind,transactionType:'101',status:'COMPLETED',amountCents,balanceCents,createdAt,orderSn:'ORDER',walletType:'seller',withdrawalId:null,...extra});
+const at='2026-12-27T12:00:00Z',later='2026-12-28T12:00:00Z',done='2026-12-29T12:00:00Z';
+const wallet=(transactions,withdrawals=[])=>({status:'wallet_observed_readonly',channelAccountId:shop,from,to,observedAt:done,transactions,withdrawals,eligibleForBankWrite:false});
+const inc=event('income','order_income',3000,4000,at);
+const withdraw=event('debit','withdrawal_created',-4000,0,later,{withdrawalId:'7',orderSn:null});
+const completion=event('completion','withdrawal_completed',4000,4000,done,{withdrawalId:'7',orderSn:null});
+const w={withdrawalId:'7',status:'observed_completed',createdAt:later,completedAt:done,amountCents:4000,bankDestinationVerified:false,membershipVerified:false};
+assert.equal(observedWalletBalance(wallet([inc]),shop,from,to).balance.cents,4000);
+assert.equal(observedWalletBalance(wallet([completion,withdraw,inc],[w]),shop,from,to).balance.cents,0);
+for(const events of [[],[inc,{...inc}],[inc,{...withdraw,walletType:'other'}],[inc,{...withdraw,createdAt:at}],[inc,completion],[inc,{...withdraw,balanceCents:null}],[inc,{...withdraw,kind:'other'}]]){
+ assert.equal(observedWalletBalance(wallet(events),shop,from,to).balance,null);
+}
+assert.equal(observedWalletBalance(wallet([inc]),'other',from,to).balance,null);
+const open={id:'r1',orderId:'o1',orderSn:'A',shopId:shop,shopName:'Viviane',dueDate:'2027-01-05',registered:2799,open:2799,paid:0,walletState:'observed',walletIncome:1561,walletDebit:100,action:'payout'};
+const partial={...open,id:'r2',orderId:'o2',open:100,paid:2699,walletIncome:0,walletDebit:50};
+const closed={...open,id:'r3',orderId:'o3',open:0,paid:1561,registered:1561,action:'closed',bankAmount:1561,walletState:'unavailable',walletIncome:null,walletDebit:null};
+const records={o1:{status:'observed',observation:{status:'escrow_observed_not_settled',orderId:'o1',platformEscrowCents:1561,commercialGrossCents:2799,observedAt:at}},o2:{status:'observed',observation:{status:'escrow_observed_not_settled',orderId:'o2',platformEscrowCents:1561,commercialGrossCents:2799,observedAt:at}}};
+const due=summarizeDueJourney([open,partial,closed],records);
+assert.equal(due.open,2899);assert.equal(due.liquid,1561);assert.equal(due.liquidPartial,1);assert.equal(due.released.cents,1411);assert.equal(due.reconciled.cents,1561);
+assert.equal(summarizeDueJourney([open],{}).liquid,null);
+assert.equal(summarizeDueJourney([] ,{}).reconciled.cents,null);
+const credit={id:'original',date:'2026-12-28',account:'PagBank',cents:32157};
+const standalone={id:'new',date:'2026-12-28',account:'PagBank',cents:10000};
+const bank={credits:[credit,standalone],cents:42157,review:0};
+const group={groupId:'g1',shopId:shop,payout:'7',sourceMovementId:'original',bankDate:'2026-12-28',account:'PagBank',creditCents:33718,residualCents:32157,allocatedCents:1561,state:'documented',orders:[{orderId:'o3',netCents:1561}]};
+const totals=summarizeBankJourney(bank,[group],shop,from,to);
+assert.deepEqual(totals,{registered:43718,residual:42157,reconciled:1561,credits:2,orders:1,review:0});
+assert.equal(summarizeBankJourney(bank,null,shop,from,to),null);
+assert.equal(summarizeBankJourney(bank,[{...group,state:'review'}],shop,from,to).registered,10000);
+assert.equal(summarizeBankJourney(bank,[group,{...group,groupId:'g2'}],shop,from,to).review,2);
+assert.equal(summarizeBankJourney(bank,[{...group,shopId:'other'}],shop,from,to).registered,42157);
+console.log('PASS: recortes independentes, saldo observado sem duplicação de saque, cobertura, crédito original sem dupla contagem e exceções de rateio.');
