@@ -64,3 +64,11 @@ test('B9 guide opens actual capital panel and separates B8 and stock evidence',(
  const structuralSource=readFileSync(new URL('../../src/components/financial/StructuralEvidencePanel.tsx',import.meta.url),'utf8');
  assert.doesNotMatch(structuralSource,/CapitalMonthlyPanel/);
 });
+
+ test('B7 management panel belongs to incidents and structure',()=>{
+ const b7=navigation.COST_BLOCK_GUIDE.find(b=>b.id==='B7');
+ const html=render(navigation.costManagementPath(b7.area));
+ assert.match(html,/data-panel="StructuralEvidencePanel"/);
+ const structuralSource=readFileSync(new URL('../../src/components/financial/StructuralEvidencePanel.tsx',import.meta.url),'utf8');
+ assert.equal((structuralSource.match(/<LossEconomicEvidencePanel /g)||[]).length,1);
+ });

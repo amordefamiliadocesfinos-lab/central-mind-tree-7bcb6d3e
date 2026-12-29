@@ -26,6 +26,9 @@ on:
       - 'src/lib/economic-engine/**'
       - 'src/lib/financial/industrialEvidence*'
       - 'src/lib/financial/commercialEvidence*'
+      - 'src/lib/financial/lossEvidence*'
+      - 'src/components/financial/LossEconomicEvidencePanel.tsx'
+      - 'src/components/financial/StructuralEvidencePanel.tsx'
       - 'src/components/financial/SalesCostCoveragePanel.tsx'
       - 'src/lib/financial/orderLogisticsEvidence*'
       - 'src/hooks/useOrderLogisticsEvidence.ts'
@@ -72,7 +75,7 @@ jobs:
       - name: Verify existing financial acquisition evidence
         run: node --experimental-strip-types --test src/lib/financial/industrialEvidence.test.ts
       - name: Verify commercial evidence and B6/B7 order attribution
-        run: node --experimental-strip-types --test src/lib/financial/commercialEvidence.test.ts
+        run: node --experimental-strip-types --test src/lib/financial/commercialEvidence.test.ts src/lib/financial/lossEvidence.test.ts
       - name: Verify shared unit cost source selection and block boundaries
         run: |
           ./node_modules/.bin/tsc --module commonjs --target es2022 --moduleResolution node --skipLibCheck --strict --outDir "$RUNNER_TEMP/ope-cost-reference" src/lib/economic-engine/costReference.test.ts
