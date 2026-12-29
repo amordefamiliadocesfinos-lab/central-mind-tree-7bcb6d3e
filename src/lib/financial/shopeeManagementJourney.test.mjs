@@ -35,3 +35,12 @@ assert.deepEqual(summarizeWalletWithdrawals(withdrawalObservation,'shop-a',from,
 assert.equal(summarizeWalletWithdrawals(withdrawalObservation,'other',from,to),null);
 assert.equal(summarizeWalletWithdrawals({...withdrawalObservation,withdrawals:[...withdrawalObservation.withdrawals,withdrawalObservation.withdrawals[0]]},'shop-a',from,to),null);
 console.log('PASS: shop-wide payouts, independently classified, exact scope and duplicate rejection.');
+
+const rateioMovement={...movement,import_hash:null,import_source:'fin_rc01_existing_payout_allocation',imported_at:null};
+const allocation={groupId:'g',shopId:row.shopId,payout:'12345678',sourceMovementId:'original',bankDate:'2026-12-22',account:'Bank',creditCents:15000,residualCents:7000,allocatedCents:8000,state:'documented',orders:[{orderId:row.orderId,receiptId:row.id,movementId:rateioMovement.id,orderSn:row.orderSn,forecastCents:10000,netCents:8000}]};
+let one=buildManagementJourney([row],{},[link],[rateioMovement],'2026-12-23',true,[allocation])[0];
+assert.equal(one.action,'closed');assert.equal(one.bankAllocated,true);assert.equal(one.originalForecastCents,10000);assert.equal(one.bankAmount,8000);
+assert.equal(buildManagementJourney([row],{},[link],[rateioMovement],'2026-12-23',true,null)[0].bankState,'review');
+assert.equal(buildManagementJourney([row],{},[link],[rateioMovement],'2026-12-23',true,[{...allocation,state:'review'}])[0].bankState,'review');
+assert.equal(buildManagementJourney([row],{},[link],[rateioMovement],'2026-12-23',true,[{...allocation,shopId:'other'}])[0].bankState,'review');
+console.log('PASS: documented existing-credit allocation, preserved original forecast, no fabricated bank evidence.');

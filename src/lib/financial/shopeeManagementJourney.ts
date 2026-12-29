@@ -2,6 +2,7 @@
 import {moneyCents} from './manualMoney.ts';
 import type {ForecastRow} from './shopeeReceivablesPanorama';
 import type {WalletObservation} from './shopeeWalletScreen';
+import type {AllocationGroup} from './readShopeePayoutAllocations';
 export type JourneyLink={id:string;order_id:string;net_value:string|number;settlement:{id:string;channel_account_id:string|null;marketplace:string;status:string;settlement_date:string;net_value:string|number}|null};
 export type JourneyMovement={id:string;entry_id:string;account_id:string|null;value:string|number;movement_date:string;import_hash:string|null;import_source:string|null;imported_at:string|null;account:{type:string}|null};
 export type ShopWalletResult={status:'available';observation:WalletObservation}|{status:'unavailable';reason?:string};
@@ -12,14 +13,14 @@ export type JourneyRow=ForecastRow&{
  bankState:'unavailable'|'not_linked'|'documented'|'review';bankAmount:number|null;bankDate:string|null;
  action:'review'|'payout'|'bank'|'monitor'|'closed';
  economicState:'linked'|'pending'|'unavailable';
- overdueDays:number|null; bankTimingDays:number|null;
+ overdueDays:number|null; bankTimingDays:number|null;originalForecastCents?:number;bankAllocated?:boolean;
 };
 const datetime=(d:string)=>Number.isFinite(Date.parse(d));
 const dayValid=(d:string)=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&datetime(d)&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
 const daysBetween=(from:string,to:string)=>dayValid(from)&&dayValid(to)?(Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000:null;
 const safe=(v:number)=>Number.isSafeInteger(v);
 const maxDate=(rows:string[])=>rows.sort().at(-1)??null;
-export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,ShopWalletResult>,links:JourneyLink[]|null,movements:JourneyMovement[]|null,today:string,economicAvailable=true):JourneyRow[]{
+export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,ShopWalletResult>,links:JourneyLink[]|null,movements:JourneyMovement[]|null,today:string,economicAvailable=true,allocations:AllocationGroup[]|null=null):JourneyRow[]{
  const linkByOrder=new Map<string,JourneyLink[]>(),movementById=new Map<string,JourneyMovement[]>(),hashCount=new Map<string,number>(),moveIds=new Map<string,number>();
  for(const l of links??[])linkByOrder.set(l.order_id,[...(linkByOrder.get(l.order_id)??[]),l]);
  for(const m of movements??[]){movementById.set(m.entry_id,[...(movementById.get(m.entry_id)??[]),m]);if(m.import_hash)hashCount.set(m.import_hash,(hashCount.get(m.import_hash)??0)+1);moveIds.set(m.id,(moveIds.get(m.id)??0)+1);}
@@ -57,6 +58,16 @@ export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,
    if(valid&&safe(total)&&total<=row.paid){bankState='documented';bankAmount=total;bankDate=maxDate(ms.map(m=>m.movement_date));}
    else bankState='review';
   }
+  let originalForecastCents:number|undefined,bankAllocated=false;
+  const allocationParts=(allocations??[]).flatMap(g=>g.orders.filter(o=>o.orderId===row.orderId).map(o=>({g,o})));
+  const allocatedMovements=(movementById.get(row.id)??[]).filter(m=>m.import_source==='fin_rc01_existing_payout_allocation');
+  if(allocationParts.length||allocatedMovements.length){
+   const a=allocationParts[0],m=allocatedMovements[0];
+   if(allocationParts.length===1&&allocatedMovements.length===1&&bankState==='not_linked'&&a.g.state==='documented'&&a.g.shopId===row.shopId&&a.o.receiptId===row.id&&
+   a.o.movementId===m.id&&a.o.netCents===moneyCents(m.value)&&m.movement_date===a.g.bankDate&&m.account?.type==='banco'&&row.paid===a.o.netCents&&row.open===0&&payoutAmount===a.o.netCents){
+    bankState='documented';bankAmount=a.o.netCents;bankDate=a.g.bankDate;bankAllocated=true;originalForecastCents=a.o.forecastCents;
+   }else bankState='review';
+  }
   let action:JourneyRow['action']='monitor';
   if([walletState,payoutState,bankState].includes('review'))action='review';
   else if(row.open===0&&payoutState==='linked'&&bankState==='documented'&&bankAmount===row.paid&&bankAmount===payoutAmount)action='closed';
@@ -67,7 +78,7 @@ export function buildManagementJourney(rows:ForecastRow[],wallets:Record<string,
   // Compare the final documented bank posting, never the Wallet or import timestamp.
   const bankTimingDays=action==='closed'&&bankDate&&bankDate<=today?daysBetween(row.dueDate,bankDate):null;
   const economicState:JourneyRow['economicState']=!economicAvailable?'unavailable':row.predictionLinked?'linked':'pending';
-  return {...row,walletState,walletIncome,walletDebit,walletDate,payoutState,payoutAmount,payoutDate,bankState,bankAmount,bankDate,action,economicState,overdueDays,bankTimingDays};
+  return {...row,walletState,walletIncome,walletDebit,walletDate,payoutState,payoutAmount,payoutDate,bankState,bankAmount,bankDate,action,economicState,overdueDays,bankTimingDays,...(bankAllocated?{bankAllocated,originalForecastCents}:{})};
  });
 }
 export function summarizeJourney(rows:JourneyRow[]){
