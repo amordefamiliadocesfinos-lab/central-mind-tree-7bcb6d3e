@@ -1,3 +1,4 @@
+import { FIN_RC01_AUTO_ACTIONS,executeFinanceAutoAction } from "./finance-rc01-auto.mjs";
 // SHO-F12 A3 (dc24803e): Push admission disabled until pilot; D11 scheduler preserved.
 // SHO-F12 IP2.2 - scoped catalog and cycle reconciliation (43de8515).
 import { executeLabelAction } from "./label-storage.mjs";
@@ -208,6 +209,8 @@ async function persistRawSnapshot(
 async function executeAction(payload: Record<string, unknown>) {
   const core = coreClient();
   if (!core) return { status: 503, body: { error: "core_unavailable" } };
+
+  if (typeof payload.action === "string" && FIN_RC01_AUTO_ACTIONS.includes(payload.action)) return executeFinanceAutoAction(core,payload);
 
   if (payload.action === DIRECTED_ACTION) {
     return executeDirectedAction(core, payload, { getEnv: (key: string) => Deno.env.get(key) });
@@ -857,3 +860,4 @@ Deno.serve(
     logger: (entry) => console.info(JSON.stringify(entry)),
   }),
 );
+

@@ -918,6 +918,13 @@
       "when": 1798567200000,
       "tag": "0129_ope_b3_print_reference",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1798571476289,
+      "tag": "0130_fin_rc01_automatic_existing_credit_allocation",
+      "breakpoints": true
     }
   ]
 }

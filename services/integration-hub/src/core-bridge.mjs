@@ -134,7 +134,7 @@ export async function callCoreBridgeAction({
       response,
       [CORE_BRIDGE_ACTIONS.SHOPEE_ORDER_INTAKE_BATCH_READ, CORE_BRIDGE_ACTIONS.CYCLE_ACQUIRE,
         CORE_BRIDGE_ACTIONS.F12_ADAO_ACQUIRE,
-        CORE_BRIDGE_ACTIONS.F12_ADAO_RESUME, 'shopee.d11.reconcile.read','shopee.d11.intake.read'].includes(action)
+        CORE_BRIDGE_ACTIONS.F12_ADAO_RESUME, 'shopee.d11.reconcile.read','shopee.d11.intake.read','shopee.finance.auto.scope'].includes(action)
         ? MAX_INTAKE_RESPONSE_BYTES
         : MAX_RESPONSE_BYTES,
     );
@@ -316,3 +316,4 @@ export const acknowledgeAdaoF12Discovery = (data, options={}) =>
 // or lease token to logs.
 export const resumeAdaoF12Staged = (data, options={}) =>
   callCoreBridgeAction({ ...options,action:CORE_BRIDGE_ACTIONS.F12_ADAO_RESUME,data });
+
