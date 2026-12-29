@@ -932,6 +932,13 @@
       "when": 1798575000000,
       "tag": "0131_ope_shopee_confirmed_dispatch",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1798576200000,
+      "tag": "0132_ope_glucodry_dispatch_opening",
+      "breakpoints": true
     }
   ]
 }
