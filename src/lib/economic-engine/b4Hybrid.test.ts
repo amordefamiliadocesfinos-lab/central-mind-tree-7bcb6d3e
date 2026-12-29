@@ -141,3 +141,4 @@ console.log('PASS: E08 B4, separate economic date and payment, unallocated dates
  eq(cubageForPhysicalRule(withAnalogue[6],[],policy).liters,null,'analogue cannot resurrect missing variant');
  eq(allocateHybridPool(71185,[order('prior',3),order('jadlog',19.8),...fullResult.map(([id,liters])=>order(String(id),Number(liters)))],policy).pendingCents,0,'complete reference pool conserves all cents once mode confirmed');
  console.log('PASS: analogues used only for original variants without any dimensions; all remaining reference forms.');
+eq(estimatePhysicalRuleCubage(remainingRows['PED-00513'],withAnalogue,proxyVolume,r7Profiles)?.source,'policy_estimate','web analogue visibly remains managerial estimate');
