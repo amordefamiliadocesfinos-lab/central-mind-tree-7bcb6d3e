@@ -1,6 +1,6 @@
 -- E08-R7: padrões físicos confirmados em 29/12/2026, exclusivamente estimativa gerencial B4.
 -- Reutiliza dimensões de materiais e variantes já cadastradas. Baldes originais
--- ficam sem cubagem até o cadastro informar dimensões; não cria caixa ou consumo B3.
+-- usam dimensões análogas provisórias, somente quando a variante não possui nenhuma dimensão. Não cria caixa ou consumo B3.
 -- Sem escrita de pedidos, estoque, despesas ou custos realizados.
 INSERT INTO public.economic_rule_versions(id,engine_key,engine_version,rule_key,rule_version,marketplace,effective_from,status,parameters,source_summary)
 SELECT 'bdd7a500-2760-4f62-917f-a59d7f85f712','ope-dispatch-packaging-reference','1.0','physical-patterns','v1-20261229','all','2026-12-01','active',
@@ -124,7 +124,13 @@ SELECT 'bdd7a500-2760-4f62-917f-a59d7f85f712','ope-dispatch-packaging-reference'
           "variantId": "5d4602ba-0db4-4095-8866-6e702fa192c5",
           "quantity": 1
         }
-      ]
+      ],
+      "estimatedDimensions": {
+        "widthCm": 17.7,
+        "lengthCm": 17.7,
+        "heightCm": 17,
+        "sourceUrl": "https://alphaplast.com.br/baldes.php"
+      }
     },
     {
       "parts": [
@@ -143,9 +149,32 @@ SELECT 'bdd7a500-2760-4f62-917f-a59d7f85f712','ope-dispatch-packaging-reference'
           "variantId": "9173505d-7720-40b6-8040-84d68a3c2334",
           "quantity": 1
         }
-      ]
+      ],
+      "estimatedDimensions": {
+        "widthCm": 25.85,
+        "lengthCm": 25.85,
+        "heightCm": 25.15,
+        "sourceUrl": "https://pcembalagensindustriais.com.br/balde-plastico-10-litros/"
+      }
     }
   ]
 }$rules$::jsonb,
- 'Confirmação do proprietário 29/12: Chocolate Base 400g/1kg e Amendoim 1kg = padrão Glucodry; Maltodextrina 3kg = 3 sacos de 1kg e caixa 25x25x16; coração + 8 Alfajores = padrão 18; 4 ovos 120g = caixa 25x25x16; Porto Gel 3kg/10kg = balde original etiquetado. Estimativa B4, não observação de embalagem, material B3 ou baixa.'
+ 'Confirmação do proprietário 29/12: Chocolate Base 400g/1kg e Amendoim 1kg = padrão Glucodry; Maltodextrina 3kg = 3 sacos de 1kg e caixa 25x25x16; coração + 8 Alfajores = padrão 18; 4 ovos 120g = caixa 25x25x16; Porto Gel 3kg/10kg = balde original etiquetado. Dimensões dos baldes: referências análogas Alpha Plast 3,4 L e PC Embalagens 10 L; Du Porto não informa medidas externas. Estimativa B4, não observação de embalagem, material B3 ou baixa.'
 WHERE NOT EXISTS(SELECT 1 FROM public.economic_rule_versions WHERE engine_key='ope-dispatch-packaging-reference' AND rule_key='physical-patterns');
+--> statement-breakpoint
+-- Confirmação explícita do proprietário em 29/12: PED-00526 foi levado ao
+-- ponto de coleta Jadlog. Corrige somente a modalidade ausente, sem alterar
+-- pagamento, separação finalizada, estoque ou frete. Preserva divergência nova.
+DO $mode$
+DECLARE o public.orders%ROWTYPE; s public.order_separation%ROWTYPE;
+BEGIN
+ SELECT * INTO STRICT o FROM public.orders WHERE id='b528236e-849b-4433-9bde-49abdecd6ac0' AND internal_order_number='PED-00526' AND channel='whatsapp' FOR UPDATE;
+ SELECT * INTO STRICT s FROM public.order_separation WHERE id='4896576a-3b99-406d-9940-cdc93e253e65' AND order_id=o.id FOR UPDATE;
+ IF o.operational_status<>'finalized' OR o.status='cancelado' OR s.separation_status<>'finalized'
+ OR (o.operational_destination IS NOT NULL AND o.operational_destination<>'transportadora')
+ OR (o.operational_destination_details->>'dispatch_mode' IS NOT NULL AND o.operational_destination_details->>'dispatch_mode'<>'company_dropoff')
+ OR (s.operational_destination IS NOT NULL AND s.operational_destination<>'academia_ponto_logistico')
+ THEN RAISE EXCEPTION 'PED-00526 mudou desde a confirmação; preservar estado atual e revisar'; END IF;
+ UPDATE public.orders SET operational_destination='transportadora',operational_destination_details=coalesce(operational_destination_details,'{}'::jsonb)||'{"dispatch_mode":"company_dropoff"}'::jsonb WHERE id=o.id AND (operational_destination IS NULL OR operational_destination_details->>'dispatch_mode' IS DISTINCT FROM 'company_dropoff');
+ UPDATE public.order_separation SET operational_destination='academia_ponto_logistico' WHERE id=s.id AND operational_destination IS NULL;
+END $mode$;
