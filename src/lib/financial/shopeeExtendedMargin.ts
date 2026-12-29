@@ -10,7 +10,7 @@ export type AdditionalCost={cents:number|null;nature:'reference'|'registered'|'p
 export type AdditionalCosts=Record<AdditionalBlock,AdditionalCost>;
 export type MarginBasis='forecast'|'received';
 export type EconomicLine={block:string;cents:number|null;label:string;nature:'reference'|'registered'|'pending'|'embedded'};
-export type ExtendedMarginPriority=MarginPriority&{lines:EconomicLine[];capitalCents:number|null;additionalCount:number;basis:MarginBasis;baseComplete:boolean;productName?:string|null};
+export type ExtendedMarginPriority=MarginPriority&{lines:EconomicLine[];capitalCents:number|null;additionalCount:number;knownSubtotalCents:number|null;knownBalanceCents:number|null;knownGapCents:number|null;basis:MarginBasis;baseComplete:boolean;productName?:string|null};
 export const pendingCost=(label:string):AdditionalCost=>({cents:null,nature:'pending',label});
 export const emptyAdditional=():AdditionalCosts=>({
  B4:pendingCost('Deslocamento/frete sem atribuição apurada'),
@@ -41,6 +41,16 @@ export function expandMarginPriority(rows:JourneyRow[],records:Record<string,Esc
   // until the official B6/B9 methodology establishes a nonoverlapping basis.
   const baseCost=values.every(known)?Math.round(values.reduce((n,v)=>n+v!,0)*100):null;
   const total=baseCost===null?null:baseCost+included.reduce((n,e)=>n+e.cents!,0);
+  // This is deliberately NOT the comparable B1–B3+ margin. Show the
+  // evidenced subtotal even if one base block is missing, so the manager
+  // can see a known-cost excess without claiming final profit.
+  const portions=values.filter(known);
+  const knownRaw=portions.length||included.length?Math.round(portions.reduce((n,v)=>n+v,0)*100)+included.reduce((n,e)=>n+e.cents!,0):null;
+  const knownSubtotalCents=knownRaw!==null&&isCents(knownRaw)?knownRaw:null;
+  const knownBalance=netCents!==null&&knownSubtotalCents!==null?netCents-knownSubtotalCents:null;
+  const knownBalanceCents=knownBalance!==null&&Number.isSafeInteger(knownBalance)?knownBalance:null;
+  const knownGapCents=marginTargetDistanceCents(netCents,knownBalanceCents);
+
   const costCents=total!==null&&isCents(total)?total:null;
   const balance=netCents!==null&&costCents!==null?netCents-costCents:null;
   const balanceCents=balance!==null&&Number.isSafeInteger(balance)?balance:null;
@@ -52,7 +62,7 @@ export function expandMarginPriority(rows:JourneyRow[],records:Record<string,Esc
   const baseComplete=!!(ref?.b1Complete&&ref.b2b3?.b2.complete&&ref.b2b3.b3.complete&&baseCost!==null);
   // All B1–3 still refer to current reference costs, not actual lot costs.
   // The extended ranking never claims final realised profit.
-  return {row,state,netCents,costCents,balanceCents,marginPct,gapCents,complete:false,missing,presentation:ref?.b2b3?.singlePresentation??null,productName:ref?.presentationProductName??null,lines,capitalCents:isCents(extra.B9.cents)?extra.B9.cents:null,additionalCount:included.length,basis,baseComplete};
+  return {row,state,netCents,costCents,balanceCents,marginPct,gapCents,complete:false,missing,presentation:ref?.b2b3?.singlePresentation??null,productName:ref?.presentationProductName??null,lines,capitalCents:isCents(extra.B9.cents)?extra.B9.cents:null,additionalCount:included.length,knownSubtotalCents,knownBalanceCents,knownGapCents,basis,baseComplete};
  });
 }
 
@@ -76,3 +86,14 @@ export function exactDispatchReference(
  const cents=values.reduce((n,v)=>n+v,0);
  return {cents:values.length&&isCents(cents)?cents:null,periods};
 }
+
+/** Evidence totals do not depend on cost coverage; margin comparisons still do. */
+export const incompleteCostAlert=(row:ExtendedMarginPriority)=>row.costCents===null&&row.knownBalanceCents!==null&&row.knownBalanceCents<0;
+export const incompleteTargetAlert=(row:ExtendedMarginPriority)=>row.costCents===null&&row.knownGapCents!==null&&row.knownGapCents>0;
+export function summarizeKnownEvidence(rows:ExtendedMarginPriority[]){
+ const sum=(values:number[])=>{const t=values.reduce((n,v)=>n+v,0);if(!Number.isSafeInteger(t))throw Error('Total fora da precisão suportada.');return values.length?t:null;};
+ const net=rows.flatMap(r=>r.netCents!==null?[r.netCents]:[]);
+ const alerts=rows.filter(incompleteCostAlert),targetAlerts=rows.filter(incompleteTargetAlert);
+ return {revenueCents:sum(net),revenueCount:net.length,incompleteAlerts:alerts.length,knownExcess:sum(alerts.map(r=>-r.knownBalanceCents!)),incompleteTargetAlerts:targetAlerts.length,knownTargetGap:sum(targetAlerts.map(r=>r.knownGapCents!))};
+}
+

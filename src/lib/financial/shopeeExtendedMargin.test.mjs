@@ -31,3 +31,17 @@ const {moneyCents,storedMoneyCents}=await import('./manualMoney.ts');
 assert.equal(moneyCents('15.6100000000000000'),null);
 assert.equal(storedMoneyCents('15.6100000000000000'),1561);
 assert.equal(storedMoneyCents('15.6100000000000001'),null);
+
+// Real PED-00682 structure: received 15.61, B2 absent, known costs 16.83.
+// Preserve the confirmed revenue and warning, without fabricating full margin.
+const {incompleteCostAlert,incompleteTargetAlert,summarizeKnownEvidence}=await import('./shopeeExtendedMargin.ts');
+const pilot=row('pilot',{open:0,paid:1561,registered:1561,action:'closed',bankState:'documented',bankAmount:1561,payoutAmount:1561,payoutState:'linked'});
+const partial={...ref,b1Known:15.72,b2b3:{b2:{known:null,complete:false},b3:{known:.30,complete:false},singlePresentation:{id:'p',productId:'prod',name:'Oferta'}}};
+const pilotExtra={...emptyAdditional(),B4:{cents:81,nature:'reference',label:'rateio B4'}};
+const [alert]=expandMarginPriority([pilot],{}, {pilot:partial},{pilot:pilotExtra},'received');
+assert.equal(alert.netCents,1561);assert.equal(alert.costCents,null);assert.equal(alert.marginPct,null);assert.equal(alert.balanceCents,null);
+assert.equal(alert.knownSubtotalCents,1683);assert.equal(alert.knownBalanceCents,-122);assert.equal(incompleteCostAlert(alert),true);
+assert.deepEqual(summarizeKnownEvidence([alert]),{revenueCents:1561,revenueCount:1,incompleteAlerts:1,knownExcess:122,incompleteTargetAlerts:1,knownTargetGap:591});
+assert.equal(summarizeMarginPriority([alert]).comparable,0);
+assert.equal(incompleteCostAlert(a),false);assert.equal(incompleteTargetAlert(alert),true);
+console.log('PASS: confirmed net does not disappear behind incomplete B2; known-cost excess visible without reporting final margin.');
