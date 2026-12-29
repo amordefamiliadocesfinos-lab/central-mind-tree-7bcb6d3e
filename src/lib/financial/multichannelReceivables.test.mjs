@@ -43,3 +43,16 @@ r=build([old],[payment]);assert.equal(summarizeChannelRows(r.rows,today,until,fr
 r=build([old],[{...payment,movement_date:'invalid'}]);assert.equal(summarizeChannelRows(r.rows,today,until,from,'').review,1);
 r=build([{...direct,sales_channel:'direto'}]);assert.equal(r.exceptions[0].kind,'identity');assert.equal(r.exceptions[0].orderNumber,'PED-00537');
 r=build([{...direct,value:'20.000000000001'}]);assert.equal(r.exceptions[0].kind,'precision');assert.equal(r.rows.length,0);
+
+
+// Coverage is a separate count of new orders, not a monetary projection.
+import {buildOrderCoverage,coverageStart,summarizeCoverage} from './orderChannelCoverage.ts';
+const coverageOrder={id:'o',channel:'mercado_livre',channel_account_id:'ml',internal_order_number:'PED-00537',order_number:'123',created_at:'2026-12-20T03:00:00Z',status:'pendente',operational_status:'finalized',deleted_at:null};
+const extraOrder=(id,patch={})=>({...coverageOrder,id,internal_order_number:id,...patch});
+const projected=build([e]).rows;
+const coverage=buildOrderCoverage([coverageOrder,extraOrder('missing'),extraOrder('inactive'),extraOrder('alternative'),extraOrder('bad',{channel:'social'}),extraOrder('cancelled',{status:'cancelado'}),extraOrder('transition',{created_at:'2026-12-20T02:59:59Z'}),coverageOrder],[e],projected,[{id:'x',order_id:'inactive',lifecycle_status:'cancelled'}],new Set(['alternative']),[shop],coverageStart(today),today);
+assert.deepEqual(summarizeCoverage(coverage),{total:5,covered:1,review:1,preserved:2,missing:1});
+assert.equal(coverage.find(r=>r.orderId==='missing').state,'missing');
+assert.equal(coverage.find(r=>r.orderId==='bad').state,'review');
+assert.equal(coverageStart('2027-02-05'),'2027-01-07');
+assert.equal(buildOrderCoverage([coverageOrder],[e],[],[],new Set(),[shop],coverageStart(today),today)[0].state,'review');

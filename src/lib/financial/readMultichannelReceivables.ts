@@ -2,6 +2,7 @@ import {supabase} from '@/integrations/supabase/client';
 import {scopeBusinessQuery,BUSINESS_FINANCIAL_CONTEXT_ID} from './businessContext';
 import {readFinancialPages} from './readFinancialPages';
 import {buildChannelReceivables,CHANNELS,type ChannelReceipt,type ChannelShop,type ChannelMove,type MovementIdentity} from './multichannelReceivables';
+import {buildOrderCoverage,coverageStart,inCoverage,type CoverageOrder,type OtherReceipt} from './orderChannelCoverage';
 import {readPayoutAllocations} from './readShopeePayoutAllocations';
 
 export async function readMultichannelReceivables(today:string,signal:AbortSignal){
@@ -40,5 +41,19 @@ export async function readMultichannelReceivables(today:string,signal:AbortSigna
    allocations.set(o.receiptId,{movementId:o.movementId,cents:o.netCents,bankDate:g.bankDate,shopId:g.shopId});
   }
  }catch{signal.throwIfAborted();allocationAvailable=false;}
- return {...buildChannelReceivables(receipts,shops,moves,identities,new Set(links.map(l=>l.financial_entry_id)),allocations,today),shops,allocationAvailable};
+ const projection=buildChannelReceivables(receipts,shops,moves,identities,new Set(links.map(l=>l.financial_entry_id)),allocations,today);
+ // Coverage is an independent read: failure must not erase the existing financial dashboard.
+ const start=coverageStart(today);
+ let coverage:ReturnType<typeof buildOrderCoverage>|null=null;
+ try{
+  const orders=await all<CoverageOrder>(db.from('orders').select('id,channel,channel_account_id,internal_order_number,order_number,created_at,status,operational_status,deleted_at',{count:'exact'}).gte('created_at',start+'T00:00:00-03:00').is('deleted_at',null));
+  const directIds=new Set(receipts.map(e=>e.order_id));
+  const missing=orders.filter(o=>inCoverage(o,start,today)&&!directIds.has(o.id)).map(o=>o.id);
+  const [others,otherLinks]=await Promise.all([
+   byIds<OtherReceipt>(missing,chunk=>scopeBusinessQuery(db.from('financial_entries').select('id,order_id,lifecycle_status',{count:'exact'})).eq('type','receber').in('order_id',chunk)),
+   byIds<{id:string;order_id:string}>(missing,chunk=>db.from('financial_order_links').select('id,order_id',{count:'exact'}).in('order_id',chunk))
+  ]);
+  coverage=buildOrderCoverage(orders,receipts,projection.rows,others,new Set(otherLinks.map(x=>x.order_id)),shops,start,today);
+ }catch{signal.throwIfAborted();}
+ return {...projection,shops,allocationAvailable,coverage,coverageStart:start};
 }
