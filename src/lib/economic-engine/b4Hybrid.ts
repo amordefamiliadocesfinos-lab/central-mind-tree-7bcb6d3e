@@ -65,20 +65,45 @@ export function cubageFromPackages(lines:readonly PackageLine[],catalog:readonly
  if(volumeCount!=null&&(!Number.isSafeInteger(volumeCount)||volumeCount!==count))return unknown();
  return {liters:Math.round(liters*1000000)/1000000,source:estimatedEnvelope?'envelope_estimate':source};
 }
-export type FamilyProfile={productId:string;unit:string;physical:number;liters:number};
-export type PhysicalLoad={productId:string;unit:string|null;quantity:number};
+export type FamilyProfile={productId:string;unit:string;physical:number;liters:number;variantId?:string|null;wholePresentation?:true;exclusiveUpperPhysical?:number};
+export type PhysicalLoad={productId:string;unit:string|null;quantity:number;variantId?:string|null;catalogUnit?:string|null;incompatiblePresentation?:boolean};
+type LoosePresentation={product_id:string;variant_id:string|null;commercial_unit_label:string;conversion_factor:number;composition_mode:string;is_active:boolean};
+/** Extend only verified loose-unit profiles of the existing B3 matrix.
+ * The whole original sack boundary comes from its active presentation; never
+ * translate closed stock into loose grams or a sealed biscuit box into units.
+ * Package dimensions and factor are read from the existing catalog.
+ */
+export function scopedLooseDispatchProfile(family:string|null,cp:LoosePresentation,unit:string|null,liters:number,originalSackBoundary:number|null=null):FamilyProfile|null {
+ const physical=Number(cp.conversion_factor);
+ if(!cp.is_active||cp.composition_mode!=='single'||!cp.product_id||!Number.isSafeInteger(physical)||physical<=0||!positive(liters))return null;
+ const base={productId:cp.product_id,variantId:cp.variant_id,physical,liters,wholePresentation:true as const};
+ if(family==='B01'&&cp.variant_id&&cp.commercial_unit_label==='pacote'&&unit==='un')return {...base,unit};
+ if(family==='G11'&&cp.variant_id===null&&cp.commercial_unit_label==='kg'&&unit==='g'&&originalSackBoundary!==null&&originalSackBoundary>physical&&Number.isSafeInteger(originalSackBoundary))return {...base,unit,exclusiveUpperPhysical:originalSackBoundary};
+ return null;
+}
 // Rateio only: interpolate occupied-space proxy within the SAME physical
-// product/unit, using its validated shipping profiles. Never generates B3
-// materials, multiplies commercial packs or compares unlike product units.
+// product/unit, using its validated shipping profiles. Scoped loose profiles
+// also require the exact variant and complete physical pack multiples. This
+// is not a prediction of the actual number of shipping boxes.
 export function estimateFamilyCubage(items:readonly PhysicalLoad[],profiles:readonly FamilyProfile[]):Cubage{
  if(!items.length)return unknown();
- const groups=new Map<string,{productId:string;unit:string;quantity:number}>();
- for(const i of items){if(!i.productId||!['un','g'].includes(i.unit??'')||!positive(i.quantity))return unknown();
-  const key=i.productId+'|'+i.unit; const current=groups.get(key)??{productId:i.productId,unit:i.unit!,quantity:0};current.quantity+=i.quantity;groups.set(key,current);}
+ const groups=new Map<string,{productId:string;unit:string;variantId?:string|null;scoped:boolean;quantity:number}>();
+ for(const i of items){
+  if(!i.productId||!['un','g'].includes(i.unit??'')||!positive(i.quantity))return unknown();
+  const scoped=profiles.some(p=>p.productId===i.productId&&p.unit===i.unit&&p.variantId!==undefined);
+  if(scoped&&(i.variantId===undefined||i.catalogUnit!==i.unit||i.incompatiblePresentation))return unknown();
+  const key=JSON.stringify([i.productId,i.unit,scoped?i.variantId:'family']);
+  const current=groups.get(key)??{productId:i.productId,unit:i.unit!,variantId:i.variantId,scoped,quantity:0};
+  current.quantity+=i.quantity;groups.set(key,current);
+ }
  let liters=0;
  for(const g of groups.values()){
-  const matches=profiles.filter(p=>p.productId===g.productId&&p.unit===g.unit&&positive(p.physical)&&positive(p.liters));
+  const matches=profiles.filter(p=>p.productId===g.productId&&p.unit===g.unit&&positive(p.physical)&&positive(p.liters)&&
+    (g.scoped?p.variantId!==undefined&&p.variantId===g.variantId:p.variantId===undefined)&&
+    (!p.wholePresentation||Number.isSafeInteger(g.quantity/p.physical))&&
+    (p.exclusiveUpperPhysical===undefined||g.quantity<p.exclusiveUpperPhysical));
   if(!matches.length)return unknown();
+  if(g.scoped&&matches.some(p=>matches.some(q=>q.physical===p.physical&&q.liters!==p.liters)))return unknown();
   // Nearest validated presentation on ratio scale; ties prefer larger profile.
   const chosen=[...matches].sort((a,b)=>Math.abs(Math.log(a.physical/g.quantity))-Math.abs(Math.log(b.physical/g.quantity))||b.physical-a.physical)[0];
   liters+=chosen.liters*g.quantity/chosen.physical;

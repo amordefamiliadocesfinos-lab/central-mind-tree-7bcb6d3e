@@ -4,7 +4,7 @@ import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {readDispatchCategoryIds} from './useOrderDispatchCost';
 import {financialMonth,resolveDispatchApplicability} from '@/lib/economic-engine/b4Dispatch';
-import {selectDispatchEconomicExpenses,buildHybridReport,cubageFromPackages,estimateFamilyCubage,validateDispatchPolicy,type DispatchEconomicEntry,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile} from '@/lib/economic-engine/b4Hybrid';
+import {selectDispatchEconomicExpenses,buildHybridReport,cubageFromPackages,estimateFamilyCubage,scopedLooseDispatchProfile,validateDispatchPolicy,type DispatchEconomicEntry,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile} from '@/lib/economic-engine/b4Hybrid';
 import {singleShopeeOfferKey,resolveShopeeOfferPresentation,partitionEconomicOffers,type CanonicalPresentation} from '@/lib/economic-engine/channelOfferPresentation';
 import {separationEconomicScope,separationEconomicKitId,type EconomicKitPresentation} from '@/lib/economic-engine/separationScope';
 import {matrixChoiceFromRow,preferredPresentationConfiguration,matrixShippingFamily} from '@/lib/economic-engine/presentationDefaults';
@@ -95,14 +95,51 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
  const itemGroups=groupBy(items,i=>i.order_id),observationGroups=groupBy(observations,o=>o.order_id),mappingGroups=groupBy(mappingComponents,m=>m.mapping_id);
  const accountById=new Map(accounts.map(a=>[a.id,a])),orderById=new Map(orders.map(o=>[o.id,o])),mappingById=new Map(mappings.map(m=>[m.id,m]));
  const choices=configs.map(matrixChoiceFromRow);
- const unitByProduct=new Map<string,Set<string>>();for(const i of items){const unit=i.physical_unit_label??i.variant?.unit??i.product?.unit; if(unit){const u=unitByProduct.get(i.product_id)??new Set<string>();u.add(unit);unitByProduct.set(i.product_id,u);}}
+ const unitByProduct=new Map<string,Set<string>>();
+ const catalogUnitsByIdentity=new Map<string,Set<string>>();
+ const identityKey=(productId:string,variantId:string|null)=>JSON.stringify([productId,variantId]);
+ const catalogUnit=(i:SeparationSourceItem)=>i.variant_id?(i.variant?.unit??null):(i.product?.unit??null);
+ for(const i of items){
+  const unit=i.physical_unit_label??i.variant?.unit??i.product?.unit;
+  if(unit){const u=unitByProduct.get(i.product_id)??new Set<string>();u.add(unit);unitByProduct.set(i.product_id,u);}
+  const cu=catalogUnit(i),key=identityKey(i.product_id,i.variant_id??null);
+  if(cu){const u=catalogUnitsByIdentity.get(key)??new Set<string>();u.add(cu);catalogUnitsByIdentity.set(key,u);}
+ }
+ const presentationById=new Map(presentations.map(p=>[p.id,p]));
+ const physicalFamily=(p:CanonicalPresentation)=>matrixShippingFamily({productId:p.product_id,physicalPerPresentation:Number(p.conversion_factor)},p.id);
  const familyProfiles:FamilyProfile[]=[];
- for(const cp of presentations){const factor=Number(cp.conversion_factor),family=matrixShippingFamily({productId:cp.product_id,physicalPerPresentation:factor},cp.id);if(!family||!['A','T','P'].includes(family[0]))continue;
-  const units=unitByProduct.get(cp.product_id);if(!units||units.size!==1)continue;const unit=[...units][0];if(!['un','g'].includes(unit))continue;
-  const id=preferredPresentationConfiguration(choices,'B3',cp.id,1,{channel:'shopee',destination:null},{productId:cp.product_id,physicalPerPresentation:factor});const cfg=configs.find(c=>c.id===id);if(!cfg||cfg.notes?.includes('[B3-EMBALAGEM-NAO-INFORMADA]'))continue;
-  const lines=external.filter(l=>l.configuration_id===id).map(l=>({productId:l.component_product_id,variantId:l.component_variant_id,quantity:Number(l.quantity)}));const v=cubageFromPackages(lines,dimensions,policy.parameters,'matrix_estimate');
-  if(v.liters!==null&&!familyProfiles.some(p=>p.productId===cp.product_id&&p.physical===factor&&p.unit===unit&&p.liters===v.liters))familyProfiles.push({productId:cp.product_id,unit,physical:factor,liters:v.liters});}
- function familyEstimate(o:OrderRow){return estimateFamilyCubage((itemGroups.get(o.id)??[]).map(i=>({productId:i.product_id,unit:i.physical_unit_label??i.variant?.unit??i.product?.unit??null,quantity:Number(i.quantity)})),familyProfiles);}
+ for(const cp of presentations){
+  const factor=Number(cp.conversion_factor),family=physicalFamily(cp);
+  if(!family)continue;
+  const scoped=family==='B01'||family==='G11';
+  if(!scoped&&!['A','T','P'].includes(family[0]))continue;
+  // Existing manufactured/powder profiles remain family-wide; these two
+  // bought-product loose profiles require a unique catalog unit for the
+  // exact physical variant. Mixed sealed/loose stock cannot lend a unit.
+  const units=scoped?catalogUnitsByIdentity.get(identityKey(cp.product_id,cp.variant_id)):unitByProduct.get(cp.product_id);
+  if(!units||units.size!==1)continue;const unit=[...units][0];if(!['un','g'].includes(unit))continue;
+  const id=preferredPresentationConfiguration(choices,'B3',cp.id,1,{channel:'shopee',destination:null},{productId:cp.product_id,physicalPerPresentation:factor});const cfg=configs.find(c=>c.id===id);
+  if(!cfg||cfg.notes?.includes('[B3-EMBALAGEM-NAO-INFORMADA]'))continue;
+  const lines=external.filter(l=>l.configuration_id===id).map(l=>({productId:l.component_product_id,variantId:l.component_variant_id,quantity:Number(l.quantity)}));
+  const v=cubageFromPackages(lines,dimensions,policy.parameters,'matrix_estimate');
+  if(v.liters===null)continue;
+  let profile:FamilyProfile|null;
+  if(scoped){
+   const sealed=family==='G11'?presentations.filter(p=>p.product_id===cp.product_id&&physicalFamily(p)==='G12'&&p.commercial_unit_label==='saco'&&p.composition_mode==='single'):[];
+   const bound=sealed.length===1?Number(sealed[0].conversion_factor):null;
+   profile=scopedLooseDispatchProfile(family,cp,unit,v.liters,bound);
+  }else profile={productId:cp.product_id,unit,physical:factor,liters:v.liters};
+  if(profile&&!familyProfiles.some(p=>p.productId===profile!.productId&&p.variantId===profile!.variantId&&p.physical===profile!.physical&&p.unit===profile!.unit&&p.liters===profile!.liters))familyProfiles.push(profile);
+ }
+ function familyEstimate(o:OrderRow){
+  return estimateFamilyCubage((itemGroups.get(o.id)??[]).map(i=>{
+   const explicit=i.commercial_presentation_id?presentationById.get(i.commercial_presentation_id):null;
+   const f=explicit?physicalFamily(explicit):null;
+   const incompatiblePresentation=!!i.commercial_presentation_id&&(!explicit||explicit.product_id!==i.product_id||explicit.variant_id!==(i.variant_id??null)||explicit.composition_mode!=='single'||f==='B02'||f==='G12'||['caixa','saco'].includes(explicit.commercial_unit_label))||
+    ['caixa','saco'].includes(i.commercial_unit_label??'');
+   return {productId:i.product_id,variantId:i.variant_id??null,unit:i.physical_unit_label??i.variant?.unit??i.product?.unit??null,catalogUnit:catalogUnit(i),quantity:Number(i.quantity),incompatiblePresentation};
+  }),familyProfiles);
+ }
  function estimateFor(o:OrderRow):Cubage{
   const history=(observationGroups.get(o.id)??[]).sort((a,b)=>b.revision-a.revision);
   const observation=history[0];
