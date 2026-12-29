@@ -2,9 +2,9 @@ import {useQuery} from '@tanstack/react-query';
 import {supabase} from '@/integrations/supabase/client';
 import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
-import {readDispatchCategoryIds,readDispatchMovements} from './useOrderDispatchCost';
+import {readDispatchCategoryIds} from './useOrderDispatchCost';
 import {financialMonth,resolveDispatchApplicability} from '@/lib/economic-engine/b4Dispatch';
-import {buildHybridReport,cubageFromPackages,estimateFamilyCubage,validateDispatchPolicy,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile} from '@/lib/economic-engine/b4Hybrid';
+import {selectDispatchEconomicExpenses,buildHybridReport,cubageFromPackages,estimateFamilyCubage,validateDispatchPolicy,type DispatchEconomicEntry,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile} from '@/lib/economic-engine/b4Hybrid';
 import {singleShopeeOfferKey,resolveShopeeOfferPresentation,partitionEconomicOffers,type CanonicalPresentation} from '@/lib/economic-engine/channelOfferPresentation';
 import {separationEconomicScope,separationEconomicKitId,type EconomicKitPresentation} from '@/lib/economic-engine/separationScope';
 import {matrixChoiceFromRow,preferredPresentationConfiguration,matrixShippingFamily} from '@/lib/economic-engine/presentationDefaults';
@@ -19,15 +19,10 @@ type Account={id:string;name:string;is_active:boolean;dispatch_default_mode:unkn
 type Observation={id:string;order_id:string;revision:number;volume_count:number|null;materials:unknown};
 type Config={id:string;code:string;block:'B3';commercial_presentation_id:string|null;is_zero_confirmed:boolean;notes:string|null};
 type ConfigLine={id:string;configuration_id:string;component_product_id:string;component_variant_id:string|null;subcategory:string;quantity:number;incidence:string};
-type Entry={id:string;order_id:string|null;description:string|null};
 type Route={id:string;name:string;completed_at:string|null};
 type Stop={id:string;route_id:string;order_id:string|null;delivered_at:string|null};
 
 function groupBy<T>(rows:T[],key:(r:T)=>string){const m=new Map<string,T[]>();for(const row of rows){const k=key(row);const a=m.get(k)??[];a.push(row);m.set(k,a);}return m;}
-function moneyCents(value:number|string|null) {
- if(value===null||!/^\d+(?:\.\d{1,2})?$/.test(String(value)))throw Error('Valor de movimento inválido.');
- const cents=Math.round(Number(value)*100);if(!Number.isSafeInteger(cents)||cents<=0)throw Error('Valor de movimento inválido.');return cents;
-}
 export async function readDispatchHybrid(month:string,signal?:AbortSignal){
  const period=financialMonth(month+'-01');if(!period)throw Error('Mês inválido.');
  const all=<T extends {id:string}>(query:()=>any)=>readFinancialPages<T>((from,to)=>query().order('id').range(from,to).abortSignal(signal),signal);
@@ -42,24 +37,26 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
    .eq('separation_status','finalized').gte('finalized_at',period.start+'T00:00:00-03:00').lt('finalized_at',period.end+'T00:00:00-03:00')),
   all<Route>(()=>db.from('delivery_routes').select('id,name,completed_at',{count:'exact'}).not('completed_at','is',null)),
  ]);
- if(policyRows.length!==1||!validateDispatchPolicy(policyRows[0].parameters))return {configured:categoryIds.length>0,policy:null,period,report:null,expenseOptions:[],routeChoices,orderCount:separations.length};
+ if(policyRows.length!==1||!validateDispatchPolicy(policyRows[0].parameters))return {configured:categoryIds.length>0,policy:null,period,report:null,expenseOptions:[],routeChoices,orderCount:separations.length,expenseCoverage:null};
  const policy=policyRows[0];
- const movements=categoryIds.length?await readDispatchMovements(categoryIds,period,signal):[];
- const entryIds=unique(movements.map(m=>m.entry_id));
- const [entries,ownedLinks,otherAttributions,routeLinks]=await Promise.all([
-  byIds<Entry>(entryIds,c=>scopeBusinessQuery(db.from('financial_entries').select('id,order_id,description',{count:'exact'})).in('id',c).eq('type','pagar').eq('lifecycle_status','active').in('category_id',categoryIds)),
+ // Read each active expense once, independently of later cash settlements.
+ const expenses=categoryIds.length?await all<DispatchEconomicEntry>(()=>scopeBusinessQuery(db.from('financial_entries')
+  .select('id,order_id,description,value:value::text,competence_date,import_transaction_date,issue_date,import_source',{count:'exact'}))
+  .eq('type','pagar').eq('lifecycle_status','active').in('category_id',categoryIds)
+  .is('purchase_order_id',null).is('external_freight_purchase_order_id',null)):[];
+ const {selected:entries,...expenseCoverage}=selectDispatchEconomicExpenses(expenses,period);
+ const entryIds=entries.map(e=>e.id);
+ const [ownedLinks,otherAttributions,routeLinks]=await Promise.all([
   byIds<{id:string;financial_entry_id:string}>(entryIds,c=>db.from('financial_order_links').select('id,financial_entry_id',{count:'exact'}).in('financial_entry_id',c)),
   byIds<{id:string;financial_entry_id:string}>(entryIds,c=>db.from('economic_financial_attributions').select('id,financial_entry_id',{count:'exact'}).in('financial_entry_id',c)),
   byIds<{id:string;financial_entry_id:string;route_id:string}>(entryIds,c=>db.from('economic_dispatch_route_sources').select('id,financial_entry_id,route_id',{count:'exact'}).in('financial_entry_id',c)),
  ]);
- if(entries.length!==entryIds.length)throw Error('Origem financeira mudou, consulte novamente.');
- const entryById=new Map(entries.map(e=>[e.id,e]));
  const explicit=new Set([...entries.filter(e=>!!e.order_id).map(e=>e.id),...ownedLinks.map(l=>l.financial_entry_id),...otherAttributions.map(l=>l.financial_entry_id)]);
  const routeByEntry=new Map(routeLinks.map(l=>[l.financial_entry_id,l.route_id]));
  if(routeByEntry.size!==routeLinks.length)throw Error('Vínculo de viagem duplicado.');
- const mappedMovements:HybridMovement[]=movements.map(m=>({id:m.id,entryId:m.entry_id,cents:moneyCents(m.value),directlyLinked:explicit.has(m.entry_id),routeId:routeByEntry.get(m.entry_id)??null}));
- const expenseOptions=entries.filter(e=>!explicit.has(e.id)).map(e=>({id:e.id,description:e.description??'Despesa de deslocamento',routeId:routeByEntry.get(e.id)??null,cents:mappedMovements.filter(m=>m.entryId===e.id).reduce((s,m)=>s+m.cents,0)}));
- const routesUsed=unique(mappedMovements.filter(m=>!m.directlyLinked).map(m=>m.routeId));
+ const mappedExpenses:HybridMovement[]=entries.map(e=>({id:e.id,entryId:e.id,cents:e.cents,directlyLinked:explicit.has(e.id),routeId:routeByEntry.get(e.id)??null}));
+ const expenseOptions=entries.filter(e=>!explicit.has(e.id)).map(e=>({id:e.id,description:e.description??'Despesa de deslocamento',routeId:routeByEntry.get(e.id)??null,cents:e.cents,date:e.date,dateSource:e.dateSource}));
+ const routesUsed=unique(mappedExpenses.filter(m=>!m.directlyLinked).map(m=>m.routeId));
  const stops=await byIds<Stop>(routesUsed,c=>db.from('delivery_stops').select('id,route_id,order_id,delivered_at',{count:'exact'}).in('route_id',c));
  const completed=new Set(routeChoices.map(r=>r.id));
  const stopsByRoute=groupBy(stops,s=>s.route_id);
@@ -146,11 +143,11 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
   return {id:o.id,reference:o.internal_order_number??o.order_number??o.id,channel:o.channel,account:account?.name??'Sem conta',date,cubage:cubageCache.get(o.id)??pendingCubage,eligibility};
  }
  // Internal separation finalization is only a proxy for dispatch-date coverage.
- // Never label this cash-based monthly reference as actual trip or true order cost.
+ // Never label this economic-date monthly reference as actual trip or true order cost.
  const monthlyOrders=separations.map(s=>row(orderById.get(s.order_id)!,localDate(s.finalized_at)));
  const routeOrders=new Map<string,HybridOrder[]>();
  for(const [routeId,list] of verifiedRoutes)routeOrders.set(routeId,list.map(s=>row(orderById.get(s.order_id!)!,localDate(s.delivered_at!),true)));
- return {configured:categoryIds.length>0,policy,period,report:buildHybridReport(mappedMovements,monthlyOrders,routeOrders,policy.parameters),expenseOptions,routeChoices,orderCount:monthlyOrders.length};
+ return {configured:categoryIds.length>0,policy,period,report:buildHybridReport(mappedExpenses,monthlyOrders,routeOrders,policy.parameters),expenseOptions,routeChoices,orderCount:monthlyOrders.length,expenseCoverage};
 }
 export function useDispatchHybrid(month:string,enabled=true){
  return useQuery({queryKey:['dispatch-hybrid',month],queryFn:({signal})=>readDispatchHybrid(month,signal),enabled:enabled&&/^\d{4}-(0[1-9]|1[0-2])$/.test(month),staleTime:60_000});
