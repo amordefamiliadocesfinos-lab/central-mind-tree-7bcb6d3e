@@ -19,7 +19,9 @@ const pending = (reason: string) => ({ ready: false as const, reason });
 
 export function separationEconomicKitId(items: readonly SeparationSourceItem[]): string | null {
   const first = items[0];
-  if (items.length < 2 || !first?.commercial_group_id || !first.commercial_presentation_id) return null;
+  // A single physical line can be a canonical composite of identical articles.
+  // Keep the group only as a candidate; separationEconomicScope validates the entire kit below.
+  if (!first?.commercial_group_id || !first.commercial_presentation_id) return null;
   return items.every(i => i.commercial_group_id === first.commercial_group_id
     && i.commercial_presentation_id === first.commercial_presentation_id) ? first.commercial_presentation_id : null;
 }
