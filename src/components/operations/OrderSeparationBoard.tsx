@@ -18,6 +18,7 @@ import { getOrderOperationalOrigin, getOrderPaymentPresentation } from './orderP
 import { isMercadoLivrePdfOrder, selectMercadoLivreOrderPdf } from '@/lib/orders/mercadoLivrePdfSeparation';
 import { createSeparationDisplayEntries } from '@/lib/orders/separationDisplay';
 import { SeparationEconomicPreview } from './SeparationEconomicPreview';
+import { ShopeeDispatchReconciliationPanel } from './ShopeeDispatchReconciliationPanel';
 import { PreparationMetricsPanel } from './PreparationMetricsPanel';
 import type { Order } from '@/hooks/useOrders';
 import { presentShopeeLogistics } from '@/lib/orders/shopeeLogisticsPresentation.mjs';
@@ -78,6 +79,7 @@ interface Props {
   reading: boolean;
   readError: boolean;
   onRetryRead: () => Promise<void>;
+  onShopeeReconciled?: () => Promise<void>;
   showEconomicEvidence?: boolean;
   /** Verified Hub selection, never populated from stale marketplace metadata. */
   shopeeLogisticsSelection?: ShopeeLogisticsSelection | null;
@@ -90,7 +92,7 @@ interface Props {
   onAttachDocument: (input: { orderId: string; documentType: OrderDocument['document_type']; file: File }) => Promise<void>;
 }
 
-export function OrderSeparationBoard({ orders, reading, readError, onRetryRead, showEconomicEvidence = false, shopeeLogisticsSelection = null, separationByOrderId, documentsByOrderId, onPrint, onPrintCombined, onFinalize, onSetDestination, onAttachDocument }: Props) {
+export function OrderSeparationBoard({ orders, reading, readError, onRetryRead, onShopeeReconciled, showEconomicEvidence = false, shopeeLogisticsSelection = null, separationByOrderId, documentsByOrderId, onPrint, onPrintCombined, onFinalize, onSetDestination, onAttachDocument }: Props) {
   const [metricsOpen,setMetricsOpen] = useState(false);
   const [economicOrderId, setEconomicOrderId] = useState<string | null>(null);
   const economicOrder = orders.find(order=>order.id===economicOrderId);
@@ -204,6 +206,7 @@ export function OrderSeparationBoard({ orders, reading, readError, onRetryRead, 
       {availableLogisticsModes.length > 0 && <div className="min-w-44 flex-1"><Label className="text-xs">Modalidade logística</Label><Select value={logisticsModeFilter} onValueChange={setLogisticsModeFilter}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todas</SelectItem>{availableLogisticsModes.map(mode => <SelectItem key={mode} value={mode}>{mode}</SelectItem>)}</SelectContent></Select></div>}
       {hasFilters && <Button variant="ghost" size="sm" onClick={() => { setChannelFilter('all'); setDestinationFilter('all'); setStatusFilter('all'); setLogisticsModeFilter('all'); }}>Limpar filtros</Button>}
     </div>
+    {showEconomicEvidence&&<ShopeeDispatchReconciliationPanel onReconciled={onShopeeReconciled}/>}
     {showEconomicEvidence&&<div><Button type="button" variant="outline" size="sm" onClick={()=>setMetricsOpen(v=>!v)}>{metricsOpen?"Ocultar":"Consultar"} métricas da preparação</Button>{metricsOpen&&<PreparationMetricsPanel orders={filteredOrders.map(o=>({id:o.id,channel:o.channel}))}/>}</div>}
     <div className="grid gap-2.5 xl:grid-cols-3">
       {COLUMNS.map(column => {

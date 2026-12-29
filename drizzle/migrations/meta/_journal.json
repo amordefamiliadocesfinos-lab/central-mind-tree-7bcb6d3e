@@ -925,6 +925,13 @@
       "when": 1798571476289,
       "tag": "0130_fin_rc01_automatic_existing_credit_allocation",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1798575000000,
+      "tag": "0131_ope_shopee_confirmed_dispatch",
+      "breakpoints": true
     }
   ]
 }
