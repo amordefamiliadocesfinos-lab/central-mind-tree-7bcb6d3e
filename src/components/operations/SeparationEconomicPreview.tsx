@@ -68,7 +68,7 @@ function Scenario({scope,order,presentationOnly=false,onB2Summary}: {scope:Ready
       const summary=result?.composition.blocks[block];
       return <section key={block} className="rounded border p-2">
         <strong>{block}: {result?.configuration.notes?.includes('[B3-PARCIAL]') ? 'Parcial — referências ou materiais pendentes' : (summary?.amount!=null ? formatCurrency(summary.amount) : 'Pendente')}</strong>
-        {result?.configuration.notes?.includes('[B3-PARCIAL]') && <p className="text-xs text-muted-foreground">Subtotal identificado: {summary?.countedComponentIds.length?formatCurrency(summary.knownNetAmount):'Pendente'}. Materiais e referências ainda não apurados permanecem pendentes. {result.configuration.notes}</p>}
+        {result?.configuration.notes?.includes('[B3-PARCIAL]') && <p className="text-xs text-muted-foreground">Subtotal identificado: {summary?.countedComponentIds.length?formatCurrency(summary.knownNetAmount):'Pendente'}. Materiais e referências ainda não apurados permanecem pendentes. Padrão original: {result.configuration.notes}</p>}
         {summary && summary.amount===null && summary.countedComponentIds.length>0 && <p>Subtotal conhecido: {formatCurrency(summary.knownNetAmount)} (incompleto)</p>}
         {result?.components.map(c=><p className="text-xs text-muted-foreground" key={c.id}>{c.itemName} · {c.incidence} · {c.amount===null?'Pendente':formatCurrency(c.amount)} · {c.notes}</p>)}
         {!result && <p className="text-xs text-muted-foreground">{block==='B2' && isKit && data.b2Configurations.length===0

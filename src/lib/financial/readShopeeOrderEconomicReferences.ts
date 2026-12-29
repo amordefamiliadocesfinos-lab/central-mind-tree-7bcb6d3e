@@ -6,6 +6,7 @@ import type {EconomicRuleCandidate} from '@/lib/economic-engine/rre';
 import {orderB2B3Reference} from '@/lib/economic-engine/shopeeOrderB2B3Reference';
 import {singleShopeeOfferKey,partitionEconomicOffers} from '@/lib/economic-engine/channelOfferPresentation';
 import {acquisitionReference} from '@/lib/financial/industrialEvidence';
+import {PREPARATION_PRINT_ENGINE,PREPARATION_PRINT_RULE,resolvePrintReference,currentPrintDate} from '@/lib/economic-engine/presentationDefaults';
 import {catalogCostCandidates} from '@/lib/economic-engine/costReference';
 import type {EconomicConfiguration,EconomicConfigurationLine} from '@/lib/economic-engine/configuration';
 import type {SeparationSourceItem} from '@/lib/orders/separationDisplay';
@@ -71,13 +72,18 @@ export async function readShopeeOrderEconomicReferences(receipts:ForecastReceipt
    const ref=unit?acquisitionReference(acquisitionRows,l.component_product_id,l.component_variant_id,unit,sources.cutoff):null;
    (lineMap[l.configuration_id]??=[]).push({id:l.id,componentProductId:l.component_product_id,componentVariantId:l.component_variant_id,componentName:p?.name??'Componente',componentVariantName:v?.variant_name??null,quantity:Number(l.quantity),incidence:l.incidence,subcategory:l.subcategory,unit,latestPurchase:ref?{source:'latest_purchase',unitCost:ref.cost,sourceId:ref.sourceId}:null,...catalogCostCandidates({productId:l.component_product_id,variantId:l.component_variant_id,unit,masterUnit:p?.unit,masterCost:p?.cost,variantCost:v?.cost_override})});
   }
+  // The same current managerial reference as Separation; a failed supplemental
+  // policy read leaves ink pending, without erasing physical costs.
+  const printPolicies=await all(db.from('economic_rule_versions').select('id,rule_version,effective_from,effective_to,parameters',{count:'exact'}).eq('engine_key',PREPARATION_PRINT_ENGINE).eq('rule_key',PREPARATION_PRINT_RULE).eq('marketplace','all').eq('status','active')).catch(()=>[]);
+  signal.throwIfAborted();
+  const printReference=resolvePrintReference(printPolicies,currentPrintDate());
   const mappings=maps.map(m=>({...m,components:mapLines.filter(l=>l.mapping_id===m.id)}));
   for(const o of orders){
    const previous=result[o.id];if(!previous)continue;
    const selected=prepared.filter(i=>i.order_id===o.id);
    const identity=(p:string,v:string|null|undefined)=>p+':'+(v??'base');
    const b1Materials=new Set([...selected.map(i=>identity(i.product_id,i.variant_id)),...bom.filter(b=>selected.some(i=>i.product_id===b.product_id&&(b.product_variant_id===null||b.product_variant_id===i.variant_id))).map(b=>identity(b.component_id,b.variant_id))]);
-   previous.b2b3=orderB2B3Reference(o,selected,{mappings,presentations:catalog.map(p=>({...p,components:p.components??[]})),configurations,lines:lineMap,observations,purchases:acquisitionRows,b1Materials});
+   previous.b2b3=orderB2B3Reference(o,selected,{mappings,presentations:catalog.map(p=>({...p,components:p.components??[]})),configurations,lines:lineMap,observations,purchases:acquisitionRows,b1Materials,printReference});
   }
  }catch{signal.throwIfAborted();/* Supplemental coverage unavailable; B1/B5 remain usable. */}
  return result;

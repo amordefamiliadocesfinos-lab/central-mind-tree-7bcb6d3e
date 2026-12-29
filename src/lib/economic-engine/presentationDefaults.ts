@@ -162,19 +162,40 @@ export function materialDraftFromConfiguration(
  return draft;
 }
 
-/**
- * A matriz V1.1 informa fita em metros e tinta por impressão estimada, mas o
- * catálogo contém rolos em unidades e tinta em litros. Enquanto não houver
- * fonte de conversão/custo, esses componentes são pendências econômicas reais.
- * Usado em todos os consumidores do motor, não apenas na interface.
- */
-export function pendingMatrixB3Costs(configuration:Pick<EconomicConfiguration,'id'|'block'|'notes'>,hasConvertedTape=false):EconomicComponent[] {
+/** Identity and separate estimate policy for the V1.1 label-print pattern. */
+export const PREPARATION_PRINT_ENGINE='ope-preparation-print';
+export const PREPARATION_PRINT_RULE='label-impression';
+export const A4_PRINT_PRODUCT_ID='e1c58323-86d6-48d9-9753-0059fc72cf68';
+export const EPSON_INK_PRODUCT_ID='dc0156f5-56d2-4f8f-94b3-f433649c313e';
+export type PrintPolicyRow={id:string;rule_version:string;effective_from:string;effective_to:string|null;parameters:unknown};
+export type PrintReference={id:string;version:string;cents:number;effectiveFrom:string};
+export function currentPrintDate(){return new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'});}
+export function resolvePrintReference(rows:readonly PrintPolicyRow[],date:string):PrintReference|null {
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return null;
+ const matches=rows.filter(r=>r.effective_from<=date&&(!r.effective_to||r.effective_to>=date));
+ if(matches.length!==1)return null;
+ const row=matches[0],p=row.parameters as {centsPerPrint?:unknown}|null;
+ const cents=p?.centsPerPrint;
+ if(typeof cents!=='number'||!Number.isSafeInteger(cents)||cents<1||cents>100000000)return null;
+ return {id:row.id,version:row.rule_version,cents,effectiveFrom:row.effective_from};
+}
+type PrintLine={componentProductId:string;componentVariantId:string|null;unit?:string|null;quantity:number;incidence:string};
+export function hasLabelPrintPattern(lines:readonly PrintLine[]):boolean {
+ const paper=lines.filter(l=>l.componentProductId===A4_PRINT_PRODUCT_ID);
+ return paper.length===1&&paper[0].componentVariantId===null&&paper[0].unit==='un'&&paper[0].quantity===2&&paper[0].incidence==='I-P'&&!lines.some(l=>l.componentProductId===EPSON_INK_PRODUCT_ID);
+}
+
+/** A single projected label impression belongs to the verified B3 order profile,
+ * not to a physical quantity of ink or to an individual product/presentation.
+ * The separate editable policy is never an acquisition cost per litre. */
+export function pendingMatrixB3Costs(configuration:Pick<EconomicConfiguration,'id'|'block'|'notes'>,hasConvertedTape=false,print?:{rate:PrintReference|null;lines:readonly PrintLine[]}):EconomicComponent[] {
  if(configuration.block!=='B3'||!configuration.notes?.includes('[B3-PARCIAL]'))return [];
  const pending:[string,string][]=[];
  if(!configuration.notes?.includes('[B3-FITA-CONVERTIDA]')||!hasConvertedTape)pending.push(['fita',configuration.notes?.includes('[B3-FITA-NAO-INFORMADA]')?'Fita frágil — uso não informado no padrão':'Fita frágil — conversão de metros para rolo pendente']);
- pending.push(['tinta','Tinta preta — valor até R$ 0,03 por impressão é estimativa, não custo realizado']);
+ const rate=print?.rate&&hasLabelPrintPattern(print.lines)?print.rate:null;
+ if(!rate)pending.push(['tinta','Tinta da etiqueta — referência por impressão não apurada']);
  if(configuration.notes?.includes('[B3-EMBALAGEM-NAO-INFORMADA]'))pending.push(['embalagem','Embalagem externa — material e quantidade não informados no padrão']);
- return pending.map(([code,label])=>({
+ const rows:EconomicComponent[]=pending.map(([code,label])=>({
   id:'cfg-b3-pending:'+configuration.id+':'+code,
   economicKey:'cfg-b3-pending:'+configuration.id+':'+code,
   block:'B3' as const,
@@ -191,4 +212,13 @@ export function pendingMatrixB3Costs(configuration:Pick<EconomicConfiguration,'i
   sourceId:configuration.id,
   notes:configuration.notes,
  }));
+ if(rate)rows.push({
+  id:'cfg-b3-print:'+configuration.id,economicKey:'cfg-b3-print:'+configuration.id,
+  block:'B3',itemName:'Tinta da etiqueta · estimativa por impressão',
+  amount:rate.cents/100,currency:'BRL',unit:'impressão',quantity:1,incidence:'I-P',
+  numericNature:'ESTIMATED',knowledgeState:'KNOWN',costState:'APPLICABLE_WITH_VALUE',effect:'COST',
+  sourceDomain:'Gestão de Custos',sourceEntity:'economic_rule_versions',sourceId:rate.id,
+  effectiveFrom:rate.effectiveFrom,ruleVersion:rate.version,notes:'Estimativa gerencial por pedido expedido (duas folhas A4). Não é consumo em litros, custo de aquisição, baixa ou custo realizado.',
+ });
+ return rows;
 }

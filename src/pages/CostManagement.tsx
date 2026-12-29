@@ -5,6 +5,7 @@ import { Calculator, ArrowUpRight } from 'lucide-react';
 import { MobileHeader } from '@/components/ui/mobile-header';
 import { Button } from '@/components/ui/button';
 import { FinancialPeriodPicker } from '@/components/financial/FinancialPeriodPicker';
+import { MaterialReferenceCostManagementPanel } from '@/components/financial/MaterialReferenceCostManagementPanel';
 import { PreparationLaborPanel } from '@/components/financial/PreparationLaborPanel';
 import { EconomicCoveragePanel } from '@/components/financial/EconomicCoveragePanel';
 import { IndustrialEvidencePanel } from '@/components/financial/IndustrialEvidencePanel';
@@ -72,7 +73,7 @@ export default function CostManagement() {
       </nav>
       <section aria-label={active.name} className="space-y-3">
         <h2 className="text-lg font-semibold">{active.name}</h2><p className="text-sm text-muted-foreground">{active.description}</p>
-        {area==='orders'&&<><PreparationLaborPanel/><EconomicCoveragePanel/></>}
+        {area==='orders'&&<><MaterialReferenceCostManagementPanel/><PreparationLaborPanel/><EconomicCoveragePanel/></>}
         {area==='industrial'&&<><div className="flex flex-wrap gap-2">{[['purchases','Compras'],['products','Produtos e custos'],['production','Fabricação']].map(([tab,label])=><Button key={tab} asChild variant="outline" size="sm"><Link to={'/operacoes?tab='+tab}>{label}</Link></Button>)}</div><ProductCostManagementPanel/><IndustrialEvidencePanel/></>}
         {area==='commercial'&&<><DispatchPeriodCostPanel month={dispatchMonth} onMonthChange={setDispatchMonth}/><SalesCostCoveragePanel/><Button asChild variant="outline" size="sm"><Link to="/financeiro">Abrir Financeiro empresarial</Link></Button></>}
         {area==='structure'&&<><FinancialPeriodPicker startDate={period.startDate} endDate={period.endDate} onChange={(start,end)=>{if(start&&end)setPeriod({startDate:start,endDate:end});}}/><StructuralEvidencePanel filters={period}/></>}

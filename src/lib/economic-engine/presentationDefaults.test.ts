@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {preferredPresentationConfiguration as choose,materialDraftFromConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode,matrixChoiceFromRow,confirmedTapeRollLength,tapeQuantityForDisplay,tapeQuantityFromDisplay,FRAGILE_TAPE_PRODUCT_ID} from './presentationDefaults.ts';
+import {preferredPresentationConfiguration as choose,materialDraftFromConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode,matrixChoiceFromRow,confirmedTapeRollLength,tapeQuantityForDisplay,tapeQuantityFromDisplay,FRAGILE_TAPE_PRODUCT_ID,resolvePrintReference,A4_PRINT_PRODUCT_ID,EPSON_INK_PRODUCT_ID} from './presentationDefaults.ts';
 
 const cp='cp-A02';
 const b2={id:'label',code:'B2-MATRIZ-V11-A02',block:'B2' as const,commercialPresentationId:cp,isZeroConfirmed:false};
@@ -202,4 +202,29 @@ test('verified presentation and incomplete subtotal use non-contradictory UI lan
  assert.ok(ui.includes('verification?.orderId===order.id'));
  assert.ok(!ui.includes('formatCurrency(summary?.knownNetAmount??0)'));
  assert.ok(!ui.includes('faltam fita e tinta'));
+});
+
+test('print policy applies one separately estimated impression only to an exact two-sheet order pattern',()=>{
+ const cfg={id:'profile',block:'B3' as const,notes:'[B3-PARCIAL] [B3-FITA-CONVERTIDA]'};
+ const rate=resolvePrintReference([{id:'rate',rule_version:'v1',effective_from:'2026-12-29',effective_to:null,parameters:{centsPerPrint:3}}],'2026-12-29');
+ assert.ok(rate);
+ const sheet={componentProductId:A4_PRINT_PRODUCT_ID,componentVariantId:null,unit:'un',incidence:'I-P',quantity:2};
+ const result=pendingMatrixB3Costs(cfg,true,{rate,lines:[sheet]});
+ assert.equal(result.length,1);assert.equal(result[0].amount,.03);assert.equal(result[0].quantity,1);
+ assert.equal(result[0].numericNature,'ESTIMATED');assert.equal(result[0].sourceEntity,'economic_rule_versions');
+ assert.equal(result[0].incidence,'I-P');
+ assert.equal(pendingMatrixB3Costs(cfg,true,{rate:{...rate!,cents:7},lines:[sheet]})[0].amount,.07);
+ for(const lines of [[],[{...sheet,quantity:1}],[{...sheet,incidence:'I-A'}],[sheet,sheet],[sheet,{...sheet,componentProductId:EPSON_INK_PRODUCT_ID}]]){
+  assert.equal(pendingMatrixB3Costs(cfg,true,{rate,lines})[0].amount,null);
+ }
+ assert.equal(pendingMatrixB3Costs({...cfg,notes:null},true,{rate,lines:[sheet]}).length,0);
+ assert.equal(pendingMatrixB3Costs({...cfg,block:'B2'},true,{rate,lines:[sheet]}).length,0);
+});
+test('print rate fails closed when missing, historical, conflicting or disabled',()=>{
+ const row={id:'rate',rule_version:'v1',effective_from:'2026-12-29',effective_to:null,parameters:{centsPerPrint:3}};
+ assert.equal(resolvePrintReference([row],'2026-12-28'),null);
+ assert.equal(resolvePrintReference([row,{...row,id:'conflict'}],'2026-12-29'),null);
+ assert.equal(resolvePrintReference([{...row,parameters:{centsPerPrint:null}}],'2026-12-29'),null);
+ assert.equal(resolvePrintReference([{...row,parameters:{centsPerPrint:0}}],'2026-12-29'),null);
+ assert.equal(resolvePrintReference([{...row,effective_to:'2026-12-29'}],'2026-12-30'),null);
 });

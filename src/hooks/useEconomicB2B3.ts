@@ -12,7 +12,7 @@ import { composeEconomicResult } from '@/lib/economic-engine/composer';
 import { acquisitionReference, type Acquisition } from '@/lib/financial/industrialEvidence';
 
 import { catalogCostCandidates } from '@/lib/economic-engine/costReference';
-import { preferredPresentationConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode,hasConvertedTapeLine } from '@/lib/economic-engine/presentationDefaults';
+import { preferredPresentationConfiguration,pendingMatrixB3Costs,matrixShippingFamily,matrixProductLabelCode,hasConvertedTapeLine,PREPARATION_PRINT_ENGINE,PREPARATION_PRINT_RULE,resolvePrintReference,currentPrintDate,type PrintPolicyRow } from '@/lib/economic-engine/presentationDefaults';
 
 const db = supabase as any;
 
@@ -82,6 +82,7 @@ export function useEconomicB2B3(
   const [shippingRows,setShippingRows] = useState<any[]>([]);
   const [excludedResources,setExcludedResources] = useState<Set<string>>(new Set());
   const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
+  const [printPolicies,setPrintPolicies]=useState<PrintPolicyRow[]>([]);
 
   useEffect(() => {
     if (!productId) {
@@ -89,6 +90,7 @@ export function useEconomicB2B3(
       setConfigurations([]);
       setConfigurationComponents([]);
       setPurchases([]);
+      setPrintPolicies([]);
       setShippingRows([]);
       setExcludedResources(new Set());
       setError(null);
@@ -193,6 +195,9 @@ export function useEconomicB2B3(
         purchaseRows = (purchaseResult.data ?? []) as PurchaseRow[];
       }
 
+      const print= presentationOnly ? {data:[],error:null} : await db.from('economic_rule_versions').select('id,rule_version,effective_from,effective_to,parameters').eq('engine_key',PREPARATION_PRINT_ENGINE).eq('rule_key',PREPARATION_PRINT_RULE).eq('marketplace','all').eq('status','active').lte('effective_from',effectiveAt?.slice(0,10)??currentPrintDate()).or('effective_to.is.null,effective_to.gte.'+(effectiveAt?.slice(0,10)??currentPrintDate())).limit(2);
+      if(cancelled)return;
+      setPrintPolicies(print.error?[]:(print.data??[]));
       setConfigurations(rows);
       setConfigurationComponents(componentRows);
       setPurchases(purchaseRows);
@@ -202,7 +207,7 @@ export function useEconomicB2B3(
 
     void load();
     return () => { cancelled = true; };
-  }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey, autoSuggestion?.physicalPerPresentation, presentationOnly]);
+  }, [productId, variantId, commercialPresentationId, kitVariantKey, identityKey, autoSuggestion?.physicalPerPresentation, presentationOnly, effectiveAt]);
 
   const resolved = useMemo(() => {
     if (loadedKey !== identityKey) return { b2Configurations: [], b3Configurations: [], preparationResources: [] as PreparationResource[], b2: null, b3: null, recommendedB2: null as string|null, recommendedB3: null as string|null, selectedB2: null as string|null, selectedB3: null as string|null };
@@ -274,7 +279,7 @@ export function useEconomicB2B3(
       const occurrences = configurationOccurrencesForScope(block,commercialQuantityQ,volumeCount,presentationOnly||kitVariantKey!==null);
       const components = [
         ...buildConfiguredBlockComponents({ configuration, lines, occurrences }),
-        ...pendingMatrixB3Costs(configuration,hasConvertedTapeLine(lines)),
+        ...pendingMatrixB3Costs(configuration,hasConvertedTapeLine(lines),{rate:resolvePrintReference(printPolicies,effectiveAt?.slice(0,10)??currentPrintDate()),lines}),
       ];
       const composition = composeEconomicResult({ components });
       return { configuration, components, composition };
@@ -291,7 +296,7 @@ export function useEconomicB2B3(
   }, [
     configurations,
     configurationComponents,
-    purchases, shippingRows, excludedResources,
+    purchases, shippingRows, excludedResources, printPolicies,
     effectiveAt,
     b2ConfigurationId,
     b3ConfigurationId,
