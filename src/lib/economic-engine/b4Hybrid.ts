@@ -4,7 +4,39 @@ export type Cubage={liters:number|null;source:'observed_packaging'|'matrix_estim
 export type PackageLine={productId:string;variantId:string|null;quantity:number};
 export type PackageDimension={productId:string;variantId:string|null;kind:'box'|'envelope';widthCm:unknown;heightCm:unknown;lengthCm:unknown};
 export type HybridOrder={id:string;reference:string;channel:string;account:string;date:string;routeId?:string|null;cubage:Cubage;eligibility:'eligible'|'excluded'|'uncertain'};
+// One exclusive financial source in the selected economic pool; an entry is
+// counted once, regardless of how many later bank/card settlement movements exist.
 export type HybridMovement={id:string;entryId:string;cents:number;routeId:string|null;directlyLinked:boolean};
+export type DispatchEconomicEntry={id:string;order_id:string|null;description:string|null;value:number|string|null;competence_date:string|null;import_transaction_date:string|null;issue_date:string|null;import_source:string|null};
+export type DispatchExpenseDateSource='competence'|'import_transaction'|'issue';
+export type DatedDispatchExpense=DispatchEconomicEntry&{date:string;dateSource:DispatchExpenseDateSource;cents:number};
+const validDate=(d:string|null)=>!!d&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d+'T00:00:00Z').toISOString().slice(0,10)===d;
+function expenseCents(value:number|string|null):number|null{
+ if(value===null||!/^\d+(?:\.\d{1,2}0*)?$/.test(String(value)))return null;
+ const v=Math.round(Number(value)*100);return Number.isSafeInteger(v)&&v>0?v:null;
+}
+/** Competence is authoritative. A structured imported transaction date is a
+ * documentary-date reference when competence is absent; issue date is the
+ * final explicit reference. Never use due date, bank movement or free text. */
+export function selectDispatchEconomicExpenses(entries:readonly DispatchEconomicEntry[],period:{start:string;end:string}){
+ if(!validDate(period.start)||!validDate(period.end)||period.start>=period.end||new Set(entries.map(e=>e.id)).size!==entries.length||entries.some(e=>!e.id))throw Error('Base econômica de deslocamento inválida.');
+ const selected:DatedDispatchExpense[]=[];
+ let undatedCount=0,undatedCents=0,invalidCount=0;
+ const sourceCounts={competence:0,import_transaction:0,issue:0};
+ for(const e of entries){
+  const cents=expenseCents(e.value);
+  const dateSource:DispatchExpenseDateSource|null=e.competence_date!==null?'competence':e.import_source&&e.import_transaction_date!==null?'import_transaction':e.issue_date!==null?'issue':null;
+  const date=dateSource==='competence'?e.competence_date:dateSource==='import_transaction'?e.import_transaction_date:dateSource==='issue'?e.issue_date:null;
+  if(!dateSource||date===null||!validDate(date)){
+   undatedCount++;if(cents!==null)undatedCents+=cents;else invalidCount++;
+   continue;
+  }
+  if(date<period.start||date>=period.end)continue;
+  if(cents===null){invalidCount++;continue;}
+  selected.push({...e,date,dateSource,cents});sourceCounts[dateSource]++;
+ }
+ return {selected,sourceCounts,undatedCount,undatedCents,invalidCount,totalCents:selected.reduce((n,e)=>n+e.cents,0)};
+}
 export const OPE_ENVELOPE_ID='b865c95d-9a36-4580-bbb4-2e483019acc8';
 const positive=(n:unknown)=>typeof n==='number'&&Number.isFinite(n)&&n>0;
 const numeric=(n:unknown)=>n===null||n===undefined||n===''?NaN:Number(n);
