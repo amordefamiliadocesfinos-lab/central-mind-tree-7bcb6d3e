@@ -1,0 +1,15 @@
+# FIN-RC01-D — preparação da baixa pelo crédito existente (29/12/2026)
+
+## Evidência operacional
+A #1932 fechou 5 de 7 saques da Viviane, total R$ 3.012,18 com crédito candidato. A #1934 separou 69 pedidos sem recebível (R$ 2.450,74), 16 não localizados (R$ 545,83), e um recebível em aberto com R$ 15,61 líquidos atribuídos. Não recriar histórico. O Core confirma PED-00682 / 261220CASRJ3WM com R$ 27,99 em aberto (vencimento 09/01/2027); renda de R$ 15,61 observada anteriormente na carteira. O estado operacional no Painel é preparação; não mudar estado operacional para conciliar.
+
+## Contrato desta entrega
+Para saques com composição integral candidata, crédito único e recebível existente integralmente em aberto da nova jornada, consultar o escrow oficial pelo Hub existente. A identidade do pedido e da loja já é validada no Hub. Comparar o líquido oficial com o valor líquido atribuído àquele pedido no saque, e a base registrada associada ao escrow com o saldo previsto. A diferença da previsão é apresentada separadamente, sem presumir que seja comissão. Exibir os componentes oficiais sem somar campos alternativos.
+A proposta por saque exibe o valor original do crédito, a soma dos líquidos compatíveis, o saldo do crédito sem baixa e R$ 0 de nova entrada de caixa. Não é um vínculo declarado pela Shopee nem autorização para gravar.
+
+## Próximo contrato de efetivação (não implantado)
+- Reutilizar `marketplace_settlements`, `marketplace_settlement_orders`, entradas e movimentos existentes. A RPC atual `reconcile_marketplace_settlement` cria recebimento bruto e movimento de taxa; não a executar para crédito já registrado.
+- Usar exatamente o ID do movimento importado, conta, loja, data, valor original e identidade externa já registrada; não pedir ao usuário novo arquivo ou hash. Dar baixa somente na parte e nos pedidos comprovados. Preservar o residual dos pedidos sem recebível; não fabricar recebíveis históricos.
+- Corrigir a previsão para o líquido confirmado somente quando a fonte oficial e a composição coincidirem. Preservar a base anterior e a previsão de vencimento para análise gerencial; diferença entre bruto e líquido não é sinônimo de tarifa. Não gerar despesa ou entrada de caixa em duplicidade.
+- Efetivação deve ser única, transacional e idempotente por crédito/saque e pedido, usando validação server-side da observação oficial e permissão financeira. Cliente não pode autorizar valores por si só. Se usar a divisão de movimento interno, conservar o valor total e o saldo bancário exatamente, preservar a identidade externa e snapshot original, garantir residual, impedir reimportação e alterações diretas dos movimentos atribuídos. Validar reversão do grupo. A fonte histórica e a operação D11 permanecem intactas.
+- #1880 demonstrou em ambiente descartável o caso integral de duas alocações sem duplicar saldo. O caso real tem residual e diferença de previsão, portanto não aplicar aquele SQL em produção. Este documento não autoriza a baixa nem publica alteração no banco.

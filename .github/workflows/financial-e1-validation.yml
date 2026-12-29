@@ -39,7 +39,7 @@ jobs:
       - run: node --experimental-strip-types --test src/lib/financial/shopeeEscrowFlow.test.ts
       - name: FIN-RC01-E calendar and shared B2/B3 references
         run: |
-          node --experimental-strip-types --test src/lib/financial/shopeeLiquidCalendar.test.mjs src/lib/financial/shopeeMarginPriority.test.mjs src/lib/financial/shopeeRegisteredBankCandidate.test.mjs src/lib/financial/shopeeShopBankCredits.test.mjs src/lib/financial/shopeeShopPayoutRateio.test.mjs src/lib/financial/shopeePayoutOrderStatus.test.mjs
+          node --experimental-strip-types --test src/lib/financial/shopeeLiquidCalendar.test.mjs src/lib/financial/shopeeMarginPriority.test.mjs src/lib/financial/shopeeRegisteredBankCandidate.test.mjs src/lib/financial/shopeeShopBankCredits.test.mjs src/lib/financial/shopeeShopPayoutRateio.test.mjs src/lib/financial/shopeePayoutOrderStatus.test.mjs src/lib/financial/shopeePayoutClosurePreview.test.mjs
           ./node_modules/.bin/esbuild src/lib/economic-engine/shopeeOrderB2B3Reference.test.ts --bundle --platform=node --format=esm --outfile="$RUNNER_TEMP/fin-rc01-b2b3.test.mjs"
           node "$RUNNER_TEMP/fin-rc01-b2b3.test.mjs"
       - run: npx tsc --noEmit -p tsconfig.app.json

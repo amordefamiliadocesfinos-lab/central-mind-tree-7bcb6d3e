@@ -3,10 +3,10 @@
 import {moneyCents} from './manualMoney.ts';
 export type PayoutOrderKey={shopId:string;orderSn:string};
 export type PayoutCoreOrder={id:string;order_number:string|null;internal_order_number:string|null;channel:string;channel_account_id:string|null;status:string;operational_status:string|null;deleted_at:string|null};
-export type PayoutCoreReceipt={id:string;order_id:string;channel_account_id:string|null;sales_channel:string|null;lifecycle_status:string;due_date:string;value:string;value_paid:string;value_supplier_credit:string|null;value_historical_settlement:string|null};
+export type PayoutCoreReceipt={id:string;order_id:string;channel_account_id:string|null;sales_channel:string|null;lifecycle_status:string;due_date:string;value:string;value_paid:string;value_supplier_credit:string|null;value_historical_settlement:string|null;import_source?:string|null;is_conciliated?:boolean};
 export type PayoutExistingLink={id:string;order_id:string};
 type OrderState='open'|'open_difference'|'no_receivable'|'not_found'|'closed'|'review';
-export type PayoutOrderStatus={state:OrderState;label:string;internalNumber:string|null;open:number|null;dueDate:string|null};
+export type PayoutOrderStatus={state:OrderState;label:string;internalNumber:string|null;open:number|null;dueDate:string|null;orderId?:string;receiptId?:string;receiptSource?:string|null;operationalStatus?:string|null};
 export const payoutOrderKey=(shopId:string,orderSn:string)=>JSON.stringify([shopId,orderSn]);
 
 export function classifyPayoutOrders(keys:PayoutOrderKey[],orders:PayoutCoreOrder[],receipts:PayoutCoreReceipt[],links:PayoutExistingLink[],settlements:PayoutExistingLink[]){
@@ -37,7 +37,9 @@ export function classifyPayoutOrders(keys:PayoutOrderKey[],orders:PayoutCoreOrde
   if(gross<=0||!Number.isSafeInteger(open)||open<0){status('review','Saldo financeiro incompatível',num);continue;}
   if(open===0){status('closed','Recebível sem saldo em aberto',num,open,e.due_date);continue;}
   if(paid>0||credit>0||historical>0){status('review','Recebível parcialmente liquidado',num,open,e.due_date);continue;}
+  if(e.is_conciliated===true){status('review','Recebível marcado conciliado com saldo em aberto',num,open,e.due_date);continue;}
   status('open','Recebível em aberto',num,open,e.due_date);
+  result[key]={...result[key],orderId:o.id,receiptId:e.id,receiptSource:e.import_source,operationalStatus:o.operational_status};
  }
  return result;
 }

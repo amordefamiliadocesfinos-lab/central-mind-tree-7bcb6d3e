@@ -19,7 +19,7 @@ export async function readShopeePayoutOrderStatus(keys:PayoutOrderKey[],signal:A
  const receipts:PayoutCoreReceipt[]=[],links:PayoutExistingLink[]=[],settlements:PayoutExistingLink[]=[];
  for(const ids of chunks([...new Set(orders.map(o=>o.id))])){
   const [r,l,s]=await Promise.all([
-   all<PayoutCoreReceipt>(scopeBusinessQuery(db.from('financial_entries').select('id,order_id,channel_account_id,sales_channel,lifecycle_status,due_date,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text',{count:'exact'})).eq('type','receber').in('order_id',ids)),
+   all<PayoutCoreReceipt>(scopeBusinessQuery(db.from('financial_entries').select('id,order_id,channel_account_id,sales_channel,lifecycle_status,import_source,is_conciliated,due_date,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text',{count:'exact'})).eq('type','receber').in('order_id',ids)),
    all<PayoutExistingLink>(db.from('financial_order_links').select('id,order_id',{count:'exact'}).in('order_id',ids)),
    all<PayoutExistingLink>(db.from('marketplace_settlement_orders').select('id,order_id',{count:'exact'}).in('order_id',ids))
   ]);
