@@ -62,18 +62,31 @@ export function proposeWalletComposition(selected:SelectedWalletWithdrawal,shop:
  for(const e of same){
   if(e.transactionId){if(seen.has(e.transactionId))return fail('Identidade de evento repetida na carteira.');seen.add(e.transactionId);}
  }
- // Determine which movements actually affect the available balance. A completion
- // is neutral ONLY when its own earlier creation was observed in the same wallet.
+ // Shopee 201 debits the balance at creation; 202 confirms the earlier
+ // withdrawal. A completed lifecycle may retain the original creation status,
+ // and completion may repeat the amount or report zero. Neither is a new debit.
+ // Require the unique paired creation and the same wallet; when the marker has
+ // no wallet type, its own matching creation supplies that identity.
+ const earlierCompletion=(e:WalletEvent)=>{
+  if(e.kind!=='withdrawal_completed'||!e.withdrawalId||e.withdrawalId===code||
+    !e.transactionId||e.status!=='COMPLETED'||!Number.isSafeInteger(e.amountCents))return false;
+  const prior=observation.withdrawals.filter(w=>w.withdrawalId===e.withdrawalId&&w.status==='observed_completed');
+  const creates=events.filter(x=>x.kind==='withdrawal_created'&&x.withdrawalId===e.withdrawalId);
+  if(prior.length!==1||creates.length!==1)return false;
+  const c=creates[0],w=prior[0];
+  return c.walletType===start.walletType&&(!e.walletType||e.walletType===c.walletType)&&
+    !!c.transactionId&&c.transactionId!==e.transactionId&&Number.isSafeInteger(c.amountCents)&&c.amountCents<0&&
+    Date.parse(c.createdAt)<Date.parse(e.createdAt)&&w.createdAt===c.createdAt&&w.completedAt===e.createdAt&&
+    w.amountCents===-c.amountCents&&(e.amountCents===0||Math.abs(e.amountCents)===w.amountCents)&&
+    !events.some(x=>x.withdrawalId===e.withdrawalId&&x.kind==='withdrawal_cancelled');
+ };
  const delta=(e:WalletEvent):number|null=>{
-  if(!e.transactionId||e.walletType!==start.walletType||e.status!=='COMPLETED'||!Number.isSafeInteger(e.amountCents)||!Number.isSafeInteger(e.balanceCents)||e.balanceCents!<0)return null;
+  if(!e.transactionId||e.status!=='COMPLETED'||!Number.isSafeInteger(e.amountCents)||
+    !Number.isSafeInteger(e.balanceCents)||e.balanceCents!<0)return null;
+  if(earlierCompletion(e))return 0;
+  if(e.walletType!==start.walletType)return null;
   if(e.kind==='order_income'&&e.orderSn&&e.amountCents>0)return e.amountCents;
   if(e.kind==='order_charge'&&e.orderSn&&e.amountCents<0)return e.amountCents;
-  if(e.kind==='withdrawal_completed'&&e.withdrawalId&&e.withdrawalId!==code){
-   const prior=observation.withdrawals.filter(w=>w.withdrawalId===e.withdrawalId&&w.status==='observed_completed');
-   const creates=same.filter(x=>x.kind==='withdrawal_created'&&x.withdrawalId===e.withdrawalId);
-   if(prior.length===1&&creates.length===1&&creates[0].walletType===start.walletType&&creates[0].transactionId&&creates[0].status==='COMPLETED'&&
-     Date.parse(creates[0].createdAt)<Date.parse(e.createdAt)&&creates[0].amountCents<0&&Math.abs(creates[0].amountCents)===Math.abs(e.amountCents)&&prior[0].amountCents===Math.abs(e.amountCents))return 0;
-  }
   return null;
  };
  // No invented ordering among equal timestamps. The balance must uniquely
@@ -93,7 +106,10 @@ export function proposeWalletComposition(selected:SelectedWalletWithdrawal,shop:
   // At withdrawal creation, the relative order is not known if more activity
   // occurred in that same second. Never infer a before/after split here.
   if(time===when)return fail('Há eventos no mesmo instante da criação; sequência indeterminada.');
-  const remaining=[...list];
+  // A paired lifecycle marker lacking a balance is not a monetary movement.
+  // It does not supply a guessed balance: the adjacent actual movements must
+  // still independently close the exact balance chain and reach zero.
+  const remaining=list.filter(e=>{if(e.balanceCents===null&&earlierCompletion(e)){neutral++;return false;}return true;});
   while(remaining.length){
    if(expected===0){
     // Events before the zero boundary at the same instant cannot be allocated.
@@ -102,6 +118,7 @@ export function proposeWalletComposition(selected:SelectedWalletWithdrawal,shop:
    }
    if(remaining.some(e=>delta(e)===null)){
     const issue=remaining.find(e=>delta(e)===null)!;
+    if(issue.kind==='withdrawal_completed')return fail('Conclusão de saque anterior não comprovada na sequência ('+localDay(issue.createdAt)+'; código '+(issue.withdrawalId??'ausente')+'; status '+issue.status+'; valor R$ '+(issue.amountCents/100).toFixed(2)+'; saldo '+(issue.balanceCents===null?'ausente':(issue.balanceCents/100).toFixed(2))+').');
     return fail('Evento sem composição atribuível: '+issue.kind+' ('+localDay(issue.createdAt)+').');
    }
    const matching=remaining.filter(e=>e.balanceCents===expected);
