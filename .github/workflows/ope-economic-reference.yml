@@ -27,6 +27,7 @@ on:
       - 'src/lib/financial/industrialEvidence*'
       - 'src/lib/financial/commercialEvidence*'
       - 'src/lib/financial/lossEvidence*'
+      - 'src/lib/financial/readB7LossEvidence.ts'
       - 'src/components/financial/LossEconomicEvidencePanel.tsx'
       - 'src/components/financial/StructuralEvidencePanel.tsx'
       - 'src/components/financial/SalesCostCoveragePanel.tsx'

@@ -38,7 +38,7 @@ INSERT INTO public.financial_entries(id,context_id,account_id,type,channel_accou
 INSERT INTO public.financial_entries(id,context_id,type,order_id,channel_account_id,sales_channel,platform_id,value,due_date,import_source,description) VALUES('${entry}','${ctx}','receber','${order}','${shop}','shopee','${platform}',27.99,'2027-01-09','fin_rc01_c_shopee_new_order','Synthetic forecast');
 INSERT INTO public.financial_movements(id,context_id,entry_id,account_id,value,movement_date,import_source,import_external_id,imported_at) VALUES('${mid}','${ctx}','${src}','${bank}',337.18,'2026-12-28','extrato_arquivo','SYNTHETIC-FITID',now());
 `);
-await db.exec(readFileSync(new URL('../../drizzle/migrations/0127_fin_rc01_existing_credit_allocation.sql',import.meta.url),'utf8'));
+await db.exec(readFileSync(new URL('../../drizzle/migrations/0128_fin_rc01_existing_credit_allocation.sql',import.meta.url),'utf8'));
 const composition=[{order_sn:'ORDER-A',net_cents:1561},{order_sn:'ORDER-HIST',net_cents:32157}];
 const item={entry_id:entry,order_sn:'ORDER-A',forecast_cents:2799,net_cents:1561,escrow_cents:1561,gross_basis_cents:2799,escrow_observed_at:new Date().toISOString()};
 const evidence={method:'owner_confirmed_live_wallet_escrow'};
