@@ -112,12 +112,14 @@ export function resolveShopeeOfferPresentation(
   if(source.some(c=>c.product_id!==productId))return {status:'pending',reason:'Composição de produtos diferentes fora do piloto econômico.'};
   const candidates=presentations.filter(p=>{
     if(p.is_active!==true || p.product_id!==productId || !positive(Number(p.conversion_factor)))return false;
-    if(source.length===1){
-      return p.composition_mode==='single'
-        && (p.variant_id??null)===(source[0].variant_id??null)
+    if(source.length===1&&p.composition_mode==='single'){
+      return (p.variant_id??null)===(source[0].variant_id??null)
         && near(Number(p.conversion_factor),Number(source[0].physical_multiplier));
     }
-    return p.composition_mode==='composite' && p.variant_id===null
+    // A composite kit may occupy a single physical line (e.g. two identical
+    // closed 1kg packs). The full component vector, not the line count,
+    // proves the commercial grain. An unproven variant must stay pending.
+    return p.composition_mode==='composite' && p.variant_id===null && source.every(c=>!!c.variant_id)
       && near(Number(p.conversion_factor),source.reduce((n,c)=>n+Number(c.physical_multiplier),0))
       && sameMultiset(fingerprint,p.components.map(c=>key(c.product_id,c.variant_id,Number(c.quantity))));
   });
@@ -133,7 +135,7 @@ export function resolveShopeeOfferPresentation(
       commercial_unit_label:presentation.commercial_unit_label,
       commercial_quantity:identity.commercialQuantity,
       commercial_conversion_factor:source.length===1?Number(presentation.conversion_factor):line.factor,
-      ...(source.length>1?{commercial_group_id:'shopee-mapping:'+mapping.id}:{}),
+      ...(presentation.composition_mode==='composite'?{commercial_group_id:'shopee-mapping:'+mapping.id}:{}),
       physical_unit_label:unit,
     };
   })};

@@ -78,3 +78,14 @@ test('mass kits never mix grams with units or infer kilograms and must match eve
  assert.equal(separationEconomicScope(massLines.map(i=>({...i,physical_unit_label:'kg'})),massKit).ready,false);
  assert.equal(separationEconomicScope(massLines,{...massKit,conversion_factor:1999}).ready,false);
 });
+
+test('a single grouped row must represent the complete active composite vector',()=>{
+ const definition: EconomicKitPresentation={id:'two-packs',product_id:'p',variant_id:null,is_active:true,composition_mode:'composite',commercial_unit_label:'kit',conversion_factor:2,components:[{product_id:'p',variant_id:'sealed-1kg',quantity:2}]};
+ const line={id:'line',product_id:'p',variant_id:'sealed-1kg',quantity:2,commercial_group_id:'one-offer',commercial_presentation_id:definition.id,commercial_quantity:1,commercial_conversion_factor:2,physical_unit_label:'un',commercial_unit_label:'kit'};
+ assert.equal(separationEconomicKitId([line]),definition.id);
+ assert.deepEqual(separationEconomicScope([line],definition),{ready:true,kind:'kit',productId:'p',variantId:null,presentationId:definition.id,commercialQuantity:1,physicalQuantity:2,physicalUnit:'un',componentVariantIds:['sealed-1kg']});
+ for(const patch of [{quantity:1},{commercial_conversion_factor:1},{variant_id:'other'},{commercial_group_id:null,commercial_presentation_id:null}])
+  assert.equal(separationEconomicScope([{...line,...patch}],definition).ready,false);
+ assert.equal(separationEconomicScope([line],undefined).ready,false);
+ assert.equal(separationEconomicScope([line],{...definition,components:[...definition.components,{product_id:'p',variant_id:'sealed-3kg',quantity:1}]}).ready,false);
+});
