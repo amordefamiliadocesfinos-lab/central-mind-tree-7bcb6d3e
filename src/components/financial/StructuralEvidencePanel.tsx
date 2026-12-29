@@ -1,5 +1,4 @@
 import {StructuralMonthlyPanel} from './StructuralMonthlyPanel';
-import {CapitalMonthlyPanel} from './CapitalMonthlyPanel';
 import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import {useEffect,useState} from 'react';
 import {format,startOfMonth,endOfMonth} from 'date-fns';
@@ -37,7 +36,6 @@ export function StructuralEvidencePanel({filters}:{filters:FinancialFilters}){
  return <section className="rounded border p-3 space-y-3">
  <div className="flex justify-between"><h3 className="font-semibold">Estrutura e ocorrências econômicas</h3><Button size="sm" variant="outline" onClick={()=>setRevision(r=>r+1)}>Atualizar</Button></div>
  <StructuralMonthlyPanel initialMonth={start.slice(0,7)}/>
- <CapitalMonthlyPanel initialMonth={start.slice(0,7)}/>
  <p className="text-xs">Comparativo estrutural por vencimento: {start} a {end}. Não aplica filtros de canal ou conta. Classificação por categoria é provisória; não é rateio nem custo homologado.</p>
  {error&&<p role="alert">{error}</p>}{!data&&!error&&<p role="status">Consultando…</p>}
  {data&&<>

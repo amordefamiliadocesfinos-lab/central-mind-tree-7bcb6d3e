@@ -34,6 +34,6 @@ export const COST_BLOCK_GUIDE = [
   { id:'B5', title:'Canal de venda', area:'commercial', source:'Financeiro e Integrações', boundary:'Tarifa, repasse e crédito separados; evidência do Financeiro.' },
   { id:'B6', title:'Financeiro e fiscal direto', area:'commercial', source:'Financeiro', boundary:'Atribuição explícita à venda; tributos ainda não homologados.' },
   { id:'B7', title:'Ocorrências e perdas', area:'structure', source:'Operações e Financeiro', boundary:'Incidente não é perda monetária sem vínculo comprovado.' },
-  { id:'B8', title:'Estrutura', area:'structure', source:'Financeiro', boundary:'Despesa do período e critério de absorção; metodologia pendente.' },
-  { id:'B9', title:'Capital', area:'capital', source:'Estoque e Financeiro', boundary:'Base média, taxa e período ainda pendentes; não apurado.' },
+  { id:'B8', title:'Estrutura', area:'structure', source:'Financeiro', boundary:'Estrutura e folha por competência; rateio gerencial por receita comparável, condicionado à cobertura.' },
+  { id:'B9', title:'Capital', area:'capital', source:'Estoque e Financeiro', boundary:'Posições de capital de giro, taxa mensal configurável e cobertura; não é custo realizado.' },
 ] as const satisfies readonly {id:string;title:string;area:CostArea;source:string;boundary:string}[];
