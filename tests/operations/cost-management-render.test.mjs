@@ -47,3 +47,18 @@ test('order coverage stays the default and does not mount any pricing tool',()=>
  assert.match(html,/data-panel="EconomicCoveragePanel"/);
  assert.doesNotMatch(html,/data-panel="(PricingManagerV2|ShopeeEconomicMotor)"/);
 });
+
+test('B9 guide opens actual capital panel and separates B8 and stock evidence',()=>{
+ const b9=navigation.COST_BLOCK_GUIDE.find(b=>b.id==='B9');
+ assert.equal(b9.area,'capital');
+ const html=render(navigation.costManagementPath(b9.area));
+ assert.equal((html.match(/data-panel="CapitalMonthlyPanel"/g)||[]).length,1);
+ assert.match(html,/data-panel="PatrimonialStockEvidence"/);
+ assert.doesNotMatch(html,/B9 · Não apurado|data-panel="StructuralEvidencePanel"/);
+ assert.match(html,/href="\/operacoes\?tab=inventory"/);
+ const structure=render(navigation.costManagementPath('structure'));
+ assert.match(structure,/data-panel="StructuralEvidencePanel"/);
+ assert.doesNotMatch(structure,/data-panel="CapitalMonthlyPanel"/);
+ const structuralSource=readFileSync(new URL('../../src/components/financial/StructuralEvidencePanel.tsx',import.meta.url),'utf8');
+ assert.doesNotMatch(structuralSource,/CapitalMonthlyPanel/);
+});

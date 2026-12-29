@@ -9,6 +9,7 @@ import { EconomicCoveragePanel } from '@/components/financial/EconomicCoveragePa
 import { IndustrialEvidencePanel } from '@/components/financial/IndustrialEvidencePanel';
 import { SalesCostCoveragePanel } from '@/components/financial/SalesCostCoveragePanel';
 import { StructuralEvidencePanel } from '@/components/financial/StructuralEvidencePanel';
+import { CapitalMonthlyPanel } from '@/components/financial/CapitalMonthlyPanel';
 import { PatrimonialStockEvidence } from '@/components/financial/PatrimonialStockEvidence';
 import { ShopeeEconomicMotor } from '@/components/financial/ShopeeEconomicMotor';
 import { PricingManagerV2 } from '@/components/financial/PricingManagerV2';
@@ -20,8 +21,8 @@ const areas: {id:CostArea;name:string;description:string}[]=[
   {id:'orders',name:'Pedidos e cobertura',description:'Previsões congeladas, comparações e cobertura B1–B7; métricas reais de preparação.'},
   {id:'industrial',name:'Produto e fabricação',description:'Referências de aquisição e fatos industriais. Consulte o cadastro original para corrigir a origem.'},
   {id:'commercial',name:'Logística e canais',description:'Fretes, deslocamento, repasses e atribuições financeiras; bases distintas, sem somá-las.'},
-  {id:'structure',name:'Ocorrências e estrutura',description:'Ocorrências em todos os períodos; despesas estruturais candidatas por vencimento.'},
-  {id:'capital',name:'Capital e estoque',description:'Evidências patrimoniais atuais; não constituem capital médio nem avaliação homologada.'},
+  {id:'structure',name:'Ocorrências e estrutura',description:'Ocorrências, estrutura gerencial mensal e folha por competência; comparativo de vencimentos separado.'},
+  {id:'capital',name:'Capital e estoque',description:'Posições diárias de capital de giro, taxa gerencial e cobertura de referências do estoque. Não é avaliação contábil nem custo realizado.'},
   {id:'simulation',name:'Simulação e precificação',description:'Escolha a ferramenta conforme a origem e a finalidade. Resultados simulados não são custos realizados.'},
 ];
 
@@ -49,7 +50,7 @@ export default function CostManagement() {
         <div className="flex flex-wrap gap-2 text-xs">
           {['Previsto · configuração ou simulação','Observado · fonte identificada, pode ser parcial','Não apurado · dado ou critério ausente'].map(s=><span key={s} className="rounded-full border px-3 py-1">{s}</span>)}
         </div>
-        <p className="text-sm font-medium">Margem realizada e resultado estrutural: não homologados enquanto faltarem evidências integrais e critérios de B8/B9.</p>
+        <p className="text-sm font-medium">Margem realizada e resultado estrutural: ainda não homologados; B8/B9 têm referências gerenciais e dependem de cobertura integral.</p>
       </header>
       <section aria-label="Mapa dos blocos de custo" className="space-y-2">
         <div className="grid grid-cols-3 sm:grid-cols-5 xl:grid-cols-9 gap-2">
@@ -74,7 +75,7 @@ export default function CostManagement() {
         {area==='industrial'&&<><div className="flex flex-wrap gap-2">{[['purchases','Compras'],['products','Produtos e custos'],['production','Fabricação']].map(([tab,label])=><Button key={tab} asChild variant="outline" size="sm"><Link to={'/operacoes?tab='+tab}>{label}</Link></Button>)}</div><ProductCostManagementPanel/><IndustrialEvidencePanel/></>}
         {area==='commercial'&&<><DispatchPeriodCostPanel month={dispatchMonth} onMonthChange={setDispatchMonth}/><SalesCostCoveragePanel/><Button asChild variant="outline" size="sm"><Link to="/financeiro">Abrir Financeiro empresarial</Link></Button></>}
         {area==='structure'&&<><FinancialPeriodPicker startDate={period.startDate} endDate={period.endDate} onChange={(start,end)=>{if(start&&end)setPeriod({startDate:start,endDate:end});}}/><StructuralEvidencePanel filters={period}/></>}
-        {area==='capital'&&<><div className="rounded border p-3 text-sm"><strong>B9 · Não apurado</strong><p>Não aplicar percentual automático ao saldo de estoque ou à dívida. A base média de capital, a taxa, o período e o critério de incidência precisam ser validados.</p><Button asChild size="sm" variant="outline" className="mt-2"><Link to="/operacoes?tab=inventory">Abrir Estoque</Link></Button></div><PatrimonialStockEvidence refreshToken="cost-management"/></>}
+        {area==='capital'&&<><CapitalMonthlyPanel initialMonth={new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}).slice(0,7)}/><Button asChild size="sm" variant="outline"><Link to="/operacoes?tab=inventory">Abrir Estoque</Link></Button><PatrimonialStockEvidence refreshToken="cost-management"/></>}
         {area==='simulation'&&<>
           <nav aria-label="Ferramentas de precificação e simulação" className="grid gap-3 sm:grid-cols-2">
             {simulationTools.map(tool=><Link key={tool.id} to={costSimulationPath(tool.id)} aria-current={simulation===tool.id?'page':undefined} className={`rounded-xl border p-4 space-y-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-primary ${simulation===tool.id?'border-primary bg-primary/5':'bg-card'}`}>
