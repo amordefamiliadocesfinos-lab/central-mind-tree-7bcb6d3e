@@ -4,7 +4,7 @@ import {scopeBusinessQuery} from '@/lib/financial/businessContext';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {readDispatchCategoryIds} from './useOrderDispatchCost';
 import {financialMonth,resolveDispatchApplicability} from '@/lib/economic-engine/b4Dispatch';
-import {selectDispatchEconomicExpenses,buildHybridReport,cubageFromPackages,estimateFamilyCubage,scopedLooseDispatchProfile,validateDispatchPolicy,type DispatchEconomicEntry,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile} from '@/lib/economic-engine/b4Hybrid';
+import {selectDispatchEconomicExpenses,buildHybridReport,cubageFromPackages,cubageForPhysicalRule,estimateFamilyCubage,estimatePhysicalRuleCubage,parseDispatchPhysicalRules,scopedLooseDispatchProfile,validateDispatchPolicy,type DispatchEconomicEntry,type DispatchPolicy,type HybridOrder,type HybridMovement,type PackageDimension,type PackageLine,type Cubage,type FamilyProfile,type DispatchPhysicalRule} from '@/lib/economic-engine/b4Hybrid';
 import {singleShopeeOfferKey,resolveShopeeOfferPresentation,partitionEconomicOffers,type CanonicalPresentation} from '@/lib/economic-engine/channelOfferPresentation';
 import {separationEconomicScope,separationEconomicKitId,type EconomicKitPresentation} from '@/lib/economic-engine/separationScope';
 import {matrixChoiceFromRow,preferredPresentationConfiguration,matrixShippingFamily} from '@/lib/economic-engine/presentationDefaults';
@@ -28,9 +28,12 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
  const all=<T extends {id:string}>(query:()=>any)=>readFinancialPages<T>((from,to)=>query().order('id').range(from,to).abortSignal(signal),signal);
  // Chunked IN reads are complete, deterministic and avoid the PostgREST row limit.
  const byIds=async<T extends {id:string}>(ids:string[],q:(chunk:string[])=>any)=>{const result:T[]=[];for(let i=0;i<ids.length;i+=50)result.push(...await all<T>(()=>q(ids.slice(i,i+50))));return result;};
- const [policyRows,categoryIds,separations,routeChoices]=await Promise.all([
+ const [policyRows,physicalRuleRows,categoryIds,separations,routeChoices]=await Promise.all([
   all<PolicyRow>(()=>db.from('economic_rule_versions').select('id,rule_version,parameters',{count:'exact'})
    .eq('engine_key','ope-dispatch-allocation').eq('rule_key','hybrid').eq('marketplace','all').eq('status','active')
+   .lte('effective_from',period.start).or('effective_to.is.null,effective_to.gte.'+period.start)),
+  all<{id:string;parameters:unknown}>(()=>db.from('economic_rule_versions').select('id,parameters',{count:'exact'})
+   .eq('engine_key','ope-dispatch-packaging-reference').eq('rule_key','physical-patterns').eq('marketplace','all').eq('status','active')
    .lte('effective_from',period.start).or('effective_to.is.null,effective_to.gte.'+period.start)),
   readDispatchCategoryIds(signal),
   all<{id:string;order_id:string;finalized_at:string}>(()=>db.from('order_separation').select('id,order_id,finalized_at',{count:'exact'})
@@ -39,6 +42,8 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
  ]);
  if(policyRows.length!==1||!validateDispatchPolicy(policyRows[0].parameters))return {configured:categoryIds.length>0,policy:null,period,report:null,expenseOptions:[],routeChoices,orderCount:separations.length,expenseCoverage:null};
  const policy=policyRows[0];
+ const physicalRules=physicalRuleRows.length===1?parseDispatchPhysicalRules(physicalRuleRows[0].parameters):[];
+ const rulePackages=physicalRules.flatMap(r=>r.packages??[]);
  // Read each active expense once, independently of later cash settlements.
  const expenses=categoryIds.length?await all<DispatchEconomicEntry>(()=>scopeBusinessQuery(db.from('financial_entries')
   .select('id,order_id,description,value:value::text,competence_date,import_transaction_date,issue_date,import_source',{count:'exact'}))
@@ -82,8 +87,8 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
  const external=configLines.filter(l=>['B3.CAIXA','B3.ENVELOPE'].includes(l.subcategory)&&l.incidence==='I-P'&&!!l.component_product_id);
  const externalProducts=new Set(external.map(l=>l.component_product_id));
  const [products,variants]=await Promise.all([
-  byIds<any>([...externalProducts],c=>db.from('products').select('id,width_cm,height_cm,length_cm',{count:'exact'}).in('id',c)),
-  byIds<any>(unique(external.map(e=>e.component_variant_id)),c=>db.from('product_variants').select('id,product_id,width_cm,height_cm,length_cm',{count:'exact'}).in('id',c)),
+  byIds<any>(unique([...externalProducts,...rulePackages.map(p=>p.productId)]),c=>db.from('products').select('id,width_cm,height_cm,length_cm',{count:'exact'}).in('id',c)),
+  byIds<any>(unique([...external.map(e=>e.component_variant_id),...rulePackages.map(p=>p.variantId)]),c=>db.from('product_variants').select('id,product_id,width_cm,height_cm,length_cm',{count:'exact'}).in('id',c)),
  ]);
  const productById=new Map(products.map(p=>[p.id,p])),variantById=new Map(variants.map(v=>[v.id,v]));
  const dimensions:PackageDimension[]=[];
@@ -91,6 +96,21 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
    const dimension=l.component_variant_id?variantById.get(l.component_variant_id):productById.get(l.component_product_id);
    if(!dimension||(l.component_variant_id&&dimension.product_id!==l.component_product_id))continue;
    dimensions.push({productId:l.component_product_id,variantId:l.component_variant_id,kind:l.subcategory==='B3.CAIXA'?'box':'envelope',widthCm:dimension.width_cm,heightCm:dimension.height_cm,lengthCm:dimension.length_cm});
+ }
+ // Direct rule packages are bounding-box references. An original sealed
+ // bucket's own variant dimensions are read here, not treated as a B3 material.
+ for(const p of rulePackages){
+  if(dimensions.some(d=>d.productId===p.productId&&d.variantId===p.variantId))continue;
+  const dim=p.variantId?variantById.get(p.variantId):productById.get(p.productId);
+  if(!dim||(p.variantId&&dim.product_id!==p.productId))continue;
+  dimensions.push({productId:p.productId,variantId:p.variantId,kind:'box',widthCm:dim.width_cm,heightCm:dim.height_cm,lengthCm:dim.length_cm});
+ }
+ function ruleCubage(rule:DispatchPhysicalRule):Cubage{
+  if(rule.packages)return cubageForPhysicalRule(rule,dimensions,policy.parameters);
+  const matches=configs.filter(c=>c.code===rule.packageProfileCode&&!c.is_zero_confirmed&&!c.notes?.includes('[B3-EMBALAGEM-NAO-INFORMADA]'));
+  if(matches.length!==1)return pendingCubage;
+  const lines=external.filter(l=>l.configuration_id===matches[0].id).map(l=>({productId:l.component_product_id,variantId:l.component_variant_id,quantity:Number(l.quantity)}));
+  return cubageFromPackages(lines,dimensions,policy.parameters,'matrix_estimate');
  }
  const itemGroups=groupBy(items,i=>i.order_id),observationGroups=groupBy(observations,o=>o.order_id),mappingGroups=groupBy(mappingComponents,m=>m.mapping_id);
  const accountById=new Map(accounts.map(a=>[a.id,a])),orderById=new Map(orders.map(o=>[o.id,o])),mappingById=new Map(mappings.map(m=>[m.id,m]));
@@ -132,13 +152,14 @@ export async function readDispatchHybrid(month:string,signal?:AbortSignal){
   if(profile&&!familyProfiles.some(p=>p.productId===profile!.productId&&p.variantId===profile!.variantId&&p.physical===profile!.physical&&p.unit===profile!.unit&&p.liters===profile!.liters))familyProfiles.push(profile);
  }
  function familyEstimate(o:OrderRow){
-  return estimateFamilyCubage((itemGroups.get(o.id)??[]).map(i=>{
+  const load=(itemGroups.get(o.id)??[]).map(i=>{
    const explicit=i.commercial_presentation_id?presentationById.get(i.commercial_presentation_id):null;
    const f=explicit?physicalFamily(explicit):null;
    const incompatiblePresentation=!!i.commercial_presentation_id&&(!explicit||explicit.product_id!==i.product_id||explicit.variant_id!==(i.variant_id??null)||explicit.composition_mode!=='single'||f==='B02'||f==='G12'||['caixa','saco'].includes(explicit.commercial_unit_label))||
     ['caixa','saco'].includes(i.commercial_unit_label??'');
    return {productId:i.product_id,variantId:i.variant_id??null,unit:i.physical_unit_label??i.variant?.unit??i.product?.unit??null,catalogUnit:catalogUnit(i),quantity:Number(i.quantity),incompatiblePresentation};
-  }),familyProfiles);
+  });
+  return estimatePhysicalRuleCubage(load,physicalRules,ruleCubage,familyProfiles)??estimateFamilyCubage(load,familyProfiles);
  }
  function estimateFor(o:OrderRow):Cubage{
   const history=(observationGroups.get(o.id)??[]).sort((a,b)=>b.revision-a.revision);

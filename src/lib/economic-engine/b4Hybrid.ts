@@ -110,6 +110,77 @@ export function estimateFamilyCubage(items:readonly PhysicalLoad[],profiles:read
  }
  return positive(liters)?{liters:Math.round(liters*1000000)/1000000,source:'family_estimate'}:unknown();
 }
+
+/** Owner-confirmed dispatch proxy patterns, read from a versioned rule rather
+ * than hard-coded product names or orders. These are B4-only space estimates:
+ * they never establish B3 consumption, commercial composition or a stock exit.
+ * A single pattern can consume an exact multi-product physical fingerprint. */
+export type DispatchPhysicalPart={productId:string;variantIds:(string|null)[];unit:'un'|'g';quantity:number};
+export type DispatchPhysicalRule={parts:DispatchPhysicalPart[];packageProfileCode?:string;packages?:PackageLine[];estimatedDimensions?:{widthCm:number;heightCm:number;lengthCm:number;sourceUrl:string}};
+export function parseDispatchPhysicalRules(raw:unknown):DispatchPhysicalRule[] {
+ if(!raw||typeof raw!=='object'||!Array.isArray((raw as {rules?:unknown}).rules))return [];
+ const rules=(raw as {rules:unknown[]}).rules;
+ const uuid=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+ const valid=rules.every((rule:any)=>rule&&Array.isArray(rule.parts)&&rule.parts.length>0
+  &&new Set(rule.parts.map((p:any)=>p?.productId)).size===rule.parts.length
+  &&rule.parts.every((p:any)=>p&&uuid(p.productId)&&['un','g'].includes(p.unit)&&Number.isSafeInteger(p.quantity)&&p.quantity>0
+    &&Array.isArray(p.variantIds)&&p.variantIds.length>0&&p.variantIds.every((v:unknown)=>v===null||uuid(v))
+    &&new Set(p.variantIds).size===p.variantIds.length)
+  &&((typeof rule.packageProfileCode==='string'&&rule.packageProfileCode.startsWith('B3-')&&rule.packages===undefined)
+    ||(rule.packageProfileCode===undefined&&Array.isArray(rule.packages)&&rule.packages.length>0
+      &&rule.packages.every((p:any)=>p&&uuid(p.productId)&&(p.variantId===null||uuid(p.variantId))&&Number.isSafeInteger(p.quantity)&&p.quantity>0)))
+  &&(rule.estimatedDimensions===undefined||(rule.packages?.length===1&&rule.packages[0].quantity===1&&rule.parts.length===1&&rule.parts[0].quantity===1&&rule.parts[0].unit==='un'&&rule.parts[0].variantIds.length===1&&rule.parts[0].productId===rule.packages[0].productId&&rule.parts[0].variantIds[0]===rule.packages[0].variantId&&rule.estimatedDimensions&&positive(rule.estimatedDimensions.widthCm)&&positive(rule.estimatedDimensions.heightCm)&&positive(rule.estimatedDimensions.lengthCm)&&typeof rule.estimatedDimensions.sourceUrl==='string'&&rule.estimatedDimensions.sourceUrl.startsWith('https://'))));
+ return valid?rules as DispatchPhysicalRule[]:[];
+}
+/** Explicit analogue dimensions are consulted only when the original sealed
+ * variant exists with all three dimensions absent. A partially filled or
+ * invalid actual measurement remains pending; don't mix real and proxy values. */
+export function cubageForPhysicalRule(rule:DispatchPhysicalRule,catalog:readonly PackageDimension[],policy:DispatchPolicy):Cubage{
+ if(!rule.packages)return unknown();
+ const exact=cubageFromPackages(rule.packages,catalog,policy,'matrix_estimate');
+ if(exact.liters!==null||!rule.estimatedDimensions||rule.packages.length!==1)return exact;
+ const p=rule.packages[0];
+ const dims=catalog.filter(d=>d.productId===p.productId&&d.variantId===p.variantId);
+ if(dims.length!==1||[dims[0].widthCm,dims[0].heightCm,dims[0].lengthCm].some(v=>v!==null&&v!==undefined&&v!==''))return exact;
+ const proxy=cubageFromPackages(rule.packages,[{...dims[0],...rule.estimatedDimensions}],policy,'matrix_estimate');
+ return proxy.liters===null?proxy:{...proxy,source:'policy_estimate'};
+}
+
+/** Exact quantities and catalog units required. Unknown, overlapping or partial
+ * patterns never substitute a package or claim actual consolidated volumes. */
+export function estimatePhysicalRuleCubage(items:readonly PhysicalLoad[],rules:readonly DispatchPhysicalRule[],
+ resolvePackages:(rule:DispatchPhysicalRule)=>Cubage,profiles:readonly FamilyProfile[]):Cubage|null {
+ const candidates=rules.flatMap(rule=>{
+  const indices:number[]=[];
+  for(const part of rule.parts){
+   const matching=items.map((i,index)=>({i,index})).filter(({i})=>i.productId===part.productId);
+   if(!matching.length||matching.some(({i})=>i.catalogUnit!==part.unit||i.unit!==part.unit||i.incompatiblePresentation
+      ||i.variantId===undefined||!part.variantIds.includes(i.variantId)||!positive(i.quantity))
+      ||matching.reduce((sum,{i})=>sum+i.quantity,0)!==part.quantity)return [];
+   indices.push(...matching.map(x=>x.index));
+  }
+  return [{rule,indices}];
+ });
+ if(!candidates.length)return null;
+ const used=new Set<number>();
+ let liters=0,configuredEstimate=false;
+ for(const c of candidates){
+  if(c.indices.some(i=>used.has(i)))return unknown();
+  const v=resolvePackages(c.rule);
+  if(!positive(v.liters))return unknown();
+  liters+=v.liters!;
+  configuredEstimate ||= v.source==='policy_estimate';
+  c.indices.forEach(i=>used.add(i));
+ }
+ const rest=items.filter((_,i)=>!used.has(i));
+ if(rest.length){
+  const v=estimateFamilyCubage(rest,profiles);
+  if(!positive(v.liters))return unknown();
+  liters+=v.liters!;
+ }
+ return positive(liters)?{liters:Math.round(liters*1000000)/1000000,source:configuredEstimate?'policy_estimate':'family_estimate'}:unknown();
+}
+
 export function withPolicyCubage(c:Cubage,p:DispatchPolicy):Cubage{
  return positive(c.liters)?c:positive(p.fallbackOrderLiters)?{liters:p.fallbackOrderLiters,source:'policy_estimate'}:unknown();
 }
