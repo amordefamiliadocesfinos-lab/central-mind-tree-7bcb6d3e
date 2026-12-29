@@ -1,5 +1,5 @@
 // FIN-RC01-D: management forecast, no new financial or economic calculation.
-import {moneyCents} from './manualMoney.ts';
+import {storedMoneyCents as moneyCents} from './manualMoney.ts';
 export type ForecastReceipt={id:string;order_id:string|null;channel_account_id:string|null;due_date:string;value:string|number;value_paid:string|number;value_supplier_credit:string|number|null;value_historical_settlement:string|number|null;order:{id:string;order_number:string|null;channel:string;channel_account_id:string|null;status:string;operational_status:string|null;deleted_at:string|null}|null};
 export type EconomicReview={id:string;order_id:string|null;prediction_snapshot_id:string;created_at:string};
 export type ForecastPrediction={id:string;channel_account_id:string|null;marketplace:string};
@@ -43,3 +43,4 @@ export function shopeeReceivablesPanorama(receipts:ForecastReceipt[],shops:Forec
  const dates=Array.from(new Set(rows.map(r=>r.dueDate)));
  return {rows,journeyRows,exceptions,byShop,byDate:dates.map(date=>({date,...sumGroup(rows.filter(r=>r.dueDate===date))})),total:sumGroup(rows),overdue:sumGroup(rows.filter(r=>r.dueDate<today)),pendingEconomic:sumGroup(rows.filter(r=>!r.predictionLinked))};
 }
+

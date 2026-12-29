@@ -13,7 +13,7 @@ export type RefProduct={id:string;name:string;is_manufactured:boolean;variation_
 export type RefVariant={id:string;product_id:string;variant_name?:string|null;unit:string|null;cost_override:number|null;is_active:boolean;attributes:Record<string,unknown>|null};
 export type RefSources={products:RefProduct[];variants:RefVariant[];bom:(B1EvidenceBom&{product_id:string})[];processes:(B1EvidenceProcess&{product_id:string})[];purchases:Acquisition[];packCatalog:PackCatalog|null;rules:EconomicRuleCandidate[];cutoff:string};
 import type {B2B3Reference} from './shopeeOrderB2B3Reference';
-export type RefEstimate={b2b3?:B2B3Reference;orderId:string;gross:number|null;b1Known:number|null;b5Base:number|null;baseRepasse:number|null;knownBalance:number|null;knownLines:number;itemCount:number;commercialCount:number;commercialGross:number|null;tariffReason:string;tariffStatus:'base_only'|'pending';tariffRuleStatus:'valid'|'expired'|'missing';b1Complete:boolean;pendingBlocks:EconomicBlock[];snapshot:GeneralEconomicSnapshot|null;cutoff:string;details:{name:string;quantity:number;unit:string;known:number|null;complete:boolean;reason:string|null}[]};
+export type RefEstimate={b2b3?:B2B3Reference;presentationProductName?:string|null;orderId:string;gross:number|null;b1Known:number|null;b5Base:number|null;baseRepasse:number|null;knownBalance:number|null;knownLines:number;itemCount:number;commercialCount:number;commercialGross:number|null;tariffReason:string;tariffStatus:'base_only'|'pending';tariffRuleStatus:'valid'|'expired'|'missing';b1Complete:boolean;pendingBlocks:EconomicBlock[];snapshot:GeneralEconomicSnapshot|null;cutoff:string;details:{name:string;quantity:number;unit:string;known:number|null;complete:boolean;reason:string|null}[]};
 const num=(v:unknown)=>typeof v==='number'||typeof v==='string'?Number(v):NaN;
 const positive=(v:unknown)=>Number.isFinite(num(v))&&num(v)>0;
 const isKnown=(c:EconomicComponent)=>c.knowledgeState==='KNOWN'&&c.amount!==null&&['APPLICABLE_WITH_VALUE','PROVEN_ZERO'].includes(c.costState);
@@ -81,3 +81,4 @@ export function orderEconomicReference(order:RefOrder,items:ImportedShopeeItem[]
  result.pendingBlocks=(Object.keys(snapshot.blocks) as EconomicBlock[]).filter(k=>snapshot.blocks[k].completeness!=='COMPLETE');
  return result;
 }
+

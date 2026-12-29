@@ -1,6 +1,6 @@
 // FIN-RC01-D: classify the full payout composition by exact shop + order,
 // independently of the manager's due-date filter. No new receivable or baixa.
-import {moneyCents} from './manualMoney.ts';
+import {storedMoneyCents as moneyCents} from './manualMoney.ts';
 export type PayoutOrderKey={shopId:string;orderSn:string};
 export type PayoutCoreOrder={id:string;order_number:string|null;internal_order_number:string|null;channel:string;channel_account_id:string|null;status:string;operational_status:string|null;deleted_at:string|null};
 export type PayoutCoreReceipt={id:string;order_id:string;channel_account_id:string|null;sales_channel:string|null;lifecycle_status:string;due_date:string;value:string;value_paid:string;value_supplier_credit:string|null;value_historical_settlement:string|null;import_source?:string|null;is_conciliated?:boolean};
@@ -56,3 +56,4 @@ export function summarizePayoutOrders(shopId:string,orders:{orderSn:string;amoun
  for(const o of orders){const state=resolvePayoutOrder(statuses[payoutOrderKey(shopId,o.orderSn)],o.amountCents).state;totals[state].count++;totals[state].cents+=o.amountCents;}
  return totals;
 }
+

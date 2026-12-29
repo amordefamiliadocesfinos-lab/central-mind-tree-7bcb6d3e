@@ -44,3 +44,10 @@ assert.equal(buildManagementJourney([row],{},[link],[rateioMovement],'2026-12-23
 assert.equal(buildManagementJourney([row],{},[link],[rateioMovement],'2026-12-23',true,[{...allocation,state:'review'}])[0].bankState,'review');
 assert.equal(buildManagementJourney([row],{},[link],[rateioMovement],'2026-12-23',true,[{...allocation,shopId:'other'}])[0].bankState,'review');
 console.log('PASS: documented existing-credit allocation, preserved original forecast, no fabricated bank evidence.');
+
+
+const persisted=buildManagementJourney([row],{},[{...link,net_value:'80.0000000000000000',settlement:{...link.settlement,net_value:'80.0000000000000000'}}],[{...rateioMovement,value:'80.0000000000000000'}],'2026-12-23',true,[allocation])[0];
+assert.equal(persisted.action,'closed');assert.equal(persisted.bankAmount,8000);
+const fractional=buildManagementJourney([row],{},[{...link,net_value:'80.0000000000000001'}],[rateioMovement],'2026-12-23',true,[allocation])[0];
+assert.equal(fractional.bankState,'review');
+console.log('PASS: exact PostgreSQL numeric readback of allocated credit, fractional cents remain rejected.');
