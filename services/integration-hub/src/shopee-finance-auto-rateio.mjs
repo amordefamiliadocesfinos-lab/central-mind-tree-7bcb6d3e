@@ -54,6 +54,28 @@ export function autoCandidates(observation,scope,shop,from,to){
  });
 }
 
+// Read-only assessment of credits that the automatic ledger gate explicitly
+// excludes (including pre-activation credits). This never authorizes a write:
+// historical composition still needs a fresh official escrow check and the
+// existing owner-confirmation contract.
+export function summarizeNonAutomaticCreditReview(observation,scope,shop,from,to){
+ const rows=autoCandidates(observation,scope,shop,from,to);
+ if(!rows)return null;
+ const credits=scope.credits.filter(c=>c.eligible===false&&c.bank_id===scope.bank_id);
+ const ids=new Set(credits.map(c=>c.id));
+ const matching=rows.filter(r=>r.banks.length===1&&ids.has(r.banks[0].id));
+ const unique=matching.filter(r=>rows.filter(x=>x.banks.some(c=>c.id===r.banks[0].id)).length===1);
+ const matchedIds=new Set(unique.map(r=>r.banks[0].id));
+ return {
+  nonEligibleBankCredits:credits.length,
+  uniquelyMatchedPayouts:unique.length,
+  walletCompositionCandidates:unique.filter(r=>r.proposal.status==='balance_chain_candidate'&&r.proposal.orders.length>0).length,
+  unmatchedBankCredits:credits.length-matchedIds.size,
+  existingPayoutGroups:scope.previous.length,
+  writeAuthorized:false,
+ };
+}
+
 export function createShopeeFinanceAutoRateio({
  getEnv=k=>process.env[k],now=Date.now,callCore=callCoreBridgeAction,
  readConnection=readLiveShopeeOauthConnection,decryptToken=decryptShopeeToken,
@@ -64,7 +86,7 @@ export function createShopeeFinanceAutoRateio({
   if(getEnv('SHOPEE_FINANCE_AUTO_ENABLED')!=='true')return {ok:false,status:'disabled'};
   const timestamp=now(),to=day(timestamp),from=day(timestamp-14*86400000);
   const allowed=new Set((getEnv('SHOPEE_FINANCE_EVIDENCE_ACCOUNTS')??'').split(',').map(x=>x.trim()));
-  const stats={shops:0,applied:0,review:0,unavailable:0,disabled:0};
+  const stats={shops:0,applied:0,review:0,unavailable:0,disabled:0,nonEligibleCredits:0,nonEligiblePayoutMatches:0};
   const signal=AbortSignal.timeout(115000);
   for(const shop of SHOPS){
    if(!allowed.has(shop)){stats.disabled++;continue;}
@@ -80,7 +102,10 @@ export function createShopeeFinanceAutoRateio({
     if(scope?.status==='disabled'||scope?.status==='bank_mapping_required'){stats.disabled++;continue;}
     if(scope?.status!=='ready'||scope.shop_id!==shop||!Array.isArray(scope.credits)||!Array.isArray(scope.receipts))throw Error('scope_unavailable');
     stats.shops++;scopeReady=true;
-    if(!scope.credits.some(c=>c.eligible)||!scope.receipts.length)continue;
+    // Pre-activation credits may be inspected but NEVER auto-applied.
+    const hasNonEligibleCredits=scope.credits.some(c=>c.eligible===false&&c.bank_id===scope.bank_id);
+    if(!scope.credits.some(c=>c.eligible)&&!hasNonEligibleCredits)continue;
+    if(!scope.receipts.length&&!hasNonEligibleCredits)continue;
     const connection=await readConnection({channel_account_id:shop},{timeoutMs:4000});
     const record=connection?.payload;
     const shopId=numberId(record?.shop_id),partnerId=numberId(getEnv('SHOPEE_LIVE_PARTNER_ID'));
@@ -95,6 +120,12 @@ export function createShopeeFinanceAutoRateio({
     if(wallet?.shopId!==shopId||!Number.isFinite(Date.parse(wallet.observedAt)))throw Error('wallet_unavailable');
     const candidates=autoCandidates(wallet,scope,shop,from,to);
     if(!candidates)throw Error('wallet_unavailable');
+    const nonAutomatic=summarizeNonAutomaticCreditReview(wallet,scope,shop,from,to);
+    if(nonAutomatic){
+     summary.nonAutomaticCredits=nonAutomatic;
+     stats.nonEligibleCredits+=nonAutomatic.nonEligibleBankCredits;
+     stats.nonEligiblePayoutMatches+=nonAutomatic.uniquelyMatchedPayouts;
+    }
     for(const row of candidates){
      signal.throwIfAborted();
      if(row.reason==='already_processed'){summary.already++;continue;}
@@ -120,6 +151,9 @@ export function createShopeeFinanceAutoRateio({
      if(!result?.ok||!result.payload?.group_id||Math.round(Number(result.payload.allocated)*100)!==row.cents||Number(result.payload.residual)!==0){review('ledger_requires_review');continue;}
      summary.applied++;
     }
+    // Unmatched pre-activation credits must remain visible as exceptions,
+    // even if no completed payout was found in the 14-day wallet window.
+    if(nonAutomatic?.unmatchedBankCredits>0&&summary.review===0)review('non_automatic_credit_requires_review');
     status=summary.review?'requires_review':'ok';
    }catch(error){status='unavailable';stats.unavailable++;summary.reasons.source_unavailable=1;}
    finally{
