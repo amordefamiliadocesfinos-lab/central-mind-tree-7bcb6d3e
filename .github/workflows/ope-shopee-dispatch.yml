@@ -1,0 +1,41 @@
+name: OPE Shopee confirmed dispatch
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0131_ope_shopee_confirmed_dispatch.sql'
+      - 'tests/operations/ope-shopee-dispatch-*.sql'
+      - 'src/components/operations/ShopeeDispatchReconciliationPanel.tsx'
+      - '.github/workflows/ope-shopee-dispatch.yml'
+permissions:
+  contents: read
+jobs:
+  disposable:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify prospective and explicit historical dispatch with full rollback
+        run: |
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/ope-shopee-dispatch-fixture.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0131_ope_shopee_confirmed_dispatch.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0131_ope_shopee_confirmed_dispatch.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/ope-shopee-dispatch-assertions.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit -p tsconfig.app.json

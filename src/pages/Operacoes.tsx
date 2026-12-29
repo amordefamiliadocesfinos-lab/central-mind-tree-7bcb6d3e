@@ -1615,6 +1615,7 @@ export default function Operacoes() {
           reading={separation.loading}
           readError={separation.readError}
           onRetryRead={separation.retryRead}
+          onShopeeReconciled={async()=>{await Promise.all([refetch(),separation.refetch()]);}}
           showEconomicEvidence={appUser?.role?.trim().toLocaleUpperCase('pt-BR') === 'ADMINISTRADOR'}
           shopeeLogisticsSelection={shopeeLogisticsSelection}
           separationByOrderId={separation.separationByOrderId}
