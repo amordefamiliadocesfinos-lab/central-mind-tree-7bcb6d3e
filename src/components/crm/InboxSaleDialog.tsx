@@ -1,3 +1,4 @@
+import { CRM_MANUAL_ORDER_ORIGINS, ORDER_CHANNEL_LABEL } from '@/lib/salesChannels';
 import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { commercialCashAccounts, commercialAccountLabel, type CommercialAccount } from '@/lib/financial/commercialAccounts';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -61,13 +62,7 @@ interface InboxSaleDialogProps {
   documentEvidence?: CrmDocumentAssistantEvidence | null;
 }
 
-const CHANNELS: Array<[string, string]> = [
-  ['direto', 'Venda Direta'],
-  ['whatsapp', 'WhatsApp'],
-  ['marketplace', 'Marketplace'],
-  ['ecommerce', 'E-commerce'],
-  ['social', 'Redes Sociais'],
-];
+const CHANNELS = CRM_MANUAL_ORDER_ORIGINS.map(value => [value, ORDER_CHANNEL_LABEL[value]] as const);
 
 export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId, contactName, contactHandle, onCreated, onSaleCreated, documentEvidence }: InboxSaleDialogProps) {
   const receiptReference = open ? getCrmSaleReceiptReference(documentEvidence, contactId, conversationId) : null;
@@ -515,7 +510,7 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
         discount_amount: discount, shipping_amount: shipping, payment_status: paymentStatus,
         payment_method: paymentMethod || null, financial_account_id: paymentStatus === 'pago' ? accountId : null,
         payment_date: paymentStatus === 'pago' ? paymentDate : null,
-        marketplace_account: marketplaceAccount || null,
+        marketplace_account: channel === 'marketplace' ? marketplaceAccount || null : null,
         operational_destination: operationalDestination,
         logistics_mode: logisticsMode,
         operational_destination_details: operationalDestinationDetails,
@@ -666,8 +661,8 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
           <h3 className="text-sm font-semibold">Contexto da venda</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label className="text-[11px] text-muted-foreground">Canal</Label>
-              <Select value={channel} onValueChange={setChannel}>
+              <Label className="text-[11px] text-muted-foreground">Origem comercial</Label>
+              <Select value={channel} onValueChange={v=>{setChannel(v);setMarketplaceAccount('');}}>
                 <SelectTrigger className="h-9"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {CHANNELS.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
@@ -938,9 +933,10 @@ export function InboxSaleDialog({ open, onOpenChange, contactId, conversationId,
             </Select>
           </div>}
 
-          {(channel === 'marketplace' || paymentMethod === 'marketplace') && <div className="space-y-1">
+          {channel === 'marketplace' && <div className="space-y-1">
             <Label className="text-[11px] text-muted-foreground">Conta do marketplace</Label>
-            <Input className="h-9" value={marketplaceAccount} onChange={e => setMarketplaceAccount(e.target.value)} placeholder="Ex.: Shopee Viviane" />
+            <Input className="h-9" value={marketplaceAccount} onChange={e => setMarketplaceAccount(e.target.value)} placeholder="Nome do marketplace não formalizado" />
+            <p className="text-xs text-muted-foreground">Shopee entra pelo Hub; Mercado Livre usa a venda em Operações com loja identificada.</p>
           </div>}
           </section>
 

@@ -22,3 +22,9 @@ export type SalesChannelFamily='shopee'|'mercado_livre'|'direct'|'others';
 export const ORDER_CHANNEL_FAMILY:Record<CanonicalOrderChannel,SalesChannelFamily>={shopee:'shopee',mercado_livre:'mercado_livre',whatsapp:'direct',direto:'direct',ecommerce:'others',marketplace:'others'};
 export const salesChannelFamily=(origin:CanonicalOrderChannel)=>ORDER_CHANNEL_FAMILY[origin];
 export const isCanonicalOrderChannel=(origin:string):origin is CanonicalOrderChannel=>(CANONICAL_ORDER_CHANNELS as readonly string[]).includes(origin);
+
+// Manual sale entry points share the same origin vocabulary, without offering
+// integration-owned Shopee as a manually typed channel. ML requires the existing
+// Operations account/identity workflow. Social acquisition is not a new sale channel.
+export const CRM_MANUAL_ORDER_ORIGINS=['direto','whatsapp','ecommerce','marketplace'] as const satisfies readonly CanonicalOrderChannel[];
+export const OPERATIONS_MANUAL_ORDER_ORIGINS=['direto','whatsapp','mercado_livre','ecommerce','marketplace'] as const satisfies readonly CanonicalOrderChannel[];

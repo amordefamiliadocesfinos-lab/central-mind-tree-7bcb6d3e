@@ -1,0 +1,33 @@
+name: FIN-RC01 canonical origin disposable
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'drizzle/migrations/0133_fin_rc01_canonical_order_origin.sql'
+      - 'supabase/tests/fin_rc01_canonical_order_origin_disposable.sql'
+      - '.github/workflows/fin-rc01-canonical-origin.yml'
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: localtest
+          POSTGRES_DB: fin_rc01
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify inherited identity without changing historical data
+        env:
+          PGPASSWORD: localtest
+        run: psql -h localhost -U postgres -d fin_rc01 -v ON_ERROR_STOP=1 -f supabase/tests/fin_rc01_canonical_order_origin_disposable.sql
