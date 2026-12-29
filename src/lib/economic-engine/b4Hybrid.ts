@@ -142,7 +142,8 @@ export function cubageForPhysicalRule(rule:DispatchPhysicalRule,catalog:readonly
  const p=rule.packages[0];
  const dims=catalog.filter(d=>d.productId===p.productId&&d.variantId===p.variantId);
  if(dims.length!==1||[dims[0].widthCm,dims[0].heightCm,dims[0].lengthCm].some(v=>v!==null&&v!==undefined&&v!==''))return exact;
- return cubageFromPackages(rule.packages,[{...dims[0],...rule.estimatedDimensions}],policy,'matrix_estimate');
+ const proxy=cubageFromPackages(rule.packages,[{...dims[0],...rule.estimatedDimensions}],policy,'matrix_estimate');
+ return proxy.liters===null?proxy:{...proxy,source:'policy_estimate'};
 }
 
 /** Exact quantities and catalog units required. Unknown, overlapping or partial
@@ -162,12 +163,13 @@ export function estimatePhysicalRuleCubage(items:readonly PhysicalLoad[],rules:r
  });
  if(!candidates.length)return null;
  const used=new Set<number>();
- let liters=0;
+ let liters=0,configuredEstimate=false;
  for(const c of candidates){
   if(c.indices.some(i=>used.has(i)))return unknown();
   const v=resolvePackages(c.rule);
   if(!positive(v.liters))return unknown();
   liters+=v.liters!;
+  configuredEstimate ||= v.source==='policy_estimate';
   c.indices.forEach(i=>used.add(i));
  }
  const rest=items.filter((_,i)=>!used.has(i));
@@ -176,7 +178,7 @@ export function estimatePhysicalRuleCubage(items:readonly PhysicalLoad[],rules:r
   if(!positive(v.liters))return unknown();
   liters+=v.liters!;
  }
- return positive(liters)?{liters:Math.round(liters*1000000)/1000000,source:'family_estimate'}:unknown();
+ return positive(liters)?{liters:Math.round(liters*1000000)/1000000,source:configuredEstimate?'policy_estimate':'family_estimate'}:unknown();
 }
 
 export function withPolicyCubage(c:Cubage,p:DispatchPolicy):Cubage{
