@@ -45,6 +45,8 @@ test('legacy Shopee link and direct manual route mount only the selected existin
 test('order coverage stays the default and does not mount any pricing tool',()=>{
  const html=render(navigation.COST_MANAGEMENT_PATH);
  assert.match(html,/data-panel="EconomicCoveragePanel"/);
+ assert.equal((html.match(/data-panel="PreparationLaborPanel"/g)||[]).length,1);
+ assert.doesNotMatch(render(navigation.costManagementPath("structure")),/data-panel="PreparationLaborPanel"/);
  assert.doesNotMatch(html,/data-panel="(PricingManagerV2|ShopeeEconomicMotor)"/);
 });
 
