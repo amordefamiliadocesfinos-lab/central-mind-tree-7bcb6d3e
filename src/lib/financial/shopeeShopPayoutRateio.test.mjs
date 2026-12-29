@@ -15,6 +15,17 @@ function proposal(events=base,withdrawals=[prior,target]){let observation=obs(ev
 const p=proposal();assert.equal(p.status,'balance_chain_candidate');assert.deepEqual(p.orders.map(o=>[o.orderSn,o.amountCents]),[['ORDER-A',600],['ORDER-B',400]]);assert.equal(p.eligibleForBankWrite,false);
 assert.equal(proposal(base.map(x=>x===n?{...x,balanceCents:499}:x)).status,'needs_review');
 assert.equal(proposal(base.filter(x=>x!==priorStart)).status,'needs_review');
+// Completion is lifecycle-only; its paired creation is the debit even if
+// the earlier creation still reports pending, or completion reports zero.
+const lifecycleOnly=base.map(x=>x===priorStart?{...x,status:'PENDING'}:x===n?{...x,amountCents:0,walletType:null}:x);
+assert.equal(proposal(lifecycleOnly).status,'balance_chain_candidate');
+assert.deepEqual(proposal(lifecycleOnly).orders,p.orders);
+const missingMarkerBalance=lifecycleOnly.map(x=>x.transactionId===n.transactionId?{...x,balanceCents:null}:x);
+assert.equal(proposal(missingMarkerBalance).status,'balance_chain_candidate');
+assert.equal(proposal(missingMarkerBalance.filter(x=>x!==e1)).status,'needs_review');
+assert.equal(proposal(lifecycleOnly.map(x=>x.transactionId===n.transactionId?{...x,amountCents:301}:x)).status,'needs_review');
+assert.equal(proposal(lifecycleOnly.map(x=>x.transactionId===n.transactionId?{...x,status:'PENDING'}:x)).status,'needs_review');
+assert.equal(proposal(lifecycleOnly,[{...prior,completedAt:at('22')},target]).status,'needs_review');
 assert.equal(proposal(base.map(x=>x===other?{...x,walletType:null}:x)).status,'needs_review');
 assert.equal(proposal(base.map(x=>x===e3?{...x,orderSn:'ORDER-C'}:x)).status,'needs_review');
 assert.equal(proposal(base.filter(x=>x!==e1)).status,'needs_review');
