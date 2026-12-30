@@ -15,8 +15,8 @@ INSERT INTO public.production_fact_consumptions
 VALUES (b9_test_id(9400,1),b9_test_id(9300,1),'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',null,20,20,'applied','un',now()-interval '4 hours'),
  (b9_test_id(9400,2),b9_test_id(9300,2),b9_test_id(9000,1),null,100,100,'applied','g',now()-interval '3 hours');
 INSERT INTO public.inventory_movements
-SELECT b9_test_id(9500,n),'intermediate_batch_fact',b9_test_id(9300,n),'in',b9_test_id(9000,n),NULL,CASE WHEN n=1 THEN 1000 ELSE 500 END,'intermediate_batch:'||b9_test_id(9300,n)||':finished:fixture',now()-interval '3 hours' FROM generate_series(1,2) n
-UNION ALL SELECT b9_test_id(9600,n),'intermediate_batch_fact',b9_test_id(9300,n),'consume',CASE WHEN n=1 THEN 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'::uuid ELSE b9_test_id(9000,1) END,NULL,CASE WHEN n=1 THEN 20 ELSE 100 END,'intermediate_batch:'||b9_test_id(9300,n)||':consume:fixture',now()-interval '3 hours' FROM generate_series(1,2) n;
+SELECT b9_test_id(9500,n),'intermediate_batch_fact',b9_test_id(9300,n),'in',b9_test_id(9000,n),NULL::uuid,CASE WHEN n=1 THEN 1000 ELSE 500 END,'intermediate_batch:'||b9_test_id(9300,n)||':finished:fixture',now()-interval '3 hours' FROM generate_series(1,2) n
+UNION ALL SELECT b9_test_id(9600,n),'intermediate_batch_fact',b9_test_id(9300,n),'consume',CASE WHEN n=1 THEN 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'::uuid ELSE b9_test_id(9000,1) END,NULL::uuid,CASE WHEN n=1 THEN 20 ELSE 100 END,'intermediate_batch:'||b9_test_id(9300,n)||':consume:fixture',now()-interval '3 hours' FROM generate_series(1,2) n;
 -- Finished variant 4 was previously pending an intermediate; reuse its existing canonical fact.
 UPDATE public.production_fact_consumptions SET component_id=b9_test_id(9000,2),unit_snapshot='g' WHERE id=b9_test_id(8400,4);
 UPDATE public.inventory_movements SET product_id=b9_test_id(9000,2) WHERE id=b9_test_id(8600,4);

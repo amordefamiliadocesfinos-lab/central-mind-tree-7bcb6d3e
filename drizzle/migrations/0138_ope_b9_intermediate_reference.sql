@@ -37,7 +37,7 @@ BEGIN
  b AS (SELECT product_id,variant_id,sum(quantity) qty FROM public.inventory_movements WHERE reference_type=ref_type AND reference_id=f.id AND movement_type='consume' GROUP BY product_id,variant_id)
  SELECT 1 FROM a FULL JOIN b ON a.product_id=b.product_id AND a.variant_id IS NOT DISTINCT FROM b.variant_id WHERE a.qty IS DISTINCT FROM b.qty)
  THEN RETURN jsonb_build_object('reason','intermediate_consumption_review','factId',f.id); END IF;
- FOR c IN SELECT x.*,p.is_active,p.deleted_at,p.is_manufactured,p.is_intermediate,p.unit product_unit,p.cost product_cost,v.product_id variant_owner,v.is_active variant_active,v.unit variant_unit,v.cost_override
+ FOR c IN SELECT x.*,p.name component_name,v.variant_name,p.is_active,p.deleted_at,p.is_manufactured,p.is_intermediate,p.unit product_unit,p.cost product_cost,v.product_id variant_owner,v.is_active variant_active,v.unit variant_unit,v.cost_override
  FROM public.production_fact_consumptions x LEFT JOIN public.products p ON p.id=x.component_id LEFT JOIN public.product_variants v ON v.id=x.variant_id
  WHERE x.production_fact_id=f.id ORDER BY x.component_id,x.variant_id,x.id LOOP
    n:=n+1; cost:=NULL;
@@ -47,7 +47,7 @@ BEGIN
    IF c.is_intermediate IS TRUE AND c.is_manufactured IS TRUE THEN
      child:=ope_economic_private.b9_intermediate_reference(c.component_id,c.variant_id,c.unit_snapshot,f.occurred_at,p_at,p_purchase_refs,p_seen||f.id);
      cost:=(child->>'unitCost')::numeric;
-     traces:=traces||jsonb_build_array(child||jsonb_build_object('componentId',c.component_id,'variantId',c.variant_id,'quantity',c.quantity_applied,'unit',c.unit_snapshot));
+     traces:=traces||jsonb_build_array(child||jsonb_build_object('componentId',c.component_id,'componentName',c.component_name,'variantId',c.variant_id,'variantName',c.variant_name,'quantity',c.quantity_applied,'unit',c.unit_snapshot));
      IF cost IS NULL OR cost<=0 THEN RETURN jsonb_build_object('reason','intermediate_dependency_pending','factId',f.id,'dependencies',traces); END IF;
      unmeasured:=unmeasured+coalesce((child->>'laborUnmeasuredBatches')::int,0);
    ELSIF c.is_manufactured IS FALSE AND c.is_intermediate IS FALSE THEN
@@ -164,7 +164,7 @@ BEGIN
      count(*) FILTER (WHERE c.adjustment_status IS DISTINCT FROM 'applied' OR c.quantity_applied IS DISTINCT FROM c.quantity_consumed OR c.quantity_consumed IS NULL OR c.quantity_consumed<=0) pending_lines,
      count(*) FILTER (WHERE (p.is_manufactured OR p.is_intermediate) AND (ir.ref->>'unitCost') IS NULL) intermediate_lines,
      coalesce(sum((ir.ref->>'laborUnmeasuredBatches')::int),0) intermediate_labor_unmeasured,
-     coalesce(jsonb_agg(ir.ref||jsonb_build_object('componentId',c.component_id,'variantId',c.variant_id,'quantity',c.quantity_applied,'unit',c.unit_snapshot) ORDER BY c.id) FILTER(WHERE ir.ref IS NOT NULL),'[]') intermediate_refs
+     coalesce(jsonb_agg(ir.ref||jsonb_build_object('componentId',c.component_id,'componentName',p.name,'variantId',c.variant_id,'variantName',v.variant_name,'quantity',c.quantity_applied,'unit',c.unit_snapshot) ORDER BY c.id) FILTER(WHERE ir.ref IS NOT NULL),'[]') intermediate_refs
    FROM (SELECT DISTINCT fact_id FROM latest_production) f
    JOIN public.production_fact_consumptions c ON c.production_fact_id=f.fact_id
    LEFT JOIN public.products p ON p.id=c.component_id
