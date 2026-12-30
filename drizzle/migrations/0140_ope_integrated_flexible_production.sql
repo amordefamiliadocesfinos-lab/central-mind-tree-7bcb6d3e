@@ -1392,3 +1392,6 @@ BEGIN
 END $b9_capture$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION ope_economic_private.capture_b9_capital() FROM PUBLIC,anon,authenticated;
+
+--> statement-breakpoint
+NOTIFY pgrst, 'reload schema';
