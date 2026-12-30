@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'drizzle/migrations/0125_ope_b9_working_capital.sql'
+      - 'drizzle/migrations/0136_ope_b9_production_cost_reference.sql'
       - 'src/lib/economic-engine/b9*'
       - 'src/hooks/useCapitalMonthly.ts'
       - 'src/components/financial/CapitalMonthlyPanel.tsx'
@@ -40,3 +41,7 @@ jobs:
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0125_ope_b9_working_capital.sql
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0125_ope_b9_working_capital.sql
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b9_capital_assertions.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b9_capital_production_fixture.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0136_ope_b9_production_cost_reference.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0136_ope_b9_production_cost_reference.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b9_capital_production_assertions.sql
