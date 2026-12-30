@@ -5,6 +5,7 @@ import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExist
 import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
 import {isMercadoPagoCollection} from '@/lib/financial/mercadoPagoCollection';
 import {MercadoPagoCollectionImport} from './MercadoPagoCollectionImport';
+import {reconcileMercadoPagoCredits} from '@/lib/financial/mercadoPagoExistingCredit';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -1115,6 +1116,13 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
          new Set(data.rows.map((x:any)=>x.hash)).size!==payload.length||
          payload.some(row=>!data.rows.some((x:any)=>x.hash===row.hash&&typeof x.entry_id==='string'&&(x.replayed===true||x.replayed===false)&&
             (isCreditCard?x.movement_id===null:typeof x.movement_id==='string')&&(row.mode!=='entry'||x.entry_id===row.entry_id)&&(row.mode!=='movement'||x.movement_id===row.movement_id))))throw Error('Retorno do lote não confirmado.');
+      // Mercado Pago: the bank import has already committed. Only existing exact
+      // credits may be reassigned; a reconciliation failure never undoes the import.
+      if(accounts.some(a=>a.id===accountId&&a.name.toUpperCase().includes('MERCADO PAGO'))){
+        try{const credit=await reconcileMercadoPagoCredits({p_bank:accountId,p_shop:null});
+          if(credit.applied>0)toast({title:'Mercado Livre conciliado',description:credit.applied+' crédito(s) registrado(s) vinculado(s) ao pedido, sem novo movimento de caixa.'});
+        }catch{toast({title:'Extrato registrado',description:'Conciliação Mercado Livre não concluída. Confira créditos registrados no importador Mercado Pago.'});}
+      }
       toast({title:'Lote confirmado',description:`${payload.length} linha(s) processada(s), incluindo eventuais reprocessamentos idempotentes.`});
       onImported?.();submitting.current=false;handleClose();
     }catch(e:any){

@@ -7,6 +7,8 @@ import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/compo
 import {formatCurrency} from '@/lib/utils';
 import {collectionExportDate,parseMercadoPagoCollection,type CollectionRow} from '@/lib/financial/mercadoPagoCollection';
 import {readFinancialPages} from '@/lib/financial/readFinancialPages';
+import {MercadoPagoExistingCredit} from './MercadoPagoExistingCredit';
+import {reconcileMercadoPagoCredits} from '@/lib/financial/mercadoPagoExistingCredit';
 
 type Shop={id:string;name:string};
 type Result={operation_id:string;status:string;reason:string;order_number?:string;entry_id?:string;old_cents?:number;net_cents?:number;old_due?:string;release_date?:string;token?:string};
@@ -17,10 +19,11 @@ const money=(c?:number)=>typeof c==='number'?formatCurrency(c/100):'—';
 const br=(d?:string)=>d?d.split('-').reverse().join('/'):'—';
 
 export function MercadoPagoCollectionImport({onBusyChange,onImported}:{onBusyChange:(busy:boolean)=>void;onImported:()=>void}){
+ const [autoMessage,setAutoMessage]=useState('');
  const [shops,setShops]=useState<Shop[]>([]),[shop,setShop]=useState(''),[file,setFile]=useState<File|null>(null),[exportDate,setExportDate]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[batch,setBatch]=useState<Batch|null>(null),[results,setResults]=useState<Result[]>([]);
  const running=useRef(false);
  useEffect(()=>{let active=true;void readFinancialPages<Shop>((from,to)=>(supabase as any).from('channel_accounts').select('id,name',{count:'exact'}).eq('platform_id','d4c36799-b1cd-43e5-b9fa-0ab310e45b41').eq('is_active',true).order('id').range(from,to)).then(rows=>{if(active)setShops(rows.sort((a,b)=>a.name.localeCompare(b.name)));},()=>{if(active)setError('Não foi possível consultar as lojas Mercado Livre.');});return()=>{active=false};},[]);
- const invalidate=()=>{setBatch(null);setResults([]);setError('');};
+ const invalidate=()=>{setBatch(null);setResults([]);setError('');setAutoMessage('');};
  const run=async(apply:boolean)=>{
   if(running.current||!file||!shop||!exportDate)return;
   running.current=true;setBusy(true);onBusyChange(true);setError('');
@@ -38,7 +41,11 @@ export function MercadoPagoCollectionImport({onBusyChange,onImported}:{onBusyCha
    const {data,error:rpcError}=await (supabase.rpc as any)('fin_rc01_ml_collection_v1',{...input,p_tokens:tokens});
    if(rpcError||data?.contract!=='fin-rc01-ml-collection-v1'||!Array.isArray(data.rows)||data.rows.length!==input.p_rows.length)throw Error(rpcError?.message??'Retorno não confirmado.');
    setBatch(apply?null:input);setResults(data.rows);
-   if(apply)onImported();
+   if(apply){
+    try{const credit=await reconcileMercadoPagoCredits({p_shop:shop,p_bank:null});setAutoMessage(credit.applied>0?credit.applied+' crédito(s) existente(s) conciliado(s), sem novo caixa.':'');}
+    catch{setAutoMessage('Recebíveis atualizados. A conferência de créditos existentes não foi concluída; use Conferir créditos registrados.');}
+    onImported();
+   }
   }catch(e){setBatch(null);setError((e instanceof Error?e.message:String(e))+(apply?' Atualize o Financeiro e releia antes de repetir.':''));if(apply)onImported();}
   finally{running.current=false;setBusy(false);onBusyChange(false);}
  };
@@ -55,5 +62,7 @@ export function MercadoPagoCollectionImport({onBusyChange,onImported}:{onBusyCha
    <div className="max-h-80 overflow-auto"><table className="w-full text-sm text-left"><thead><tr>{['Pedido / operação','Saldo anterior','Líquido oficial','Liberação','Situação'].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>{results.map((r,i)=><tr className="border-t" key={i}><td className="p-2">{r.order_number??'—'}<div className="text-xs text-muted-foreground">{r.operation_id}</div></td><td>{money(r.old_cents)}<div className="text-xs">{br(r.old_due)}</div></td><td>{money(r.net_cents)}</td><td>{br(r.release_date)}</td><td>{statuses[r.status]??r.status}<div className="text-xs text-muted-foreground">{reasons[r.reason]??r.reason}</div></td></tr>)}</tbody></table></div>
    {batch&&eligible.length>0&&<div className="space-y-2"><p className="text-sm">Líquido das atualizações: {money(eligible.reduce((sum,r)=>sum+(r.net_cents??0),0))}. Liberação informada pelo relatório não é entrada bancária comprovada.</p><Button disabled={busy} onClick={()=>void run(true)}>Atualizar {eligible.length} recebíveis identificados</Button></div>}
   </>}
+  {autoMessage&&<p role="status" className="text-sm">{autoMessage}</p>}
+  {shop&&<MercadoPagoExistingCredit key={shop} shop={shop} busy={busy} onBusyChange={value=>{setBusy(value);onBusyChange(value);}} onImported={onImported}/>}
  </section>;
 }
