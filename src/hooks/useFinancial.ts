@@ -1,7 +1,7 @@
 import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
 import { scopeBusinessQuery, businessFinancialRow } from '@/lib/financial/businessContext';
 import { readExistingCardInvoiceLinks } from '@/lib/financial/cardInvoiceSource';
-import {activeCarryCents,isConsolidatedCardPurchase,payableStatementProjection,type CardInvoiceLink} from '@/lib/financial/cardInvoiceReconciliation';
+import {isConsolidatedCardPurchase,payableStatementProjection,type CardInvoiceLink} from '@/lib/financial/cardInvoiceReconciliation';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
@@ -228,6 +228,8 @@ export function useFinancial() {
     const links=await readExistingCardInvoiceLinks();
     if(controller.signal.aborted)return;
     const marked=data.map(e=>isConsolidatedCardPurchase(e,links)?{...e,card_statement_consolidated:true}:e);
+    if(marked.some(e=>e.card_statement_consolidated&&Number(e.value_paid)>0))
+      throw Error('Compra da fatura já teve baixa individual. Conferir antes de consolidar o saldo.');
     const filteredData=activeFilters.status&&activeFilters.status!=='all'?marked.filter(e=>getEntryStatus(e)===activeFilters.status):marked;
     setCardInvoiceLinks(links);
     setEntries(filteredData);
