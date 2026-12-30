@@ -207,7 +207,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
   }, [selectedRecipeId,recipeRevision]);
 
   const submit = async () => {
-    if (!selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting) return;
+    if (!selectedRecipe || !selectedRecipe.batch_output_unit?.trim() || !validOutputQty || hasPendingMappings || loadingItems || submitting) return;
 
     if (!eventKey.current) {
       eventKey.current = `intermediate_batch:${crypto.randomUUID()}`;
@@ -310,7 +310,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                       <strong>
                         {selectedRecipe.batch_output_qty
                           ? `${selectedRecipe.batch_output_qty.toLocaleString('pt-BR')} ${selectedRecipe.batch_output_unit} · ${selectedRecipe.reference_yield_basis==='measured'?'referência medida':'estimativa'}`
-                          : totalInput!==null?'Automático · massa teórica provisória; lote medido tem prioridade':'Pendente de referência'}
+                          : selectedRecipe.batch_output_unit==='g'&&totalInput!==null?'Automático · massa teórica provisória; lote medido tem prioridade':'Pendente de referência'}
                       </strong>
                     </span>
                   </div>
@@ -350,7 +350,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
               )}
 
               <div className="space-y-2">
-                <label className="text-sm font-semibold">Rendimento real do lote pronto (g)</label>
+                <label className="text-sm font-semibold">Rendimento real do lote pronto ({selectedRecipe?.batch_output_unit||'unidade cadastrada'})</label>
                 <Input
                   inputMode="decimal"
                   value={outputQty}
@@ -363,13 +363,13 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                   className="h-14 text-lg font-semibold"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Informe o peso efetivamente obtido depois do preparo, não a soma teórica dos ingredientes. O fato de produção registra o rendimento real; não homologa automaticamente a receita nem o custo do lote.
+                  Informe a quantidade efetivamente obtida na unidade cadastrada, não a soma teórica dos ingredientes. O fato de produção registra o rendimento real; não homologa automaticamente a receita nem o custo do lote.
                 </p>
               </div>
 
               <Button
                 className="h-12 w-full"
-                disabled={!!lastResult?.success || !selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting || editingRecipe}
+                disabled={!!lastResult?.success || !selectedRecipe || !selectedRecipe.batch_output_unit?.trim() || !validOutputQty || hasPendingMappings || loadingItems || submitting || editingRecipe}
                 onClick={submit}
               >
                 {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
