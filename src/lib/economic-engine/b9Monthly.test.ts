@@ -34,3 +34,13 @@ test('allocation preserves cents and does not move incomplete order shares',()=>
  assert.equal(r.allocated,101);assert.deepEqual(r.rows.map(x=>x.amountCents),[34,67]);
  assert.equal(allocateCapital(101,[o('a',100),o('b',null)]).allocated,null);
 });
+
+test('manufacturing estimate is a subset of estimates, not duplicated capital',()=>{
+ const withProduction={...summary,productionPositions:1,stockProductionEstimate:'1200'};
+ assert.equal(capitalPosition(withProduction).stock,capitalPosition(summary).stock);
+ assert.equal(capitalPosition(withProduction).net,capitalPosition(summary).net);
+ assert.throws(()=>capitalPosition({...withProduction,productionPositions:3}));
+ assert.throws(()=>capitalPosition({...withProduction,stockProductionEstimate:'6000'}));
+ assert.throws(()=>capitalPosition({...withProduction,stockProductionEstimate:'-1'}));
+ assert.equal(monthlyCapital([day(1),day(2,withProduction)],policy,period,'2026-12-02').observedDays,2);
+});
