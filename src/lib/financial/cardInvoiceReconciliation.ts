@@ -92,3 +92,31 @@ export function payableStatementProjection<T extends InvoiceEntry>(
  const carry=activeCarryCents(links,dates.startDate,dates.endDate,dates.dateBasis,dates.accountId);
  return {entries:active,carry};
 }
+
+export type CardCycleProjection={due_date:string;entries:number;principal:string;paid:string;credit:string;remaining:string;carried?:string;invoiceLinked?:boolean};
+const textMoney=(v:number)=>(v/100).toFixed(2);
+export function projectCardManagementCycles<T extends CardCycleProjection>(
+ cycles:readonly T[],links:readonly CardInvoiceLink[],cardId:string
+):CardCycleProjection[]{
+ const applied=new Set<string>();
+ const result=cycles.map(c=>{
+  const link=links.find(l=>l.cardId===cardId&&l.dueDate===c.due_date);
+  if(link){
+    applied.add(link.dueDate);
+    return {...c,principal:textMoney(link.statementCents),paid:textMoney(link.bankPaidCents),
+      carried:textMoney(link.carriedCents),remaining:'0.00',invoiceLinked:true};
+  }
+  const incoming=links.filter(l=>l.cardId===cardId&&l.nextDueDate===c.due_date);
+  if(!incoming.length)return {...c};
+  const principal=moneyToCents(c.principal)+incoming.reduce((n,l)=>n+l.carriedCents,0);
+  const credits=moneyToCents(c.credit)+incoming.reduce((n,l)=>n+l.creditCents,0);
+  const remaining=moneyToCents(c.remaining)+incoming.reduce((n,l)=>n+l.carriedCents-l.creditCents,0);
+  return {...c,principal:textMoney(principal),credit:textMoney(credits),remaining:textMoney(remaining)};
+ });
+ // A carried balance is still visible when a following cycle has no purchases.
+ for(const l of links.filter(l=>l.cardId===cardId&&!cycles.some(c=>c.due_date===l.nextDueDate))){
+  result.push({due_date:l.nextDueDate,entries:0,principal:textMoney(l.carriedCents),paid:'0.00',
+    credit:textMoney(l.creditCents),remaining:textMoney(l.carriedCents-l.creditCents)});
+ }
+ return result.sort((a,b)=>a.due_date.localeCompare(b.due_date));
+}
