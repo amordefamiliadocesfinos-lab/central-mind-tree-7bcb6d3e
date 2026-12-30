@@ -62,7 +62,7 @@ test('card display shows bank paid, carried and credit without fictitious item p
   {date:'2027-01-17',principal:'7473.67',paid:'0.00',credit:'103.20',remaining:'7370.47',carried:undefined},
  ]);
  assert.equal(cycles[0].paid,'0.00','raw purchase payment must remain untouched');
- assert.equal(737049-Number(projected[1].remaining)*100,2,'2 cents remain documentary, not a cash event');
+ assert.equal(737049-Math.round(Number(projected[1].remaining)*100),2,'2 cents remain documentary, not a cash event');
 });
 
 test('other cards, unsourced payments and alternate date bases are unchanged',()=>{
