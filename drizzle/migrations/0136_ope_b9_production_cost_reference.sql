@@ -1,0 +1,165 @@
+-- E08-R8 / B1-B9: reference of current stock from last confirmed manufacture, not historical COGS.
+-- Reuse B9 purchase / catalog CTEs; do not edit any facts or historical positions.
+-- The existing scheduler and authenticated wrapper continue to call this private function.
+CREATE OR REPLACE FUNCTION ope_economic_private.capture_b9_capital()
+RETURNS date LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $b9_capture$
+DECLARE at_time timestamptz:=clock_timestamp(); day date:=(at_time AT TIME ZONE 'America/Sao_Paulo')::date;
+BEGIN
+ -- No caller-supplied date or amount: never manufacture a historical balance.
+ WITH raw_stock AS (
+  SELECT 'inventory:'||i.id::text key,i.product_id,i.variant_id,i.quantity,i.location_id,i.location,'inventory' kind,NULL::text expected_unit
+  FROM public.inventory i WHERE i.quantity<>0 OR i.quantity IS NULL
+  UNION ALL
+  SELECT 'amendoim:'||s.storage_location_id,'c177f332-a1c7-4276-9cef-7b81af920174'::uuid,NULL,s.sacks*24000::numeric,s.storage_location_id,NULL,'sealed','g' FROM public.amendoim_sealed_stock s WHERE s.sacks>0
+  UNION ALL
+  SELECT 'glucodry:'||s.storage_location_id,'92088a70-8cc0-40ef-a39d-564603df6866'::uuid,NULL,s.sacks*25000::numeric,s.storage_location_id,NULL,'sealed','g' FROM public.glucodry_sealed_stock s WHERE s.sacks>0
+  UNION ALL
+  SELECT 'malto:'||s.storage_location_id,'78fd74e2-1dc8-4c10-94a3-e661de6f8ba8'::uuid,NULL,s.sacks*25000::numeric,s.storage_location_id,NULL,'sealed','g' FROM public.maltodextrina_sealed_stock s WHERE s.sacks>0
+  UNION ALL
+  SELECT 'chocolate:'||s.variant_id||':'||s.storage_location_id,v.product_id,s.variant_id,s.sacks*20000::numeric,s.storage_location_id,NULL,'sealed','g' FROM public.chocolate_sealed_stock s LEFT JOIN public.product_variants v ON v.id=s.variant_id WHERE s.sacks>0
+  UNION ALL
+  SELECT 'trufa_pack:'||s.variant_id||':'||s.storage_location_id,v.product_id,s.variant_id,s.packs*100::numeric,s.storage_location_id,NULL,'sealed','un' FROM public.trufa_pack_sealed_stock s LEFT JOIN public.product_variants v ON v.id=s.variant_id WHERE s.packs>0
+  UNION ALL
+  SELECT 'p2:'||s.product_id||':'||s.storage_location_id||':'||s.physical_state,s.product_id,NULL,s.units::numeric*
+   CASE s.physical_state WHEN 'originalBoxes27' THEN 10665 WHEN 'intactUnits395' THEN 395 WHEN 'originalPackages1kg' THEN 1000 WHEN 'originalBuckets98' THEN 9800 ELSE NULL END,s.storage_location_id,NULL,'sealed','g'
+  FROM public.p2_four_sealed_stock s WHERE s.units>0
+ ), stock AS (
+  SELECT s.*,p.name product_name,v.variant_name,coalesce(v.unit,p.unit) unit,
+   coalesce(l.name,s.location) location_name,
+   coalesce(p.is_active AND p.deleted_at IS NULL AND (s.variant_id IS NULL OR (v.product_id=s.product_id AND v.is_active)),false)
+    AND coalesce(v.unit,p.unit) IS NOT NULL AND (s.expected_unit IS NULL OR s.expected_unit=coalesce(v.unit,p.unit))
+    AND s.quantity>0 AND CASE WHEN s.kind='inventory' THEN count(*) OVER(PARTITION BY s.kind,s.product_id,s.variant_id,coalesce(s.location_id::text,s.location))=1 ELSE true END valid,
+   CASE WHEN s.variant_id IS NOT NULL AND v.cost_override>0 THEN v.cost_override WHEN coalesce(v.unit,p.unit)=p.unit AND p.cost>0 THEN p.cost END catalog_cost
+  FROM raw_stock s LEFT JOIN public.products p ON p.id=s.product_id LEFT JOIN public.product_variants v ON v.id=s.variant_id LEFT JOIN public.storage_locations l ON l.id=s.location_id
+ ), receipts AS (
+  SELECT ri.purchase_order_item_id,sum(ri.received_purchase_qty) qty
+  FROM public.purchase_receipt_items ri JOIN public.purchase_receipts r ON r.id=ri.purchase_receipt_id AND r.status='confirmed' AND r.confirmed_at<=at_time
+  GROUP BY ri.purchase_order_item_id HAVING bool_and(ri.received_purchase_qty>=0 AND ri.received_purchase_qty IS NOT NULL)
+ ), purchase_candidates AS (
+  SELECT i.id,i.product_id,i.variant_id,i.stock_unit_label unit,i.unit_price/i.conversion_factor unit_cost,p.billed_at,
+   dense_rank() OVER(PARTITION BY i.product_id,i.variant_id,i.stock_unit_label ORDER BY p.billed_at DESC) rank
+  FROM public.purchase_order_items i JOIN public.purchase_orders p ON p.id=i.purchase_order_id JOIN receipts r ON r.purchase_order_item_id=i.id
+  WHERE p.status='recebido' AND p.billing_status='invoiced' AND p.billed_at<=at_time AND i.unit_price>0 AND i.conversion_factor>0
+    AND i.ordered_purchase_qty>0 AND r.qty=i.ordered_purchase_qty AND coalesce(i.presentation_snapshot->>'is_approximate','false')<>'true'
+ ), purchase_reference AS (
+  SELECT product_id,variant_id,unit,min(unit_cost) cost,min(id::text) source_id
+  FROM purchase_candidates WHERE rank=1 GROUP BY product_id,variant_id,unit HAVING min(unit_cost)=max(unit_cost)
+
+ ), production_candidates AS (
+   -- Only the most recent confirmed fact, never fall back past an unresolved newer one.
+   SELECT s.key,s.product_id,s.variant_id,s.unit,
+     f.id fact_id,f.quantity produced,f.occurred_at,f.output_unit_snapshot,f.reversal_of_id,f.correction_of_id,
+     dense_rank() OVER(PARTITION BY s.key ORDER BY f.occurred_at DESC) rank
+   FROM stock s JOIN public.products p ON p.id=s.product_id AND p.is_manufactured
+   JOIN public.production_facts f ON f.product_id=s.product_id AND f.variant_id IS NOT DISTINCT FROM s.variant_id
+     AND f.status='confirmed' AND f.occurred_at<=at_time AND f.created_at<=at_time
+   WHERE s.kind='inventory' AND s.valid AND s.catalog_cost IS NULL
+     AND NOT EXISTS (SELECT 1 FROM purchase_reference r WHERE r.product_id=s.product_id AND r.variant_id IS NOT DISTINCT FROM s.variant_id AND r.unit=s.unit)
+ ), latest_production AS (
+   SELECT c.* FROM production_candidates c WHERE rank=1
+     AND (SELECT count(*) FROM production_candidates t WHERE t.key=c.key AND t.rank=1)=1
+ ), production_materials AS (
+   SELECT f.fact_id, count(*) lines,
+     count(*) FILTER (WHERE c.quantity_consumed>0 AND c.quantity_applied=c.quantity_consumed AND c.adjustment_status='applied'
+       AND c.created_at<=at_time AND c.unit_snapshot=coalesce(v.unit,p.unit)
+       AND p.is_active AND p.deleted_at IS NULL AND NOT p.is_manufactured AND NOT p.is_intermediate
+       AND (c.variant_id IS NULL OR (v.product_id=p.id AND v.is_active))
+       AND coalesce(r.cost,CASE WHEN v.cost_override>0 THEN v.cost_override WHEN coalesce(v.unit,p.unit)=p.unit AND p.cost>0 THEN p.cost END)>0) covered,
+     sum(c.quantity_applied*coalesce(r.cost,CASE WHEN v.cost_override>0 THEN v.cost_override WHEN coalesce(v.unit,p.unit)=p.unit AND p.cost>0 THEN p.cost END)) total,
+     count(*) FILTER (WHERE r.cost>0) documentary_lines,
+     count(*) FILTER (WHERE c.adjustment_status IS DISTINCT FROM 'applied' OR c.quantity_applied IS DISTINCT FROM c.quantity_consumed OR c.quantity_consumed IS NULL OR c.quantity_consumed<=0) pending_lines,
+     count(*) FILTER (WHERE p.is_manufactured OR p.is_intermediate) intermediate_lines
+   FROM (SELECT DISTINCT fact_id FROM latest_production) f
+   JOIN public.production_fact_consumptions c ON c.production_fact_id=f.fact_id
+   LEFT JOIN public.products p ON p.id=c.component_id
+   LEFT JOIN public.product_variants v ON v.id=c.variant_id
+   LEFT JOIN purchase_reference r ON r.product_id=c.component_id AND r.variant_id IS NOT DISTINCT FROM c.variant_id AND r.unit=c.unit_snapshot
+   GROUP BY f.fact_id
+ ), production_process_totals AS (
+   SELECT f.fact_id,count(*) lines,count(DISTINCT e.process_id) distinct_processes,
+     count(*) FILTER(WHERE e.quantity=f.produced AND e.value_per_unit_snapshot>=0 AND e.total_value>=0
+       AND e.total_value=e.quantity*e.value_per_unit_snapshot AND e.created_at<=at_time) covered,
+     sum(e.total_value) total
+   FROM (SELECT DISTINCT fact_id,produced FROM latest_production) f JOIN public.production_fact_process_entries e ON e.production_fact_id=f.fact_id
+   GROUP BY f.fact_id
+ ), production_evidence AS (
+   SELECT f.*, m.lines,m.covered,m.documentary_lines,m.total materials_total,l.total labor_total,
+     CASE
+       WHEN f.produced<=0 OR f.reversal_of_id IS NOT NULL OR f.correction_of_id IS NOT NULL
+         OR EXISTS(SELECT 1 FROM public.production_facts x WHERE (x.reversal_of_id=f.fact_id OR x.correction_of_id=f.fact_id) AND x.created_at<=at_time)
+         THEN 'production_fact_review'
+       WHEN f.output_unit_snapshot IS NOT NULL AND f.output_unit_snapshot<>f.unit THEN 'production_unit_review'
+       -- Legacy unit is accepted only as a present-day reference for an explicitly
+       -- unit-counted identity, with a unique matching canonical finished movement.
+       WHEN f.output_unit_snapshot IS NULL AND f.unit<>'un' THEN 'production_unit_review'
+       WHEN (SELECT count(*) FROM public.inventory_movements i WHERE i.reference_type='production_fact' AND i.reference_id=f.fact_id AND i.movement_type='in')<>1
+         OR NOT EXISTS(SELECT 1 FROM public.inventory_movements i WHERE i.reference_type='production_fact' AND i.reference_id=f.fact_id
+           AND i.movement_type='in' AND i.product_id=f.product_id AND i.variant_id IS NOT DISTINCT FROM f.variant_id AND i.quantity=f.produced
+           AND i.event_key LIKE 'production_fact:'||f.fact_id::text||':finished:%' AND i.created_at<=at_time) THEN 'production_output_review'
+       WHEN m.pending_lines>0 THEN 'production_consumption_pending'
+       WHEN m.intermediate_lines>0 THEN 'production_intermediate_pending'
+       WHEN m.lines IS NULL OR m.lines=0 OR m.covered<>m.lines THEN 'production_material_review'
+       WHEN EXISTS(SELECT 1 FROM public.inventory_movements i WHERE i.reference_type='production_fact' AND i.reference_id=f.fact_id AND i.movement_type='consume' AND (i.quantity IS NULL OR i.quantity<=0 OR i.event_key IS NULL OR i.event_key NOT LIKE 'production_fact:'||f.fact_id::text||':consume:%' OR i.created_at IS NULL OR i.created_at>at_time))
+       OR EXISTS(SELECT 1 FROM public.inventory_movements i WHERE i.reference_type='production_fact' AND i.reference_id=f.fact_id AND i.movement_type='consume' GROUP BY i.event_key HAVING count(*)<>1)
+       OR EXISTS(
+         WITH c AS (SELECT component_id product_id,variant_id,sum(quantity_applied) qty FROM public.production_fact_consumptions WHERE production_fact_id=f.fact_id GROUP BY component_id,variant_id),
+         mv AS (SELECT product_id,variant_id,sum(quantity) qty FROM public.inventory_movements WHERE reference_type='production_fact' AND reference_id=f.fact_id AND movement_type='consume' AND event_key LIKE 'production_fact:'||f.fact_id::text||':consume:%' AND created_at<=at_time GROUP BY product_id,variant_id)
+         SELECT 1 FROM c FULL JOIN mv ON c.product_id=mv.product_id AND c.variant_id IS NOT DISTINCT FROM mv.variant_id WHERE c.qty IS DISTINCT FROM mv.qty
+       ) THEN 'production_consumption_review'
+       WHEN l.lines IS NULL OR l.lines=0 OR l.covered<>l.lines OR l.lines<>l.distinct_processes
+         OR NOT EXISTS(SELECT 1 FROM public.product_processes pp WHERE pp.product_id=f.product_id AND pp.is_active)
+         OR EXISTS(SELECT 1 FROM public.product_processes pp WHERE pp.product_id=f.product_id AND pp.is_active AND NOT EXISTS(SELECT 1 FROM public.production_fact_process_entries e WHERE e.production_fact_id=f.fact_id AND e.process_id=pp.process_id))
+         OR EXISTS(SELECT 1 FROM public.production_fact_process_entries e WHERE e.production_fact_id=f.fact_id AND NOT EXISTS(SELECT 1 FROM public.product_processes pp WHERE pp.product_id=f.product_id AND pp.is_active AND pp.process_id=e.process_id))
+         THEN 'production_process_review'
+       ELSE 'production_estimate' END reason
+   FROM latest_production f LEFT JOIN production_materials m ON m.fact_id=f.fact_id
+   LEFT JOIN production_process_totals l ON l.fact_id=f.fact_id
+ ), valued AS (
+   SELECT s.*,CASE WHEN NOT coalesce(s.valid,false) THEN NULL WHEN r.cost>0 THEN r.cost WHEN s.catalog_cost>0 THEN s.catalog_cost
+     WHEN e.reason='production_estimate' AND e.materials_total+e.labor_total>0 THEN (e.materials_total+e.labor_total)/e.produced END cost,
+     CASE WHEN NOT coalesce(s.valid,false) THEN 'identity_review' WHEN r.cost>0 THEN 'purchase' WHEN s.catalog_cost>0 THEN 'catalog_estimate'
+       WHEN e.reason='production_estimate' AND e.materials_total+e.labor_total>0 THEN 'production_estimate' ELSE 'missing' END source,
+     r.source_id,e.fact_id production_fact_id,e.occurred_at production_occurred_at,coalesce(e.reason,CASE WHEN s.valid AND s.kind='inventory' AND s.catalog_cost IS NULL AND r.cost IS NULL AND EXISTS(SELECT 1 FROM public.products p WHERE p.id=s.product_id AND p.is_manufactured) THEN 'production_fact_unavailable' END) production_reason,e.documentary_lines production_documentary_lines,e.lines production_material_lines,e.output_unit_snapshot IS NULL AND e.fact_id IS NOT NULL production_legacy_unit
+   FROM stock s LEFT JOIN purchase_reference r ON r.product_id=s.product_id AND r.variant_id IS NOT DISTINCT FROM s.variant_id AND r.unit=s.unit
+   LEFT JOIN production_evidence e ON e.key=s.key
+ ), stock_total AS (
+  SELECT count(*) positions,count(*) FILTER(WHERE kind='sealed') sealed_positions,count(*) FILTER(WHERE source='purchase') purchase_positions,
+  count(*) FILTER(WHERE source IN ('catalog_estimate','production_estimate')) estimate_positions,count(*) FILTER(WHERE source='production_estimate') production_positions,count(*) FILTER(WHERE source IN ('missing','identity_review')) missing_positions,
+  coalesce(round(sum(quantity*cost) FILTER(WHERE source='purchase'),2),0) purchase_value,
+  coalesce(round(sum(quantity*cost) FILTER(WHERE source IN ('catalog_estimate','production_estimate')),2),0) estimate_value,
+  coalesce(round(sum(quantity*cost) FILTER(WHERE source='production_estimate'),2),0) production_estimate_value,
+  coalesce(jsonb_agg(jsonb_build_object('key',key,'name',coalesce(product_name,'Identidade não localizada'),'variant',variant_name,'location',location_name,'kind',kind,'quantity',quantity,'unit',unit,'source',source,'purchaseId',CASE WHEN source='purchase' THEN source_id END,'productionFactId',production_fact_id,'productionOccurredAt',production_occurred_at,'productionReason',production_reason,'productionDocumentaryLines',production_documentary_lines,'productionMaterialLines',production_material_lines,'productionLegacyUnit',production_legacy_unit,'unitCost',cost,'value',CASE WHEN cost IS NOT NULL THEN round(quantity*cost,2) END) ORDER BY key),'[]') detail
+  FROM valued
+ ), obligations AS (
+  SELECT e.id,e.type,e.order_id,e.purchase_order_id,
+   e.value-e.value_paid-e.value_supplier_credit-e.value_historical_settlement balance,
+   (e.value IS NULL OR e.value_paid IS NULL OR e.value_supplier_credit IS NULL OR e.value_historical_settlement IS NULL OR e.value<0 OR e.value_paid<0 OR e.value_supplier_credit<0 OR e.value_historical_settlement<0 OR e.value<e.value_paid+e.value_supplier_credit+e.value_historical_settlement) invalid,
+   coalesce(o.id IS NOT NULL AND o.deleted_at IS NULL AND o.status<>'cancelado',false) valid_order,
+   coalesce(po.id IS NOT NULL AND po.status='recebido' AND po.billing_status='invoiced' AND po.billed_at<=at_time
+     AND EXISTS(SELECT 1 FROM public.purchase_order_items i WHERE i.purchase_order_id=po.id)
+     AND NOT EXISTS(SELECT 1 FROM public.purchase_order_items i LEFT JOIN receipts r ON r.purchase_order_item_id=i.id WHERE i.purchase_order_id=po.id AND (i.ordered_purchase_qty IS NULL OR i.ordered_purchase_qty<=0 OR r.qty IS DISTINCT FROM i.ordered_purchase_qty)),false) valid_purchase,
+   coalesce(lower(btrim(c.name))='fornecedores',false) supplier_category
+  FROM public.financial_entries e LEFT JOIN public.orders o ON o.id=e.order_id LEFT JOIN public.purchase_orders po ON po.id=e.purchase_order_id
+  LEFT JOIN public.financial_categories c ON c.id=e.category_id
+  WHERE e.context_id='10000000-0000-4000-8000-000000000001'::uuid AND e.lifecycle_status='active' AND e.type IN ('pagar','receber')
+ ), finance AS (
+  SELECT coalesce(round(sum(balance) FILTER(WHERE type='receber' AND valid_order AND NOT invalid AND balance>0),2),0) receivables,
+   count(*) FILTER(WHERE type='receber' AND valid_order AND NOT invalid AND balance>0) receivable_count,
+   coalesce(round(sum(balance) FILTER(WHERE type='pagar' AND valid_purchase AND NOT invalid AND balance>0),2),0) suppliers,
+   count(*) FILTER(WHERE type='pagar' AND valid_purchase AND NOT invalid AND balance>0) supplier_count,
+   count(*) FILTER(WHERE type='receber' AND (invalid OR (balance>0 AND NOT valid_order))) receivable_review,
+   count(*) FILTER(WHERE type='pagar' AND (purchase_order_id IS NOT NULL OR supplier_category) AND (invalid OR (balance>0 AND NOT valid_purchase))) supplier_review,
+   coalesce(round(sum(balance) FILTER(WHERE type='receber' AND balance>0 AND NOT valid_order),2),0) receivable_review_value,
+   coalesce(round(sum(balance) FILTER(WHERE type='pagar' AND (purchase_order_id IS NOT NULL OR supplier_category) AND balance>0 AND NOT valid_purchase),2),0) supplier_review_value
+   FROM obligations
+ )
+ INSERT INTO ope_economic_private.b9_capital_snapshots(position_date,observed_at,summary,detail)
+ SELECT day,at_time,jsonb_build_object('stockPurchase',s.purchase_value::text,'stockEstimate',s.estimate_value::text,'stockPositions',s.positions,'stockRegistered',(SELECT count(*) FROM public.inventory),'sealedPositions',s.sealed_positions,'purchasePositions',s.purchase_positions,'estimatePositions',s.estimate_positions,'productionPositions',s.production_positions,'stockProductionEstimate',s.production_estimate_value::text,'missingPositions',s.missing_positions,
+  'receivables',f.receivables::text,'receivableCount',f.receivable_count,'suppliers',f.suppliers::text,'supplierCount',f.supplier_count,'receivableReview',f.receivable_review,'supplierReview',f.supplier_review,'receivableReviewValue',f.receivable_review_value::text,'supplierReviewValue',f.supplier_review_value::text),s.detail
+ FROM stock_total s CROSS JOIN finance f
+ ON CONFLICT(position_date) DO UPDATE SET observed_at=excluded.observed_at,summary=excluded.summary,detail=excluded.detail
+ WHERE ope_economic_private.b9_capital_snapshots.observed_at<=excluded.observed_at;
+ RETURN day;
+END $b9_capture$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION ope_economic_private.capture_b9_capital() FROM PUBLIC,anon,authenticated;
