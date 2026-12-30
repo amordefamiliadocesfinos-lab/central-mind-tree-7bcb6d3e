@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { formatCurrency } from '@/lib/utils';
 import type { FinancialAccount, FinancialEntry, FinancialFilters } from '@/hooks/useFinancial';
 import { remainingPrincipal } from '@/lib/financial/supplierCredit';
+import {activeCarryCents,type CardInvoiceLink} from '@/lib/financial/cardInvoiceReconciliation';
 
 type Summary = {
   previstoEntradas: number;
@@ -18,6 +19,7 @@ type Summary = {
 };
 interface Props {
   entries: FinancialEntry[];
+  cardInvoiceLinks?: CardInvoiceLink[];
   accounts: FinancialAccount[];
   summary: Summary;
   filters: FinancialFilters;
@@ -100,7 +102,7 @@ function CommitmentDetails({ item, onInspectEntry }: { item: Commitment; onInspe
 }
 
 export function FinancialIllustratedOverview({
-  entries, accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onNominalAnalysis, onCardManagement, onReviewUncategorized, showNominalCharts,
+  entries, cardInvoiceLinks=[], accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onNominalAnalysis, onCardManagement, onReviewUncategorized, showNominalCharts,
 }: Props) {
   const canShow = !loading && !readError;
   const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | null>(null);
@@ -116,7 +118,7 @@ export function FinancialIllustratedOverview({
   const grouped = useMemo(() => {
     const months = new Map<string, { key: string; label: string; receber: number; pagar: number }>();
     for (const entry of entries) {
-      if (!entry.due_date) continue;
+      if (entry.card_statement_consolidated || !entry.due_date) continue;
       const parsed = parseISO(entry.due_date);
       if (!isValid(parsed)) continue;
       const key = format(parsed, 'yyyy-MM');
@@ -124,8 +126,16 @@ export function FinancialIllustratedOverview({
       item[entry.type] += Number(entry.value || 0);
       months.set(key, item);
     }
+    if(!filters.dateBasis||filters.dateBasis==='due_date')for(const link of cardInvoiceLinks){
+      const due=parseISO(link.nextDueDate);
+      if(!isValid(due)||filters.startDate&&due<filters.startDate||filters.endDate&&due>filters.endDate)continue;
+      const key=link.nextDueDate.slice(0,7);
+      const row=months.get(key)??{key,label:format(due,'MMM/yy',{locale:ptBR}),receber:0,pagar:0};
+      row.pagar+=Math.max(0,link.carriedCents-link.creditCents)/100;
+      months.set(key,row);
+    }
     return [...months.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-8);
-  }, [entries]);
+  }, [entries,cardInvoiceLinks,filters.startDate,filters.endDate,filters.dateBasis]);
 
   // Com um unico mes, uma serie temporal mensal conteria apenas dois pontos isolados.
   // Exibir faixas semanais reais do mes; 0 significa ausência de vencimentos no recorte.
@@ -142,15 +152,21 @@ export function FinancialIllustratedOverview({
       receber: 0, pagar: 0,
     }));
     for (const entry of entries) {
-      if (!entry.due_date || !entry.due_date.startsWith(monthKey + '-')) continue;
+      if (entry.card_statement_consolidated || !entry.due_date || !entry.due_date.startsWith(monthKey + '-')) continue;
       const parsed = parseISO(entry.due_date);
       if (!isValid(parsed)) continue;
       const bucketIndex = Math.min(Math.floor((parsed.getDate() - 1) / 7), buckets.length - 1);
       const bucket = buckets[bucketIndex];
       if (bucket) bucket[entry.type] += Number(entry.value || 0);
     }
+    if(!filters.dateBasis||filters.dateBasis==='due_date')for(const link of cardInvoiceLinks){
+      if(link.nextDueDate.slice(0,7)!==monthKey)continue;
+      const day=Number(link.nextDueDate.slice(8,10));
+      const bucket=buckets[Math.min(Math.floor((day-1)/7),buckets.length-1)];
+      if(bucket)bucket.pagar+=Math.max(0,link.carriedCents-link.creditCents)/100;
+    }
     return buckets;
-  }, [entries, grouped, singleMonth]);
+  }, [entries, grouped, singleMonth,cardInvoiceLinks,filters.dateBasis]);
   const chartData = singleMonth ? weeklyGroups : grouped;
 
   // Lista de trabalho baseada SOMENTE nos lançamentos retornados pelo filtro global.
@@ -160,7 +176,7 @@ export function FinancialIllustratedOverview({
     const groups = { overdue: [] as FinancialEntry[], today: [] as FinancialEntry[], next: [] as FinancialEntry[], later: [] as FinancialEntry[] };
     let unreliable = 0;
     for (const entry of entries) {
-      if (!entry.due_date || entry.lifecycle_status === 'cancelled') continue;
+      if (entry.card_statement_consolidated || !entry.due_date || entry.lifecycle_status === 'cancelled') continue;
       const due = parseISO(entry.due_date);
       if (!isValid(due)) { unreliable += 1; continue; }
       try {
@@ -201,6 +217,10 @@ export function FinancialIllustratedOverview({
     return days < 0 ? 'Vencido' : days === 0 ? 'Hoje' : days <= 7 ? 'Próx. 7 dias' : 'Posterior';
   };
 
+  const carriedVisible=activeCarryCents(cardInvoiceLinks,
+    filters.startDate?format(filters.startDate,'yyyy-MM-dd'):undefined,
+    filters.endDate?format(filters.endDate,'yyyy-MM-dd'):undefined,
+    filters.dateBasis,filters.accountId);
   const chartTotal = summary.previstoEntradas + summary.previstoSaidas;
   const donut = [
     { name: 'A receber (nominal)', value: summary.previstoEntradas },
@@ -245,7 +265,12 @@ export function FinancialIllustratedOverview({
           <AlertCircle size={17} /> {readError ? 'Indicadores de lançamentos indisponíveis. Confira a leitura antes de interpretar resultados.' : 'Carregando lançamentos financeiros…'}
         </div>
       )}
+
       <ChannelReceivablesSection />
+      {carriedVisible.cents>0&&<div className="finux05-notice" role="status">
+        <CreditCard size={16}/> Saldo de fatura de cartão transportado: {money(carriedVisible.cents/100)}. O valor integra os indicadores do próximo vencimento; consulte a Gestão dos Cartões para detalhes.
+        <Button type="button" variant="outline" size="sm" onClick={onCardManagement}>Ver fatura</Button>
+      </div>}
       <section className="finux09-priority finux05-surface" aria-label="Prioridades operacionais no período consultado">
         <div className="finux05-card-heading">
           <span className="finux05-card-symbol"><ListChecks size={19}/></span>
