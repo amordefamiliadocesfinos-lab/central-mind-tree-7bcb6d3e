@@ -221,7 +221,7 @@ export function FinancialEntriesList({
   };
 
   const toggleSelectAll = () => {
-    if (selectedIds.length === filteredEntries.length) {
+    if (selectedIds.length === filteredEntries.filter(e=>!e.card_statement_consolidated).length) {
       setSelectedIds([]);
     } else {
       setSelectedIds(filteredEntries.filter(e=>!e.card_statement_consolidated).map(e => e.id));
