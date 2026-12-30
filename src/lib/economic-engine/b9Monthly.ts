@@ -1,6 +1,6 @@
 import {moneyCents,allocateMonthlyStructure,type RevenueOrder} from './b8Monthly.ts';
 import {calculateB9CapitalCost} from './b9.ts';
-export type CapitalSummary={stockPurchase:unknown;stockEstimate:unknown;productionPositions?:number;stockProductionEstimate?:unknown;stockPositions:number;stockRegistered:number;sealedPositions:number;purchasePositions:number;estimatePositions:number;missingPositions:number;receivables:unknown;receivableCount:number;suppliers:unknown;supplierCount:number;receivableReview:number;supplierReview:number;receivableReviewValue:unknown;supplierReviewValue:unknown};
+export type CapitalSummary={stockPurchase:unknown;stockEstimate:unknown;productionPositions?:number;productionPartialLaborPositions?:number;stockProductionEstimate?:unknown;stockPositions:number;stockRegistered:number;sealedPositions:number;purchasePositions:number;estimatePositions:number;missingPositions:number;receivables:unknown;receivableCount:number;suppliers:unknown;supplierCount:number;receivableReview:number;supplierReview:number;receivableReviewValue:unknown;supplierReviewValue:unknown};
 export type CapitalDay={date:string;observedAt:string;summary:CapitalSummary};
 export type CapitalPolicy={driver:'commercial_revenue';monthlyRatePercent:number|null;operatingReserve:number|null};
 const dateMs=(s:string)=>{const n=Date.parse(s+'T00:00:00Z');return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(n)&&new Date(n).toISOString().slice(0,10)===s?n:NaN;};
@@ -14,13 +14,13 @@ export function normalizeCapitalPolicy(p:unknown):CapitalPolicy|null{
 export function capitalPosition(s:CapitalSummary,reserveCents=0){
  const purchase=moneyCents(s.stockPurchase),estimate=moneyCents(s.stockEstimate),receivables=moneyCents(s.receivables),suppliers=moneyCents(s.suppliers);
  const productionEstimate=s.stockProductionEstimate===undefined?0:moneyCents(s.stockProductionEstimate);
- if(!count(s.productionPositions??0)||(s.productionPositions??0)>s.estimatePositions||productionEstimate===null||estimate===null||productionEstimate>estimate)throw Error('Referência de fabricação inválida.');
+ if(!count(s.productionPartialLaborPositions??0)||(s.productionPartialLaborPositions??0)>(s.productionPositions??0)||!count(s.productionPositions??0)||(s.productionPositions??0)>s.estimatePositions||productionEstimate===null||estimate===null||productionEstimate>estimate)throw Error('Referência de fabricação inválida.');
  const moneyInputs=[purchase,estimate,receivables,suppliers,moneyCents(s.receivableReviewValue),moneyCents(s.supplierReviewValue)];
  const counts=[s.stockPositions,s.stockRegistered,s.sealedPositions,s.purchasePositions,s.estimatePositions,s.missingPositions,s.receivableCount,s.supplierCount,s.receivableReview,s.supplierReview];
  if(moneyInputs.some(x=>x===null)||counts.some(x=>!count(x))||s.stockPositions!==s.purchasePositions+s.estimatePositions+s.missingPositions||s.sealedPositions>s.stockPositions||!count(reserveCents))throw Error('Posição de capital inválida.');
  const stock=purchase!+estimate!,net=stock+receivables!-suppliers!+reserveCents;
  if(!Number.isSafeInteger(stock)||!Number.isSafeInteger(net))throw Error('Valor fora do limite seguro.');
- return {purchase:purchase!,estimate:estimate!,stock,receivables:receivables!,suppliers:suppliers!,reserve:reserveCents,net,complete:(s.stockRegistered>0||s.stockPositions>0)&&s.missingPositions===0&&s.receivableReview===0&&s.supplierReview===0};
+ return {purchase:purchase!,estimate:estimate!,stock,receivables:receivables!,suppliers:suppliers!,reserve:reserveCents,net,complete:(s.stockRegistered>0||s.stockPositions>0)&&s.missingPositions===0&&(s.productionPartialLaborPositions??0)===0&&s.receivableReview===0&&s.supplierReview===0};
 }
 export function monthlyCapital(days:CapitalDay[],policy:CapitalPolicy|null,period:{start:string;end:string},today:string){
  const start=dateMs(period.start),end=dateMs(period.end),now=dateMs(today),len=(end-start)/86400000;

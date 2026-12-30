@@ -7,12 +7,24 @@ import {packConversionReference,type PackCatalogPresentation} from '@/lib/econom
 import {batchAppliedCostProjection,type AppliedCostCatalogLine} from '@/lib/economic-engine/batchCostProjection';
 import {BatchCostProjectionPanel} from './BatchCostProjectionPanel';
 import {Button} from '@/components/ui/button';
+import {useAuth} from '@/contexts/AuthContext';
+import {useCapitalMonthly} from '@/hooks/useCapitalMonthly';
+import {Link} from 'react-router-dom';
 
 type Fact=IntermediateFactSource&{quantity:number;batch_recipe_id:string|null;output_unit_snapshot:string|null;material_selection_snapshot?:unknown;product:{name:string;unit:string|null}|null;variant:{variant_name:string;product_id:string;unit:string|null}|null};
 type Consumption=AppliedCostCatalogLine&{production_fact_id:string};
 type Process={id:string;production_fact_id:string;total_value:number};
 type Review=Fact&{catalogProjection:ReturnType<typeof batchAppliedCostProjection>;approximateReferences:Record<string,ReturnType<typeof packConversionReference>>;evidence:ReturnType<typeof productionEvidence>;costs:ReturnType<typeof consumptionCostEvidence>;intermediates:Record<string,ReturnType<typeof intermediateProductionCandidates>>;batchReference:ReturnType<typeof batchMaterialReference>;internalReferences:Record<string,ReturnType<typeof downstreamIntermediateReference>>};
 const reasons={identity:'Identidade ou unidade não comprovada',pending_or_inconsistent:'Consumo pendente ou divergente',internal_cost_pending:'Custo do intermediário não atribuído',classification_pending:'Classificação do componente pendente',purchase_reference_missing:'Sem referência de compra compatível na data'};
+function IntegratedIntermediateEvidence(){
+ const {appUser}=useAuth(); const manager=appUser?.role?.trim().toLocaleUpperCase('pt-BR')==='ADMINISTRADOR';
+ const [open,setOpen]=useState(false); const month=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}).slice(0,7);
+ const q=useCapitalMonthly(month,manager&&open), latest=q.data?.report.latest;
+ const linked=(q.data?.latestDetail??[]).filter(r=>Boolean(r.productionIntermediateReferences?.length));
+ const priced=linked.filter(r=>r.source==='production_estimate');
+ if(!manager)return null;
+ return <div className="rounded border p-2 space-y-2"><strong className="text-sm">B1 · Referências integradas ao estoque (B9)</strong><p className="text-xs">A mesma referência usa lotes confirmados prévios ao consumo, rendimento efetivo e movimentos conciliados. Não altera os subtotais históricos abaixo.</p><Button size="sm" variant="outline" onClick={()=>setOpen(v=>!v)} aria-expanded={open}>{open?'Ocultar referências integradas':'Conferir referências integradas'}</Button>{open&&(q.isFetching?<p role="status">Consultando…</p>:q.isError?<p role="alert">Não foi possível consultar a referência integrada.</p>:<><p className="text-xs">{latest?'Posição '+latest.date+': ':''}{priced.length} posições referenciadas por lote intermediário · {linked.length-priced.length} pendentes. Remuneração não registrada permanece parcial.</p>{priced.slice(0,8).map(r=><div key={r.key} className="border-t pt-1 text-xs">{r.name}{r.variant?' · '+r.variant:''}: R$ {Number(r.unitCost).toLocaleString('pt-BR',{maximumFractionDigits:6,minimumFractionDigits:4})}/{r.unit}{(r.productionLaborUnmeasuredBatches??0)>0?' · remuneração de intermediários não apurada':''}</div>)}<Link className="text-xs underline" to="/financeiro?custos=1&area=capital">Abrir rastreabilidade em Capital e estoque</Link></>)}</div>;
+}
 export function IndustrialEvidencePanel(){
  const [rows,setRows]=useState<Review[]>([]);const [error,setError]=useState('');const [loading,setLoading]=useState(true);
  const [revision,setRevision]=useState(0),[page,setPage]=useState(0),[filter,setFilter]=useState<'all'|'pending'|'cost'>('all');
@@ -73,6 +85,7 @@ export function IndustrialEvidencePanel(){
  const filtered=gapFacts?visible.filter(r=>gapFacts.includes(r.id)):visible;
  return <section className="rounded border p-3 space-y-2"><h3 className="font-semibold">Evidências industriais — fatos confirmados visíveis</h3>
  <BatchCostProjectionPanel/>
+ <IntegratedIntermediateEvidence/>
  <p className="text-xs text-muted-foreground">Mão de obra apontada por fato não é pagamento nem custo completo. Materiais e embalagens: quantidade aplicada × referência de aquisição compatível disponível até a fabricação, sem atribuição ao lote. Classificação pelo cadastro atual do componente. Não soma fechamentos novamente, não incorpora valores à margem realizada.</p>
  <Button size="sm" variant="outline" disabled={loading} onClick={()=>setRevision(v=>v+1)}>Atualizar</Button>{loading&&<p role="status">Consultando…</p>}{error&&<p role="alert">{error}</p>}
  {!loading&&!error&&!rows.length&&<p className="text-sm text-muted-foreground">Nenhum fato confirmado visível.</p>}
