@@ -25,7 +25,7 @@ import { format, parseISO, startOfDay, endOfDay, startOfWeek, endOfWeek, startOf
 import { ptBR } from 'date-fns/locale';
 import { 
   Plus, Search, MoreVertical, Download, DollarSign, CheckCircle, Trash2, 
-  Edit, Filter, Printer, FileText, RefreshCw, X, Calendar, ChevronDown,
+  Edit, Filter, FileText, RefreshCw, X, Calendar, ChevronDown,
   CreditCard, Paperclip, List, LayoutGrid, CalendarPlus
 
 } from 'lucide-react';
@@ -36,8 +36,6 @@ import { AddToRoutineDialog } from '@/components/routine/AddToRoutineDialog';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { remainingCents } from '@/lib/financial/manualMoney';
 import { FinancialEntryForm } from './FinancialEntryForm';
-import { FinancialPeriodPicker } from './FinancialPeriodPicker';
-import { SALES_CHANNELS } from '@/lib/salesChannels';
 
 interface FinancialEntriesListProps {
   entries: FinancialEntry[];
@@ -62,7 +60,7 @@ interface FinancialEntriesListProps {
   onSearchChange: (query: string) => void;
   periodStart?: Date;
   periodEnd?: Date;
-  onPeriodChange?: (start: Date | undefined, end: Date | undefined) => void;
+  channelFiltered: boolean;
   inspectEntryId?: string | null;
   onInspectEntryConsumed?: () => void;
 }
@@ -104,7 +102,7 @@ export function FinancialEntriesList({
   onQuickCreateConsumed,
   periodStart,
   periodEnd,
-  onPeriodChange,
+  channelFiltered,
   inspectEntryId,
   onInspectEntryConsumed,
 }: FinancialEntriesListProps) {
@@ -131,8 +129,6 @@ export function FinancialEntriesList({
   const [showSupportPanel, setShowSupportPanel] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
-  const [channelFilter, setChannelFilter] = useState<string>('all');
-  const [channelAccountFilter, setChannelAccountFilter] = useState<string>('all');
   const [formTab, setFormTab] = useState('pagamento');
   
   // Form state
@@ -152,7 +148,6 @@ export function FinancialEntriesList({
     notes: '',
   });
 
-  const title = type === 'pagar' ? 'Contas a pagar' : 'Contas a receber';
   const typeEntries = entries.filter(e => e.type === type);
 
   // Apply filters
@@ -181,11 +176,9 @@ export function FinancialEntriesList({
     if (selectedAccount !== 'all') {
       filtered = filtered.filter(e => e.account_id === selectedAccount);
     }
-    if (channelFilter !== 'all') filtered = filtered.filter(e => e.sales_channel === channelFilter);
-    if (channelAccountFilter !== 'all') filtered = filtered.filter(e => e.marketplace_account === channelAccountFilter);
 
     return filtered;
-  }, [typeEntries, statusFilter, searchQuery, categoryFilter, selectedAccount, channelFilter, channelAccountFilter]);
+  }, [typeEntries, statusFilter, searchQuery, categoryFilter, selectedAccount]);
 
   // Summary
   const summary = useMemo(() => {
@@ -198,7 +191,7 @@ export function FinancialEntriesList({
       ?payableStatementProjection(filteredEntries,cardInvoiceLinks,dates)
       :{entries:filteredEntries,carry:{cents:0,count:0,dueDates:[] as string[]}};
     const canShowCarried=type==='pagar'&&statusFilter==='all'&&!searchQuery&&
-      categoryFilter==='all'&&channelFilter==='all'&&channelAccountFilter==='all';
+      categoryFilter==='all'&&!channelFiltered;
     const total=projection.entries.reduce((sum,e)=>sum+remainingPrincipal(e),0)+
       (canShowCarried?projection.carry.cents/100:0);
     
@@ -212,7 +205,7 @@ export function FinancialEntriesList({
       selectedCount: selectedIds.length,
       selectedValue,
     };
-  }, [filteredEntries, selectedIds, cardInvoiceLinks, periodStart, periodEnd, dateBasis, type, selectedAccount, statusFilter, searchQuery, categoryFilter, channelFilter, channelAccountFilter]);
+  }, [filteredEntries, selectedIds, cardInvoiceLinks, periodStart, periodEnd, dateBasis, type, selectedAccount, statusFilter, searchQuery, categoryFilter, channelFiltered]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => 
@@ -322,7 +315,6 @@ export function FinancialEntriesList({
     onStatusFilterChange('all');
     setCategoryFilter('all');
     setSelectedAccount('all');
-    setChannelFilter('all'); setChannelAccountFilter('all');
     onSearchChange('');
   };
 
@@ -334,16 +326,12 @@ export function FinancialEntriesList({
   };
 
   const filteredCategories = categories.filter(c => c.type === type || c.type === 'ambos');
-  const channelAccounts = Array.from(new Set(typeEntries.map(e => e.marketplace_account).filter(Boolean))) as string[];
 
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-lg font-semibold">{title}</h2>
           <Select value={selectedAccount} onValueChange={setSelectedAccount}>
-            <SelectTrigger className="w-[200px]">
+            <SelectTrigger className="w-[235px]">
               <SelectValue placeholder="Todas as contas financeiras" />
             </SelectTrigger>
             <SelectContent>
@@ -353,24 +341,15 @@ export function FinancialEntriesList({
               ))}
             </SelectContent>
           </Select>
-        </div>
-        <Button onClick={handleNew} className="bg-emerald-600 hover:bg-emerald-700">
-          <Plus className="h-4 w-4 mr-1" />
-          Incluir conta
-        </Button>
-      </div>
-
-      {!isMobile && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e1e6ee] bg-[#f8fbff] px-3 py-2">
-        <span className="text-xs text-muted-foreground">Área de lançamentos · ampliar ou mostrar painéis conforme necessário</span>
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant={showFilters ? 'secondary' : 'outline'} aria-pressed={showFilters} onClick={() => setShowFilters(v=>!v)}>
-            <Filter className="mr-1 h-3.5 w-3.5"/> {showFilters ? 'Recolher filtros' : 'Mostrar filtros'}
+            <Filter className="mr-1 h-3.5 w-3.5"/> {showFilters ? 'Recolher filtros' : 'Filtrar lista'}
           </Button>
           <Button type="button" size="sm" variant={showSupportPanel ? 'secondary' : 'outline'} aria-pressed={showSupportPanel} onClick={() => setShowSupportPanel(v=>!v)}>
             <FileText className="mr-1 h-3.5 w-3.5"/> {showSupportPanel ? 'Recolher apoio' : 'Ações e totais'}
           </Button>
         </div>
-      </div>}
+      </div>
       <div className={cn("grid min-w-0 gap-3", isMobile ? "grid-cols-1" : showFilters && showSupportPanel ? "finux11-three" : showFilters ? "finux11-left" : showSupportPanel ? "finux11-right" : "grid-cols-[minmax(0,1fr)]")}>
         {/* Left Sidebar - Filters */}
         {showFilters && (
@@ -416,11 +395,7 @@ export function FinancialEntriesList({
                 </Select>
               </div>
 
-              {/* FIN-UX06 U1: filtro de tipo de pagamento ainda não ligado aos dados; não apresentar controle inerte. */}
-              <div className="space-y-1"><Label className="text-xs">Canal de venda</Label><Select value={channelFilter} onValueChange={setChannelFilter}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todos os canais</SelectItem>{SALES_CHANNELS.map(c => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent></Select></div>
-              <div className="space-y-1"><Label className="text-xs">Conta do canal</Label><Select value={channelAccountFilter} onValueChange={setChannelAccountFilter}><SelectTrigger className="h-9"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">Todas as lojas</SelectItem>{channelAccounts.map(a => <SelectItem key={a} value={a}>{a}</SelectItem>)}</SelectContent></Select></div>
 
-              {/* FIN-UX06 U1: controles de forma, valor e documento sem ligação ao filtro removidos até implementação real. */}
 
               <Button variant="outline" size="sm" className="w-full" onClick={clearFilters}>
                 Limpar filtros
@@ -442,22 +417,9 @@ export function FinancialEntriesList({
                 className="pl-9"
               />
             </div>
-            <FinancialPeriodPicker
-              startDate={periodStart}
-              endDate={periodEnd}
-              onChange={(start, end) => onPeriodChange?.(start, end)}
-            />
-            <Button variant="outline" size="icon" disabled aria-label="Impressão ainda não disponível" title="Impressão ainda não disponível">
-              <Printer className="h-4 w-4" />
-            </Button>
             <Button variant="outline" size="icon" onClick={onExport} aria-label="Exportar lançamentos em CSV" title="Exportar CSV">
               <Download className="h-4 w-4" />
             </Button>
-            {!showFilters && (
-              <Button variant="outline" size="icon" onClick={() => setShowFilters(true)}>
-                <Filter className="h-4 w-4" />
-              </Button>
-            )}
           </div>
 
           {/* Active filters indicator */}
@@ -642,14 +604,6 @@ export function FinancialEntriesList({
               >
                 <CheckCircle className="h-4 w-4" />
                 Baixar selecionados
-              </Button>
-              <Button variant="outline" className="w-full justify-start gap-2" disabled title="Impressão agrupada ainda não disponível">
-                <Printer className="h-4 w-4" />
-                Imprimir agrupado por {type === 'pagar' ? 'fornecedor' : 'cliente'} · indisponível
-              </Button>
-              <Button variant="outline" className="w-full justify-start gap-2" disabled title="Emissão de recibos ainda não disponível">
-                <FileText className="h-4 w-4" />
-                Gerar recibos · indisponível
               </Button>
             </Card>
 

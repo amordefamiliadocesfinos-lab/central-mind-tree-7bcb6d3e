@@ -1,4 +1,6 @@
-import {ShopeeReceivablesPanorama} from './ShopeeReceivablesPanorama';
+import {ChannelReceivablesSection} from './MultichannelReceivables';
+import {ChannelBreakdown} from './ChannelBreakdown';
+import {businessDestination,businessView,type ChannelSelection} from '@/lib/financial/businessWorkspace';
 import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
 import { CreditCardsManagement } from './CreditCardsManagement';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
@@ -11,8 +13,8 @@ import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import {StatementImporter} from './StatementImporter';
 import {UncategorizedReviewDialog} from './UncategorizedReviewDialog';
 import {FinancialIntegrityDialog} from './FinancialIntegrityDialog';
-import { Link } from 'react-router-dom';
-import { COST_MANAGEMENT_PATH } from '@/lib/financial/costManagementNavigation';
+import { Link, useSearchParams } from 'react-router-dom';
+import { COST_MANAGEMENT_PATH, costSimulationPath } from '@/lib/financial/costManagementNavigation';
 import { FINANCE_CENTRAL_PATH } from '@/lib/financial/financialNavigation';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
 import { useMemo, useState, useRef } from 'react';
@@ -41,13 +43,11 @@ import { cn, formatCurrency } from '@/lib/utils';
 import {
   FinancialEntry, EntryStatus, getEntryStatus, FinancialCategory, FinancialAccount,
 } from '@/hooks/useFinancial';
-import { ShopeeReceiptAssistDialog } from './ShopeeReceiptAssistDialog';
 import { GlobalFinancialSearchDialog } from './GlobalFinancialSearchDialog';
 import {EntryTemplatePicker} from './EntryTemplatePicker';
 import { PaymentDialog } from './PaymentDialog';
 import { AdvancedPaymentDialog } from './AdvancedPaymentDialog';
 import { ContactPicker } from './FinancialEntryForm';
-import { MarketplaceSettlementDialog } from './MarketplaceSettlementDialog';
 import {
   FinancialDashboard, AccountsManager, CategoriesManager, ContactsManager, InvoicesManager,
 } from './index';
@@ -67,11 +67,12 @@ interface Props {
   onDeleteEntry: (id: string) => Promise<void>;
   onRegisterPayment: (id: string, value: number, accountId?: string, notes?: string, paymentDate?: string) => Promise<void>;
   onRefreshEntries?: () => void;
+  onResetFilters: () => void;
   onSaveAccount: (data: any) => Promise<any>;
   onSaveCategory: (data: any) => Promise<any>;
 }
 
-type Section = 'resumo' | 'receber' | 'pagar' | 'mais';
+type Section = 'resumo' | 'receber' | 'pagar' | 'canais' | 'mais';
 type SubSection = 'notas' | 'contas' | 'contatos' | 'categorias';
 
 const STATUS_COLORS: Record<EntryStatus, string> = {
@@ -91,19 +92,31 @@ const STATUS_LABELS: Record<EntryStatus, string> = {
 export function MobileFinancialView({
   entries, cardInvoiceLinks=[], categories, accounts, filters, loading, readError,
   onPeriodChange, onCreateEntry, onUpdateEntry, onDeleteEntry, onRegisterPayment,
-  onSaveAccount, onSaveCategory, onRefreshEntries,
+  onSaveAccount, onSaveCategory, onRefreshEntries, onResetFilters,
 }: Props) {
-  const [receiptAssistOpen,setReceiptAssistOpen]=useState(false);
-  const [receiptInitial,setReceiptInitial]=useState<{shop:string;date:string;amount:string}|null>(null);
   const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
-  const [importerOpen,setImporterOpen]=useState(false);
+  const [importMode,setImportMode]=useState<'statement'|'collection'|null>(null);
+  const [importRevision,setImportRevision]=useState(0);
+  const [showAnalysis,setShowAnalysis]=useState(false);
   const [categoryReviewOpen,setCategoryReviewOpen]=useState(false);
   const [integrityOpen,setIntegrityOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
-  const [section, setSection] = useState<Section>('resumo');
-  const [subSection, setSubSection] = useState<SubSection | null>(null);
+  const [params,setParams]=useSearchParams();
+  const {tab,channel}=businessView(params);
+  const section:Section=tab==='dashboard'?'resumo':tab==='receber'||tab==='pagar'||tab==='canais'?tab:'mais';
+  const setSection=(next:Section,selected?:ChannelSelection)=>{
+    const target=businessDestination(params,next==='resumo'?'dashboard':next,selected);
+    setParams(target);
+    window.scrollTo(0,0);
+  };
+  const openChannel=(selected:ChannelSelection)=>setSection('canais',selected);
+  const subSection=tab==='contas'||tab==='notas'||tab==='contatos'||tab==='categorias'?tab:null;
+  const setSubSection=(next:SubSection|null)=>{
+    if(next) setParams(businessDestination(params,next));
+    else setSection('mais');
+    window.scrollTo(0,0);
+  };
   const [quickTransfer, setQuickTransfer] = useState(false);
-  const [settlementOpen, setSettlementOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<EntryStatus | 'all'>('all');
   const [channelFilter, setChannelFilter] = useState('all');
@@ -241,6 +254,7 @@ export function MobileFinancialView({
       startDate:filters.startDate?format(filters.startDate,'yyyy-MM-dd'):undefined,
       endDate:filters.endDate?format(filters.endDate,'yyyy-MM-dd'):undefined,
       dateBasis:filters.dateBasis,
+      channelFiltered:Boolean(filters.salesChannel||filters.marketplaceAccount),
     });
     for(const e of entries.filter(e=>e.type==='receber')){
       entradas+=e.value;recebido+=e.value_paid;receberAberto+=remainingPrincipal(e);
@@ -255,7 +269,7 @@ export function MobileFinancialView({
       resultado: entradas - saidas,
       saldo: recebido - pago,
     };
-  }, [entries,cardInvoiceLinks,filters.startDate,filters.endDate,filters.dateBasis]);
+  }, [entries,cardInvoiceLinks,filters.startDate,filters.endDate,filters.dateBasis,filters.salesChannel,filters.marketplaceAccount]);
 
   const periodLabel = filters.startDate && filters.endDate
     ? `${format(filters.startDate, 'dd/MM', { locale: ptBR })} – ${format(filters.endDate, 'dd/MM', { locale: ptBR })}`
@@ -302,13 +316,14 @@ export function MobileFinancialView({
   }
 
   return (
-    <div className="min-h-screen bg-background pb-24">
+    <div className="min-h-screen bg-[#f5f7fb] pb-24 dark:bg-background">
       {/* Sticky header: title + period */}
       <div className="sticky top-0 z-10 bg-background/95 backdrop-blur border-b">
         <div className="flex items-center justify-between px-3 py-2.5 gap-2">
           <div className="min-w-0">
-            <h1 className="text-base font-bold leading-tight">Financeiro</h1>
-            <Popover>
+            <Link to={FINANCE_CENTRAL_PATH} className="flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft size={14}/> Central Financeira</Link>
+            <h1 className="text-lg font-semibold tracking-tight">Financeiro <span className="text-xs font-normal text-muted-foreground">· Amor de Família</span></h1>
+            {(section==='resumo'||section==='receber'||section==='pagar')&&<Popover>
               <PopoverTrigger asChild>
                 <button className="text-xs text-muted-foreground inline-flex items-center gap-1 active:opacity-60">
                   <CalendarIcon className="h-3 w-3" /> {periodLabel}
@@ -329,60 +344,51 @@ export function MobileFinancialView({
                   </Button>
                 </div>
               </PopoverContent>
-            </Popover>
+            </Popover>}
           </div>
+          <Button size="icon" variant="outline" onClick={()=>setGlobalSearchOpen(true)} aria-label="Pesquisar em todos os períodos"><Search className="h-4 w-4"/></Button>
         </div>
       </div>
-
-      <div className="px-3 pt-3 space-y-2">
-        <p className="text-xs font-medium text-muted-foreground">Amor de Família · Financeiro empresarial</p>
-        <Button asChild variant="outline" className="w-full min-h-11 justify-start"><Link to={FINANCE_CENTRAL_PATH}>Trocar operação · Central Financeira</Link></Button>
-        <Button asChild variant="outline" className="w-full min-h-11 justify-start"><Link to={COST_MANAGEMENT_PATH}>Gestão de Custos B1–B9</Link></Button>
-        <Button variant="outline" className="w-full min-h-11 justify-start gap-2" onClick={()=>setGlobalSearchOpen(true)}><Search className="h-4 w-4"/>Pesquisar todos os períodos</Button>
-      </div>
-      {receiptAssistOpen && <ShopeeReceiptAssistDialog open={receiptAssistOpen} onOpenChange={setReceiptAssistOpen} initial={receiptInitial} onChanged={onRefreshEntries}/>}
+      {section!=='canais'&&(filters.salesChannel||filters.marketplaceAccount||(filters.dateBasis&&filters.dateBasis!=='due_date'))&&
+        <Button variant="outline" size="sm" className="mx-3 mt-2 h-auto max-w-[92%] whitespace-normal" onClick={onResetFilters}>
+          Filtros ativos · {[filters.salesChannel&&salesChannelLabel(filters.salesChannel),filters.marketplaceAccount,filters.dateBasis==='payment_date'?'Quitação':filters.dateBasis==='competence_date'?'Competência':''].filter(Boolean).join(' · ')} × Limpar
+        </Button>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
-      {(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
+      {section!=='canais'&&(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
 
       {/* Section content */}
       {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
-      {importerOpen&&<StatementImporter open={importerOpen} onOpenChange={setImporterOpen} accounts={accounts} categories={categories} onImported={onRefreshEntries}/>}
+      {importMode&&<StatementImporter open initialMode={importMode} onOpenChange={open=>{if(!open)setImportMode(null);}}
+        accounts={accounts} categories={categories} onImported={()=>{onRefreshEntries?.();setImportRevision(r=>r+1);}}/>}
       {categoryReviewOpen&&<UncategorizedReviewDialog open={categoryReviewOpen} onOpenChange={setCategoryReviewOpen} categories={categories} onChanged={onRefreshEntries}/>}
       {integrityOpen&&<FinancialIntegrityDialog open={integrityOpen} onOpenChange={setIntegrityOpen} onChanged={onRefreshEntries}/>}
 
+      {section==='canais'&&<main className="min-w-0 px-3 pt-3">
+        <ChannelReceivablesSection selection={channel} onSelect={openChannel} onRefresh={onRefreshEntries}
+          onOpenAccounts={()=>setSubSection('contas')} onImport={setImportMode}
+          simulationPath={costSimulationPath('shopee')} importRevision={importRevision}/>
+      </main>}
       {section === 'resumo' && (
         <>
+          {!loading&&!readError&&<ResumoView totals={totals} cash={cash}/>}
           <section aria-label="Operações rápidas" className="space-y-2 px-3 pt-3">
-            <h2 className="text-sm font-semibold">Operações do dia a dia</h2>
+            <h2 className="text-sm font-semibold">Novo lançamento</h2>
             <div className="grid grid-cols-3 gap-2">
             <Button variant="outline" aria-label="Nova conta a receber" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('receber')}><TrendingUp className="h-4 w-4 text-emerald-600" /> Receber</Button>
             <Button variant="outline" aria-label="Nova conta a pagar" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => openCreate('pagar')}><TrendingDown className="h-4 w-4 text-red-500" /> Pagar</Button>
             <Button variant="outline" className="h-auto min-h-14 flex-col gap-1 text-xs" onClick={() => { setQuickTransfer(true); setSubSection('contas'); }}><ArrowRightLeft className="h-4 w-4 text-blue-600" /> Transferir</Button>
 
             </div>
-            <details className="rounded-lg border">
-              <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Marketplace e repasses</summary>
-              <div className="grid gap-2 border-t p-3">
-                <Button variant="outline" className="min-h-11 justify-start gap-2 text-xs" onClick={() => setSettlementOpen(true)}><ShoppingBag className="h-4 w-4 text-orange-600"/> Preparar repasse</Button>
-                <Button variant="outline" className="min-h-11 justify-start gap-2 text-xs" onClick={()=>{setReceiptInitial(null);setReceiptAssistOpen(true);}}><ShoppingBag className="h-4 w-4 text-orange-600"/> Recebimento Shopee</Button>
-              </div>
-            </details>
           </section>
-          <div className="px-3 pt-3 space-y-2">
-            <h2 className="text-sm font-semibold">Acessos frequentes</h2>
-            <div className="grid grid-cols-1 gap-2" aria-label="Gestão de cartões e contas bancárias"><CreditCardsManagement/><BankAccountsManagement/></div>
-            <details className="rounded-lg border">
-              <summary className="cursor-pointer p-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Fechamento financeiro</summary>
-              <div className="border-t p-3"><Button variant="outline" className="w-full" onClick={()=>setPeriodCloseOpen(true)}>Abrir fechamento financeiro</Button></div>
-            </details>
-          </div>
-          {!loading&&!readError&&<><ResumoView totals={totals} cash={cash} onOpenDashboard={() => {/* dashboard tab */}} /><ShopeeReceivablesPanorama/></>}
-          <details className="mx-3 mt-3 rounded-lg border bg-card">
-            <summary className="cursor-pointer p-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Ver posição financeira e análises completas</summary>
-            <div className="space-y-3 border-t p-3">
+          {!loading&&!readError&&<div className="p-3">
+            <ChannelBreakdown entries={entries} onOpen={openChannel} onUnassigned={()=>setSection('receber')}/>
+          </div>}
+          <details className="mx-3 mb-4 rounded-lg border bg-card" open={showAnalysis} onToggle={e=>setShowAnalysis(e.currentTarget.open)}>
+            <summary className="cursor-pointer p-3 text-sm font-semibold">Posição financeira e análises</summary>
+            {showAnalysis&&<div className="space-y-3 border-t p-3">
               <StrategicPositionPanel refreshToken={entries}/>
               <StrategicAnalysisPanel cash={cash}/>
-            </div>
+            </div>}
           </details>
         </>
       )}
@@ -392,11 +398,16 @@ export function MobileFinancialView({
           <section aria-label="Contas, cartões e cadastros" className="space-y-2">
             <h2 className="px-3 pt-3 text-sm font-semibold">Contas, cartões e cadastros</h2>
             <div className="px-3 grid grid-cols-1 gap-2"><CreditCardsManagement/><BankAccountsManagement/></div>
+            <div className="grid gap-2 px-3">
+              <Button variant="outline" className="min-h-11 justify-start" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
+              <Button asChild variant="outline" className="min-h-11 justify-start"><Link to={COST_MANAGEMENT_PATH}>Gestão de custos B1–B9</Link></Button>
+              <Button asChild variant="outline" className="min-h-11 justify-start"><Link to={costSimulationPath('manual')}>Precificação manual</Link></Button>
+            </div>
             <MaisView onOpen={setSubSection} />
           </section>
           <section aria-label="Importações e conferência financeira" className="px-3 space-y-2">
             <h3 className="text-sm font-semibold">Importar e conferir</h3>
-            <Button variant="outline" className="w-full justify-start" onClick={()=>setImporterOpen(true)}>Importar extrato / fatura</Button>
+            <Button variant="outline" className="w-full justify-start" onClick={()=>setImportMode('statement')}>Importar extrato / fatura</Button>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setCategoryReviewOpen(true)}>Revisar lançamentos sem categoria</Button>
             <Button variant="outline" className="w-full justify-start" onClick={()=>setIntegrityOpen(true)}>Revisar integridade e integrações</Button>
           </section>
@@ -422,7 +433,7 @@ export function MobileFinancialView({
           )}
 
           {section === 'resumo' && (
-            <div className="px-3 pb-3">
+            <div className="px-3">
               <h3 className="text-sm font-semibold text-muted-foreground mb-2 px-1">
                 Próximos vencimentos
               </h3>
@@ -503,26 +514,6 @@ export function MobileFinancialView({
         </>
       )}
 
-      {/* FIN-UX03: no Resumo, exigir escolha explícita do tipo antes do formulário. */}
-      {section === 'resumo' && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button"
-              className="fixed bottom-20 right-4 z-30 h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 flex items-center justify-center active:scale-95 transition-transform"
-              aria-label="Escolher tipo do novo lançamento">
-              <Plus className="h-6 w-6" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="end" sideOffset={8} className="w-56">
-            <DropdownMenuItem className="min-h-11 gap-2" onSelect={() => openCreate('receber')}>
-              <TrendingUp className="h-4 w-4 text-emerald-600"/> Nova conta a receber
-            </DropdownMenuItem>
-            <DropdownMenuItem className="min-h-11 gap-2" onSelect={() => openCreate('pagar')}>
-              <TrendingDown className="h-4 w-4 text-red-500"/> Nova conta a pagar
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
       {(section === 'receber' || section === 'pagar') && (
         <button type="button"
           onClick={() => openCreate(section)}
@@ -534,15 +525,15 @@ export function MobileFinancialView({
 
       {/* Bottom navigation */}
       <nav className="fixed bottom-0 inset-x-0 z-20 bg-background/95 backdrop-blur border-t pb-[env(safe-area-inset-bottom)]">
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-5 h-16">
           <NavBtn icon={<Wallet className="h-5 w-5" />} label="Resumo" active={section==='resumo'} onClick={() => setSection('resumo')} />
           <NavBtn icon={<TrendingUp className="h-5 w-5" />} label="Receber" active={section==='receber'} onClick={() => { setSection('receber'); setStatusFilter('all'); }} />
           <NavBtn icon={<TrendingDown className="h-5 w-5" />} label="Pagar" active={section==='pagar'} onClick={() => { setSection('pagar'); setStatusFilter('all'); }} />
+          <NavBtn icon={<ShoppingBag className="h-5 w-5" />} label="Canais" active={section==='canais'} onClick={() => openChannel(channel)} />
           <NavBtn icon={<MoreVertical className="h-5 w-5" />} label="Mais" active={section==='mais'} onClick={() => setSection('mais')} />
         </div>
       </nav>
 
-      {settlementOpen && <MarketplaceSettlementDialog open={settlementOpen} onOpenChange={setSettlementOpen} onChanged={onRefreshEntries} onOpenAccounts={()=>{setSettlementOpen(false);setSection('mais');setSubSection('contas');}} onInspectReceipt={initial=>{setReceiptInitial(initial);setSettlementOpen(false);setReceiptAssistOpen(true);}} />}
 
       {/* Quick entry form (sheet) */}
       <Sheet open={formOpen} onOpenChange={(o) => { if(submitting.current)return;setFormOpen(o); if (!o) resetForm(); }}>
@@ -695,6 +686,7 @@ function NavBtn({ icon, label, active, onClick }: { icon: React.ReactNode; label
   return (
     <button
       onClick={onClick}
+      aria-current={active?'page':undefined}
       className={cn(
         'flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors active:scale-95',
         active ? 'text-primary' : 'text-muted-foreground',
@@ -721,7 +713,7 @@ function MiniStat({ label, value, tone }: { label: string; value: number; tone: 
   );
 }
 
-function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof useRealizedCash>; onOpenDashboard: () => void }) {
+function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof useRealizedCash> }) {
   return (
     <div className="p-3 space-y-3">
       {/* Saldo hero */}
@@ -729,7 +721,7 @@ function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof use
         'p-4 border-l-4',
         totals.resultado >= 0 ? 'border-l-emerald-500' : 'border-l-rose-500',
       )}>
-        <div className="text-xs text-muted-foreground uppercase tracking-wide">Diferença nominal das obrigações do período</div>
+        <div className="text-xs text-muted-foreground uppercase tracking-wide">Diferença nominal do período</div>
         <div className={cn(
           'text-3xl font-bold tabular-nums mt-1',
           totals.resultado >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',

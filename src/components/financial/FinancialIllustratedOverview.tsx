@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { ChannelReceivablesSection } from './MultichannelReceivables';
+import { ChannelBreakdown } from './ChannelBreakdown';
+import type {ChannelSelection} from '@/lib/financial/businessWorkspace';
 import { format, parseISO, isValid, differenceInCalendarDays, startOfDay } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis, Pie, PieChart, Cell } from 'recharts';
-import { ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CircleCheck, ClipboardList, Landmark, ShieldCheck, TrendingUp, Wallet, Zap, Upload, Filter, AlertCircle, CreditCard, ListChecks, ChevronDown, ChevronUp } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Wallet, TrendingUp, CreditCard, ChevronDown, ChevronUp, ListChecks } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { formatCurrency } from '@/lib/utils';
 import type { FinancialAccount, FinancialEntry, FinancialFilters } from '@/hooks/useFinancial';
@@ -25,24 +26,21 @@ interface Props {
   filters: FinancialFilters;
   loading: boolean;
   readError?: string | null;
-  onReceive: () => void;
-  onPay: () => void;
-  onTransfer: () => void;
-  onImport: () => void;
-  onAccounts: () => void;
-  onIntegrity: () => void;
+  onChannel: (channel:ChannelSelection)=>void;
+  onFullAnalysis: ()=>void;
+  fullAnalysis: boolean;
+  onCollapseNominal: ()=>void;
   onEntries: (type: 'receber' | 'pagar') => void;
   onInspectEntry: (entry: FinancialEntry) => void;
   onBankManagement: () => void;
   onNominalAnalysis: () => void;
   onCardManagement: () => void;
-  onReviewUncategorized: () => void;
   showNominalCharts: boolean;
 }
 
 const money = (value: number) => formatCurrency(value);
 const compact = (value: number) => new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
-const colors = ['#25c777', '#ffb463'];
+const colors = ['#087f76', '#e7873e'];
 
 type Commitment = {
   id: string;
@@ -102,19 +100,22 @@ function CommitmentDetails({ item, onInspectEntry }: { item: Commitment; onInspe
 }
 
 export function FinancialIllustratedOverview({
-  entries, cardInvoiceLinks=[], accounts, summary, filters, loading, readError, onReceive, onPay, onTransfer, onImport, onAccounts, onIntegrity, onEntries, onInspectEntry, onBankManagement, onNominalAnalysis, onCardManagement, onReviewUncategorized, showNominalCharts,
+  entries, cardInvoiceLinks=[], accounts, summary, filters, loading, readError, onChannel, onFullAnalysis, fullAnalysis, onCollapseNominal, onEntries, onInspectEntry, onBankManagement, onNominalAnalysis, onCardManagement, showNominalCharts,
 }: Props) {
   const canShow = !loading && !readError;
-  const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | null>(null);
+  const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | 'later' | null>(null);
   const [selectedType, setSelectedType] = useState<'all' | 'receber' | 'pagar'>('all');
   const [visibleCount, setVisibleCount] = useState(12);
   const [expandedPriority, setExpandedPriority] = useState<string | null>(null);
-  const [expandedQueue, setExpandedQueue] = useState<string | null>(null);
   // Registered account balances are distinct from realized cash and exclude credit cards.
   // Their sum is NOT a verified cash availability or historical bank balance.
   const accountBalances = accounts.filter(a => a.is_active && a.type !== 'cartao');
   const registeredBalance = accountBalances.reduce((total, a) => total + Number(a.current_balance || 0), 0);
 
+  const carries = useMemo(()=>filters.salesChannel||filters.marketplaceAccount?[]:cardInvoiceLinks.filter(link=>activeCarryCents([link],
+    filters.startDate?format(filters.startDate,'yyyy-MM-dd'):undefined,
+    filters.endDate?format(filters.endDate,'yyyy-MM-dd'):undefined,
+    filters.dateBasis,filters.accountId).cents>0),[cardInvoiceLinks,filters]);
   const grouped = useMemo(() => {
     const months = new Map<string, { key: string; label: string; receber: number; pagar: number }>();
     for (const entry of entries) {
@@ -126,16 +127,16 @@ export function FinancialIllustratedOverview({
       item[entry.type] += Number(entry.value || 0);
       months.set(key, item);
     }
-    if(!filters.dateBasis||filters.dateBasis==='due_date')for(const link of cardInvoiceLinks){
+    for(const link of carries){
       const due=parseISO(link.nextDueDate);
-      if(!isValid(due)||filters.startDate&&due<filters.startDate||filters.endDate&&due>filters.endDate)continue;
+      if(!isValid(due))continue;
       const key=link.nextDueDate.slice(0,7);
       const row=months.get(key)??{key,label:format(due,'MMM/yy',{locale:ptBR}),receber:0,pagar:0};
       row.pagar+=Math.max(0,link.carriedCents-link.creditCents)/100;
       months.set(key,row);
     }
-    return [...months.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-8);
-  }, [entries,cardInvoiceLinks,filters.startDate,filters.endDate,filters.dateBasis]);
+    return [...months.values()].sort((a, b) => a.key.localeCompare(b.key));
+  }, [entries,carries]);
 
   // Com um unico mes, uma serie temporal mensal conteria apenas dois pontos isolados.
   // Exibir faixas semanais reais do mes; 0 significa ausência de vencimentos no recorte.
@@ -159,14 +160,14 @@ export function FinancialIllustratedOverview({
       const bucket = buckets[bucketIndex];
       if (bucket) bucket[entry.type] += Number(entry.value || 0);
     }
-    if(!filters.dateBasis||filters.dateBasis==='due_date')for(const link of cardInvoiceLinks){
+    for(const link of carries){
       if(link.nextDueDate.slice(0,7)!==monthKey)continue;
       const day=Number(link.nextDueDate.slice(8,10));
       const bucket=buckets[Math.min(Math.floor((day-1)/7),buckets.length-1)];
       if(bucket)bucket.pagar+=Math.max(0,link.carriedCents-link.creditCents)/100;
     }
     return buckets;
-  }, [entries, grouped, singleMonth,cardInvoiceLinks,filters.dateBasis]);
+  }, [entries, grouped, singleMonth,carries]);
   const chartData = singleMonth ? weeklyGroups : grouped;
 
   // Lista de trabalho baseada SOMENTE nos lançamentos retornados pelo filtro global.
@@ -200,24 +201,19 @@ export function FinancialIllustratedOverview({
       next: groupCommitments(groups.next, accounts),
       later: groupCommitments(groups.later, accounts),
     };
-    return { ...commitments, unreliable, queue: [...commitments.overdue, ...commitments.today, ...commitments.next, ...commitments.later].slice(0, 6) };
+    return { ...commitments, unreliable };
   }, [entries, accounts]);
   const activeBucket = selectedBucket ? workQueue[selectedBucket] : [];
   const typedBucket = selectedType === 'all' ? activeBucket : activeBucket.filter(entry => entry.type === selectedType);
   const visibleBucket = typedBucket.slice(0, visibleCount);
-  const bucketLabel = selectedBucket === 'overdue' ? 'Vencidos' : selectedBucket === 'today' ? 'Vencem hoje' : 'Próximos 7 dias';
-  const toggleBucket = (bucket: 'overdue' | 'today' | 'next') => {
+  const bucketLabel = selectedBucket === 'overdue' ? 'Vencidos' : selectedBucket === 'today' ? 'Vencem hoje' : selectedBucket === 'next' ? 'Próximos 7 dias' : 'Mais adiante';
+  const toggleBucket = (bucket: 'overdue' | 'today' | 'next' | 'later') => {
     setSelectedBucket(current => current === bucket ? null : bucket);
     setSelectedType('all');
     setVisibleCount(12);
     setExpandedPriority(null);
   };
-  const statusFor = (entry: Commitment) => {
-    const days = differenceInCalendarDays(parseISO(entry.due_date), startOfDay(new Date()));
-    return days < 0 ? 'Vencido' : days === 0 ? 'Hoje' : days <= 7 ? 'Próx. 7 dias' : 'Posterior';
-  };
-
-  const carriedVisible=activeCarryCents(cardInvoiceLinks,
+  const carriedVisible=activeCarryCents(carries,
     filters.startDate?format(filters.startDate,'yyyy-MM-dd'):undefined,
     filters.endDate?format(filters.endDate,'yyyy-MM-dd'):undefined,
     filters.dateBasis,filters.accountId);
@@ -226,74 +222,128 @@ export function FinancialIllustratedOverview({
     { name: 'A receber (nominal)', value: summary.previstoEntradas },
     { name: 'A pagar (nominal)', value: summary.previstoSaidas },
   ];
-  const dateLabel = filters.startDate && filters.endDate
-    ? `${format(filters.startDate, 'dd/MM/yyyy')} a ${format(filters.endDate, 'dd/MM/yyyy')}`
-    : 'Período consultado';
-
+  const metric = 'group min-w-0 p-4 text-left transition hover:bg-muted/60 focus-visible:outline-blue-600 lg:p-5';
+  const number = 'mt-2 block break-words text-xl font-semibold tracking-tight tabular-nums xl:text-2xl';
+  const label = 'flex items-center gap-2 text-sm font-medium text-muted-foreground';
+  const description = 'mt-1 block text-xs leading-5 text-muted-foreground';
   return (
-    <div className="finux05 space-y-4">
-      <section className="finux05-kpis" aria-label="Indicadores financeiros ilustrados">
-        <button type="button" className="finux05-kpi finux05-kpi-blue finux14-kpi-clickable" onClick={onBankManagement} aria-label="Saldo registrado de caixas e bancos. Abrir gestão bancária">
-          <span className="finux05-kpi-icon"><Wallet size={21} /></span>
-          <span className="finux05-kpi-label">Saldo registrado · caixas e bancos</span>
-          <strong>{money(registeredBalance)}</strong>
-          <small>{accountBalances.length} conta(s) ativa(s) · não é disponibilidade conciliada</small>
-          <span className="finux14-kpi-cta">Abrir gestão bancária <ArrowRight size={13}/></span>
+    <div className="space-y-4">
+      <section className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border bg-border xl:grid-cols-4" aria-label="Indicadores financeiros">
+        <button type="button" className={metric+' finux14-kpi-clickable bg-card'} onClick={onBankManagement} title="Saldo informado das contas ativas, independente do período. Confira a conciliação em Caixas e bancos.">
+          <span className={label}><Wallet className="text-blue-600" size={17}/>Caixas e bancos</span>
+          <strong className={number}>{accountBalances.length ? money(registeredBalance) : '—'}</strong>
+          <span className={description}>Saldo registrado · contas ativas</span>
         </button>
-        <button type="button" className="finux05-kpi finux05-kpi-green finux14-kpi-clickable" onClick={() => onEntries('receber')} aria-label="Consultar lançamentos a receber">
-          <span className="finux05-kpi-icon"><ArrowUpRight size={21} /></span>
-          <span className="finux05-kpi-label">A receber · principal restante</span>
-          <strong>{canShow ? money(summary.abertoEntradas) : '—'}</strong>
-          <span className="finux14-kpi-cta">Consultar recebíveis <ArrowRight size={13}/></span>
+        <button type="button" className={metric+' finux14-kpi-clickable bg-card'} onClick={() => onEntries('receber')}>
+          <span className={label}><ArrowUpRight className="text-teal-600" size={18}/>A receber</span>
+          <strong className={number}>{canShow ? money(summary.abertoEntradas) : '—'}</strong>
+          <span className={description}>Em aberto no período</span>
         </button>
-        <button type="button" className="finux05-kpi finux05-kpi-orange finux14-kpi-clickable" onClick={() => onEntries('pagar')} aria-label="Consultar lançamentos a pagar">
-          <span className="finux05-kpi-icon"><ArrowDownRight size={21} /></span>
-          <span className="finux05-kpi-label">A pagar · principal restante</span>
-          <strong>{canShow ? money(summary.abertoSaidas) : '—'}</strong>
-          <span className="finux14-kpi-cta">Consultar pagamentos <ArrowRight size={13}/></span>
+        <button type="button" className={metric+' finux14-kpi-clickable bg-card'} onClick={() => onEntries('pagar')}>
+          <span className={label}><ArrowDownRight className="text-orange-600" size={18}/>A pagar</span>
+          <strong className={number}>{canShow ? money(summary.abertoSaidas) : '—'}</strong>
+          <span className={description}>Em aberto no período</span>
         </button>
-        <button type="button" className="finux05-kpi finux05-kpi-purple finux14-kpi-clickable" onClick={onNominalAnalysis} aria-label="Ver gráficos e composição nominal do período">
-          <span className="finux05-kpi-icon"><TrendingUp size={21} /></span>
-          <span className="finux05-kpi-label">Diferença nominal do período</span>
-          <strong>{canShow ? money(summary.previstoEntradas - summary.previstoSaidas) : '—'}</strong>
-          <small>Previsto a receber menos previsto a pagar · não é lucro</small>
-          <span className="finux14-kpi-cta">Ver análise nominal <ArrowRight size={13}/></span>
+        <button type="button" className={metric+' finux14-kpi-clickable bg-card'} onClick={onNominalAnalysis} aria-expanded={showNominalCharts}>
+          <span className={label}><TrendingUp className="text-indigo-600" size={17}/>Diferença nominal</span>
+          <strong className={number}>{canShow ? money(summary.previstoEntradas - summary.previstoSaidas) : '—'}</strong>
+          <span className={description}>Entradas menos saídas previstas</span>
         </button>
       </section>
-      {!canShow && (
-        <div role={readError ? 'alert' : 'status'} className="finux05-notice">
-          <AlertCircle size={17} /> {readError ? 'Indicadores de lançamentos indisponíveis. Confira a leitura antes de interpretar resultados.' : 'Carregando lançamentos financeiros…'}
-        </div>
-      )}
-
-      <ChannelReceivablesSection />
-      {carriedVisible.cents>0&&<div className="finux05-notice" role="status">
+      {loading && <p role="status" className="text-sm text-muted-foreground">Consultando lançamentos…</p>}
+      {canShow && carriedVisible.cents>0&&<div className="finux05-notice" role="status">
         <CreditCard size={16}/> Saldo de fatura de cartão transportado: {money(carriedVisible.cents/100)}. O valor integra os indicadores do próximo vencimento; consulte a Gestão dos Cartões para detalhes.
         <Button type="button" variant="outline" size="sm" onClick={onCardManagement}>Ver fatura</Button>
       </div>}
-      <section className="finux09-priority finux05-surface" aria-label="Prioridades operacionais no período consultado">
-        <div className="finux05-card-heading">
-          <span className="finux05-card-symbol"><ListChecks size={19}/></span>
-          <div><h3>O que precisa de atenção</h3><p>Compromissos com saldo principal restante, por vencimento · cartões agrupados por fatura — somente no recorte carregado</p></div>
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.75fr)_minmax(310px,1fr)]">
+        <section className="min-w-0 rounded-2xl border bg-card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold tracking-tight">Receber e pagar</h3>
+            <button type="button" onClick={showNominalCharts?onCollapseNominal:onNominalAnalysis} aria-expanded={showNominalCharts}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline dark:text-blue-300">
+              {showNominalCharts?'Ocultar composição':'Ver composição'} <ArrowRight size={14}/>
+            </button>
+          </div>
+          <p className="text-xs text-muted-foreground">Valores nominais por vencimento{singleMonth?' · dias de '+grouped[0].label:''}</p>
+          {canShow && grouped.length ? (
+            <div role="img" aria-label={singleMonth ? "Barras de valores nominais a receber e a pagar por faixa de dias no mês" : "Gráfico de obrigações a receber e a pagar por mês"} className="mt-4 h-[225px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                {singleMonth ? (
+                  <BarChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }} barGap={4}>
+                    <CartesianGrid stroke="#e6edf8" vertical={false}/>
+                    <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                    <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                    <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']} labelFormatter={(label) => 'Dias ' + label}/>
+                    <Legend formatter={value => value === 'receber' ? 'A receber' : 'A pagar'}/>
+                    <Bar dataKey="receber" fill="#087f76" radius={[5,5,0,0]} maxBarSize={35}/>
+                    <Bar dataKey="pagar" fill="#e7873e" radius={[5,5,0,0]} maxBarSize={35}/>
+                  </BarChart>
+                ) : (
+                <AreaChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="finux05-in" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#087f76" stopOpacity={0.3}/><stop offset="100%" stopColor="#087f76" stopOpacity={0.01}/></linearGradient>
+                    <linearGradient id="finux05-out" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#e7873e" stopOpacity={0.18}/><stop offset="100%" stopColor="#e7873e" stopOpacity={0}/></linearGradient>
+                  </defs>
+                  <CartesianGrid stroke="#e6edf8" vertical={false}/>
+                  <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                  <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                  <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']}/>
+                  <Legend formatter={value => value === 'receber' ? 'A receber' : 'A pagar'}/>
+                  <Area type="monotone" dataKey="receber" stroke="#087f76" strokeWidth={2.8} fill="url(#finux05-in)" dot={{r:3}}/>
+                  <Area type="monotone" dataKey="pagar" stroke="#e7873e" strokeWidth={2.5} fill="url(#finux05-out)" dot={{r:3}}/>
+                </AreaChart>
+                )}
+              </ResponsiveContainer>
+            </div>
+          ) : <p className="py-6 text-sm text-muted-foreground">{canShow ? 'Não há vencimentos para construir este gráfico.' : 'Gráfico indisponível até confirmar a leitura.'}</p>}
+        </section>
+        {canShow&&<ChannelBreakdown entries={entries} onOpen={onChannel} onUnassigned={()=>onEntries('receber')}/>}
+      </div>
+      {showNominalCharts&&<section id="finux10-charts" className="scroll-mt-5 rounded-2xl border bg-card p-5">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">Composição nominal</h3>
+          <Button variant="ghost" size="sm" onClick={onCollapseNominal}>Recolher</Button>
         </div>
+        <div className="grid items-center gap-5 sm:grid-cols-2">
+          {canShow && chartTotal > 0 ? (
+            <>
+              <div className="finux05-donut max-w-sm" role="img" aria-label="Gráfico de composição nominal de contas a receber e pagar">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart><Pie data={donut} dataKey="value" nameKey="name" innerRadius={66} outerRadius={91} paddingAngle={2} stroke="none">
+                    {donut.map((it, i) => <Cell key={it.name} fill={colors[i]} />)}
+                  </Pie><Tooltip formatter={value => money(Number(value))}/></PieChart>
+                </ResponsiveContainer>
+                <div className="finux05-donut-center"><strong>{compact(chartTotal)}</strong><small>Total nominal</small></div>
+              </div>
+              <div className="finux05-legend">
+                {donut.map((it, i) => <div key={it.name}><span style={{background:colors[i]}}/><p>{it.name}<strong>{money(it.value)} · {Math.round(it.value / chartTotal * 100)}%</strong></p></div>)}
+              </div>
+            </>
+          ) : <p className="finux05-empty">{canShow ? 'Sem lançamentos no período.' : 'Composição indisponível.'}</p>}
+        </div>
+      </section>}
+      <section className="rounded-2xl border bg-card p-5" aria-label="Prioridades operacionais no período consultado">
+        <h3 className="flex items-center gap-2 font-semibold tracking-tight"><ListChecks size={18} className="text-blue-700"/>Agenda de vencimentos</h3>
+        <p className="mt-1 text-xs text-muted-foreground">Compromissos em aberto no período selecionado. Compras no cartão agrupadas por fatura.</p>
         {canShow ? (
-          <div className="finux09-priority-cards">
+          <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
             {([
               { key: 'overdue', label: 'Vencidos', count: workQueue.overdue.length },
               { key: 'today', label: 'Vencem hoje', count: workQueue.today.length },
               { key: 'next', label: 'Próximos 7 dias', count: workQueue.next.length },
+              { key: 'later', label: 'Mais adiante', count: workQueue.later.length },
             ] as const).map(item => (
               <button
                 key={item.key}
                 type="button"
-                className="finux09-priority-action"
+                className="flex items-center gap-2 rounded-xl border p-3 text-sm hover:bg-muted aria-expanded:border-blue-500 aria-expanded:bg-blue-50 dark:aria-expanded:bg-slate-900"
                 aria-expanded={selectedBucket === item.key}
-                aria-controls="finux09-priority-results"
+                aria-controls={selectedBucket===item.key?"finux09-priority-results":undefined}
                 onClick={() => toggleBucket(item.key)}
               >
                 <span className={`finux09-priority-dot ${item.key}`} aria-hidden="true" />
                 <span>{item.label}</span>
-                <strong>{item.count}</strong>
+                <strong className="ml-auto tabular-nums">{item.count}</strong>
                 {selectedBucket === item.key ? <ChevronUp size={15} aria-hidden="true"/> : <ChevronDown size={15} aria-hidden="true"/>}
               </button>
             ))}
@@ -342,125 +392,12 @@ export function FinancialIllustratedOverview({
           </div>
         )}
         {canShow && workQueue.unreliable > 0 && <p role="status" className="mt-2 text-xs text-amber-700">{workQueue.unreliable} registro(s) exigem conferência de data ou saldo e não foram classificados nesta fila.</p>}
-        <p className="mt-2 text-xs text-[#64788e]">A fila não representa todas as dívidas da empresa fora do período ou da base temporal selecionada. Nenhuma baixa é executada por esta tela.</p>
+
       </section>
 
-      <section className="finux05-bottom-grid">
-        <article className="finux05-surface">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><CalendarClock size={19}/></span>
-            <div><h3>Fila de compromissos</h3><p>Abra o compromisso para consultar; nenhuma alteração automática</p></div>
-          </div>
-          {canShow && workQueue.queue.length ? <ol className="finux05-timeline finux09-timeline">
-            {workQueue.queue.map(entry => <li key={entry.id}>
-              <span className={entry.type==='receber'?'finux05-dot green':'finux05-dot orange'} aria-hidden="true"/>
-              <div className="min-w-0 flex-1">
-                <button type="button" className="finux09-entry-link"
-                  aria-expanded={entry.isCard ? expandedQueue === entry.id : undefined}
-                  onClick={() => entry.isCard ? setExpandedQueue(current => current === entry.id ? null : entry.id) : onInspectEntry(entry.entries[0])}
-                  aria-label={`Consultar ${entry.isCard ? 'fatura' : entry.type === 'receber' ? 'recebível' : 'pagamento'}: ${entry.description}`}>
-                  <strong>{entry.isCard ? 'Fatura · ' : ''}{entry.description} {entry.isCard && (expandedQueue === entry.id ? <ChevronUp className="inline" size={12} aria-hidden="true"/> : <ChevronDown className="inline" size={12} aria-hidden="true"/>)}</strong>
-                  <small>{statusFor(entry)} · {entry.isCard ? `${entry.entries.length} lançamento(s)` : entry.type === 'receber' ? 'Receber' : 'Pagar'} · {money(entry.remaining)} restante · {format(parseISO(entry.due_date),'dd/MM/yyyy')}</small>
-                </button>
-                {entry.isCard && expandedQueue === entry.id && <CommitmentDetails item={entry} onInspectEntry={onInspectEntry}/>}
-              </div>
-            </li>)}
-          </ol> : <p className="finux05-empty">{canShow ? 'Nenhum compromisso em aberto encontrado no recorte consultado.' : 'Fila indisponível.'}</p>}
-          <p className="mt-3 text-xs text-[#64788e]">Mostrando até 6 compromissos. Para a lista completa, utilize as áreas Receber e Pagar.</p>
-        </article>
-        <article className="finux05-surface">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><Zap size={19}/></span>
-            <div><h3>Operações rápidas</h3><p>Mesmas ações financeiras já existentes</p></div>
-          </div>
-          <div className="finux05-quick-grid">
-            <Button type="button" onClick={onReceive} className="finux05-quick green"><ArrowUpRight/> Nova conta a receber</Button>
-            <Button type="button" onClick={onPay} className="finux05-quick orange"><ArrowDownRight/> Nova conta a pagar</Button>
-            <Button type="button" onClick={onTransfer} className="finux05-quick blue"><Landmark/> Transferir entre contas</Button>
-            <Button type="button" onClick={onImport} className="finux05-quick purple"><Upload/> Importar extrato</Button>
-          </div>
-        </article>
-        <article className="finux05-surface">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><Filter size={19}/></span>
-            <div><h3>Conferência e gestão</h3><p>Abrir as ferramentas já existentes, sem ajustes automáticos</p></div>
-          </div>
-          <div className="finux05-context"><small>Recorte da consulta</small><strong>{dateLabel}</strong></div>
-          <div className="finux09-manage-grid">
-            <Button type="button" variant="outline" onClick={onBankManagement}><Landmark size={16}/> Conferir contas bancárias</Button>
-            <Button type="button" variant="outline" onClick={onCardManagement}><CreditCard size={16}/> Consultar cartões e faturas</Button>
-            <Button type="button" variant="outline" onClick={onReviewUncategorized}><ListChecks size={16}/> Revisar sem categoria</Button>
-            <Button type="button" variant="outline" onClick={onIntegrity}><ShieldCheck size={16}/> Verificar integridade</Button>
-          </div>
-          <p className="finux05-notice-small"><CircleCheck size={14}/> Sem contagens de pendências presumidas: cada ferramenta faz sua própria consulta.</p>
-        </article>
-      </section>
-      {showNominalCharts && <section id="finux10-charts" className="finux09-charts finux05-surface" aria-label="Gráficos e comparações nominais">
-        <h3 className="text-sm font-semibold text-[#174ea6]">Gráficos e comparações nominais</h3>
-        <div className="pt-4">
-      <section className="finux05-chart-grid" aria-label="Análises visuais das obrigações">
-        <article className="finux05-surface finux05-chart-wide">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><TrendingUp size={19}/></span>
-            <div><h3>{singleMonth ? "Vencimentos por semana do mês" : "Compromissos por mês"}</h3><p>{singleMonth ? `Faixas de dias de ${grouped[0].label} · valores nominais por vencimento` : "Valores nominais por vencimento no período consultado"} · não é evolução do saldo bancário</p></div>
-          </div>
-          {canShow && grouped.length ? (
-            <div role="img" aria-label={singleMonth ? "Barras de valores nominais a receber e a pagar por faixa de dias no mês" : "Gráfico de obrigações a receber e a pagar por mês"} className="finux05-chart-area">
-              <ResponsiveContainer width="100%" height="100%">
-                {singleMonth ? (
-                  <BarChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }} barGap={4}>
-                    <CartesianGrid stroke="#e6edf8" vertical={false}/>
-                    <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
-                    <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
-                    <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']} labelFormatter={(label) => 'Dias ' + label}/>
-                    <Legend formatter={value => value === 'receber' ? 'Receber (nominal)' : 'Pagar (nominal)'}/>
-                    <Bar dataKey="receber" fill="#1a73e8" radius={[5,5,0,0]} maxBarSize={35}/>
-                    <Bar dataKey="pagar" fill="#ff9b42" radius={[5,5,0,0]} maxBarSize={35}/>
-                  </BarChart>
-                ) : (
-                <AreaChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="finux05-in" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#1a73e8" stopOpacity={0.3}/><stop offset="100%" stopColor="#1a73e8" stopOpacity={0.01}/></linearGradient>
-                    <linearGradient id="finux05-out" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ffb463" stopOpacity={0.18}/><stop offset="100%" stopColor="#ffb463" stopOpacity={0}/></linearGradient>
-                  </defs>
-                  <CartesianGrid stroke="#e6edf8" vertical={false}/>
-                  <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
-                  <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
-                  <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']}/>
-                  <Legend formatter={value => value === 'receber' ? 'Receber (nominal)' : 'Pagar (nominal)'}/>
-                  <Area type="monotone" dataKey="receber" stroke="#1a73e8" strokeWidth={2.8} fill="url(#finux05-in)" dot={{r:3}}/>
-                  <Area type="monotone" dataKey="pagar" stroke="#ff9b42" strokeWidth={2.5} fill="url(#finux05-out)" dot={{r:3}}/>
-                </AreaChart>
-                )}
-              </ResponsiveContainer>
-            </div>
-          ) : <p className="finux05-empty">{canShow ? 'Não há vencimentos para construir este gráfico.' : 'Gráfico indisponível até confirmar a leitura.'}</p>}
-        </article>
-        <article className="finux05-surface">
-          <div className="finux05-card-heading">
-            <span className="finux05-card-symbol"><ClipboardList size={19}/></span>
-            <div><h3>Receber × Pagar</h3><p>Composição nominal dos lançamentos no período</p></div>
-          </div>
-          {canShow && chartTotal > 0 ? (
-            <>
-              <div className="finux05-donut" role="img" aria-label="Gráfico de composição nominal de contas a receber e pagar">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart><Pie data={donut} dataKey="value" nameKey="name" innerRadius={66} outerRadius={91} paddingAngle={2} stroke="none">
-                    {donut.map((it, i) => <Cell key={it.name} fill={colors[i]} />)}
-                  </Pie><Tooltip formatter={value => money(Number(value))}/></PieChart>
-                </ResponsiveContainer>
-                <div className="finux05-donut-center"><strong>{compact(chartTotal)}</strong><small>Total nominal</small></div>
-              </div>
-              <div className="finux05-legend">
-                {donut.map((it, i) => <div key={it.name}><span style={{background:colors[i]}}/><p>{it.name}<strong>{money(it.value)} · {Math.round(it.value / chartTotal * 100)}%</strong></p></div>)}
-              </div>
-            </>
-          ) : <p className="finux05-empty">{canShow ? 'Sem lançamentos no período.' : 'Composição indisponível.'}</p>}
-        </article>
-      </section>
-
-        </div>
-      </section>}
+      <button type="button" className="inline-flex items-center gap-2 py-2 text-sm font-medium text-blue-700 hover:underline dark:text-blue-300" onClick={onFullAnalysis} aria-expanded={fullAnalysis}>
+        {fullAnalysis?<ChevronUp size={16}/>:<ChevronDown size={16}/>} Análises detalhadas
+      </button>
     </div>
   );
 }

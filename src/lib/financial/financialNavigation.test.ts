@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { businessDestination, businessView, openByChannel } from './businessWorkspace.ts';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {bankHistoryVisual,bankSparkline,bankMagnitudeBars,finiteBankNumber} from './bankCardVisuals.ts';
@@ -270,4 +271,49 @@ test('FIN-UX14.4 selects an account without changing balances or writing financi
  assert.ok(panel.includes('readFinancialPages<BankMovementRow>'));
  assert.ok(panel.includes("setDisplay(value)"));
  for(const writer of ['insert(', 'update(', 'delete(', 'rpc(\'record_'])assert.ok(!panel.includes(writer));
+});
+
+
+test('business sections and channel links survive browser navigation without inheriting arbitrary tabs',()=>{
+ const start = new URLSearchParams('utm_source=painel');
+ const shopee = businessDestination(start,'canais','shopee');
+ const ml = businessDestination(shopee,'canais','mercado_livre');
+ assert.deepEqual(businessView(shopee),{tab:'canais',channel:'shopee'});
+ assert.deepEqual(businessView(ml),{tab:'canais',channel:'mercado_livre'});
+ assert.equal(businessDestination(ml,'dashboard').toString(),'utm_source=painel');
+ assert.equal(businessDestination(ml,'receber').has('canal'),false);
+ assert.equal(businessView(new URLSearchParams('tab=receber')).tab,'receber');
+ assert.equal(businessView(new URLSearchParams('tab=pagar')).tab,'pagar');
+ assert.deepEqual(businessView(new URLSearchParams('tab=__proto__&canal=constructor')),{tab:'dashboard',channel:'shopee'});
+});
+
+test('ledger breakdown uses only open receivable principal and never reclassifies unknown channels',()=>{
+ const row={type:'receber',value:100,value_paid:20,sales_channel:'shopee'};
+ assert.deepEqual(openByChannel([
+   row, {...row,type:'pagar'}, {...row,lifecycle_status:'cancelled'},
+   {...row,sales_channel:'mercado_livre',value_paid:100},
+   {...row,sales_channel:'direto',value_paid:60},
+   {...row,sales_channel:'whatsapp',value_paid:50},
+   {...row,sales_channel:'outro-codigo',value_paid:30},
+   {...row,sales_channel:null,value_paid:95},
+   {...row,sales_channel:'ecommerce',value_paid:10,value_supplier_credit:30},
+   {...row,value_paid:0,value_historical_settlement:100},
+ ]),[{family:'direct',open:90},{family:'shopee',open:80},{family:'unassigned',open:75},{family:'others',open:60}]);
+ assert.deepEqual(openByChannel([]),[]);
+ assert.equal(openByChannel([{...row,value:NaN}]),null);
+});
+
+test('company workspace reuses a single channel entry and excludes operational tools from the dashboard',()=>{
+ const read=(file:string)=>readFileSync('src/components/financial/'+file+'.tsx','utf8');
+ const desktop=readFileSync('src/pages/Financeiro.tsx','utf8'),mobile=read('MobileFinancialView');
+ for(const screen of [desktop,mobile]){
+  assert.equal(screen.match(/<ChannelReceivablesSection /g)?.length,1);
+  assert.doesNotMatch(screen,/<(MarketplaceSettlementDialog|ShopeeReceiptAssistDialog|ShopeeReceivablesPanorama)\b/);
+  assert.match(screen,/<StatementImporter open initialMode=/);
+ }
+ assert.doesNotMatch(read('FinancialIllustratedOverview'),/ChannelReceivablesSection|ShopeeManagementJourney/);
+ const channel=read('ShopeeReceivablesPanorama');
+ assert.match(channel,/<MarketplaceSettlementDialog open initialShop=/);
+ assert.match(channel,/<ShopeeReceiptAssistDialog open initial=/);
+ assert.match(read('MarketplaceSettlementDialog'),/s\.data\?\.some\(row=>row.id===initialShop\)/);
 });

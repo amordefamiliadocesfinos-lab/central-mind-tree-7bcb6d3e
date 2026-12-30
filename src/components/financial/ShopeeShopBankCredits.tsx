@@ -124,8 +124,10 @@ export function ShopeeShopBankCredits({shops,shopFilter,from,to,wallets,walletBu
     const bank=summarizeBankJourney(result?.[s.id],applied,s.id,from,to);
     const walletMissing=walletBusy?'Consultando…':'Não evidenciado';
     const metrics=(items:{label:string;value:string;detail:string;tone?:string}[])=> <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">{items.map(m=><div key={m.label} className={'rounded border p-2 min-w-0 '+(m.tone??'bg-white')}><p className="text-xs text-slate-600">{m.label}</p><strong className="block text-base break-words">{m.value}</strong><p className="text-[11px] text-slate-600">{m.detail}</p></div>)}</div>;
-    return <div className="rounded-lg border bg-white p-3 space-y-3" key={s.id}>
-     <h6 className="font-semibold text-sm">{s.name}</h6>
+    return <details className="rounded-lg border bg-white p-3 space-y-3" key={s.id}>
+     <summary className="cursor-pointer text-sm font-semibold">{s.name}
+       <span className="ml-2 text-xs font-normal">Crédito sem rateio · {bank?money(bank.residual):busy?'Consultando…':'Não evidenciado'}</span>
+     </summary>
      <div><p className="text-xs font-semibold text-indigo-900 mb-1.5">Pedidos do horizonte selecionado</p>{metrics([
       {label:'A receber · cadastrado',value:money(due.open),detail:due.openCount+' pedidos em aberto',tone:'bg-blue-50'},
       {label:'Líquido previsto · escrow',value:shown(due.liquid),detail:due.liquidCovered+'/'+due.openCount+' pedidos · cobertura real',tone:'bg-indigo-50'},
@@ -144,7 +146,7 @@ export function ShopeeShopBankCredits({shops,shopFilter,from,to,wallets,walletBu
       {label:'Crédito sem rateio',value:bank?money(bank.residual):'Não evidenciado',detail:'Crédito existente, sem gerar novo caixa',tone:'bg-amber-50'}
      ])}</div>
      <div className="rounded bg-amber-50 p-2 text-xs text-amber-950"><strong>Atenção:</strong> {due.liquidMissing} sem líquido consultado · {due.liquidPartial} com baixa parcial · {due.review} pedidos a revisar{bank?' · '+bank.review+' registros bancários/grupos a revisar':''}. Sem registro ou cobertura não significa inexistência do recebimento.</div>
-    </div>;
+    </details>;
    })}</div>
   </div>
   <div className="flex flex-wrap items-start justify-between gap-2"><div><h5 className="font-semibold text-sm">Créditos bancários registrados · situação do rateio</h5><p className="text-xs text-slate-600">Entradas de extrato já registradas nas contas bancárias das lojas, de {br(from)} a {br(to)} pela data do crédito. Independentes do recorte de vencimento dos pedidos.</p></div><Button size="sm" variant="outline" disabled={busy} onClick={()=>setRevision(r=>r+1)}>{busy?'Consultando banco…':'Atualizar créditos'}</Button></div>

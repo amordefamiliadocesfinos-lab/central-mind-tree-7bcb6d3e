@@ -525,6 +525,7 @@ export function useFinancial() {
       endDate:f.endDate?format(f.endDate,'yyyy-MM-dd'):undefined,
       dateBasis:f.dateBasis,
       accountId:f.accountId,
+      channelFiltered:Boolean(f.salesChannel||f.marketplaceAccount),
     };
   };
   const getSummary = useCallback((type: 'pagar' | 'receber'): FinancialSummary => {

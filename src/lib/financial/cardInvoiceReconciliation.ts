@@ -85,10 +85,12 @@ export function activeCarryCents(
 // No fabricated per-item value_paid; only the carried balance enters the next cycle.
 export function payableStatementProjection<T extends InvoiceEntry>(
  entries:readonly T[],links:readonly CardInvoiceLink[],
- dates:{startDate?:string;endDate?:string;dateBasis?:string;accountId?:string},
+ dates:{startDate?:string;endDate?:string;dateBasis?:string;accountId?:string;channelFiltered?:boolean},
 ){
  const active=entries.filter(e=>!isConsolidatedCardPurchase(e,links));
- const carry=activeCarryCents(links,dates.startDate,dates.endDate,dates.dateBasis,dates.accountId);
+ // Carry belongs to the whole card, never to a particular sales channel.
+ // Keep all links above so consolidated purchases stay excluded.
+ const carry=activeCarryCents(dates.channelFiltered?[]:links,dates.startDate,dates.endDate,dates.dateBasis,dates.accountId);
  return {entries:active,carry};
 }
 

@@ -5,28 +5,59 @@ import {CHANNELS,CHANNEL_LABEL,summarizeChannelRows,isReviewInPeriod,isReviewOut
 import {readMultichannelReceivables} from '@/lib/financial/readMultichannelReceivables';
 import {readMultichannelB1,type B1Reference} from '@/lib/financial/readMultichannelB1';
 import {ShopeeReceivablesPanorama} from './ShopeeReceivablesPanorama';
-import {salesChannelFamily,type SalesChannelFamily} from '@/lib/salesChannels';
+import {salesChannelFamily} from '@/lib/salesChannels';
+import {channelTitles as FAMILY_LABEL, type ChannelSelection as Selection} from '@/lib/financial/businessWorkspace';
+import {Upload} from 'lucide-react';
 import {readOrderAdditionalEconomicReferences} from '@/lib/financial/readShopeeAdditionalEconomicReferences';
 import type {AdditionalCosts} from '@/lib/financial/shopeeExtendedMargin';
 import {summarizeCoverage} from '@/lib/financial/orderChannelCoverage';
 import {multichannelMargin,BLOCKS,type SharedShopeeEvidence} from '@/lib/financial/multichannelMargin';
 
-type Selection='all'|SalesChannelFamily;
-const FAMILY_LABEL:Record<Selection,string>={shopee:'Shopee',mercado_livre:'Mercado Livre',direct:'Vendas diretas',others:'Outros canais',all:'Comparar canais'};
 const todayBR=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const offset=(date:string,n:number)=>new Date(Date.parse(date+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const br=(d:string|null)=>d?d.split('-').reverse().join('/'):'—';
 const money=(c:number|null|undefined)=>c==null?'Não evidenciado':formatCurrency(c/100);
 const stateLabel:Record<ChannelRow['state'],string>={open:'Em aberto',forecast:'Previsto pelo relatório',received:'Recebido registrado',conciliated:'Conciliado',review:'Revisar',historic:'Histórico preservado'};
 
-export function ChannelReceivablesSection(){
- const [selection,setSelection]=useState<Selection>('shopee');
+interface ChannelProps {
+ selection: Selection;
+ onSelect: (selection:Selection)=>void;
+ onRefresh?: ()=>void;
+ onOpenAccounts: ()=>void;
+ onImport: (mode:'statement'|'collection')=>void;
+ importRevision: number;
+ simulationPath: string;
+}
+
+export function ChannelReceivablesSection({selection,onSelect,onRefresh,onOpenAccounts,onImport,importRevision,simulationPath}: ChannelProps){
  const [shopeeEvidence,setShopeeEvidence]=useState<SharedShopeeEvidence>({});
- return <section className="rounded-xl border bg-card p-3 space-y-3" aria-label="Recebíveis por canal">
-  <div><h3 className="font-semibold text-lg">Recebíveis por canal</h3><p className="text-xs text-muted-foreground">Jornada e comparação gerencial no Financeiro existente. Selecione o canal; sem novo lançamento ou painel paralelo.</p></div>
-  <div className="flex flex-wrap gap-2">{(['shopee','mercado_livre','direct','others','all'] as const).map(k=><Button key={k} size="sm" variant={selection===k?'default':'outline'} onClick={()=>setSelection(k)}>{FAMILY_LABEL[k]}</Button>)}</div>
-  <div className={selection==='shopee'?'':'hidden'}><ShopeeReceivablesPanorama onEconomicEvidence={setShopeeEvidence}/></div>
-  {selection!=='shopee'&&<MultichannelReceivables selection={selection} shopeeEvidence={shopeeEvidence}/>}
+ // Retain session evidence for comparison, but a direct link to a different
+ // channel must not initiate any Shopee wallet requests.
+ const [visitedShopee,setVisitedShopee]=useState(selection==='shopee');
+ useEffect(()=>{if(selection==='shopee')setVisitedShopee(true);},[selection]);
+ return <section className="min-w-0 space-y-4" aria-label="Recebíveis por canal">
+  <div className="flex flex-wrap items-center justify-between gap-3">
+    <h2 className="text-base font-semibold tracking-tight sm:text-lg">Recebíveis por canal</h2>
+    <select className="h-10 max-w-full rounded-lg border bg-card px-2 text-sm sm:hidden" value={selection}
+      aria-label="Selecionar canal" onChange={e=>onSelect(e.target.value as Selection)}>
+      {(Object.keys(FAMILY_LABEL) as Selection[]).map(k=><option key={k} value={k}>{FAMILY_LABEL[k]}</option>)}
+    </select>
+    <div role="group" aria-label="Selecionar canal" className="hidden flex-wrap gap-1 rounded-xl border bg-card p-1 sm:flex">
+      {(Object.keys(FAMILY_LABEL) as Selection[]).map(k=>
+        <Button key={k} size="sm" variant="ghost" className="h-auto min-h-9 px-2 text-xs aria-pressed:bg-blue-700 aria-pressed:text-white sm:px-3 sm:text-sm"
+          aria-pressed={selection===k} onClick={()=>{if(selection!==k)onSelect(k);}}>{FAMILY_LABEL[k]}</Button>)}
+    </div>
+  </div>
+  {(visitedShopee||selection==='shopee')&&<div hidden={selection!=='shopee'}>
+    <ShopeeReceivablesPanorama onEconomicEvidence={setShopeeEvidence} onRefresh={onRefresh}
+      onOpenAccounts={onOpenAccounts} onImport={()=>onImport('statement')} importRevision={importRevision}
+      simulationPath={simulationPath}/>
+  </div>}
+  {selection==='mercado_livre'&&<div className="flex flex-wrap items-center gap-2">
+    <Button onClick={()=>onImport('collection')}><Upload size={16}/>Vendas e créditos do Mercado Pago</Button>
+    <Button variant="outline" onClick={()=>onImport('statement')}>Importar extrato bancário</Button>
+  </div>}
+  {selection!=='shopee'&&<div className="min-w-0 rounded-xl bg-card"><MultichannelReceivables key={importRevision} selection={selection} shopeeEvidence={shopeeEvidence}/></div>}
  </section>;
 }
 
@@ -124,10 +155,11 @@ function MultichannelReceivables({selection,shopeeEvidence}:{selection:Exclude<S
   {(selection==='all'||selection==='mercado_livre')&&<div className="rounded border p-3 space-y-1"><h5 className="font-medium">Mercado Livre · prazo previsto × crédito</h5><div className="grid grid-cols-3 gap-2 text-sm"><div><strong>{timing.filter(r=>r.timingDays!<0).length}</strong> antes</div><div><strong>{timing.filter(r=>r.timingDays===0).length}</strong> na data</div><div><strong>{timing.filter(r=>r.timingDays!>0).length}</strong> depois</div></div><p className="text-xs text-muted-foreground">Usa a previsão preservada do relatório e a data do crédito conciliado, não a data de cadastro retificada.</p></div>}
   {(selection==='all'||selection==='mercado_livre')&&missingML.length>0&&<div className="rounded border border-amber-200 bg-amber-50 p-2 text-xs space-y-1"><h5 className="font-semibold">Mercado Livre · previsão líquida ainda não identificada</h5><p>{missingML.length} recebíveis cadastrados · {money(missingML.reduce((n,r)=>n+r.open,0))} em aberto. Não representa líquido oficial nem falha de crédito.</p>{missingML.map(r=><p key={r.id}>{r.orderNumber} · {r.shopName} · {br(r.forecastDate)} · {money(r.open)}</p>)}</div>}
   <details className="rounded border bg-muted/20 p-2 text-xs"><summary className="font-semibold cursor-pointer">Identidade canônica dos canais</summary><p className="mt-1">Origem do pedido = canal comercial. Loja = conta canônica vinculada à plataforma pelo ID; nomes e formatos de anúncio não identificam uma loja. WhatsApp e direto pertencem a Vendas diretas, mas a origem fica preservada. E-commerce e marketplace não especificado ficam em Outros canais até existir origem comercial própria. Atacado é segmento de cliente; entrega, retirada e expedição são logística, não novos canais financeiros. O recebível deve refletir a origem e a conta do pedido; divergências históricas permanecem visíveis e não geram correções por suposição.</p></details>
-  <div className="rounded-xl border border-indigo-200 p-3 space-y-2"><h5 className="font-semibold">Comparação econômica · B1–B9</h5><p className="text-xs text-muted-foreground">Mesmos motores e fontes econômicas. Agrupado por canal e base comprovada, sem somar receitas previstas e recebidas. B5 do marketplace já refletido no líquido; B9 capital separado. Ausência de custo não é zero nem lucro final. Não ratear custo entre parcelas.</p>
+  <details className="rounded-xl border p-3 space-y-2"><summary className="cursor-pointer text-sm font-semibold">Comparação econômica · B1–B9</summary><div className="space-y-2"><p className="text-xs text-muted-foreground">Mesmos motores e fontes econômicas. Agrupado por canal e base comprovada, sem somar receitas previstas e recebidas. B5 do marketplace já refletido no líquido; B9 capital separado. Ausência de custo não é zero nem lucro final. Não ratear custo entre parcelas.</p>
   {(refBusy||extraBusy)&&<p className="text-sm">Consultando referências econômicas disponíveis…</p>}{(refError||extraError)&&<p className="text-sm text-amber-800">Uma fonte de custos não respondeu; os valores conhecidos permanecem disponíveis.</p>}
   {marginGroups.length?<div className="grid gap-2 lg:grid-cols-2">{marginGroups.map(g=><div className="rounded border bg-indigo-50 p-3 space-y-1" key={g.channel+g.basis}><strong>{CHANNEL_LABEL[g.channel]} · {g.basis}</strong><p className="text-xs">Base dos {g.count} pedidos comparáveis {g.count?money(g.base):'Não apurada'} · custos conhecidos {g.count?money(g.cost):'Não apurados'}</p><p className={g.balance<0?'font-semibold text-red-700':'font-semibold'}>{g.count?'Saldo parcial '+money(g.balance)+' · '+(g.balance/g.base*100).toFixed(1)+'%':'Saldo parcial não apurado'}</p><p className="text-xs">{g.count}/{g.total} pedidos com custos conhecidos · {g.negative} com saldo negativo conhecido · B9 separado {money(g.capital)}</p><div className="grid grid-cols-3 sm:grid-cols-5 gap-1">{g.coverage.map(b=><div key={b.block} className="rounded border bg-white p-1.5 text-xs"><strong>{b.block}</strong><p>{b.known}/{g.total} {b.block==='B5'?'no líquido':'conhecidos'}</p>{b.complete>0&&<p>{b.complete} completos</p>}</div>)}</div></div>)}</div>:<p className="text-sm text-muted-foreground">Sem base comparável; consultar valores oficiais Shopee quando necessário.</p>}
   {negative.length>0&&<div className="rounded border border-red-200 bg-red-50 p-2"><strong className="text-xs text-red-900">Prioridade de revisão comercial · custo conhecido acima da base</strong>{negative.slice(0,5).map(x=><p key={x.r.id} className="text-xs">{CHANNEL_LABEL[x.r.channel]} · {x.r.orderNumber} · diferença {money(x.margin.balance)} · {x.basis.label}</p>)}<p className="text-xs text-slate-600">Alerta parcial de {negative.length} pedido(s), não prejuízo final.</p></div>}</div>
+  </details>
   <div className="rounded border border-amber-200 bg-amber-50 p-2 text-xs space-y-1"><p><strong>Revisão gerencial:</strong> {report.review} pedidos a revisar no recorte · {report.reviewOutside} baixas antigas a revisar fora do recorte · {report.historic} quitações históricas administrativas preservadas. {source.allocationAvailable?'':'Controle de rateio Shopee indisponível. '}</p>
    {report.reviewOutside>0&&<p>Baixas antigas sem comprovação compatível permanecem na fila "Revisão anterior", sem virar dívida ou crédito comprovado.</p>}
    <details><summary className="cursor-pointer font-semibold">Incompatibilidades nos registros · {exceptions.length}</summary><p className="py-1">{exceptions.filter(e=>e.kind==='precision').length} centavos incompatíveis · {exceptions.filter(e=>e.kind==='identity').length} divergências de identidade · {exceptions.filter(e=>e.kind!=='precision'&&e.kind!=='identity').length} outros vínculos/saldos. Fora dos totais; não foram alterados.</p>
