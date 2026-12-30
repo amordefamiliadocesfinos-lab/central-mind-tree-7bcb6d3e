@@ -33,7 +33,7 @@ function CycleTable({cycles,review=false}:{cycles:Cycle[];review?:boolean}){
  return <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted-foreground"><th>Vencimento</th><th className="text-right">Total</th><th className="text-right">Pago</th>{showCredits&&<th className="text-right">Créditos</th>}{showCarry&&<th className="text-right">Transportado</th>}<th className="text-right">{review?'Saldo a conferir':'Em aberto'}</th></tr></thead><tbody>{cycles.map(c=><tr key={c.due_date} className="border-t"><td className="py-2">{dateLabel(c.due_date)} <span className="text-xs text-muted-foreground">({c.entries})</span></td><td className="text-right">{money(c.principal)}</td><td className="text-right">{money(c.paid)}</td>{showCredits&&<td className="text-right">{money(c.credit)}</td>}{showCarry&&<td className="text-right">{money(c.carried||'0.00')}</td>}<td className="text-right">{money(c.remaining)}</td></tr>)}</tbody></table></div>;
 }
 
-export function CreditCardsManagement({ openRequest = 0 }: { openRequest?: number }){
+export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: { openRequest?: number; hideTrigger?: boolean }){
  const [open,setOpen]=useState(false);
  const [cards,setCards]=useState<CardView[]|null>(null);
  const [cardLinks,setCardLinks]=useState<CardInvoiceLink[]>([]);
@@ -80,7 +80,7 @@ export function CreditCardsManagement({ openRequest = 0 }: { openRequest?: numbe
   finally{busy.current=false;setSaving(false);}
  };
  return <>
-  <Button variant="outline" className="w-full justify-start gap-2" onClick={()=>setOpen(true)}><CreditCard className="h-4 w-4"/>Gestão dos cartões de crédito</Button>
+  {!hideTrigger && <Button variant="outline" className="w-full justify-start gap-2" onClick={()=>setOpen(true)}><CreditCard className="h-4 w-4"/>Gestão dos cartões de crédito</Button>}
   <Dialog open={open} onOpenChange={v=>{if(!busy.current)setOpen(v);}}>
    <DialogContent className="max-w-4xl max-h-[90dvh] overflow-y-auto">
     <DialogHeader><DialogTitle>Cartões de crédito</DialogTitle><DialogDescription>Posição informada pelo banco e compromissos registrados são informações distintas. Limite não é saldo em caixa.</DialogDescription></DialogHeader>

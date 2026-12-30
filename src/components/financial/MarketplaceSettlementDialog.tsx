@@ -14,10 +14,10 @@ import {remainingCents} from '@/lib/financial/manualMoney';
 import {settlementPreview,matchesSettlementAccount,selectedLegacyBalance} from '@/lib/financial/settlementPreview';
 import {ShopeePayoutEvidenceReview} from './ShopeePayoutEvidenceReview';
 
-interface Props {open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void;onInspectReceipt?:(initial:{shop:string;date:string;amount:string})=>void;onOpenAccounts?:()=>void}
+interface Props {initialShop?:string;open:boolean;onOpenChange:(open:boolean)=>void;onChanged?:()=>void;onInspectReceipt?:(initial:{shop:string;date:string;amount:string})=>void;onOpenAccounts?:()=>void}
 type Shop={id:string;name:string};
 type Entry={id:string;value:string;value_paid:string;channel_account_id:string|null;order:{id:string;order_number:string;customer_name:string;channel:string;channel_account_id:string|null;deleted_at:string|null}};
-export function MarketplaceSettlementDialog({open,onOpenChange,onInspectReceipt,onOpenAccounts}:Props){
+export function MarketplaceSettlementDialog({initialShop,open,onOpenChange,onInspectReceipt,onOpenAccounts}:Props){
  const [shops,setShops]=useState<Shop[]>([]);
  const [accounts,setAccounts]=useState<Shop[]>([]);
  const [entries,setEntries]=useState<Entry[]>([]);
@@ -43,11 +43,13 @@ export function MarketplaceSettlementDialog({open,onOpenChange,onInspectReceipt,
   ]).then(([s,a,e])=>{
    if(controller.signal.aborted)return;
    if(s.error||a.error){setError('Consulta incompleta. Não é possível preparar o repasse.');setEntries([]);}
-   else {setShops(s.data||[]);setAccounts(a.data||[]);setEntries(e.filter(x=>remainingCents(x.value,x.value_paid)!==0));}
+   else {setShops(s.data||[]);
+    if(initialShop && s.data?.some(row=>row.id===initialShop))setShop(initialShop);
+    setAccounts(a.data||[]);setEntries(e.filter(x=>remainingCents(x.value,x.value_paid)!==0));}
    setLoading(false);
   }).catch(()=>{if(!controller.signal.aborted){setError('Falha na consulta.');setLoading(false);}});
   return()=>controller.abort();
- },[open]);
+ },[open,initialShop]);
  const visible=entries.filter(e=>matchesSettlementAccount(e,shop));
  const chosen=visible.filter(e=>selected.includes(e.id));
  const balanceCents=chosen.length?selectedLegacyBalance(chosen):null;

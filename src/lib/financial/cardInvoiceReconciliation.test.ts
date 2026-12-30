@@ -70,3 +70,12 @@ test('other cards, unsourced payments and alternate date bases are unchanged',()
  assert.equal(activeCarryCents(links,'2027-01-01','2027-01-31','payment_date').cents,0);
  assert.equal(activeCarryCents(links,'2026-12-01','2026-12-31','due_date').cents,0);
 });
+
+test('a channel filter keeps purchases consolidated but does not attribute whole-card carry to that channel',()=>{
+ const purchase={type:'pagar',account_id:card,due_date:'2026-12-17',value:40,value_paid:0};
+ const period={startDate:'2026-12-01',endDate:'2027-01-31',dateBasis:'due_date'};
+ const filtered=payableStatementProjection([purchase],links,{...period,channelFiltered:true});
+ assert.deepEqual(filtered.entries,[]);
+ assert.equal(filtered.carry.cents,0);
+ assert.equal(payableStatementProjection([purchase],links,period).carry.cents,34281);
+});

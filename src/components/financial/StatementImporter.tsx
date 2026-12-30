@@ -57,6 +57,7 @@ export interface ParsedRow {
 }
 
 interface StatementImporterProps {
+  initialMode?: 'statement' | 'collection';
   open: boolean;
   onOpenChange: (open: boolean) => void;
   accounts: FinancialAccount[];
@@ -449,9 +450,9 @@ function OrderCell({
   );
 }
 
-export function StatementImporter({ open, onOpenChange, accounts, categories, onImported }: StatementImporterProps) {
+export function StatementImporter({ open, onOpenChange, accounts, categories, onImported, initialMode }: StatementImporterProps) {
   const { toast } = useToast();
-  const [collectionMode,setCollectionMode]=useState(false);
+  const [collectionMode,setCollectionMode]=useState(initialMode==='collection');
   const [originType, setOriginType] = useState<'banco' | 'cartao'>('banco');
   const [accountId, setAccountId] = useState<string>('');
   const [file, setFile] = useState<File | null>(null);
@@ -1153,10 +1154,10 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
       <DialogContent className="w-[95vw] max-w-[95vw] xl:max-w-[1400px] max-h-[90dvh] overflow-y-auto overflow-x-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Upload className="h-5 w-5" /> Importar Extrato
+            <Upload className="h-5 w-5" /> {collectionMode?'Mercado Pago · vendas e créditos':'Importar extrato ou fatura'}
           </DialogTitle>
           <DialogDescription>
-            Aceita CSV, XLS, XLSX, TXT, OFX e PDF com texto pesquisável. Duplicidades são detectadas por conta, data, valor, tipo e descrição.
+            {collectionMode ? 'Escolha a loja para conferir créditos já registrados ou importar o relatório de vendas.' : 'Aceita CSV, XLS, XLSX, TXT, OFX e PDF com texto pesquisável. Duplicidades são detectadas por conta, data, valor, tipo e descrição.'}
           </DialogDescription>
         </DialogHeader>
 
