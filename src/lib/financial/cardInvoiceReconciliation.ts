@@ -98,11 +98,9 @@ const textMoney=(v:number)=>(v/100).toFixed(2);
 export function projectCardManagementCycles<T extends CardCycleProjection>(
  cycles:readonly T[],links:readonly CardInvoiceLink[],cardId:string
 ):CardCycleProjection[]{
- const applied=new Set<string>();
  const result=cycles.map(c=>{
   const link=links.find(l=>l.cardId===cardId&&l.dueDate===c.due_date);
   if(link){
-    applied.add(link.dueDate);
     return {...c,principal:textMoney(link.statementCents),paid:textMoney(link.bankPaidCents),
       carried:textMoney(link.carriedCents),remaining:'0.00',invoiceLinked:true};
   }
