@@ -121,6 +121,7 @@ function BusinessFinanceiro() {
     return (
       <MobileFinancialView
         entries={entries}
+        cardInvoiceLinks={cardInvoiceLinks}
         categories={categories}
         accounts={accounts}
         loading={loading}
