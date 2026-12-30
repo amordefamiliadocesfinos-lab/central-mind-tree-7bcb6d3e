@@ -35,6 +35,8 @@ type ProductionFactResult = {
   reason?: string;
   production_fact_id?: string;
   material_adjustment_required?: boolean;
+  integrated_consumption_snapshot?: {intermediates: Array<{reason:string;componentName?:string;variantName?:string;readyQuantity?:number;outputQty?:number;unit?:string;yieldBasis?:string}>}|null;
+  recipe_updated?:boolean;
   material_selection_snapshot?: Array<{group_id:string|null;group_name:string|null;selected_name:string;selected_variant_name:string|null;quantity:number;unit:string;basis:string}> | null;
 };
 
@@ -522,6 +524,8 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
               <h1 className="mt-5 text-3xl font-black">Produção registrada</h1>
               <div className="mt-3 text-5xl font-black">{parsedQuantity} <span className="text-2xl">un</span></div>
               <div className="mt-2 text-lg font-semibold">{productName}{variantName ? ` · ${variantName}` : ''}</div>
+              {result?.recipe_updated&&<p className="text-sm">Última composição salva como receita vigente.</p>}
+              {result?.integrated_consumption_snapshot&&<div className="rounded border p-2 space-y-1 text-sm"><strong>Consumo integrado de intermediários</strong>{result.integrated_consumption_snapshot.intermediates.map((r,i)=><p key={i}>{r.componentName}{r.variantName?' · '+r.variantName:''}: {Number(r.readyQuantity??0).toLocaleString('pt-BR')} {r.unit} do estoque; {Number(r.outputQty??0).toLocaleString('pt-BR')} {r.unit} {r.reason==='integrated_intermediate_estimate'?'por receita de referência':r.reason==='integrated_ready_stock'?'por expandir':'a conferir'}.</p>)}<p className="text-xs text-muted-foreground">Consumos proporcionais são estimados e rastreáveis; não são fabricação separada nem pesagem.</p></div>}
               {result?.material_selection_snapshot?.some(item=>item.group_id) && (
                 <section className="mx-auto mt-4 max-w-sm rounded-2xl border p-3 text-left text-sm">
                   <p className="font-semibold">Seleção automática de matérias-primas</p>

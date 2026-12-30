@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {useAuth} from '@/contexts/AuthContext';
+import {BatchRecipeEditor} from './BatchRecipeEditor';
 import { AlertTriangle, ArrowLeft, CheckCircle2, FlaskConical, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/integrations/supabase/client';
@@ -16,6 +18,8 @@ type Recipe = {
   output_product_id: string;
   output_variant_id: string | null;
   batch_output_qty: number | null;
+  reference_yield_basis: string|null;
+  updated_at: string;
   batch_output_unit: string;
   status: string;
   output_label: string;
@@ -29,6 +33,7 @@ type BatchResult = {
   production_fact_id?: string;
   material_adjustment_required?: boolean;
   shortages?: unknown[];
+  integrated_consumption_snapshot?: {intermediates:Array<{reason:string;componentName?:string;quantity?:number;readyQuantity?:number;outputQty?:number;unit?:string}>}|null;
   material_selection_snapshot?: Array<{group_id:string|null;selected_name:string;selected_variant_name?:string|null;quantity:number|string;unit:string;basis:string}> | null;
 };
 
@@ -52,6 +57,9 @@ interface Props {
 }
 
 export function IntermediateBatchProduction({ initialProductId, onExit }: Props) {
+  const {appUser}=useAuth();
+  const canEdit=['ADMINISTRADOR','LIDER PRODUÇÃO','PRODUÇÃO'].includes(appUser?.role?.trim().toLocaleUpperCase('pt-BR')??'');
+  const [editingRecipe,setEditingRecipe]=useState(false),[recipeRevision,setRecipeRevision]=useState(0);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [selectedRecipeId, setSelectedRecipeId] = useState('');
   const [items, setItems] = useState<RecipeItem[]>([]);
@@ -82,7 +90,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
       setLoading(true);
       const { data: recipeRows, error } = await (supabase as any)
         .from('product_batch_recipes')
-        .select('id,code,name,output_product_id,output_variant_id,batch_output_qty,batch_output_unit,status')
+        .select('id,code,name,output_product_id,output_variant_id,batch_output_qty,batch_output_unit,status,reference_yield_basis,updated_at')
         .order('name');
 
       if (error) {
@@ -145,7 +153,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
         });
 
       setRecipes(mapped);
-      if (initialProductId) {
+      if (initialProductId && !selectedRecipeId) {
         const initialRecipe = mapped.find(recipe => recipe.output_product_id === initialProductId);
         setSelectedRecipeId(initialRecipe?.id || '');
       } else if (mapped.length === 1) {
@@ -157,11 +165,12 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
     return () => {
       mounted = false;
     };
-  }, [initialProductId]);
+  }, [initialProductId,recipeRevision]);
 
   useEffect(() => {
     let mounted = true;
     setItems([]);
+    setEditingRecipe(false);
     setLoadedRecipeId(null);
     setLastResult(null);
     eventKey.current = null;
@@ -195,7 +204,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
     return () => {
       mounted = false;
     };
-  }, [selectedRecipeId]);
+  }, [selectedRecipeId,recipeRevision]);
 
   const submit = async () => {
     if (!selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting) return;
@@ -260,7 +269,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
             Produção de lote intermediário
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            Registre o rendimento real do recheio pronto. Os ingredientes da receita são consumidos, com seleção automática pelos grupos funcionais compatíveis, e o recheio entra no estoque em gramas.
+            O lote separado é opcional. Registre aqui quando preparar e medir recheio em separado; ao fabricar o produto final, o sistema pode consumir saldo pronto ou a receita proporcional automaticamente.
           </p>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -300,8 +309,8 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                       Rendimento de referência:{' '}
                       <strong>
                         {selectedRecipe.batch_output_qty
-                          ? `${selectedRecipe.batch_output_qty.toLocaleString('pt-BR')} ${selectedRecipe.batch_output_unit}`
-                          : 'ainda não definido'}
+                          ? `${selectedRecipe.batch_output_qty.toLocaleString('pt-BR')} ${selectedRecipe.batch_output_unit} · ${selectedRecipe.reference_yield_basis==='measured'?'referência medida':'estimativa'}`
+                          : totalInput!==null?'Automático · massa teórica provisória; lote medido tem prioridade':'Pendente de referência'}
                       </strong>
                     </span>
                   </div>
@@ -330,6 +339,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
                 </div>
               )}
 
+              {canEdit&&selectedRecipe&&loadedRecipeId===selectedRecipeId&&!loadingItems&&(editingRecipe?<BatchRecipeEditor key={selectedRecipe.id+':'+selectedRecipe.updated_at} recipe={selectedRecipe} items={items} onCancel={()=>setEditingRecipe(false)} onSaved={()=>{setEditingRecipe(false);setOutputQty('');setRecipeRevision(v=>v+1);}}/>:<Button size="sm" variant="outline" disabled={submitting} onClick={()=>setEditingRecipe(true)}>Editar receita e rendimento de referência</Button>)}
               {hasPendingMappings && (
                 <div className="flex gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -359,7 +369,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
 
               <Button
                 className="h-12 w-full"
-                disabled={!!lastResult?.success || !selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting}
+                disabled={!!lastResult?.success || !selectedRecipe || selectedRecipe.batch_output_unit !== 'g' || !validOutputQty || hasPendingMappings || loadingItems || submitting || editingRecipe}
                 onClick={submit}
               >
                 {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
@@ -385,6 +395,7 @@ export function IntermediateBatchProduction({ initialProductId, onExit }: Props)
               <p className="mt-1 text-sm text-muted-foreground">
                 O rendimento real entrou no estoque do recheio. Se houver falta de algum insumo, ela permanece rastreável em Ajustes.
               </p>
+              {lastResult.integrated_consumption_snapshot&&<p className="text-sm">Insumos de intermediários foram calculados proporcionalmente pela receita vigente; as quantidades derivadas são referências, não pesagens.</p>}
               {lastResult.material_selection_snapshot?.some(row=>row.group_id) && <div className="mt-2 space-y-1 text-sm">
                 <strong>Seleção automática de materiais do lote</strong>
                 {lastResult.material_selection_snapshot.filter(row=>row.group_id).map((row,i)=><p key={i}>{row.selected_name}{row.selected_variant_name?' · '+row.selected_variant_name:''}: {Number(row.quantity).toLocaleString('pt-BR')} {row.unit}{row.basis==='group_shortfall_standard'?' (falta prevista)':''}</p>)}

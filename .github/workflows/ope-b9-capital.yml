@@ -5,6 +5,7 @@ on:
       - 'drizzle/migrations/0125_ope_b9_working_capital.sql'
       - 'drizzle/migrations/0136_ope_b9_production_cost_reference.sql'
       - 'drizzle/migrations/0138_ope_b9_intermediate_reference.sql'
+      - 'drizzle/migrations/0140_ope_integrated_flexible_production.sql'
       - 'src/lib/economic-engine/b9*'
       - 'src/hooks/useCapitalMonthly.ts'
       - 'src/components/financial/CapitalMonthlyPanel.tsx'
@@ -50,3 +51,8 @@ jobs:
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0138_ope_b9_intermediate_reference.sql
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f drizzle/migrations/0138_ope_b9_intermediate_reference.sql
           psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b9_capital_intermediate_assertions.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -c 'ALTER TABLE public.production_facts ADD COLUMN integrated_consumption_snapshot jsonb'
+          awk '/^-- E08-R10 \/ B1-B9:/{emit=1} emit' drizzle/migrations/0140_ope_integrated_flexible_production.sql >/tmp/b9-integrated.sql
+          test -s /tmp/b9-integrated.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f /tmp/b9-integrated.sql
+          psql -h localhost -U postgres -d test -v ON_ERROR_STOP=1 -f tests/operations/b9_capital_integrated_assertions.sql
