@@ -1,6 +1,7 @@
 import {SupplierCreditDialog} from './SupplierCreditDialog';
 import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
 import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
+import {payableStatementProjection,type CardInvoiceLink} from '@/lib/financial/cardInvoiceReconciliation';
 import {toast} from 'sonner';
 import { Link } from 'react-router-dom';
 import { financialOriginLinks } from '@/lib/financial/originLinks';
@@ -40,6 +41,8 @@ import { SALES_CHANNELS } from '@/lib/salesChannels';
 
 interface FinancialEntriesListProps {
   entries: FinancialEntry[];
+  cardInvoiceLinks?: CardInvoiceLink[];
+  dateBasis?: 'due_date'|'competence_date'|'payment_date';
   type: 'pagar' | 'receber';
   categories: FinancialCategory[];
   accounts: FinancialAccount[];
@@ -80,6 +83,8 @@ const statusColors: Record<EntryStatus, string> = {
 
 export function FinancialEntriesList({
   entries,
+  cardInvoiceLinks=[],
+  dateBasis='due_date',
   type,
   categories,
   accounts,
@@ -184,7 +189,18 @@ export function FinancialEntriesList({
 
   // Summary
   const summary = useMemo(() => {
-    const total = filteredEntries.reduce((sum, e) => sum + remainingPrincipal(e), 0);
+    // Card purchases of a linked invoice remain visible as expense history;
+    // they do NOT form 41 additional bank payables.
+    const dates={startDate:periodStart?format(periodStart,'yyyy-MM-dd'):undefined,
+      endDate:periodEnd?format(periodEnd,'yyyy-MM-dd'):undefined,dateBasis,
+      accountId:selectedAccount!=='all'?selectedAccount:undefined};
+    const projection=type==='pagar'
+      ?payableStatementProjection(filteredEntries,cardInvoiceLinks,dates)
+      :{entries:filteredEntries,carry:{cents:0,count:0,dueDates:[] as string[]}};
+    const canShowCarried=type==='pagar'&&statusFilter==='all'&&!searchQuery&&
+      categoryFilter==='all'&&channelFilter==='all'&&channelAccountFilter==='all';
+    const total=projection.entries.reduce((sum,e)=>sum+remainingPrincipal(e),0)+
+      (canShowCarried?projection.carry.cents/100:0);
     
     // Calculate selected items summary
     const selectedItems = filteredEntries.filter(e => selectedIds.includes(e.id));
@@ -196,7 +212,7 @@ export function FinancialEntriesList({
       selectedCount: selectedIds.length,
       selectedValue,
     };
-  }, [filteredEntries, selectedIds]);
+  }, [filteredEntries, selectedIds, cardInvoiceLinks, periodStart, periodEnd, dateBasis, type, selectedAccount, statusFilter, searchQuery, categoryFilter, channelFilter, channelAccountFilter]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => 
@@ -208,12 +224,12 @@ export function FinancialEntriesList({
     if (selectedIds.length === filteredEntries.length) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filteredEntries.map(e => e.id));
+      setSelectedIds(filteredEntries.filter(e=>!e.card_statement_consolidated).map(e => e.id));
     }
   };
 
   const handleBatchPayment = async () => {
-    const selected = filteredEntries.filter(e => selectedIds.includes(e.id) && getEntryStatus(e) !== 'pago');
+    const selected = filteredEntries.filter(e => selectedIds.includes(e.id) && !e.card_statement_consolidated && getEntryStatus(e) !== 'pago');
     for (const entry of selected) {
       await onRegisterPayment(entry.id, remainingPrincipal(entry));
     }
@@ -478,7 +494,7 @@ export function FinancialEntriesList({
                 <TableRow>
                   <TableHead className="w-10">
                     <Checkbox
-                      checked={selectedIds.length === filteredEntries.length && filteredEntries.length > 0}
+                      checked={selectedIds.length === filteredEntries.filter(e=>!e.card_statement_consolidated).length && selectedIds.length > 0}
                       onCheckedChange={toggleSelectAll}
                     />
                   </TableHead>
@@ -518,6 +534,7 @@ export function FinancialEntriesList({
                         <TableCell>
                           <Checkbox
                             checked={selectedIds.includes(entry.id)}
+                            disabled={!!entry.card_statement_consolidated}
                             onCheckedChange={() => toggleSelect(entry.id)}
                           />
                         </TableCell>
@@ -541,7 +558,7 @@ export function FinancialEntriesList({
                         </TableCell>
                         <TableCell>
                           <Badge className={cn("text-xs", statusColors[status])}>
-                            {Number(entry.value_historical_settlement??0)>0?(entry.type==='receber'?'Quitada por histórico do marketplace':'Quitada por histórico'):supplierCredit(entry)>0?'Liquidada por crédito':getStatusLabel(status)}
+                            {entry.card_statement_consolidated?'Componente da fatura':Number(entry.value_historical_settlement??0)>0?(entry.type==='receber'?'Quitada por histórico do marketplace':'Quitada por histórico'):supplierCredit(entry)>0?'Liquidada por crédito':getStatusLabel(status)}
                           </Badge>
                           {Number(entry.value_historical_settlement??0)>0&&<p className="text-xs text-muted-foreground">{entry.type==='receber'?'Liberação anterior ao corte · não conciliada no banco':'Quitação histórica · sem nova movimentação'}</p>}
                           {supplierCredit(entry)>0&&<p className="text-xs text-muted-foreground">Caixa {formatCurrency(entry.value_paid)} · Crédito {formatCurrency(supplierCredit(entry))}</p>}
@@ -557,7 +574,7 @@ export function FinancialEntriesList({
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              {status !== 'pago' && (
+                              {status !== 'pago' && !entry.card_statement_consolidated && (
                                 <>
                                   <DropdownMenuItem onClick={() => {
                                     setPaymentEntry(entry);
@@ -576,7 +593,7 @@ export function FinancialEntriesList({
                                 </>
                               )}
                               {onRefreshEntries&&(canRecognizeHistoricalPurchase(entry)||Number(entry.value_historical_settlement??0)>0)&&<DropdownMenuItem onClick={()=>setHistoryEntry(entry)}>{Number(entry.value_historical_settlement??0)>0?'Reverter quitação histórica':'Regularizar quitação histórica'}</DropdownMenuItem>}
-                              {status!=='pago'&&entry.type==='pagar'&&entry.purchase_order_id&&onRefreshEntries&&<DropdownMenuItem onClick={()=>setCreditEntry(entry)}>Compensar crédito do fornecedor</DropdownMenuItem>}
+                              {status!=='pago'&&!entry.card_statement_consolidated&&entry.type==='pagar'&&entry.purchase_order_id&&onRefreshEntries&&<DropdownMenuItem onClick={()=>setCreditEntry(entry)}>Compensar crédito do fornecedor</DropdownMenuItem>}
                               {status === 'pago' && !entry.is_conciliated && !Number(entry.value_historical_settlement??0) && (
                                 <DropdownMenuItem onClick={() => onConciliate(entry.id)}>
                                   <CheckCircle className="mr-2 h-4 w-4" />
@@ -588,10 +605,10 @@ export function FinancialEntriesList({
                                 <FileText className="mr-2 h-4 w-4" />
                                 Visualizar detalhes
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleEdit(entry)}>
+                              {!entry.card_statement_consolidated&&<DropdownMenuItem onClick={() => handleEdit(entry)}>
                                 <Edit className="mr-2 h-4 w-4" />
                                 Editar
-                              </DropdownMenuItem>
+                              </DropdownMenuItem>}
                               <DropdownMenuItem onClick={() => setRoutineEntry(entry)}>
                                 <CalendarPlus className="mr-2 h-4 w-4" />
                                 Adicionar à Rotina
@@ -695,7 +712,7 @@ export function FinancialEntriesList({
               <div><dt className="text-muted-foreground">Vencimento</dt><dd>{viewEntry.due_date ? format(parseISO(viewEntry.due_date), 'dd/MM/yyyy') : 'Não informado'}</dd></div>
               <div><dt className="text-muted-foreground">Data de quitação</dt><dd>{viewEntry.payment_date ? format(parseISO(viewEntry.payment_date), 'dd/MM/yyyy') : 'Não informada'}</dd></div>
               <div><dt className="text-muted-foreground">Valor registrado como pago/recebido</dt><dd>{formatCurrency(Number(viewEntry.value_paid || 0))}</dd></div>
-              <div><dt className="text-muted-foreground">Saldo principal restante</dt><dd>{formatCurrency(remainingPrincipal(viewEntry))}</dd></div>
+              <div><dt className="text-muted-foreground">Saldo principal restante</dt><dd>{formatCurrency(remainingPrincipal(viewEntry))}{viewEntry.card_statement_consolidated&&<p className="text-xs text-muted-foreground">Este valor integra uma fatura vinculada a pagamento bancário existente; não é cobrança independente.</p>}</dd></div>
               <div><dt className="text-muted-foreground">Conta financeira</dt><dd>{viewEntry.account?.name || accounts.find(a => a.id === viewEntry.account_id)?.name || 'Não informada'}</dd></div>
               <div><dt className="text-muted-foreground">Categoria</dt><dd>{viewEntry.category?.name || categories.find(c => c.id === viewEntry.category_id)?.name || 'Não informada'}</dd></div>
               <div><dt className="text-muted-foreground">Conciliação</dt><dd>{viewEntry.is_conciliated ? 'Marcada como conciliada' : 'Não conciliada'}</dd></div>
