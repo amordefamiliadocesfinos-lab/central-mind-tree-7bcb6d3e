@@ -3,6 +3,8 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,legacyEvidenceState,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
 import {suggestExactMovements,isTransferDescription,needsTransferReview,hasExistingStatementFact,distinctDailyBankFact,distinctDailyBatchRows} from '@/lib/financial/statementExactMatches';
 import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercadoPagoStatement';
+import {isMercadoPagoCollection} from '@/lib/financial/mercadoPagoCollection';
+import {MercadoPagoCollectionImport} from './MercadoPagoCollectionImport';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -133,6 +135,7 @@ function makeRow(date: string, description: string, value: number): Omit<ParsedR
 }
 
 function parseCSVLike(text: string, delimiter?: string): Omit<ParsedRow, 'hash' | 'status'>[] {
+  if(isMercadoPagoCollection(text))throw Error('Relatório de vendas Mercado Pago: utilize a opção Relatório de vendas Mercado Pago deste importador. Não é extrato bancário.');
   const mp=parseMercadoPagoText(text,delimiter);
   if(mp!==null)return mp.map(row=>({...row,id:uid(),selected:true}));
   const lines = text.split(/\r?\n/).filter(l => l.trim());
@@ -447,6 +450,7 @@ function OrderCell({
 
 export function StatementImporter({ open, onOpenChange, accounts, categories, onImported }: StatementImporterProps) {
   const { toast } = useToast();
+  const [collectionMode,setCollectionMode]=useState(false);
   const [originType, setOriginType] = useState<'banco' | 'cartao'>('banco');
   const [accountId, setAccountId] = useState<string>('');
   const [file, setFile] = useState<File | null>(null);
@@ -517,6 +521,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
   };
 
   const reset = () => {
+    setCollectionMode(false);
     setOriginType('banco');
     setAccountId('');
     setFile(null);
@@ -1147,6 +1152,8 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           </DialogDescription>
         </DialogHeader>
 
+        {rows.length===0&&!blockedPreview&&!cardReview&&<div className="flex flex-wrap gap-2"><Button variant={!collectionMode?'default':'outline'} disabled={reading||importing} onClick={()=>setCollectionMode(false)}>Extrato bancário / cartão</Button><Button variant={collectionMode?'default':'outline'} disabled={reading||importing} onClick={()=>setCollectionMode(true)}>Relatório de vendas Mercado Pago</Button></div>}
+        {collectionMode&&open?<MercadoPagoCollectionImport onBusyChange={busy=>{submitting.current=busy;setImporting(busy);}} onImported={()=>onImported?.()}/>:<>
         {rows.length === 0 && !blockedPreview && !cardReview && (
           <div className="space-y-4">
             <div className="space-y-2">
@@ -1418,6 +1425,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
             </div>
           </div>
         )}
+        </>}
       </DialogContent>
     </Dialog>
   );
