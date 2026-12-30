@@ -9,10 +9,12 @@ import { supabase } from '@/integrations/supabase/client';
 import { moneyCents } from '@/lib/financial/manualMoney';
 import { formatCurrency as sharedFormatCurrency } from '@/lib/utils';
 import { partitionCardCycles } from '@/lib/financial/cardCycleGroups';
+import {readExistingCardInvoiceLinks} from '@/lib/financial/cardInvoiceSource';
+import {projectCardManagementCycles,type CardInvoiceLink} from '@/lib/financial/cardInvoiceReconciliation';
 const formatCurrency = (value:number) => sharedFormatCurrency(value,{maxDecimals:2});
 
 type Observation = { observed_on:string;source:string;total_limit:string|null;available_limit:string|null;observed_invoice_amount:string|null;invoice_state:string;closing_date:string|null;due_date:string|null };
-type Cycle={due_date:string;entries:number;principal:string;paid:string;credit:string;remaining:string};
+type Cycle={due_date:string;entries:number;principal:string;paid:string;credit:string;remaining:string;carried?:string;invoiceLinked?:boolean};
 type CardView={id:string;name:string;observation:Observation|null;cycles:Cycle[]};
 const dateLabel=(v:string|null)=>v?v.split('-').reverse().join('/'):'Não informado';
 const money=(v:string|null)=>v===null?'Não informado':formatCurrency(Number(v));
@@ -26,12 +28,15 @@ const amount=(v:string,signed=false)=>{
 const empty=()=>({observed_on:'',source:'',total_limit:'',available_limit:'',observed_invoice_amount:'',invoice_state:'unknown',closing_date:'',due_date:''});
 
 function CycleTable({cycles,review=false}:{cycles:Cycle[];review?:boolean}){
- return <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted-foreground"><th>Vencimento</th><th className="text-right">Total</th><th className="text-right">Pago</th><th className="text-right">{review?'Saldo a conferir':'Em aberto'}</th></tr></thead><tbody>{cycles.map(c=><tr key={c.due_date} className="border-t"><td className="py-2">{dateLabel(c.due_date)} <span className="text-xs text-muted-foreground">({c.entries})</span></td><td className="text-right">{money(c.principal)}</td><td className="text-right">{money(c.paid)}</td><td className="text-right">{money(c.remaining)}</td></tr>)}</tbody></table></div>;
+ const showCarry=cycles.some(c=>Number(c.carried||0)>0);
+ const showCredits=cycles.some(c=>Number(c.credit||0)>0);
+ return <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted-foreground"><th>Vencimento</th><th className="text-right">Total</th><th className="text-right">Pago</th>{showCredits&&<th className="text-right">Créditos</th>}{showCarry&&<th className="text-right">Transportado</th>}<th className="text-right">{review?'Saldo a conferir':'Em aberto'}</th></tr></thead><tbody>{cycles.map(c=><tr key={c.due_date} className="border-t"><td className="py-2">{dateLabel(c.due_date)} <span className="text-xs text-muted-foreground">({c.entries})</span></td><td className="text-right">{money(c.principal)}</td><td className="text-right">{money(c.paid)}</td>{showCredits&&<td className="text-right">{money(c.credit)}</td>}{showCarry&&<td className="text-right">{money(c.carried||'0.00')}</td>}<td className="text-right">{money(c.remaining)}</td></tr>)}</tbody></table></div>;
 }
 
 export function CreditCardsManagement({ openRequest = 0 }: { openRequest?: number }){
  const [open,setOpen]=useState(false);
  const [cards,setCards]=useState<CardView[]|null>(null);
+ const [cardLinks,setCardLinks]=useState<CardInvoiceLink[]>([]);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(false);
  const [selected,setSelected]=useState<string|null>(null);
@@ -44,9 +49,15 @@ export function CreditCardsManagement({ openRequest = 0 }: { openRequest?: numbe
  const load=async()=>{
    const request=++generation.current;setLoading(true);setError('');setCards(null);
    try{
-    const {data,error}=await (supabase.rpc as any)('list_fin_credit_card_management');
-    if(error||!Array.isArray(data))throw Error(error?.message||'Consulta incompleta.');
-    if(request===generation.current)setCards(data as CardView[]);
+    const [response,links]=await Promise.all([
+      (supabase.rpc as any)('list_fin_credit_card_management'),
+      readExistingCardInvoiceLinks(),
+    ]);
+    if(response.error||!Array.isArray(response.data))throw Error(response.error?.message||'Consulta incompleta.');
+    if(request===generation.current){
+      setCards(response.data as CardView[]);
+      setCardLinks(links);
+    }
    }catch(e){if(request===generation.current)setError(e instanceof Error?e.message:'Não foi possível consultar cartões.');}
    finally{if(request===generation.current)setLoading(false);}
  };
@@ -78,7 +89,10 @@ export function CreditCardsManagement({ openRequest = 0 }: { openRequest?: numbe
     {cards?.length===0&&<p className="text-sm text-muted-foreground">Nenhum cartão ativo encontrado.</p>}
     {cards?.map(card=>{
      const o=card.observation;
-     const {open:openCycles,paid:paidCycles,review:reviewCycles}=partitionCardCycles(card.cycles);
+     const cycles=projectCardManagementCycles(card.cycles,cardLinks,card.id);
+     const carriedCycles=cycles.filter(c=>Number(c.carried||0)>0);
+     const {open:openCycles,paid:paidCycles,review:reviewCycles}=partitionCardCycles(cycles.filter(c=>!Number(c.carried||0)));
+     const statementLinks=cardLinks.filter(l=>l.cardId===card.id);
      const used=o?.total_limit!=null&&o?.available_limit!=null?formatCurrency(Number(o.total_limit)-Number(o.available_limit)):'Não informado';
      return <Card key={card.id}><CardContent className="p-4 space-y-3">
       <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">{card.name}</h3><Button size="sm" variant="outline" disabled={saving} onClick={()=>{setSelected(card.id);setForm(empty());setSaveError('');}}>Registrar posição</Button></div>
@@ -100,6 +114,15 @@ export function CreditCardsManagement({ openRequest = 0 }: { openRequest?: numbe
        {saveError&&<p role="alert" className="text-sm text-destructive">{saveError}</p>}
        <div className="flex gap-2"><Button type="submit" disabled={saving}>{saving?'Registrando…':'Salvar posição'}</Button><Button type="button" variant="outline" disabled={saving} onClick={()=>setSelected(null)}>Cancelar</Button></div>
       </form>}
+      {statementLinks.map(l=><section key={l.bankEntryId} className="rounded-md border p-3 space-y-1">
+        <h4 className="text-sm font-medium">Fatura {dateLabel(l.dueDate)} — pagamento bancário existente</h4>
+        <p className="text-xs text-muted-foreground">Fatura oficial {formatCurrency(l.statementCents/100)} · pago {formatCurrency(l.bankPaidCents/100)} · saldo transferido para {dateLabel(l.nextDueDate)}: {formatCurrency(l.carriedCents/100)}.</p>
+        <p className="text-xs text-muted-foreground">Nenhuma baixa individual ou segunda saída bancária. Créditos aplicados ao ciclo seguinte: {formatCurrency(l.creditCents/100)}. Diferenças documentais em centavos permanecem para conferência.</p>
+      </section>)}
+      {carriedCycles.length>0&&<section className="rounded-md border border-amber-500/40 p-2 space-y-2">
+       <h4 className="text-sm font-medium">Faturas parcialmente pagas com saldo transferido</h4>
+       <CycleTable cycles={carriedCycles}/>
+      </section>}
       <h4 className="text-sm font-medium">Compromissos em aberto por vencimento</h4>
       {openCycles.length===0?<p className="text-sm text-muted-foreground">Nenhum compromisso em aberto registrado neste recorte. Isso não comprova ausência de dívida no banco.</p>:<CycleTable cycles={openCycles}/>}
       {reviewCycles.length>0&&<section className="rounded-md border border-amber-500/50 p-2 space-y-2">
