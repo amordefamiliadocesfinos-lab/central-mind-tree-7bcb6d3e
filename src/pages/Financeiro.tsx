@@ -305,7 +305,7 @@ function BusinessFinanceiro() {
 
           <TabsContent value="dashboard" className="finux05-dashboard-tab">
             <FinancialIllustratedOverview
-              entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters}
+              entries={entries} cardInvoiceLinks={cardInvoiceLinks} accounts={accounts} summary={getDashboardSummary()} filters={filters}
               loading={loading} readError={readError}
               onReceive={() => openQuickAction("receber")}
               onPay={() => openQuickAction("pagar")}
