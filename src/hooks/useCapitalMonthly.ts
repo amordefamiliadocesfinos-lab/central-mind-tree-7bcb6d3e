@@ -3,7 +3,7 @@ import {supabase} from '@/integrations/supabase/client';
 import {financialMonth} from '@/lib/economic-engine/b4Dispatch';
 import {monthlyCapital,normalizeCapitalPolicy,type CapitalDay,type CapitalPolicy} from '@/lib/economic-engine/b9Monthly';
 const db=supabase as any;
-type Detail={key:string;name:string;variant:string|null;location:string|null;kind:string;quantity:number|null;unit:string|null;source:string;purchaseId:string|null;unitCost:number|null;value:number|null};
+type Detail={key:string;name:string;variant:string|null;location:string|null;kind:string;quantity:number|null;unit:string|null;source:string;purchaseId:string|null;unitCost:number|null;value:number|null;productionFactId?:string|null;productionOccurredAt?:string|null;productionReason?:string|null;productionDocumentaryLines?:number|null;productionMaterialLines?:number|null;productionLegacyUnit?:boolean};
 type Result={today:string;scheduled:boolean;rules:{id:string;version:string;parameters:unknown}[];days:CapitalDay[];latestDetail:Detail[]|null};
 export async function readCapitalMonthly(month:string,signal?:AbortSignal){
  const period=financialMonth(month+'-01');if(!period)throw Error('Mês inválido.');
