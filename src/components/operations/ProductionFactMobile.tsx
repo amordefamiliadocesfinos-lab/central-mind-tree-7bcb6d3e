@@ -88,6 +88,26 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
   const [flexibleMaterials, setFlexibleMaterials] = useState<SelectedMaterial[] | null>(null);
   const [processWarning, setProcessWarning] = useState(false);
   const pendingEventKey = useRef<string | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  // Some phone keyboards shrink only the visual viewport, leaving 100dvh unchanged.
+  useEffect(() => {
+    const panel = viewportRef.current;
+    const viewport = window.visualViewport;
+    if (!panel || !viewport) return;
+    const fitKeyboard = () => {
+      const reduced = viewport.scale === 1 && viewport.height < window.innerHeight;
+      panel.style.height = reduced ? `${viewport.height}px` : '';
+      panel.style.top = reduced ? `${viewport.offsetTop}px` : '';
+    };
+    fitKeyboard();
+    viewport.addEventListener('resize', fitKeyboard);
+    viewport.addEventListener('scroll', fitKeyboard);
+    return () => {
+      viewport.removeEventListener('resize', fitKeyboard);
+      viewport.removeEventListener('scroll', fitKeyboard);
+    };
+  }, []);
 
   const manufactured = useMemo(
     () => products
@@ -401,8 +421,8 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
   const coverImage = (visibleProduct as any)?.cover_image_url || (visibleProduct as any)?.media_urls?.[0] || null;
 
   return (
-    <div className="fixed inset-0 z-[100] h-[100dvh] w-screen overflow-hidden bg-background text-foreground">
-      <div className="mx-auto flex h-full w-full max-w-lg flex-col px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-[max(16px,env(safe-area-inset-top))]">
+    <div ref={viewportRef} className="fixed inset-x-0 top-0 z-[10000] h-full bg-background text-foreground supports-[height:100dvh]:h-[100dvh]">
+      <div data-step={screen} className="mx-auto flex h-full w-full max-w-lg flex-col pb-[max(12px,env(safe-area-inset-bottom))] pl-[max(12px,env(safe-area-inset-left))] pr-[max(12px,env(safe-area-inset-right))] pt-[max(8px,env(safe-area-inset-top))] [@media(min-width:520px)_and_(max-height:480px)]:data-[step=process]:max-w-3xl">
         {screen !== 'success' && (
           <div className="flex shrink-0 items-center justify-between">
             <Button variant="ghost" size="icon" className="h-12 w-12 rounded-full" onClick={goBack} aria-label="Voltar">
@@ -416,25 +436,27 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
           </div>
         )}
 
-        <div className="flex min-h-0 flex-1 items-center justify-center py-3">
+        {/* Auto margins center short steps without pushing the top of a long step out of reach. */}
+        <div key={screen === 'process' ? `process-${processIndex}` : screen}
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-1 py-2 [overflow-wrap:anywhere]">
           {screen === 'product' && (
-            <div className="w-full text-center">
+            <div className="my-auto w-full shrink-0 text-center">
               <div className="mb-6">
                 <p className="text-sm font-semibold uppercase tracking-[0.2em] text-muted-foreground">O que você produziu?</p>
               </div>
               {visibleProduct ? (
                 <div className="flex items-center justify-center gap-2">
-                  <Button variant="ghost" size="icon" className="h-14 w-14 shrink-0 rounded-full" disabled={manufactured.length <= 1} onClick={() => setProductCursor((current) => (current - 1 + manufactured.length) % manufactured.length)}>
+                  <Button aria-label="Produto anterior" variant="ghost" size="icon" className="h-12 w-11 shrink-0 rounded-full" disabled={manufactured.length <= 1} onClick={() => setProductCursor((current) => (current - 1 + manufactured.length) % manufactured.length)}>
                     <ChevronLeft className="h-8 w-8" />
                   </Button>
-                  <button onClick={chooseVisibleProduct} className="flex min-h-[360px] w-full max-w-[280px] flex-col items-center justify-center rounded-3xl border bg-card p-5 shadow-sm active:scale-[0.99]">
-                    <div className="mb-5 flex h-48 w-48 items-center justify-center overflow-hidden rounded-3xl bg-muted">
+                  <button onClick={chooseVisibleProduct} className="flex min-w-0 flex-1 max-w-[280px] flex-col items-center justify-center rounded-3xl border bg-card px-3 py-5 shadow-sm active:scale-[0.99]">
+                    <div className="mb-4 flex aspect-square w-full max-w-[min(12rem,28dvh)] items-center justify-center overflow-hidden rounded-3xl bg-muted">
                       {coverImage ? <img src={coverImage} alt={visibleProduct.name} className="h-full w-full object-contain" /> : <ImageOff className="h-14 w-14 text-muted-foreground" />}
                     </div>
-                    <div className="text-2xl font-black leading-tight">{visibleProduct.name}</div>
+                    <div className="text-xl font-black leading-tight xs:text-2xl">{visibleProduct.name}</div>
                     <div className="mt-3 text-sm font-semibold text-emerald-600">TOQUE PARA ESCOLHER</div>
                   </button>
-                  <Button variant="ghost" size="icon" className="h-14 w-14 shrink-0 rounded-full" disabled={manufactured.length <= 1} onClick={() => setProductCursor((current) => (current + 1) % manufactured.length)}>
+                  <Button aria-label="Próximo produto" variant="ghost" size="icon" className="h-12 w-11 shrink-0 rounded-full" disabled={manufactured.length <= 1} onClick={() => setProductCursor((current) => (current + 1) % manufactured.length)}>
                     <ChevronRight className="h-8 w-8" />
                   </Button>
                 </div>
@@ -443,57 +465,55 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
           )}
 
           {screen === 'variant' && (
-            <div className="w-full text-center">
+            <div className="my-auto w-full shrink-0 text-center">
               <p className="mb-8 text-sm font-semibold uppercase tracking-[0.2em] text-muted-foreground">Qual variante?</p>
               {loadingVariants ? <Loader2 className="mx-auto h-10 w-10 animate-spin" /> : visibleVariant ? (
                 <div className="flex items-center justify-center gap-2">
-                  <Button variant="ghost" size="icon" className="h-14 w-14 rounded-full" disabled={variants.length <= 1} onClick={() => setVariantCursor((current) => (current - 1 + variants.length) % variants.length)}><ChevronLeft className="h-8 w-8" /></Button>
-                  <button onClick={chooseVisibleVariant} className="min-h-[230px] w-full max-w-[280px] rounded-3xl border bg-card px-6 py-10 text-3xl font-black shadow-sm active:scale-[0.99]">{visibleVariant.variant_name}</button>
-                  <Button variant="ghost" size="icon" className="h-14 w-14 rounded-full" disabled={variants.length <= 1} onClick={() => setVariantCursor((current) => (current + 1) % variants.length)}><ChevronRight className="h-8 w-8" /></Button>
+                  <Button aria-label="Variante anterior" variant="ghost" size="icon" className="h-12 w-11 shrink-0 rounded-full" disabled={variants.length <= 1} onClick={() => setVariantCursor((current) => (current - 1 + variants.length) % variants.length)}><ChevronLeft className="h-8 w-8" /></Button>
+                  <button onClick={chooseVisibleVariant} className="min-h-[min(230px,40dvh)] min-w-0 max-w-[280px] flex-1 rounded-3xl border bg-card px-3 py-6 text-2xl font-black shadow-sm active:scale-[0.99] xs:text-3xl">{visibleVariant.variant_name}</button>
+                  <Button aria-label="Próxima variante" variant="ghost" size="icon" className="h-12 w-11 shrink-0 rounded-full" disabled={variants.length <= 1} onClick={() => setVariantCursor((current) => (current + 1) % variants.length)}><ChevronRight className="h-8 w-8" /></Button>
                 </div>
               ) : <p className="text-muted-foreground">Nenhuma variante ativa.</p>}
             </div>
           )}
 
           {screen === 'quantity' && (
-            <div className="w-full text-center">
+            <div className="my-auto w-full shrink-0 text-center">
               <div className="mb-3 text-sm font-semibold text-muted-foreground">{productName}{variantName ? ` · ${variantName}` : ''}</div>
               <p className="text-sm font-semibold uppercase tracking-[0.2em] text-muted-foreground">Quantas unidades?</p>
               <Input inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value.replace(/[^0-9,.]/g, ''))} className="mx-auto mt-7 h-24 max-w-[280px] border-2 text-center text-5xl font-black" placeholder="0" autoFocus />
               <div className="mx-auto mt-6 grid max-w-sm grid-cols-4 gap-2">
-                {QUICK_AMOUNTS.map((amount) => <Button key={amount} variant="outline" className="h-14 text-lg font-bold" onClick={() => setQuantity(String((Number(quantity) || 0) + amount))}>+{amount}</Button>)}
+                {QUICK_AMOUNTS.map((amount) => <Button key={amount} variant="outline" className="h-14 px-1 text-lg font-bold" onClick={() => setQuantity(String((Number(quantity) || 0) + amount))}>+{amount}</Button>)}
               </div>
-              <Button className="mt-8 h-14 w-full max-w-sm text-lg font-bold" disabled={!validQuantity || loadingProcesses} onClick={goForwardFromQuantity}>
-                {loadingProcesses ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : null} Avançar <ArrowRight className="ml-2 h-5 w-5" />
-              </Button>
             </div>
           )}
 
           {screen === 'process' && currentProcess && (
-            <div className="w-full text-center">
-              <div className="mb-3 text-sm font-semibold text-muted-foreground">{productName}{variantName ? ` · ${variantName}` : ''} · {parsedQuantity || 0} un</div>
-              <div className="text-sm font-bold uppercase tracking-[0.22em] text-muted-foreground">Processo {processIndex + 1} de {routedProcesses.length}</div>
-              <h1 className="mx-auto mt-4 max-w-md text-4xl font-black leading-tight tracking-tight">{currentProcess.name}</h1>
-              <div className="mx-auto mt-8 max-w-sm">
-                <div className="mb-4 text-sm font-semibold uppercase tracking-widest text-muted-foreground">Quem fez?</div>
-                <div className="flex items-center justify-center gap-3">
-                  <Button variant="ghost" size="icon" className="h-14 w-14 shrink-0 rounded-full" disabled={operators.length <= 1} onClick={() => moveOperator(-1)}><ChevronLeft className="h-8 w-8" /></Button>
-                  <div className="flex min-w-0 flex-1 flex-col items-center rounded-3xl border bg-card px-4 py-5 shadow-sm">
-                    <Avatar className="h-28 w-28 border-4 border-background shadow-md">
+            <div className="my-auto grid w-full shrink-0 grid-cols-1 items-center gap-[clamp(12px,3dvh,32px)] text-center [@media(min-width:520px)_and_(max-height:480px)]:grid-cols-[2fr_3fr]">
+              <div className="min-w-0">
+                <div className="mx-auto max-w-sm text-balance text-sm font-semibold text-muted-foreground">{productName}{variantName ? ` · ${variantName}` : ''} · {parsedQuantity || 0} un</div>
+                <div className="mt-[clamp(8px,2dvh,20px)] text-xs font-bold uppercase tracking-[0.18em] text-muted-foreground">Processo {processIndex + 1} de {routedProcesses.length}</div>
+                <h1 className="mx-auto mt-2 max-w-md text-balance text-[clamp(1.375rem,min(8.6vw,4.6dvh),2.25rem)] font-black leading-tight tracking-tight">{currentProcess.name}</h1>
+              </div>
+              <div className="mx-auto w-full min-w-0 max-w-sm">
+                <div className="mb-2 text-sm font-semibold uppercase tracking-widest text-muted-foreground">Quem fez?</div>
+                <div className="flex items-center justify-center gap-2">
+                  <Button aria-label="Operador anterior" variant="ghost" size="icon" className="h-12 w-11 shrink-0 rounded-full [&_svg]:size-6" disabled={operators.length <= 1} onClick={() => moveOperator(-1)}><ChevronLeft /></Button>
+                  <div className="flex min-w-0 flex-1 flex-col items-center rounded-3xl border bg-card px-3 py-[clamp(8px,2dvh,20px)] shadow-sm">
+                    <Avatar className="size-[clamp(2.75rem,14dvh,7rem)] border-4 border-background shadow-md">
                       {assignedOperator?.avatar_url && <AvatarImage src={assignedOperator.avatar_url} alt={assignedOperator.name} className="object-cover" />}
-                      <AvatarFallback className="bg-emerald-600 text-3xl font-black text-white">{assignedOperator ? initials(assignedOperator.name) : '?'}</AvatarFallback>
+                      <AvatarFallback className="whitespace-nowrap bg-emerald-600 text-[clamp(1rem,4.8dvh,1.875rem)] font-black leading-none text-white">{assignedOperator ? initials(assignedOperator.name) : '?'}</AvatarFallback>
                     </Avatar>
-                    <div className="mt-4 text-2xl font-black leading-tight">{assignedOperator?.name || 'Sem operador'}</div>
+                    <div aria-live="polite" className="mt-2 text-balance text-[clamp(1.125rem,min(5.5vw,3.5dvh),1.5rem)] font-black leading-tight">{assignedOperator?.name || 'Sem operador'}</div>
                   </div>
-                  <Button variant="ghost" size="icon" className="h-14 w-14 shrink-0 rounded-full" disabled={operators.length <= 1} onClick={() => moveOperator(1)}><ChevronRight className="h-8 w-8" /></Button>
+                  <Button aria-label="Próximo operador" variant="ghost" size="icon" className="h-12 w-11 shrink-0 rounded-full [&_svg]:size-6" disabled={operators.length <= 1} onClick={() => moveOperator(1)}><ChevronRight /></Button>
                 </div>
               </div>
-              <Button className="mt-8 h-14 w-full max-w-sm text-lg font-bold" disabled={!assignedOperator} onClick={goForwardFromProcess}>Avançar <ArrowRight className="ml-2 h-5 w-5" /></Button>
             </div>
           )}
 
           {screen === 'confirm' && (
-            <div className="w-full text-center">
+            <div className="my-auto w-full shrink-0 text-center">
               <p className="text-sm font-semibold uppercase tracking-[0.2em] text-muted-foreground">Conferir lançamento</p>
               <div className="mt-5 text-5xl font-black">{parsedQuantity} <span className="text-2xl">un</span></div>
               <div className="mt-2 text-xl font-bold">{productName}</div>
@@ -504,20 +524,20 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
                   return (
                     <div key={proc.id} className="flex items-center gap-3 rounded-2xl border bg-card p-3">
                       <Avatar className="h-10 w-10"><AvatarImage src={operator?.avatar_url || undefined} /><AvatarFallback>{operator ? initials(operator.name) : '?'}</AvatarFallback></Avatar>
-                      <div className="min-w-0 flex-1"><div className="text-sm font-bold">{proc.name}</div><div className="truncate text-sm text-muted-foreground">{operator?.name || 'Sem operador'}</div></div>
+                      <div className="min-w-0 flex-1"><div className="text-sm font-bold">{proc.name}</div><div className="text-sm text-muted-foreground">{operator?.name || 'Sem operador'}</div></div>
                     </div>
                   );
                 })}
               </div>
-              {product && parsedQuantity > 0 && <div className="mt-4 max-h-[35vh] overflow-y-auto"><ProductionFlexibleMaterials productId={product.id} variantId={variant?.id ?? null} outputQuantity={parsedQuantity} onChange={setFlexibleMaterials} /></div>}
-              <Button className="mt-7 h-16 w-full max-w-sm bg-emerald-600 text-xl font-black hover:bg-emerald-700" disabled={!canConfirm || submitting} onClick={confirm}>
+              {product && parsedQuantity > 0 && <div className="mx-auto mt-4 max-w-sm [&_button]:h-auto [&_button]:min-h-11 [&_button]:max-w-full [&_button]:whitespace-normal"><ProductionFlexibleMaterials productId={product.id} variantId={variant?.id ?? null} outputQuantity={parsedQuantity} onChange={setFlexibleMaterials} /></div>}
+              <Button className="mt-5 h-auto min-h-14 w-full max-w-sm whitespace-normal bg-emerald-600 text-lg font-black hover:bg-emerald-700" disabled={!canConfirm || submitting} onClick={confirm}>
                 {submitting ? <Loader2 className="mr-2 h-6 w-6 animate-spin" /> : <PackageCheck className="mr-2 h-6 w-6" />} CONFIRMAR PRODUÇÃO
               </Button>
             </div>
           )}
 
           {screen === 'success' && (
-            <div className="w-full text-center">
+            <div className="my-auto w-full shrink-0 text-center">
               <CheckCircle2 className="mx-auto h-20 w-20 text-emerald-600" />
               <h1 className="mt-5 text-3xl font-black">Produção registrada</h1>
               <div className="mt-3 text-5xl font-black">{parsedQuantity} <span className="text-2xl">un</span></div>
@@ -538,12 +558,22 @@ export function ProductionFactMobile({ products, onExit, onIntermediateProduct }
               )}
               {processWarning && <div className="mx-auto mt-3 max-w-sm rounded-2xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Algum processo precisa ser revisado.</div>}
               <div className="mx-auto mt-8 grid max-w-sm gap-3">
-                <Button className="h-14 bg-emerald-600 text-lg font-bold hover:bg-emerald-700" onClick={reset}>Lançar outra produção</Button>
+                <Button className="h-auto min-h-14 whitespace-normal bg-emerald-600 text-lg font-bold hover:bg-emerald-700" onClick={reset}>Lançar outra produção</Button>
                 <Button variant="outline" className="h-12" onClick={onExit}>Sair</Button>
               </div>
             </div>
           )}
         </div>
+        {(screen === 'quantity' || (screen === 'process' && currentProcess)) && (
+          <div className="mx-auto w-full max-w-sm shrink-0 px-1 pt-2">
+            <Button className="h-14 w-full text-lg font-bold"
+              disabled={screen === 'quantity' ? !validQuantity || loadingProcesses : !assignedOperator}
+              onClick={screen === 'quantity' ? goForwardFromQuantity : goForwardFromProcess}>
+              {screen === 'quantity' && loadingProcesses && <Loader2 className="h-5 w-5 animate-spin" />}
+              Avançar <ArrowRight className="h-5 w-5" />
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
