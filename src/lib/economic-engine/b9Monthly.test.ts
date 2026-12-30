@@ -44,3 +44,11 @@ test('manufacturing estimate is a subset of estimates, not duplicated capital',(
  assert.throws(()=>capitalPosition({...withProduction,stockProductionEstimate:'-1'}));
  assert.equal(monthlyCapital([day(1),day(2,withProduction)],policy,period,'2026-12-02').observedDays,2);
 });
+
+test('unmeasured intermediate labor remains partial, not a zero or eligible final capital allocation',()=>{
+ const partial={...summary,productionPositions:1,productionPartialLaborPositions:1,stockProductionEstimate:'1200'};
+ assert.equal(capitalPosition(partial).stock,capitalPosition(summary).stock);
+ assert.equal(capitalPosition(partial).complete,false);
+ assert.equal(monthlyCapital(Array.from({length:31},(_,i)=>day(i+1,partial)),policy,period,'2027-01-01').monthlyCost,null);
+ assert.throws(()=>capitalPosition({...partial,productionPartialLaborPositions:2}));
+});
