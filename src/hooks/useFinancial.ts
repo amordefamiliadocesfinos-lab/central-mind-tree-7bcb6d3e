@@ -533,8 +533,15 @@ export function useFinancial() {
     const typeEntries=base.entries;
     const carried=base.carry;
     const today=format(new Date(),'yyyy-MM-dd');
-    const carriedOpen=carried.dueDates.filter(d=>d>=today).length;
-    const carriedOverdue=carried.dueDates.filter(d=>d<today).length;
+    // One card cycle is one commitment. Detail rows remain independently visible.
+    const commitmentCount=(state:EntryStatus)=>new Set(typeEntries
+      .filter(e=>getEntryStatus(e)===state)
+      .map(e=>e.account?.type==='cartao'&&e.account_id
+        ?'card:'+e.account_id+':'+e.due_date:'entry:'+e.id)).size;
+    const extraCarry=cardInvoiceLinks.filter(l=>carried.dueDates.includes(l.nextDueDate)&&
+      !typeEntries.some(e=>e.account_id===l.cardId&&e.due_date===l.nextDueDate));
+    const carriedOpen=extraCarry.filter(l=>l.nextDueDate>=today).length;
+    const carriedOverdue=extraCarry.filter(l=>l.nextDueDate<today).length;
     const carriedOpenCents=carried.dueDates.every(d=>d>=today)?carried.cents:0;
     const carriedOverdueCents=carried.dueDates.every(d=>d<today)?carried.cents:0;
     const realized=typeEntries.filter(e=>Number(e.value_paid||0)>0);
@@ -542,8 +549,8 @@ export function useFinancial() {
       total_open:typeEntries.filter(e=>getEntryStatus(e)==='em_aberto').reduce((n,e)=>n+remainingPrincipal(e),0)+carriedOpenCents/100,
       total_overdue:typeEntries.filter(e=>getEntryStatus(e)==='atrasada').reduce((n,e)=>n+remainingPrincipal(e),0)+carriedOverdueCents/100,
       total_paid:realized.reduce((n,e)=>n+Number(e.value_paid||0),0),
-      count_open:typeEntries.filter(e=>getEntryStatus(e)==='em_aberto').length+carriedOpen,
-      count_overdue:typeEntries.filter(e=>getEntryStatus(e)==='atrasada').length+carriedOverdue,
+      count_open:commitmentCount('em_aberto')+carriedOpen,
+      count_overdue:commitmentCount('atrasada')+carriedOverdue,
       count_paid:typeEntries.filter(e=>getEntryStatus(e)==='pago').length,
       count_partial:typeEntries.filter(e=>getEntryStatus(e)==='parcial').length+carried.count,
     };
