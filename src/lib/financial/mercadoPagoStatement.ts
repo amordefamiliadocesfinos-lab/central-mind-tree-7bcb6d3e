@@ -27,7 +27,7 @@ function dateISO(raw:string):string{
  return iso;
 }
 // Quoted CSV cells and embedded delimiters/newlines; preserve IDs as strings.
-function splitDelimited(text:string,delimiter:string):string[][]{
+export function splitDelimited(text:string,delimiter:string):string[][]{
  const rows:string[][]=[];let row:string[]=[],cell='',quoted=false,closed=false;
  const push=()=>{row.push(cell);cell='';closed=false;};
  const line=()=>{push();rows.push(row);row=[];};
