@@ -14,18 +14,16 @@ export async function readExistingCardInvoiceLinks():Promise<CardInvoiceLink[]>{
  if(!payments?.length)return [];
  const ids=payments.map(p=>p.id);
  const cards=[...new Set(payments.map(p=>p.document_number?.split(':')[1]).filter(Boolean))] as string[];
- const [moves,observations,credits,accounts]=await Promise.all([
+ const [moves,credits,accounts]=await Promise.all([
   supabase.from('financial_movements').select('entry_id,account_id,value,movement_date')
     .eq('context_id',BUSINESS_FINANCIAL_CONTEXT_ID).in('entry_id',ids),
-  supabase.from('fin_credit_card_observations').select('account_id,due_date,observed_invoice_amount,invoice_state')
-    .in('account_id',cards).eq('invoice_state','closed'),
   supabase.from('financial_entries').select('id,account_id,type,value,value_paid,payment_date')
     .eq('context_id',BUSINESS_FINANCIAL_CONTEXT_ID).eq('lifecycle_status','active')
     .eq('type','receber').in('account_id',cards),
   supabase.from('financial_accounts').select('id,type,context_id').eq('context_id',BUSINESS_FINANCIAL_CONTEXT_ID)
     .in('id',cards.concat(payments.map(p=>p.account_id).filter(Boolean) as string[])),
  ]);
- if(moves.error||observations.error||credits.error||accounts.error)
+ if(moves.error||credits.error||accounts.error)
    throw Error('Não foi possível comprovar a origem da fatura/cartão. Nenhum saldo foi projetado.');
  const cardAccounts=accounts.data||[];
  for(const p of payments){
@@ -35,5 +33,5 @@ export async function readExistingCardInvoiceLinks():Promise<CardInvoiceLink[]>{
     throw Error('Vínculo de fatura aponta para conta financeira incompatível.');
   }
  }
- return proveExistingCardInvoiceLinks(payments,moves.data||[],observations.data||[],credits.data||[]);
+ return proveExistingCardInvoiceLinks(payments,moves.data||[],credits.data||[]);
 }
