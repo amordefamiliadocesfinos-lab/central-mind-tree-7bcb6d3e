@@ -4,6 +4,7 @@ import { CreditCardsManagement } from './CreditCardsManagement';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
 import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
 import {remainingPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
+import {payableStatementProjection,type CardInvoiceLink} from '@/lib/financial/cardInvoiceReconciliation';
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
 import {StrategicPositionPanel} from './StrategicPositionPanel';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
@@ -54,6 +55,7 @@ import { SALES_CHANNELS, salesChannelLabel } from '@/lib/salesChannels';
 
 interface Props {
   entries: FinancialEntry[];
+  cardInvoiceLinks?:CardInvoiceLink[];
   categories: FinancialCategory[];
   accounts: FinancialAccount[];
   loading: boolean;
@@ -87,7 +89,7 @@ const STATUS_LABELS: Record<EntryStatus, string> = {
 };
 
 export function MobileFinancialView({
-  entries, categories, accounts, filters, loading, readError,
+  entries, cardInvoiceLinks=[], categories, accounts, filters, loading, readError,
   onPeriodChange, onCreateEntry, onUpdateEntry, onDeleteEntry, onRegisterPayment,
   onSaveAccount, onSaveCategory, onRefreshEntries,
 }: Props) {
@@ -227,7 +229,7 @@ export function MobileFinancialView({
     return [...list].sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
   }, [entries, section, statusFilter, channelFilter, channelAccountFilter, search]);
   const channelAccounts = Array.from(new Set(entries.map(e => e.marketplace_account).filter(Boolean))) as string[];
-  const upcomingEntries = useMemo(() => [...entries].filter(e => getEntryStatus(e) !== 'pago')
+  const upcomingEntries = useMemo(() => [...entries].filter(e => !e.card_statement_consolidated && getEntryStatus(e) !== 'pago')
     .sort((a, b) => (a.due_date < b.due_date ? -1 : 1)).slice(0, 8), [entries]);
 
 
@@ -235,23 +237,25 @@ export function MobileFinancialView({
   // Totals
   const totals = useMemo(() => {
     let entradas = 0, saidas = 0, recebido = 0, pago = 0, receberAberto=0, pagarAberto=0;
-    for (const e of entries) {
-      if (e.type === 'receber') {
-        entradas += e.value;
-        recebido += e.value_paid;
-        receberAberto += remainingPrincipal(e);
-      } else {
-        saidas += e.value;
-        pago += e.value_paid;
-        pagarAberto += remainingPrincipal(e);
-      }
+    const cardProjection=payableStatementProjection(entries.filter(e=>e.type==='pagar'),cardInvoiceLinks,{
+      startDate:filters.startDate?format(filters.startDate,'yyyy-MM-dd'):undefined,
+      endDate:filters.endDate?format(filters.endDate,'yyyy-MM-dd'):undefined,
+      dateBasis:filters.dateBasis,
+    });
+    for(const e of entries.filter(e=>e.type==='receber')){
+      entradas+=e.value;recebido+=e.value_paid;receberAberto+=remainingPrincipal(e);
     }
+    for(const e of cardProjection.entries){
+      saidas+=e.value;pago+=e.value_paid;pagarAberto+=remainingPrincipal(e);
+    }
+    const carried=cardProjection.carry.cents/100;
+    saidas+=carried;pagarAberto+=carried;
     return {
       entradas, saidas, recebido, pago, receberAberto, pagarAberto,
       resultado: entradas - saidas,
       saldo: recebido - pago,
     };
-  }, [entries]);
+  }, [entries,cardInvoiceLinks,filters.startDate,filters.endDate,filters.dateBasis]);
 
   const periodLabel = filters.startDate && filters.endDate
     ? `${format(filters.startDate, 'dd/MM', { locale: ptBR })} – ${format(filters.endDate, 'dd/MM', { locale: ptBR })}`
@@ -803,6 +807,7 @@ function EntryCard({
 }) {
   const status = getEntryStatus(entry);
   const isReceber = entry.type === 'receber';
+  const managed=!!entry.card_statement_consolidated;
   const remaining = remainingPrincipal(entry);
   return (
     <Card className={cn(
@@ -810,10 +815,10 @@ function EntryCard({
       isReceber ? 'border-l-emerald-500' : 'border-l-rose-500',
     )}>
       <div className="flex items-start gap-2">
-        <div className="flex-1 min-w-0" onClick={onEdit}>
+        <div className="flex-1 min-w-0" onClick={managed?undefined:onEdit}>
           <div className="flex items-center gap-1.5 mb-0.5">
             <Badge className={cn('text-[9px] py-0 h-4 px-1.5', STATUS_COLORS[status])}>
-              {Number(entry.value_historical_settlement??0)>0?(entry.type==='receber'?'Histórico marketplace':'Quitada por histórico'):supplierCredit(entry)>0?'Liquidada por crédito':STATUS_LABELS[status]}
+              {managed?'Integrada à fatura':Number(entry.value_historical_settlement??0)>0?(entry.type==='receber'?'Histórico marketplace':'Quitada por histórico'):supplierCredit(entry)>0?'Liquidada por crédito':STATUS_LABELS[status]}
             </Badge>
             <span className="text-[10px] text-muted-foreground">
               Vence {format(parseISO(entry.due_date), 'dd/MM', { locale: ptBR })}
@@ -845,24 +850,24 @@ function EntryCard({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48 bg-popover z-50">
-            {status !== 'pago' && (
+            {status !== 'pago' && !managed && (
               <DropdownMenuItem onClick={onPay}>
                 <CheckCircle2 className="h-4 w-4 mr-2" /> Registrar pagamento
               </DropdownMenuItem>
             )}
             {onHistory&&(canRecognizeHistoricalPurchase(entry)||Number(entry.value_historical_settlement??0)>0)&&<DropdownMenuItem onClick={onHistory}>{Number(entry.value_historical_settlement??0)>0?'Reverter quitação histórica':'Regularizar quitação histórica'}</DropdownMenuItem>}
-            {status!=='pago'&&entry.type==='pagar'&&entry.purchase_order_id&&onCredit&&<DropdownMenuItem onClick={onCredit}>Compensar crédito do fornecedor</DropdownMenuItem>}
+            {status!=='pago'&&!managed&&entry.type==='pagar'&&entry.purchase_order_id&&onCredit&&<DropdownMenuItem onClick={onCredit}>Compensar crédito do fornecedor</DropdownMenuItem>}
             {financialOriginLinks(entry).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
-            <DropdownMenuItem onClick={onEdit}>
+            {!managed&&<DropdownMenuItem onClick={onEdit}>
               <Edit className="h-4 w-4 mr-2" /> Editar
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
             <DropdownMenuSeparator />
-            <DropdownMenuItem
+            {!managed&&<DropdownMenuItem
               className="text-destructive focus:text-destructive"
               onClick={() => { if (confirm('Excluir este lançamento?')) onDelete(); }}
             >
               <Trash2 className="h-4 w-4 mr-2" /> Excluir
-            </DropdownMenuItem>
+            </DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
