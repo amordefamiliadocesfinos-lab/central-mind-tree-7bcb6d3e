@@ -80,6 +80,7 @@ function BusinessFinanceiro() {
   
   const {
     entries,
+    cardInvoiceLinks,
     categories,
     accounts,
     loading,
@@ -120,6 +121,7 @@ function BusinessFinanceiro() {
     return (
       <MobileFinancialView
         entries={entries}
+        cardInvoiceLinks={cardInvoiceLinks}
         categories={categories}
         accounts={accounts}
         loading={loading}
@@ -304,7 +306,7 @@ function BusinessFinanceiro() {
 
           <TabsContent value="dashboard" className="finux05-dashboard-tab">
             <FinancialIllustratedOverview
-              entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters}
+              entries={entries} cardInvoiceLinks={cardInvoiceLinks} accounts={accounts} summary={getDashboardSummary()} filters={filters}
               loading={loading} readError={readError}
               onReceive={() => openQuickAction("receber")}
               onPay={() => openQuickAction("pagar")}
@@ -333,6 +335,8 @@ function BusinessFinanceiro() {
           <TabsContent value="receber">
             {loading||readError?<p role="status" className="p-3 text-sm text-muted-foreground">{loading?'Consultando lançamentos…':'Lançamentos indisponíveis.'}</p>:<FinancialEntriesList
               entries={entries}
+              cardInvoiceLinks={cardInvoiceLinks}
+              dateBasis={filters.dateBasis||'due_date'}
               type="receber"
               quickCreate={quickAction === "receber"}
               onQuickCreateConsumed={() => setQuickAction(null)}
@@ -361,6 +365,8 @@ function BusinessFinanceiro() {
           <TabsContent value="pagar">
             {loading||readError?<p role="status" className="p-3 text-sm text-muted-foreground">{loading?'Consultando lançamentos…':'Lançamentos indisponíveis.'}</p>:<FinancialEntriesList
               entries={entries}
+              cardInvoiceLinks={cardInvoiceLinks}
+              dateBasis={filters.dateBasis||'due_date'}
               type="pagar"
               quickCreate={quickAction === "pagar"}
               onQuickCreateConsumed={() => setQuickAction(null)}

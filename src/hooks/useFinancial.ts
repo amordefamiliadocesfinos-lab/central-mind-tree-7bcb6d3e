@@ -1,5 +1,7 @@
 import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
 import { scopeBusinessQuery, businessFinancialRow } from '@/lib/financial/businessContext';
+import { readExistingCardInvoiceLinks } from '@/lib/financial/cardInvoiceSource';
+import {isConsolidatedCardPurchase,payableStatementProjection,type CardInvoiceLink} from '@/lib/financial/cardInvoiceReconciliation';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { startOfMonth, endOfMonth, format, isBefore, startOfDay, parseISO, addDays, addWeeks, addMonths, addYears, isWeekend } from 'date-fns';
@@ -70,6 +72,7 @@ export interface FinancialEntry {
   competence_date?: string;
   recurrence_series_id?: string;
   recurrence_sequence?: number;
+  card_statement_consolidated?: boolean;
 }
 
 export interface FinancialMovement {
@@ -110,6 +113,9 @@ export interface FinancialFilters {
 }
 
 export function getEntryStatus(entry: FinancialEntry): EntryStatus {
+  // A linked card purchase is an expense inside a partially paid statement,
+  // not an independent overdue bank invoice. It has no fabricated item-level payment.
+  if(entry.card_statement_consolidated)return 'em_aberto';
   const today = startOfDay(new Date());
   // Use parseISO to respect local timezone (avoids UTC shift for YYYY-MM-DD strings)
   const dueDate = startOfDay(parseISO(entry.due_date));
@@ -129,6 +135,7 @@ export function getEntryStatus(entry: FinancialEntry): EntryStatus {
 
 export function useFinancial() {
   const [entries, setEntries] = useState<FinancialEntry[]>([]);
+  const [cardInvoiceLinks,setCardInvoiceLinks]=useState<CardInvoiceLink[]>([]);
   const [categories, setCategories] = useState<FinancialCategory[]>([]);
   const [accounts, setAccounts] = useState<FinancialAccount[]>([]);
   const [loading, setLoading] = useState(true);
@@ -218,7 +225,13 @@ export function useFinancial() {
     return {...response,data:response.data as unknown as FinancialEntry[]|null};
     },controller.signal);
     if(controller.signal.aborted)return;
-    const filteredData=activeFilters.status&&activeFilters.status!=='all'?data.filter(e=>getEntryStatus(e)===activeFilters.status):data;
+    const links=await readExistingCardInvoiceLinks();
+    if(controller.signal.aborted)return;
+    const marked=data.map(e=>isConsolidatedCardPurchase(e,links)?{...e,card_statement_consolidated:true}:e);
+    if(marked.some(e=>e.card_statement_consolidated&&Number(e.value_paid)>0))
+      throw Error('Compra da fatura já teve baixa individual. Conferir antes de consolidar o saldo.');
+    const filteredData=activeFilters.status&&activeFilters.status!=='all'?marked.filter(e=>getEntryStatus(e)===activeFilters.status):marked;
+    setCardInvoiceLinks(links);
     setEntries(filteredData);
     }catch(e){if(!controller.signal.aborted)setReadError(e instanceof Error?e.message:'Leitura financeira indisponível.');}
     finally{if(!controller.signal.aborted)setLoading(false);}
@@ -423,6 +436,8 @@ export function useFinancial() {
       .single();
     if (currentError) throw currentError;
     if(current.lifecycle_status!=='active')throw new Error('A obrigação não está ativa.');
+    if(isConsolidatedCardPurchase(current,cardInvoiceLinks))
+      throw new Error('Esta compra pertence à fatura do cartão já conciliada pelo pagamento bancário existente. Não gere nova baixa por item.');
     const payment=validateManualPayment(value,current.value,settledPrincipal(current as unknown as FinancialEntry));
     const {data:account,error:accountError}=await scopeBusinessQuery(supabase.from('financial_accounts').select('id,is_active')).eq('id',accountId).maybeSingle();
     if(accountError)throw accountError;
@@ -503,49 +518,65 @@ export function useFinancial() {
     fetchEntries();
   };
 
+  const cardPeriod=()=>{
+    const f=filters;
+    return {
+      startDate:f.startDate?format(f.startDate,'yyyy-MM-dd'):undefined,
+      endDate:f.endDate?format(f.endDate,'yyyy-MM-dd'):undefined,
+      dateBasis:f.dateBasis,
+      accountId:f.accountId,
+    };
+  };
   const getSummary = useCallback((type: 'pagar' | 'receber'): FinancialSummary => {
-    const typeEntries = entries.filter(e => e.type === type);
-    const realizedEntries = typeEntries.filter(e => Number(e.value_paid || 0) > 0);
-    
+    const all=entries.filter(e=>e.type===type);
+    const base=type==='pagar'?payableStatementProjection(all,cardInvoiceLinks,cardPeriod()):{entries:all,carry:{cents:0,count:0,dueDates:[] as string[]}};
+    const typeEntries=base.entries;
+    const carried=base.carry;
+    const today=format(new Date(),'yyyy-MM-dd');
+    // One card cycle is one commitment. Detail rows remain independently visible.
+    const commitmentCount=(state:EntryStatus)=>new Set(typeEntries
+      .filter(e=>getEntryStatus(e)===state)
+      .map(e=>e.account?.type==='cartao'&&e.account_id
+        ?'card:'+e.account_id+':'+e.due_date:'entry:'+e.id)).size;
+    const extraCarry=cardInvoiceLinks.filter(l=>carried.dueDates.includes(l.nextDueDate)&&
+      !typeEntries.some(e=>e.account_id===l.cardId&&e.due_date===l.nextDueDate));
+    const carriedOpen=extraCarry.filter(l=>l.nextDueDate>=today).length;
+    const carriedOverdue=extraCarry.filter(l=>l.nextDueDate<today).length;
+    const carriedOpenCents=carried.dueDates.every(d=>d>=today)?carried.cents:0;
+    const carriedOverdueCents=carried.dueDates.every(d=>d<today)?carried.cents:0;
+    const realized=typeEntries.filter(e=>Number(e.value_paid||0)>0);
     return {
-      total_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').reduce((sum, e) => sum + remainingPrincipal(e), 0),
-      total_overdue: typeEntries.filter(e => getEntryStatus(e) === 'atrasada').reduce((sum, e) => sum + remainingPrincipal(e), 0),
-      // Resultado realizado inclui somente baixas efetivas, inclusive parciais.
-      total_paid: realizedEntries.reduce((sum, e) => sum + Number(e.value_paid || 0), 0),
-      count_open: typeEntries.filter(e => getEntryStatus(e) === 'em_aberto').length,
-      count_overdue: typeEntries.filter(e => getEntryStatus(e) === 'atrasada').length,
-      count_paid: typeEntries.filter(e => getEntryStatus(e) === 'pago').length,
-      count_partial: typeEntries.filter(e => getEntryStatus(e) === 'parcial').length,
+      total_open:typeEntries.filter(e=>getEntryStatus(e)==='em_aberto').reduce((n,e)=>n+remainingPrincipal(e),0)+carriedOpenCents/100,
+      total_overdue:typeEntries.filter(e=>getEntryStatus(e)==='atrasada').reduce((n,e)=>n+remainingPrincipal(e),0)+carriedOverdueCents/100,
+      total_paid:realized.reduce((n,e)=>n+Number(e.value_paid||0),0),
+      count_open:commitmentCount('em_aberto')+carriedOpen,
+      count_overdue:commitmentCount('atrasada')+carriedOverdue,
+      count_paid:typeEntries.filter(e=>getEntryStatus(e)==='pago').length,
+      count_partial:typeEntries.filter(e=>getEntryStatus(e)==='parcial').length+carried.count,
     };
-  }, [entries]);
-
+  },[entries,cardInvoiceLinks,filters]);
   const getDashboardSummary = useCallback(() => {
-    const pagar = getSummary('pagar');
-    const receber = getSummary('receber');
-
-    const sumBy = (type: 'pagar' | 'receber', field: 'value' | 'value_paid') =>
-      entries.filter(e => e.type === type).reduce((sum, e) => sum + Number(e[field] || 0), 0);
-
-    // Caixa real do período: tudo que foi efetivamente pago/recebido,
-    // incluindo pagamentos parciais (antes só lançamentos 100% quitados entravam).
-    const recebido = sumBy('receber', 'value_paid');
-    const pago = sumBy('pagar', 'value_paid');
-    const previstoEntradas = sumBy('receber', 'value');
-    const previstoSaidas = sumBy('pagar', 'value');
-
+    const pagar=getSummary('pagar');
+    const receber=getSummary('receber');
+    const visiblePagar=payableStatementProjection(entries.filter(e=>e.type==='pagar'),cardInvoiceLinks,cardPeriod());
+    const sumBy=(type:'pagar'|'receber',field:'value'|'value_paid')=>
+      (type==='pagar'?visiblePagar.entries:entries.filter(e=>e.type==='receber'))
+        .reduce((n,e)=>n+Number(e[field]||0),0);
+    const recebido=sumBy('receber','value_paid');
+    const pago=sumBy('pagar','value_paid');
+    const carried=visiblePagar.carry.cents/100;
     return {
-      pagar,
-      receber,
-      totalEntradas: recebido,
-      totalSaidas: pago,
-      saldo: recebido - pago,
-      previstoEntradas,
-      previstoSaidas,
-      abertoEntradas: entries.filter(e=>e.type==='receber').reduce((sum,e)=>sum+remainingPrincipal(e),0),
-      abertoSaidas: entries.filter(e=>e.type==='pagar').reduce((sum,e)=>sum+remainingPrincipal(e),0),
-      totalAccountsBalance: accounts.reduce((sum, a) => sum + a.current_balance, 0),
+      pagar,receber,
+      totalEntradas:recebido,
+      totalSaidas:pago,
+      saldo:recebido-pago,
+      previstoEntradas:sumBy('receber','value'),
+      previstoSaidas:sumBy('pagar','value')+carried,
+      abertoEntradas:entries.filter(e=>e.type==='receber').reduce((n,e)=>n+remainingPrincipal(e),0),
+      abertoSaidas:visiblePagar.entries.reduce((n,e)=>n+remainingPrincipal(e),0)+carried,
+      totalAccountsBalance:accounts.reduce((n,a)=>n+a.current_balance,0),
     };
-  }, [getSummary, accounts, entries]);
+  },[getSummary,accounts,entries,cardInvoiceLinks,filters]);
 
 
   // Export to CSV
@@ -605,6 +636,7 @@ export function useFinancial() {
 
   return {
     entries,
+    cardInvoiceLinks,
     categories,
     accounts,
     loading,
