@@ -1,6 +1,6 @@
 import {moneyCents,allocateMonthlyStructure,type RevenueOrder} from './b8Monthly.ts';
 import {calculateB9CapitalCost} from './b9.ts';
-export type CapitalSummary={stockPurchase:unknown;stockEstimate:unknown;stockPositions:number;stockRegistered:number;sealedPositions:number;purchasePositions:number;estimatePositions:number;missingPositions:number;receivables:unknown;receivableCount:number;suppliers:unknown;supplierCount:number;receivableReview:number;supplierReview:number;receivableReviewValue:unknown;supplierReviewValue:unknown};
+export type CapitalSummary={stockPurchase:unknown;stockEstimate:unknown;productionPositions?:number;stockProductionEstimate?:unknown;stockPositions:number;stockRegistered:number;sealedPositions:number;purchasePositions:number;estimatePositions:number;missingPositions:number;receivables:unknown;receivableCount:number;suppliers:unknown;supplierCount:number;receivableReview:number;supplierReview:number;receivableReviewValue:unknown;supplierReviewValue:unknown};
 export type CapitalDay={date:string;observedAt:string;summary:CapitalSummary};
 export type CapitalPolicy={driver:'commercial_revenue';monthlyRatePercent:number|null;operatingReserve:number|null};
 const dateMs=(s:string)=>{const n=Date.parse(s+'T00:00:00Z');return /^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(n)&&new Date(n).toISOString().slice(0,10)===s?n:NaN;};
@@ -13,6 +13,8 @@ export function normalizeCapitalPolicy(p:unknown):CapitalPolicy|null{
 }
 export function capitalPosition(s:CapitalSummary,reserveCents=0){
  const purchase=moneyCents(s.stockPurchase),estimate=moneyCents(s.stockEstimate),receivables=moneyCents(s.receivables),suppliers=moneyCents(s.suppliers);
+ const productionEstimate=s.stockProductionEstimate===undefined?0:moneyCents(s.stockProductionEstimate);
+ if(!count(s.productionPositions??0)||(s.productionPositions??0)>s.estimatePositions||productionEstimate===null||estimate===null||productionEstimate>estimate)throw Error('Referência de fabricação inválida.');
  const moneyInputs=[purchase,estimate,receivables,suppliers,moneyCents(s.receivableReviewValue),moneyCents(s.supplierReviewValue)];
  const counts=[s.stockPositions,s.stockRegistered,s.sealedPositions,s.purchasePositions,s.estimatePositions,s.missingPositions,s.receivableCount,s.supplierCount,s.receivableReview,s.supplierReview];
  if(moneyInputs.some(x=>x===null)||counts.some(x=>!count(x))||s.stockPositions!==s.purchasePositions+s.estimatePositions+s.missingPositions||s.sealedPositions>s.stockPositions||!count(reserveCents))throw Error('Posição de capital inválida.');
