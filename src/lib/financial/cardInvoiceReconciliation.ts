@@ -1,7 +1,7 @@
 // FIN-04: Statement-level settlement of an ALREADY EXISTING bank payment.
 // No individual purchase allocations and no new financial movements.
 export const CARD_INVOICE_REFERENCE_PREFIX = 'FIN04-CARD:' as const;
-const REF = /^FIN04-CARD:([a-f0-9-]{36}):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})$/i;
+const REF = /^FIN04-CARD:([a-f0-9-]{36}):(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2}):([1-9]\d{0,11})$/i;
 const moneyToCents = (value: number | string): number => {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0 || Math.abs(n * 100 - Math.round(n * 100)) > 1e-6) {
@@ -14,22 +14,20 @@ export type StatementPaymentSource = {
   value:number|string; value_paid:number|string; payment_date:string|null; is_conciliated:boolean;
 };
 export type StatementBankMovement = {entry_id:string;account_id:string|null;value:number|string;movement_date:string};
-export type StatementObservation = {account_id:string;due_date:string|null;observed_invoice_amount:number|string|null;invoice_state:string};
 export type CardCredit = {id:string;account_id:string|null;type:string;value:number|string;value_paid:number|string;payment_date:string|null};
 export type CardInvoiceLink = {
   cardId:string;dueDate:string;nextDueDate:string;bankEntryId:string;
   statementCents:number;bankPaidCents:number;carriedCents:number;creditCents:number;
 };
-export function parseCardInvoiceReference(value:string|null):{cardId:string;dueDate:string;nextDueDate:string}|null{
+export function parseCardInvoiceReference(value:string|null):{cardId:string;dueDate:string;nextDueDate:string;statementCents:number}|null{
   const match=value?.match(REF);
   if(!match)return null;
   if(match[2]>=match[3])throw Error('Vencimento de fatura transportada inválido.');
-  return {cardId:match[1].toLowerCase(),dueDate:match[2],nextDueDate:match[3]};
+  return {cardId:match[1].toLowerCase(),dueDate:match[2],nextDueDate:match[3],statementCents:Number(match[4])};
 }
 export function proveExistingCardInvoiceLinks(
   payments:readonly StatementPaymentSource[],
   movements:readonly StatementBankMovement[],
-  observations:readonly StatementObservation[],
   credits:readonly CardCredit[],
 ): CardInvoiceLink[]{
  const unique=new Set<string>();
@@ -47,9 +45,10 @@ export function proveExistingCardInvoiceLinks(
   if(evidence.length!==1||evidence[0].account_id!==p.account_id||
       moneyToCents(evidence[0].value)!==bankPaidCents||
       evidence[0].movement_date!==p.payment_date)throw Error('Movimento bancário de fatura não confirmado.');
-  const obs=observations.filter(o=>o.account_id===ref.cardId&&o.due_date===ref.dueDate&&o.invoice_state==='closed'&&o.observed_invoice_amount!==null);
-  if(obs.length!==1)throw Error('Fatura oficial não identificada de modo único.');
-  const statementCents=moneyToCents(obs[0].observed_invoice_amount!);
+  // Official statement amount was validated against fin_credit_card_observations
+  // by the guarded one-time linkage SQL. That source is not directly readable by
+  // authenticated users (existing RLS), so it is encoded as exact cents here.
+  const statementCents=ref.statementCents;
   const carriedCents=statementCents-bankPaidCents;
   if(carriedCents<0)throw Error('Pagamento excede a fatura; revisar antes de vincular.');
   const creditCents=credits.filter(c=>c.account_id===ref.cardId&&c.type==='receber'&&c.payment_date!==null&&
