@@ -2,6 +2,7 @@ BEGIN;
 CREATE ROLE service_role NOLOGIN;
 CREATE SCHEMA IF NOT EXISTS ope_economic_private;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'authenticated'::text $$;
+ALTER FUNCTION public.assert_physical_identity(uuid,uuid,text) SET search_path=public;
 CREATE FUNCTION public.current_app_user_role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'PRODUÇÃO'::text $$;
 ALTER TABLE public.products ADD COLUMN is_manufactured boolean DEFAULT false, ADD COLUMN is_intermediate boolean DEFAULT false,ADD COLUMN attributes jsonb;
 ALTER TABLE public.production_facts ADD COLUMN batch_recipe_id uuid,ADD COLUMN output_unit_snapshot text,ADD COLUMN created_at timestamptz DEFAULT now(),ADD COLUMN reversal_of_id uuid,ADD COLUMN correction_of_id uuid;
@@ -99,6 +100,8 @@ BEGIN
  OR NOT EXISTS(SELECT 1 FROM bom_supply_group_links WHERE bom_component_id=direct_line AND supply_group_id=group0)
  OR NOT EXISTS(SELECT 1 FROM production_fact_consumptions WHERE production_fact_id=fact AND component_id=milk_b AND quantity_applied=25)
  OR (SELECT count(*) FROM ope_economic_private.recipe_revision_history WHERE source_fact_id=fact)<>1 THEN RAISE EXCEPTION 'default/group persistence %',result;END IF;
+ result:=public.register_production_fact(direct_id,NULL,1,'integrated:ordinary-after-edit');fact:=(result->>'production_fact_id')::uuid;
+ IF result->>'material_adjustment_required'<>'false' OR result->'integrated_consumption_snapshot' IS DISTINCT FROM 'null'::jsonb OR NOT EXISTS(SELECT 1 FROM production_fact_consumptions WHERE production_fact_id=fact AND component_id=milk_a AND quantity_applied=25) THEN RAISE EXCEPTION 'ordinary automatic root regression %',result;END IF;
  IF EXISTS(SELECT 1 FROM inventory WHERE quantity<0) OR has_function_privilege('anon','public.ope_save_batch_recipe(uuid,timestamptz,numeric,text,jsonb)','EXECUTE') OR has_function_privilege('authenticated','ope_economic_private.integrated_production_plan(uuid,uuid,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'stock/ACL';END IF;
 END $test$;
 ROLLBACK;
