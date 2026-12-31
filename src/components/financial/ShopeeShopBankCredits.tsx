@@ -1,7 +1,8 @@
 import {useEffect,useMemo,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {toast} from 'sonner';
-import {readPayoutAllocations,ownerCanConfirmPayout,type AllocationGroup} from '@/lib/financial/readShopeePayoutAllocations';
+import {readPayoutAllocations,ownerCanConfirmPayout,readAutoPayoutStatus,type AutoPayoutStatus,type AllocationGroup} from '@/lib/financial/readShopeePayoutAllocations';
+import {shopReceiptMode} from '@/lib/financial/shopeeReceiptDestination';
 import {formatCurrency} from '@/lib/utils';
 import type {ForecastShop} from '@/lib/financial/shopeeReceivablesPanorama';
 import type {ShopBankSummary} from '@/lib/financial/shopeeShopBankCredits';
@@ -33,9 +34,11 @@ export function ShopeeShopBankCredits({shops,shopFilter,from,to,wallets,walletBu
    .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
   return()=>controller.abort();
  },[visible,from,to,revision]);
+ const [autoStatus,setAutoStatus]=useState<AutoPayoutStatus[]|null|undefined>(undefined);
  const [applied,setApplied]=useState<AllocationGroup[]|null>(null),[canConfirm,setCanConfirm]=useState(false),[writing,setWriting]=useState(false);
  useEffect(()=>{
-  const controller=new AbortController();setApplied(null);setCanConfirm(false);
+  const controller=new AbortController();setApplied(null);setCanConfirm(false);setAutoStatus(undefined);
+  readAutoPayoutStatus(visible.map(s=>s.id),controller.signal).then(v=>{if(!controller.signal.aborted)setAutoStatus(v);},()=>{if(!controller.signal.aborted)setAutoStatus(null);});
   readPayoutAllocations(visible.map(s=>s.id),from,to,null,controller.signal).then(g=>{if(!controller.signal.aborted)setApplied(g);},()=>{if(!controller.signal.aborted)setApplied(null);});
   ownerCanConfirmPayout(controller.signal).then(v=>{if(!controller.signal.aborted)setCanConfirm(v);},()=>{});
   return()=>controller.abort();
@@ -149,6 +152,21 @@ export function ShopeeShopBankCredits({shops,shopFilter,from,to,wallets,walletBu
     </details>;
    })}</div>
   </div>
+  <section className="rounded border p-3 space-y-2" aria-label="Destinos de recebimento e automação">
+   <h5 className="font-semibold text-sm">Destinos de recebimento e automação</h5>
+   <p className="text-xs text-muted-foreground">Automação usa apenas crédito empresarial existente e elegível. O saque oficial é uma etapa distinta da baixa bancária.</p>
+   <div className="grid gap-2 sm:grid-cols-2">{visible.map(s=>{
+    const mode=shopReceiptMode(s.receipt_destination,autoStatus,s.id),cfg=mode.config;
+    const checked=cfg?.lastCheckedAt&&Number.isFinite(Date.parse(cfg.lastCheckedAt))?stamped(cfg.lastCheckedAt):null;
+    const statuses={ok:'Execução normal',idle:'Sem repasse elegível na última execução',requires_review:'Revisões encontradas',unavailable:'Consulta indisponível'};
+    return <div key={s.id} className="rounded border bg-muted/20 p-2 text-xs space-y-1"><strong className="block">{s.name}</strong>
+    {mode.mode==='external'?<><p className="font-semibold text-amber-800">Destino particular confirmado · conta de trânsito</p><p>Confirmado em {br(mode.personal!.confirmed_on)}. A conta de trânsito não é banco empresarial. Conferir comprovante e destinação antes de registrar a baixa ou contrapartida; não atribuir automaticamente adiantamento salarial.</p>{autoStatus==null&&<p className="text-muted-foreground">Status da automação não confirmado nesta consulta.</p>}</>:
+     mode.mode==='conflict'?<p className="font-semibold text-amber-900">Destino externo e automação bancária em conflito: revisar configuração.</p>:
+     mode.mode==='automatic'?<><p className="font-semibold text-emerald-800">Automação ativa · banco mapeado</p><p>{cfg?.status?statuses[cfg.status]??'Estado a conferir':'Aguardando primeira execução'}</p>{checked&&<p>Última execução: {checked}</p>}</>:
+     mode.mode==='disabled'?<p>Automação pausada para esta loja.</p>:mode.mode==='loading'?<p>Consultando estado da automação…</p>:mode.mode==='unavailable'?<p>Estado da automação indisponível; não significa que está desligada.</p>:<p>Sem banco confirmado para automação.</p>}
+    </div>;
+   })}</div>
+  </section>
   <div className="flex flex-wrap items-start justify-between gap-2"><div><h5 className="font-semibold text-sm">Créditos bancários registrados · situação do rateio</h5><p className="text-xs text-slate-600">Entradas de extrato já registradas nas contas bancárias das lojas, de {br(from)} a {br(to)} pela data do crédito. Independentes do recorte de vencimento dos pedidos.</p></div><Button size="sm" variant="outline" disabled={busy} onClick={()=>setRevision(r=>r+1)}>{busy?'Consultando banco…':'Atualizar créditos'}</Button></div>
   {!result?<p role="status" className="text-xs text-muted-foreground">{busy?'Consultando movimentos existentes…':'Fonte bancária indisponível; não significa ausência de recebimento.'}</p>:<div className="grid gap-2 sm:grid-cols-2">{visible.map(s=>{
    const group=result[s.id];if(!group)return null;

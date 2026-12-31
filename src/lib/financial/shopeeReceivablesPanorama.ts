@@ -3,7 +3,7 @@ import {storedMoneyCents as moneyCents} from './manualMoney.ts';
 export type ForecastReceipt={id:string;order_id:string|null;channel_account_id:string|null;due_date:string;value:string|number;value_paid:string|number;value_supplier_credit:string|number|null;value_historical_settlement:string|number|null;order:{id:string;order_number:string|null;channel:string;channel_account_id:string|null;status:string;operational_status:string|null;deleted_at:string|null}|null};
 export type EconomicReview={id:string;order_id:string|null;prediction_snapshot_id:string;created_at:string};
 export type ForecastPrediction={id:string;channel_account_id:string|null;marketplace:string};
-export type ForecastShop={id:string;name:string};
+export type ForecastShop={id:string;name:string;receipt_destination?:unknown};
 export type ForecastRow={id:string;orderId:string;orderSn:string;shopId:string;shopName:string;dueDate:string;registered:number;open:number;paid:number;predictionLinked:boolean};
 const dayValid=(date:string)=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&Number.isFinite(Date.parse(date+'T00:00:00Z'))&&new Date(date+'T00:00:00Z').toISOString().slice(0,10)===date;
 export function shopeeReceivablesPanorama(receipts:ForecastReceipt[],shops:ForecastShop[],reviews:EconomicReview[],predictions:ForecastPrediction[],today:string,until:string,shopFilter?:string){
