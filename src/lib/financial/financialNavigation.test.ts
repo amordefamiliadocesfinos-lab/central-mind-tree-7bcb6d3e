@@ -323,3 +323,14 @@ test('company workspace reuses a single channel entry and excludes operational t
  assert.match(channel,/<ShopeeReceiptAssistDialog open initial=/);
  assert.match(read('MarketplaceSettlementDialog'),/s\.data\?\.some\(row=>row.id===initialShop\)/);
 });
+
+test('desktop renders each auxiliary manager inside its own Financeiro tab', () => {
+  const page = readFileSync('src/pages/Financeiro.tsx', 'utf8');
+  for (const [tab, manager] of Object.entries({
+    categorias: 'CategoriesManager', contatos: 'ContactsManager', notas: 'InvoicesManager',
+  })) {
+    const panels = page.split(`<TabsContent value="${tab}"`);
+    assert.equal(panels.length, 2, tab);
+    assert.ok(panels[1].split('</TabsContent>')[0].includes('<' + manager), manager);
+  }
+});

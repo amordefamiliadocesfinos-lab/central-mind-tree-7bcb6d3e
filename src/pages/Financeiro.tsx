@@ -368,6 +368,14 @@ function BusinessFinanceiro() {
               quickTransfer={quickAction === 'contas'} onQuickTransferConsumed={() => setQuickAction(null)} />
           </TabsContent>
 
+          <TabsContent value="contatos">
+            <ContactsManager />
+          </TabsContent>
+
+          <TabsContent value="categorias">
+            <CategoriesManager categories={categories} onSave={saveCategory} />
+          </TabsContent>
+
           <TabsContent value="notas">
             <InvoicesManager />
           </TabsContent>
