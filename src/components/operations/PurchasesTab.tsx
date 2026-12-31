@@ -215,7 +215,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
   const requestPriceReference = async (line: PurchaseDraftLine, supplierOverride?: string) => {
     const supplier = supplierOverride ?? supplierId;
     const presentation = line.presentation;
-    if (!supplier || !line.product_id || !presentation) return;
+    if (!supplier || !line.product_id || !presentation || presentation.expense_only) return;
 
     const { data, error } = await db.rpc('get_purchase_price_reference', {
       p_supplier_contact_id: supplier,
@@ -237,6 +237,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
       if (item.id !== line.id) return item;
       const sameIdentity = item.product_id === line.product_id
         && item.variant_id === line.variant_id
+        && item.presentation?.expense_only !== true
         && item.presentation?.id === presentation.id
         && item.presentation?.purchase_unit_label === presentation.purchase_unit_label
         && Number(item.presentation?.conversion_factor ?? 0) === Number(presentation.conversion_factor);
@@ -432,6 +433,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
             stock_unit_label: item.stock_unit_label,
             conversion_factor: Number(item.conversion_factor),
             is_approximate: Boolean(item.presentation_snapshot?.is_approximate),
+            expense_only: item.presentation_snapshot?.expense_only === true,
             notes: item.presentation_snapshot?.notes ?? null,
           },
           presentationOverridden: false,
@@ -466,6 +468,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
         if (orderedPurchaseQty <= 0) throw new Error('A quantidade deve ser maior que zero.');
         const unitPrice = line.price === '' ? null : requirePurchaseNumber(line.price, 'o preço por unidade');
         const presentation = line.presentation;
+        if (presentation.expense_only && line.planning_source === 'mrp') throw new Error('Despesa sem estoque não cobre necessidade física do planejamento.');
         const canonicalUnit = getPhysicalIdentityUnit(
           product,
           line.variants.find(variant => variant.id === line.variant_id),
@@ -486,6 +489,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
             stock_unit_label: canonicalUnit,
             conversion_factor: presentation.conversion_factor,
             is_approximate: presentation.is_approximate,
+            expense_only: presentation.expense_only === true,
             notes: presentation.notes || null,
           },
           planning_source: line.planning_source,
@@ -599,7 +603,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
         .map(line => ({
           purchase_order_item_id: line.purchase_order_item_id,
           received_purchase_qty: requirePurchaseNumber(line.received_purchase_qty, 'a quantidade recebida'),
-          operational_received_qty: requirePurchaseNumber(line.operational_received_qty, 'a quantidade física recebida'),
+          operational_received_qty: receiptOrder.items?.find(item => item.id === line.purchase_order_item_id)?.presentation_snapshot?.expense_only === true ? 0 : requirePurchaseNumber(line.operational_received_qty, 'a quantidade física recebida'),
         }))
         .filter(line => line.received_purchase_qty > 0);
     } catch (error) {
@@ -615,7 +619,7 @@ export function PurchasesTab({ products }: { products: Product[] }) {
         received_at: selectedDate.toISOString(),
       }, items);
       await purchases.confirmReceipt(receipt.id);
-      toastSuccess('Recebimento confirmado e estoque atualizado.');
+      toastSuccess('Recebimento confirmado. Apenas itens físicos movimentaram estoque.');
       setReceiptOrder(null);
     } catch (error) {
       toastError(errorMessage(error, 'Não foi possível confirmar o recebimento.'));

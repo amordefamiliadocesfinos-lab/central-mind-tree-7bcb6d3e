@@ -68,7 +68,7 @@ function PurchaseOrderLine({ order, item, onCompare }: { order: PurchaseOrder; i
         {subtotal !== null && <span className="text-sm font-bold text-slate-950 dark:text-slate-50">{formatCurrency(subtotal)}</span>}
       </div>
       <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-        {item.presentation_snapshot?.name ?? 'Apresentação'}: pedido {item.ordered_purchase_qty} {item.purchase_unit_label}
+        {item.presentation_snapshot?.name ?? 'Apresentação'}{item.presentation_snapshot?.expense_only === true ? ' (despesa sem estoque)' : ''}: pedido {item.ordered_purchase_qty} {item.purchase_unit_label}
       </p>
       <div className="grid grid-cols-2 gap-2 text-[13px] sm:flex sm:flex-wrap sm:gap-2">
         <span className="rounded-md border border-slate-200 bg-slate-100 px-3 py-2 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">Pedido: <strong className="text-foreground">{item.ordered_purchase_qty} {item.purchase_unit_label}</strong></span>

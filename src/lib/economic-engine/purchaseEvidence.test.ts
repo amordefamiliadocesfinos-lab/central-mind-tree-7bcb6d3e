@@ -59,3 +59,10 @@ test('open replenishment excludes only fully received lines of a partially recei
   assert.equal(pendingPurchaseQuantity(unknown), null);
   assert.deepEqual(openPurchaseEvidence([completed, outstanding, unknown], 'aurea', null, 'g', cutoff).map(row => row.id), ['pending', 'unknown']);
 });
+
+test('explicit expense-only purchase does not cover stock or supply physical acquisition cost', () => {
+ const expense: PurchaseEvidence = {...base,presentation_snapshot:{name:'Despesa',expense_only:true,is_approximate:false}};
+ assert.deepEqual(openPurchaseEvidence([expense], 'aurea',null,'g',cutoff), []);
+ const completed = {...expense,order:{...expense.order!,status:'recebido',billing_status:'invoiced',billed_at:cutoff}};
+ assert.equal(acquisitionReference([completed],'aurea',null,'g',cutoff),null);
+});

@@ -18,6 +18,7 @@ export interface CreatePurchasePresentationInput {
   stock_unit_label?: string;
   conversion_factor: number;
   is_approximate?: boolean;
+  expense_only?: boolean;
   notes?: string | null;
 }
 export type UpdatePurchasePresentationInput = Partial<Omit<CreatePurchasePresentationInput, 'product_id' | 'variant_id'>> & {
@@ -117,6 +118,7 @@ export function usePurchases() {
       purchase_unit_label: input.purchase_unit_label.trim(),
       stock_unit_label: canonicalUnit,
       is_approximate: input.is_approximate ?? false,
+      expense_only: input.expense_only ?? false,
       notes: input.notes || null,
       is_active: true,
     }).select().single();
@@ -128,6 +130,7 @@ export function usePurchases() {
       || input.purchase_unit_label !== undefined
       || input.conversion_factor !== undefined
       || input.is_approximate !== undefined
+      || input.expense_only !== undefined
       || input.notes !== undefined;
     if (!hasFunctionalChange && input.is_active !== undefined) {
       const { data, error } = await db.from('purchase_presentations').update({ is_active: input.is_active }).eq('id', id).select().single();

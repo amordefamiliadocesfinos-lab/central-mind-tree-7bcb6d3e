@@ -30,7 +30,7 @@ export interface MaterialNeed {
 }
 
 type InventoryRow = { product_id: string; variant_id: string | null; quantity: number | null };
-type OpenPurchaseItemRow = { id: string; purchase_order_id: string; product_id: string; variant_id: string | null; ordered_purchase_qty: number | null; conversion_factor: number | null };
+type OpenPurchaseItemRow = { id: string; purchase_order_id: string; product_id: string; variant_id: string | null; ordered_purchase_qty: number | null; conversion_factor: number | null; presentation_snapshot?: unknown };
 type ConfirmedReceiptRow = { purchase_order_item_id: string; received_purchase_qty: number | null };
 type ReplenishmentPolicyRow = { product_id: string; variant_id: string | null; supplier_contact_id: string; lead_time_days: number; safety_days: number; is_preferred: boolean; supplier?: { name: string } | null; };
 type MaterialAccumulator = Omit<MaterialNeed, 'total_needed' | 'available_now' | 'projected_balance' | 'shortage' | 'required_date' | 'target_arrival_date' | 'purchase_by_date' | 'lead_time_days' | 'safety_days' | 'preferred_supplier_id' | 'preferred_supplier_name' | 'timing_status'> & { required_dates: string[] };
@@ -63,6 +63,7 @@ export function sumOpenPurchaseOperationalQty(purchaseItems: OpenPurchaseItemRow
     return totals;
   }, {});
   return purchaseItems.reduce<Record<string, number>>((totals, item) => {
+    if ((item.presentation_snapshot as { expense_only?: boolean } | null)?.expense_only === true) return totals;
     const pendingCommercialQty = Math.max(0, Number(item.ordered_purchase_qty || 0) - (receivedByItem[item.id] || 0));
     const conversionFactor = Number(item.conversion_factor || 0);
     if (!Number.isFinite(conversionFactor) || conversionFactor <= 0) throw new Error(`Item de compra ${item.id} possui fator de conversão inválido para o planejamento.`);
@@ -111,7 +112,7 @@ export function useMRP() {
     if (openOrderIds.length) {
       const openOrderMeta = new Map((openOrders || []).map((row: any) => [row.id, { expected_at: row.expected_at as string | null }]));
       const { data: purchaseItems } = await supabase.from('purchase_order_items')
-        .select('id,purchase_order_id,product_id,variant_id,ordered_purchase_qty,conversion_factor')
+        .select('id,purchase_order_id,product_id,variant_id,ordered_purchase_qty,conversion_factor,presentation_snapshot')
         .in('purchase_order_id', openOrderIds);
       const typedItems = (purchaseItems || []) as OpenPurchaseItemRow[];
       const itemIds = typedItems.map(item => item.id);
@@ -135,6 +136,7 @@ export function useMRP() {
       }, {});
       const today = todaySaoPaulo();
       for (const item of typedItems) {
+        if ((item.presentation_snapshot as { expense_only?: boolean } | null)?.expense_only === true) continue;
         const pending = Math.max(0, Number(item.ordered_purchase_qty || 0) - (receivedByItem[item.id] || 0));
         const operational = pending * Number(item.conversion_factor || 0);
         if (operational <= 0) continue;

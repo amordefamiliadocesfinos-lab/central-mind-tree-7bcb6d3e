@@ -1,12 +1,12 @@
 type AcquisitionReceipt = {id:string;status:string;confirmed_at:string|null;items?:{id:string;purchase_order_item_id:string;received_purchase_qty:number|string}[]|null};
 export type MassVariant={id:string;product_id:string;unit:string|null;is_active:boolean;attributes:Record<string,unknown>|null};
-export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;presentation_snapshot?:{is_approximate?:boolean}|null;ordered_purchase_qty?:number|string;order:{id?:string;status:string;billing_status:string;billed_at:string|null;conversion_receipts?:AcquisitionReceipt[]|null}|null};
+export type Acquisition={id:string;product_id:string;variant_id:string|null;unit_price:number;conversion_factor:number;stock_unit_label:string;presentation_snapshot?:{is_approximate?:boolean;expense_only?:boolean}|null;ordered_purchase_qty?:number|string;order:{id?:string;status:string;billing_status:string;billed_at:string|null;conversion_receipts?:AcquisitionReceipt[]|null}|null};
 export function acquisitionReference(rows:Acquisition[],component:string,variant:string|null,unit:string,cutoff:string){
  const at=Date.parse(cutoff);
  if(!Number.isFinite(at))return null;
  // Um fator declarado aproximado é estimativa, não referência direta da unidade.
  // Snapshots legados sem o marcador preservam o comportamento existente.
- const eligible=rows.filter(r=>r.presentation_snapshot?.is_approximate!==true&&r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Number.isFinite(Date.parse(r.order.billed_at))&&Date.parse(r.order.billed_at)<=at&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
+ const eligible=rows.filter(r=>r.presentation_snapshot?.expense_only!==true&&r.presentation_snapshot?.is_approximate!==true&&r.product_id===component&&r.variant_id===variant&&r.stock_unit_label===unit&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Number.isFinite(Date.parse(r.order.billed_at))&&Date.parse(r.order.billed_at)<=at&&Number(r.unit_price)>0&&Number(r.conversion_factor)>0&&Number.isFinite(Number(r.unit_price)/Number(r.conversion_factor)));
  eligible.sort((a,b)=>Date.parse(b.order!.billed_at!)-Date.parse(a.order!.billed_at!)||a.id.localeCompare(b.id));
  if(!eligible.length)return null;
  const first=eligible[0];const cost=Number(first.unit_price)/Number(first.conversion_factor);
@@ -29,7 +29,7 @@ export function massPackReference(rows:Acquisition[],variants:MassVariant[],comp
  if(targets.length!==1||targets[0].id!==variant)return null;
  const packs=own.filter(v=>v.unit==='un'&&v.attributes?.uso==='venda_producao'&&typeof v.attributes?.conteudo_g==='number'&&Number.isFinite(v.attributes.conteudo_g)&&v.attributes.conteudo_g>0);
  const factors=new Map(packs.map(v=>[v.id,v.attributes!.conteudo_g as number]));
- const candidates=rows.filter(r=>r.product_id===component&&r.variant_id&&factors.has(r.variant_id)&&r.stock_unit_label==='un'&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Date.parse(r.order.billed_at)<=at);
+ const candidates=rows.filter(r=>r.presentation_snapshot?.expense_only!==true&&r.product_id===component&&r.variant_id&&factors.has(r.variant_id)&&r.stock_unit_label==='un'&&r.order?.status==='recebido'&&r.order.billing_status==='invoiced'&&r.order.billed_at&&Date.parse(r.order.billed_at)<=at);
  if(!candidates.length)return null;
  const latest=Math.max(...candidates.map(r=>Date.parse(r.order!.billed_at!)));
  const selected=candidates.filter(r=>Date.parse(r.order!.billed_at!)===latest).sort((a,b)=>a.id.localeCompare(b.id));
