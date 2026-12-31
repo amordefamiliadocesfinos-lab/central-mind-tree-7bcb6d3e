@@ -42,7 +42,7 @@ export function ShopeeReceivablesPanorama({onEconomicEvidence,onRefresh,onOpenAc
    const [receipts,shops]=await Promise.all([
     all(scopeBusinessQuery(q.from('financial_entries').select('id,order_id,channel_account_id,due_date,value:value::text,value_paid:value_paid::text,value_supplier_credit:value_supplier_credit::text,value_historical_settlement:value_historical_settlement::text,order:orders!financial_entries_order_id_fkey!inner(id,order_number,channel,channel_account_id,status,operational_status,deleted_at)',{count:'exact'}))
      .eq('type','receber').eq('lifecycle_status','active').eq('import_source','fin_rc01_c_shopee_new_order').lte('due_date',end)),
-    all(q.from('channel_accounts').select('id,name,platform:digital_platforms!inner(name)',{count:'exact'}).eq('is_active',true).ilike('platform.name','%shopee%'))
+    all(q.from('channel_accounts').select('id,name,receipt_destination:metadata->fin_rc01_receipt_destination_v1,platform:digital_platforms!inner(name)',{count:'exact'}).eq('is_active',true).ilike('platform.name','%shopee%'))
    ]);
    const orderIds=Array.from(new Set<string>(receipts.map(r=>r.order_id).filter(Boolean)));
    let reviews:EconomicReview[]=[],predictions:ForecastPrediction[]=[],economicAvailable=true;
