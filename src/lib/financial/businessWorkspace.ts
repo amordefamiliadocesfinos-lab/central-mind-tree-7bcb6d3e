@@ -15,6 +15,8 @@ export const businessTabs = [
   'pagar',
   'contas',
   'canais',
+  'fluxo',
+  'gestao',
   'notas',
   'contatos',
   'categorias',
@@ -33,6 +35,7 @@ export function businessView(params: URLSearchParams) {
 
 export function businessDestination(current: URLSearchParams, tab: BusinessTab, channel?: ChannelSelection) {
   const next = new URLSearchParams(current);
+  next.delete('painel');
   if (tab === 'dashboard') next.delete('tab');
   else next.set('tab', tab);
   if (tab === 'canais') next.set('canal', channel ?? 'shopee');

@@ -42,15 +42,14 @@ const labels:Record<string,string>={
  comparable:'Saldos do banco e do Core avaliados até o fim do mesmo dia. Isto não certifica conciliação das movimentações.'
 };
 
-export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIntegrity,onMovements,startDate,endDate}:{
- openRequest?:number;inline?:boolean;onImport?:()=>void;onIntegrity?:()=>void;onMovements?:()=>void;startDate?:Date;endDate?:Date;
+export function BankAccountsManagement({inline=false,onIntegrity,onMovements,onTransfer,startDate,endDate,refreshRevision=0}:{
+ inline?:boolean;refreshRevision?:number;onIntegrity?:()=>void;onMovements:(id:string)=>void;onTransfer:(id:string)=>void;startDate?:Date;endDate?:Date;
 }){
  const [open,setOpen]=useState(false),[accounts,setAccounts]=useState<BankAccount[]|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[selected,setSelected]=useState<string|null>(null),[form,setForm]=useState(empty),[saving,setSaving]=useState(false),[saveError,setSaveError]=useState('');
  const [filter,setFilter]=useState<Filter>('all'),[search,setSearch]=useState('');
  const [chartAccount,setChartAccount]=useState('all');
  const generation=useRef(0),busy=useRef(false);
- const initialRequest=useRef(openRequest);
- useEffect(()=>{if(!inline&&openRequest!==initialRequest.current){initialRequest.current=openRequest;setOpen(true);}},[openRequest,inline]);
+ const [charts,setCharts]=useState(false);
  const load=async()=>{
   const request=++generation.current;setLoading(true);setAccounts(null);setError('');
   try{
@@ -60,7 +59,7 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
   }catch(e){if(request===generation.current)setError(e instanceof Error?e.message:'Não foi possível consultar contas.');}
   finally{if(request===generation.current)setLoading(false);}
  };
- useEffect(()=>{if(inline||open)void load();else{generation.current++;setSelected(null);setSaveError('');}},[inline,open]);
+ useEffect(()=>{if(inline||open)void load();else{generation.current++;setSelected(null);setSaveError('');}},[inline,open,refreshRevision]);
  const save=async()=>{
   if(!selected||busy.current)return;
   setSaveError('');busy.current=true;setSaving(true);
@@ -89,30 +88,38 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
    <div className="flex flex-wrap items-start justify-between gap-3">
     <div className="max-w-2xl">
      <div className="mb-1 flex items-center gap-2 text-[#174ea6]"><Landmark className="h-5 w-5" aria-hidden="true"/><h2 className="text-xl font-semibold text-[#233953]">Gestão bancária</h2></div>
-     <p className="text-sm text-[#60758e]">Posições registradas e conferência por conta. Diferença comparável exige saldos válidos na mesma data; não representa conciliação de cada movimento.</p>
+     <p className="text-sm text-[#60758e]">Compare posições da mesma data. A conciliação de cada movimento fica no extrato.</p>
     </div>
     <div className="flex flex-wrap gap-2">
      <Button type="button" size="sm" variant="outline" onClick={()=>void load()} disabled={loading||saving}><RefreshCw className="mr-1 h-4 w-4"/>Atualizar</Button>
-     {onImport&&<Button type="button" size="sm" variant="outline" onClick={onImport}><Upload className="mr-1 h-4 w-4"/>Importar extrato</Button>}
-     {onMovements&&<Button type="button" size="sm" variant="outline" onClick={onMovements}><ArrowRight className="mr-1 h-4 w-4"/>Movimentações</Button>}
     </div>
    </div>
    {loading&&<p role="status" className="rounded-xl bg-blue-50 p-3 text-sm text-[#174ea6]">Consultando posições bancárias…</p>}
    {error&&<div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><span>Consulta indisponível: {error}</span><Button type="button" variant="outline" size="sm" onClick={()=>void load()}>Tentar novamente</Button></div>}
    {accounts!==null&&<>
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Indicadores de situação bancária">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Indicadores de situação bancária">
      {([
-       {label:'Contas consultadas',value:accounts.length,sub:'Total retornado na consulta',tone:'text-[#174ea6]',Icon:Landmark},
-       {label:'Sem diferença',value:grouped.ok,sub:'Comparações válidas',tone:'text-emerald-700',Icon:CheckCircle2},
-       {label:'Com divergência',value:grouped.difference,sub:'Exigem conferência',tone:'text-amber-700',Icon:AlertCircle},
-       {label:'Parciais',value:grouped.partial,sub:'Sem comparabilidade final',tone:'text-blue-700',Icon:Clock3},
-       {label:'Sem comparação',value:grouped.unavailable,sub:'Posição ou base insuficiente',tone:'text-slate-700',Icon:FileWarning}
-     ] as const).map(({label,value,sub,tone,Icon})=><div key={label} className="rounded-2xl border border-[#e0e8f3] bg-white px-4 py-3 shadow-sm">
-      <div className={'mb-2 flex items-center gap-2 text-xs font-medium '+tone}><Icon className="h-4 w-4"/>{label}</div>
-      <p className="text-2xl font-bold tabular-nums text-[#233953]">{value}</p><p className="mt-1 text-[11px] text-[#64748b]">{sub}</p>
-     </div>)}
+       ['all','Todas',accounts.length,Landmark,'text-blue-700'],
+       ['difference','Divergentes',grouped.difference,AlertCircle,'text-amber-700'],
+       ['partial','Parciais',grouped.partial,Clock3,'text-blue-700'],
+       ['unavailable','Sem comparação',grouped.unavailable,FileWarning,'text-slate-600'],
+       ['ok','Sem diferença',grouped.ok,CheckCircle2,'text-emerald-700'],
+     ] as const).map(([key,label,value,Icon,tone])=><button type="button" key={key}
+        className="flex min-h-12 min-w-0 flex-wrap items-center justify-between gap-1 rounded-xl border bg-card px-3 py-2 text-left last:col-span-2 aria-pressed:border-blue-500 aria-pressed:bg-blue-50 sm:last:col-span-1"
+        aria-pressed={filter===key} onClick={()=>setFilter(key)}>
+       <span className={'flex items-center gap-1 text-xs font-medium '+tone}><Icon className="size-4 shrink-0"/>{label}</span>
+       <strong className="text-lg tabular-nums text-slate-800">{value}</strong>
+     </button>)}
     </div>
-    <BankMovementAnalytics accounts={accounts.map(a=>({id:a.id,name:a.name,current_balance:a.current_balance}))} selectedAccountId={chartAccount} onSelectAccount={setChartAccount} startDate={startDate} endDate={endDate}/>
+    <div className="flex flex-wrap items-center gap-2">
+     <div className="relative min-w-[160px] flex-1"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground"/>
+       <Input aria-label="Pesquisar conta" placeholder="Pesquisar conta" className="pl-9" value={search} onChange={e=>setSearch(e.target.value)}/>
+     </div>
+     <Button type="button" variant="outline" aria-expanded={charts} onClick={()=>setCharts(v=>!v)}><BarChart3/>{charts?'Recolher gráficos':'Ver gráficos'}</Button>
+    </div>
+    {charts&&<div className="min-w-0 space-y-3">
+     <BankMovementAnalytics accounts={accounts.map(a=>({id:a.id,name:a.name,current_balance:a.current_balance}))} selectedAccountId={chartAccount} onSelectAccount={setChartAccount} startDate={startDate} endDate={endDate} refreshSignal={refreshRevision}/>
+     {chartAccount!=='all'&&accounts.some(a=>a.id===chartAccount)&&<Button variant="outline" onClick={()=>onMovements(chartAccount)}>Abrir extrato desta conta<ArrowRight/></Button>}
     {accounts.length>0&&<div className="rounded-2xl border border-[#dbe5f4] bg-white p-4">
      <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-semibold text-[#233953]"><BarChart3 className="h-4 w-4 text-[#1a73e8]"/>Distribuição por situação</h3><span className="text-xs text-[#64748b]">Contas, não valores monetários</span></div>
      <div role="img" aria-label={`Distribuição de ${accounts.length} contas: ${grouped.ok} sem diferença, ${grouped.difference} com divergência, ${grouped.partial} parciais e ${grouped.unavailable} sem comparação`} className="flex h-3 w-full overflow-hidden rounded-full bg-[#eaf0f8]">
@@ -129,13 +136,8 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
          <div className="h-2 overflow-hidden rounded-full bg-[#f2f4f8]"><div className="h-2 rounded-full bg-amber-500" style={{width:`${maxDifference>0?Math.max(2,Math.abs(Number(a.difference))/maxDifference*100):0}%`}}/></div>
        </div>)}</div>}
     </div>
-    <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#dbe5f4] bg-white p-3">
-     <div className="relative min-w-[180px] flex-1"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-[#7590ae]"/><Input aria-label="Pesquisar conta bancária" placeholder="Pesquisar conta..." className="pl-9" value={search} onChange={e=>setSearch(e.target.value)}/></div>
-     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filtrar por situação">{([
-       ['all','Todas'],['difference','Divergentes'],['partial','Parciais'],['unavailable','Sem comparação'],['ok','Sem diferença']
-     ] as const).map(([key,label])=><Button key={key} type="button" size="sm" variant={filter===key?'default':'outline'} aria-pressed={filter===key} onClick={()=>setFilter(key)} className={filter===key?'bg-[#1a73e8] hover:bg-[#1769d6]':''}>{label}</Button>)}</div>
-    </div>
-    <p className="text-xs text-[#64748b]" role="status">Exibindo {shown.length} de {accounts.length} conta(s). Somente leitura até escolher Registrar posição.</p>
+    </div>}
+    {(filter!=='all'||search)&&<p className="text-xs text-muted-foreground" role="status">Exibindo {shown.length} de {accounts.length} contas. <button className="underline" onClick={()=>{setSearch('');setFilter('all');}}>Limpar filtros</button></p>}
     {accounts.length===0&&<p className="rounded-xl border p-4 text-sm">Nenhuma conta bancária ativa encontrada.</p>}
     {accounts.length>0&&shown.length===0&&<p className="rounded-xl border p-4 text-sm">Nenhuma conta corresponde aos filtros escolhidos.</p>}
     <div className="space-y-2.5" aria-label="Contas bancárias">{shown.map(a=>{
@@ -148,8 +150,8 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e8f2ff] text-[#1769cc]"><Landmark className="h-5 w-5" aria-hidden="true"/></span>
         <h3 className="min-w-0 break-words text-lg font-extrabold tracking-tight text-[#183b67] sm:text-xl">{a.name}</h3>
        </div>
-       <div className="flex items-center gap-2">
-        <Button type="button" variant="outline" size="sm" className="h-8 border-[#bdd4f4] px-2 text-[11px] font-semibold text-[#174ea6]" onClick={()=>{setChartAccount(a.id);requestAnimationFrame(()=>document.getElementById("finux14-2-analytics")?.scrollIntoView({behavior:"smooth",block:"start"}));}}>Analisar</Button>
+       <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" className="h-8 border-[#bdd4f4] px-2 text-[11px] font-semibold text-[#174ea6]" onClick={()=>{setCharts(true);setChartAccount(a.id);requestAnimationFrame(()=>document.getElementById("finux14-2-analytics")?.scrollIntoView({behavior:"smooth",block:"start"}));}}>Analisar</Button>
         <span className={'rounded-full border px-2.5 py-1 text-[11px] font-semibold '+statusTone[status]}>{statusLabels[status]}</span>
         <Popover>
          <PopoverTrigger asChild><Button type="button" variant="outline" size="icon" className="h-8 w-8 shrink-0 rounded-full border-[#c9dcf4] text-[#174ea6] hover:bg-[#eaf3ff]" aria-label={`Explicação e origem dos dados de ${a.name}`} title="Entenda este card"><CircleHelp className="h-4 w-4" aria-hidden="true"/></Button></PopoverTrigger>
@@ -169,7 +171,7 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
         </Popover>
        </div>
       </div>
-      <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,.72fr)_minmax(0,1fr)]">
+      <div className="grid min-w-0 items-center gap-3 md:grid-cols-2">
        <div className="grid min-w-0 grid-cols-2 gap-2" aria-label={`Valores principais de ${a.name}`}>
         <div className="min-w-0 rounded-xl border border-[#dfebfa] bg-[#eef6ff] px-3 py-2.5">
          <p className="text-xs font-medium leading-tight text-[#486988]">Saldo registrado</p>
@@ -180,6 +182,15 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
          <strong className="mt-2 block break-words text-lg font-extrabold leading-tight tracking-tight text-[#15695d] tabular-nums sm:text-xl">{money(bank)}</strong>
         </div>
        </div>
+       <div className="flex flex-wrap items-center gap-2 md:justify-end">
+        {isComparable&&status==='difference'&&<span className="mr-auto text-sm font-semibold text-amber-800">Diferença {money(a.difference)}</span>}
+        <Button type="button" variant="outline" onClick={()=>onTransfer(a.id)}>Transferir</Button>
+        <Button type="button" className="bg-blue-700 text-white hover:bg-blue-800" onClick={()=>onMovements(a.id)}>Ver extrato <ArrowRight/></Button>
+       </div>
+      </div>
+      <details className="mt-2">
+       <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Histórico e comparação de saldos</summary>
+       <div className="mt-2 grid gap-2 sm:grid-cols-2">
        <div className="min-w-0 rounded-xl border border-[#e0e9f5] bg-white px-3 py-2" aria-label={`Mini-histórico da conta ${a.name}`}>
         <p className="text-xs font-semibold text-[#496380]">Mini-histórico</p>
         {spark?<svg viewBox="0 0 160 50" preserveAspectRatio="none" className="mt-1 h-12 w-full" role="img" aria-label={`Sequência de ${spark.points.length} posições bancárias reais; valores entre ${formatCurrency(spark.min)} e ${formatCurrency(spark.max)}`}>
@@ -195,7 +206,8 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
          <div className="h-2 overflow-hidden rounded-full bg-[#e9eff8]"><div className={`h-full rounded-full ${i===0?'bg-[#1a73e8]':'bg-[#27a7a0]'}`} style={{width:`${bar.width}%`}}/></div>
         </div>)}</div>
        </div>
-      </div>
+       </div>
+      </details>
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
        <span className="text-[11px] text-[#687d94]">Posição: {day(a.observation?.observed_on??null)} · {a.observation?.cutoff_kind==='end_of_day'?'Fim do dia':a.observation?'Parcial':'Não informada'}</span>
        <Button type="button" variant="outline" size="sm" className="h-8 border-[#c9dbf3] text-[#174ea6]" disabled={saving} onClick={()=>{setSelected(a.id);setForm(empty());setSaveError('');}}>Registrar posição</Button>
@@ -219,7 +231,7 @@ export function BankAccountsManagement({openRequest=0,inline=false,onImport,onIn
      </article>;
     })}</div>
    </>}
-   {onIntegrity&&<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dbe5f4] bg-[#f7faff] p-3"><p className="text-xs text-[#5b7190]">Conferências de integridade e importação usam as ferramentas oficiais já existentes.</p><Button size="sm" variant="outline" type="button" onClick={onIntegrity}>Verificar integridade</Button></div>}
+   {onIntegrity&&<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dbe5f4] bg-[#f7faff] p-3"><p className="text-xs text-[#5b7190]">Revisar vínculos e inconsistências dos lançamentos.</p><Button size="sm" variant="outline" type="button" onClick={onIntegrity}>Verificar integridade</Button></div>}
   </section>;
  if(inline)return panel;
  return <><Button type="button" variant="outline" className="w-full justify-start gap-2" onClick={()=>setOpen(true)}><Landmark className="h-4 w-4"/>Gestão das contas bancárias</Button>

@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
-import { FinancialPeriodPicker } from './FinancialPeriodPicker';
+import { cashPosition, transferSource } from '@/lib/financial/bankingWorkspace';
 import { FinancialAccount, FinancialMovement, FinancialCategory } from '@/hooks/useFinancial';
 import {balanceAdjustment,requirePositiveMoney,moneyCents,remainingCents} from '@/lib/financial/manualMoney';
 import {postDirectCash} from '@/lib/financial/directCashPosting';
@@ -30,7 +30,7 @@ import { format, startOfDay, endOfDay, startOfWeek, endOfWeek, startOfMonth, end
 import { ptBR } from 'date-fns/locale';
 import { 
   Plus, Building2, CreditCard, Wallet, Edit, Search, Calendar,
-  Printer, Download, Trash2, ArrowRightLeft, Settings2, 
+  Download, Trash2, ArrowRightLeft, Settings2,
   MoreVertical, Filter, ChevronDown, X, Eye, EyeOff
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
@@ -47,7 +47,12 @@ interface AccountsManagerProps {
   onQuickTransferConsumed?: () => void;
   startDate?: Date;
   endDate?: Date;
-  onPeriodChange?: (start: Date | undefined, end: Date | undefined) => void;
+  activeAccount: string;
+  onAccountChange: (id:string) => void;
+  visible: boolean;
+  refreshRevision: number;
+  invoiceRequest: string;
+  onInvoiceConsumed: () => void;
 }
 
 interface MovementWithDetails {
@@ -87,7 +92,7 @@ const accountTypeLabels: Record<string, string> = {
   cartao: 'Cartão',
 };
 
-export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriodChange, quickTransfer, onQuickTransferConsumed, onChanged }: AccountsManagerProps) {
+export function AccountsManager({ accounts, onSave, startDate, endDate, activeAccount: selectedAccount, onAccountChange: setSelectedAccount, visible, refreshRevision, invoiceRequest, onInvoiceConsumed, quickTransfer, onQuickTransferConsumed, onChanged }: AccountsManagerProps) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [transferDialogOpen, setTransferDialogOpen] = useState(false);
   const transferBusy=useRef(false);
@@ -110,6 +115,9 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const refreshProtected=()=>{setProtectedRevision(n=>n+1);refreshAfterChange();};
   useEffect(() => {
     if (quickTransfer) {
+      if (!transferReview && !transferBusy.current) {
+        setTransferForm({from_account: transferSource(accounts, selectedAccount), to_account: '', value: '', notes: ''});
+      }
       setTransferDialogOpen(true);
       onQuickTransferConsumed?.();
     }
@@ -143,11 +151,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const [loading, setLoading] = useState(false);
   const [movementError,setMovementError]=useState('');
   const movementRequest=useRef<AbortController|null>(null);
-  const [selectedAccount, setSelectedAccount] = useState<string>('all');
+  const sourceId = transferSource(accounts, selectedAccount);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('movimentacoes');
   const [showFilters, setShowFilters] = useState(false);
-  const [showInfo, setShowInfo] = useState(true);
+
   const [selectedMovements, setSelectedMovements] = useState<string[]>([]);
   const [reviewMovementId,setReviewMovementId]=useState<string|null>(null);
   const [deleteAccountDialogOpen, setDeleteAccountDialogOpen] = useState(false);
@@ -158,7 +166,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   // Filters
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [situationFilter, setSituationFilter] = useState('all');
+
   const [conciliationFilter, setConciliationFilter] = useState('all');
   const [channelFilter, setChannelFilter] = useState('all');
   const [categories, setCategories] = useState<{ id: string; name: string; type: string }[]>([]);
@@ -241,7 +249,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     }catch(e){if(!controller.signal.aborted)setMovementError(e instanceof Error?e.message:'Extrato indisponível.');}
     finally{if(!controller.signal.aborted)setLoading(false);}
   };
-  const refreshAfterChange=()=>{fetchMovements();onChanged?.();};
+  const refreshAfterChange=()=>{onChanged?.();};
 
   // Fetch categories for filter
   const fetchCategories = async () => {
@@ -253,10 +261,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   };
 
   useEffect(() => {
+    if (!visible) return;
     fetchMovements();
     fetchCategories();
     return()=>movementRequest.current?.abort();
-  }, [startDate, endDate]);
+  }, [startDate, endDate, visible, refreshRevision]);
 
   // Filtered movements
   const filteredMovements = useMemo(() => {
@@ -300,6 +309,10 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     return filtered;
   }, [movements, selectedAccount, activeTab, searchQuery, categoryFilter, channelFilter, conciliationFilter]);
 
+  useEffect(() => {
+    setSelectedMovements(ids => ids.length ? ids.filter(id => filteredMovements.some(m => m.id === id)) : ids);
+  }, [filteredMovements]);
+
   // Toggle movement selection
   const toggleMovementSelect = (id: string) => {
     setSelectedMovements(prev => 
@@ -317,22 +330,11 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   // Calculate summaries
   const summary = useMemo(() => {
-    const accountMovements = selectedAccount === 'all' 
-      ? movements 
-      : movements.filter(m => m.account_id === selectedAccount);
-
-    const entradas = accountMovements
-      .filter(m => m.entry?.type === 'receber')
-      .reduce((sum, m) => sum + m.value, 0);
-
-    const saidas = accountMovements
-      .filter(m => m.entry?.type === 'pagar')
-      .reduce((sum, m) => sum + m.value, 0);
-
-    const selectedAccountData = accounts.find(a => a.id === selectedAccount);
-    const currentBalance = selectedAccount === 'all'
-      ? accounts.reduce((sum, a) => sum + a.current_balance, 0)
-      : selectedAccountData?.current_balance || 0;
+    const sum = (type:string) => filteredMovements
+      .filter(m => m.entry?.type === type)
+      .reduce((cents,m) => cents + Math.round(Number(m.value)*100),0) / 100;
+    const entradas = sum('receber');
+    const saidas = sum('pagar');
 
     // Calculate selected summary
     const selectedItems = filteredMovements.filter(m => selectedMovements.includes(m.id));
@@ -340,14 +342,13 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
     return {
       count: filteredMovements.length,
-      currentBalance,
       entradas,
       saidas,
       saldo: entradas - saidas,
-      selectedCount: selectedMovements.length,
+      selectedCount: selectedItems.length,
       selectedValue,
     };
-  }, [movements, filteredMovements, accounts, selectedAccount, selectedMovements]);
+  }, [filteredMovements, selectedMovements]);
 
   const handleEdit = (account: FinancialAccount) => {
     setEditing(account);
@@ -387,6 +388,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       account_number: form.account_number || undefined,
     });
     setDialogOpen(false);
+    onChanged?.();
   };
 
   const handleTransfer = async (e: React.FormEvent) => {
@@ -436,23 +438,26 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     }finally{transferBusy.current=false;setTransferSubmitting(false);refreshProtected();}
   };
 
-  const openPayInvoiceDialog = () => {
+  const openPayInvoiceDialog = (id: string) => {
     invoiceLoad.current?.abort();setInvoiceLoaded(null);setInvoiceLoadError('');setPayInvoiceLoading(false);
     setInvoiceReview(false);
-    setPayInvoiceCardId('');
+    setPayInvoiceCardId(id);
     setPayInvoiceBankId('');
     setPayInvoiceDate(format(new Date(), 'yyyy-MM-dd'));
-    setPayInvoiceStart(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
-    setPayInvoiceEnd(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
+    const from = format(startDate ?? startOfMonth(new Date()), 'yyyy-MM-dd');
+    const to = format(endDate ?? endOfMonth(new Date()), 'yyyy-MM-dd');
+    setPayInvoiceStart(from);
+    setPayInvoiceEnd(to);
     setPayInvoiceEntries([]);
     setPayInvoiceDialogOpen(true);
+    if (id) void loadInvoiceEntries(id,from,to);
   };
 
-  const loadInvoiceEntries = async (cardId: string) => {
+  const loadInvoiceEntries = async (cardId: string, start=payInvoiceStart, end=payInvoiceEnd) => {
     if(invoiceBusy.current)return;
     invoiceLoad.current?.abort();
     const controller=new AbortController();invoiceLoad.current=controller;
-    const start=payInvoiceStart,end=payInvoiceEnd;
+
     setPayInvoiceCardId(cardId);setPayInvoiceEntries([]);setInvoiceLoaded(null);setInvoiceLoadError('');
     if(!cardId||!start||!end||start>end){setPayInvoiceLoading(false);setInvoiceLoadError('Selecione um cartão e um período válido.');return;}
     setPayInvoiceLoading(true);
@@ -474,6 +479,14 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     }catch(err){if(!controller.signal.aborted)setInvoiceLoadError('Não foi possível conferir integralmente as compras. Atualize o período.');}
     finally{if(!controller.signal.aborted)setPayInvoiceLoading(false);}
   };
+
+  useEffect(() => {
+    if (!invoiceRequest) return;
+    if (accounts.some(a => a.id === invoiceRequest && a.is_active && a.type === 'cartao')) {
+      openPayInvoiceDialog(invoiceRequest);
+    }
+    onInvoiceConsumed();
+  }, [invoiceRequest]);
 
   const handlePayInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -613,7 +626,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
   const clearFilters = () => {
     setCategoryFilter('all');
     setChannelFilter('all');
-    setSituationFilter('all');
+    setSelectedMovements([]);
     setConciliationFilter('all');
     setSearchQuery('');
   };
@@ -628,7 +641,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
       date: format(new Date(), 'yyyy-MM-dd'),
       competence_date: format(new Date(), 'yyyy-MM-dd'),
       category_id: '',
-      account_id: accounts.find(a=>a.is_active&&a.type!=='cartao')?.id || '',
+      account_id: sourceId,
       contact_id: '',
       contact_name: '',
       notes: '',
@@ -655,7 +668,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
     });
   };
 
-  const totalBalance = accounts.reduce((sum, a) => sum + a.current_balance, 0);
+  const totalBalance = cashPosition(accounts).total;
 
   // Filter categories by entry type
   const filteredCategories = categories.filter(c => 
@@ -702,47 +715,29 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter('');setTransferAuditOpen(true);}}>Conferir transferências</Button>{transferReference&&<Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir última transferência</Button>}</div>
       {transferAuditOpen&&<TransferReviewDialog initialReference={transferAuditFilter} onClose={()=>setTransferAuditOpen(false)}/>}
       {movementError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{movementError} <Button variant="outline" size="sm" onClick={fetchMovements}>Consultar novamente</Button></div>}
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-lg font-semibold">Caixas e Bancos</h2>
-          <Select value={selectedAccount} onValueChange={setSelectedAccount}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="Todas contas" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-0 basis-full sm:max-w-xs sm:flex-1">
+          <Select value={selectedAccount} onValueChange={id=>{if(id)setSelectedAccount(id);}}>
+            <SelectTrigger aria-label="Conta do extrato" className="min-w-0 [&>span]:truncate">
+              <SelectValue placeholder="Escolha a conta" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Todas contas</SelectItem>
-              {accounts.map((acc) => (
-                <SelectItem key={acc.id} value={acc.id}>
-                  {acc.name}
-                </SelectItem>
-              ))}
+              <SelectItem value="all">Todas as contas</SelectItem>
+              {accounts.filter(a=>a.is_active).map(acc=><SelectItem key={acc.id} value={acc.id}>{acc.name}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
-        <Button onClick={handleOpenEntryDialog} className="bg-emerald-600 hover:bg-emerald-700">
-          <Plus className="h-4 w-4 mr-1" />
-          Incluir lançamento
-        </Button>
+        <Button variant="outline" aria-pressed={showFiltersSidebar} onClick={()=>setShowFiltersSidebar(v=>!v)}><Filter/>Filtros</Button>
+        <Button variant="outline" aria-pressed={showSupportPanel} onClick={()=>setShowSupportPanel(v=>!v)}><Settings2/>Ações</Button>
+        <Button className="bg-blue-700 text-white hover:bg-blue-800" onClick={handleOpenEntryDialog}><Plus/>Incluir lançamento</Button>
       </div>
-
-      {!isMobile && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e1e6ee] bg-[#f8fbff] px-3 py-2">
-        <span className="text-xs text-muted-foreground">Movimentações e saldos · área de trabalho ampliada</span>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant={showFiltersSidebar ? 'secondary' : 'outline'} aria-pressed={showFiltersSidebar} onClick={() => setShowFiltersSidebar(v=>!v)}>
-            <Filter className="mr-1 h-3.5 w-3.5"/> {showFiltersSidebar ? 'Recolher filtros' : 'Mostrar filtros'}
-          </Button>
-          <Button type="button" size="sm" variant={showSupportPanel ? 'secondary' : 'outline'} aria-pressed={showSupportPanel} onClick={() => setShowSupportPanel(v=>!v)}>
-            <Settings2 className="mr-1 h-3.5 w-3.5"/> {showSupportPanel ? 'Recolher ações' : 'Ações e saldos'}
-          </Button>
-        </div>
-      </div>}
+      {selectedAccount!=='all'&&!accounts.some(a=>a.id===selectedAccount&&a.is_active)&&
+        <p role="alert" className="text-sm text-destructive">Conta indisponível. Selecione outra conta.</p>}
       <div className={cn("grid min-w-0 gap-3", isMobile ? "grid-cols-1" : showFiltersSidebar && showSupportPanel ? "finux11-three" : showFiltersSidebar ? "finux11-left" : showSupportPanel ? "finux11-right" : "grid-cols-[minmax(0,1fr)]")}>
         {/* Left Sidebar - Filters */}
-        {showFiltersSidebar && !isMobile && (
+        {showFiltersSidebar && (
           <Card className="p-4 space-y-4 h-fit">
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium flex items-center gap-1">
@@ -779,20 +774,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 </Select>
               </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs">Situação</Label>
-                <Select value={situationFilter} onValueChange={setSituationFilter}>
-                  <SelectTrigger className="h-9">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">Todos</SelectItem>
-                    <SelectItem value="registrados">Registrados</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
+                <div className="space-y-1">
                 <Label className="text-xs">Situação da conciliação</Label>
                 <Select value={conciliationFilter} onValueChange={setConciliationFilter}>
                   <SelectTrigger className="h-9">
@@ -806,11 +788,6 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 </Select>
               </div>
 
-              <div className="space-y-1">
-                <Label className="text-xs">Valor</Label>
-                <Input placeholder="" className="h-9" />
-              </div>
-
               <Button variant="outline" size="sm" className="w-full" onClick={clearFilters}>
                 Limpar filtros
               </Button>
@@ -819,7 +796,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
         )}
 
         {/* Main content */}
-        <div className="min-w-0 space-y-4">
+        <div className={cn("min-w-0 space-y-4",isMobile && showSupportPanel && "order-last")}>
           {/* Search and actions bar */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
@@ -831,41 +808,28 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 className="pl-9"
               />
             </div>
-            <FinancialPeriodPicker
-              startDate={startDate}
-              endDate={endDate}
-              onChange={(start, end) => onPeriodChange?.(start, end)}
-            />
-            <Button variant="outline" size="sm">
-              <Printer className="h-4 w-4 mr-1" />
-              {!isMobile && "Imprimir saldos"}
+            <Button variant="outline" size="sm" onClick={exportCSV} disabled={loading||!!movementError||!filteredMovements.length}>
+              <Download className="size-4"/>Exportar extrato
             </Button>
-            <Button variant="outline" size="sm" onClick={exportCSV} disabled={loading||!!movementError}>
-              <Download className="h-4 w-4 mr-1" />
-              {!isMobile && "Exportar extrato"}
-            </Button>
-            <Button variant="outline" size="icon">
-              <Printer className="h-4 w-4" />
-            </Button>
-            <Button variant="outline" size="icon">
-              <Trash2 className="h-4 w-4" />
-            </Button>
-            {!showFiltersSidebar && !isMobile && (
-              <Button variant="outline" size="icon" onClick={() => setShowFiltersSidebar(true)}>
-                <Filter className="h-4 w-4" />
-              </Button>
-            )}
           </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Movimentos filtrados">
+            {([['Entradas',summary.entradas,'text-emerald-700'],['Saídas',summary.saidas,'text-rose-700'],
+              ['Variação',summary.saldo,'text-foreground'],['A conferir',filteredMovements.filter(m=>!m.entry?.is_conciliated).length,'text-amber-700']] as const).map(([name,value,tone])=>
+              <div key={name} className="min-w-0 rounded-xl border bg-card p-3">
+                <div className="text-xs text-muted-foreground">{name}</div>
+                <strong className={'break-words text-base tabular-nums '+tone}>{loading||movementError?'—':name==='A conferir'?value:formatCurrency(value)}</strong>
+              </div>)}
+          </div>
+          <button type="button" className="text-left text-sm font-semibold text-blue-700"
+            aria-pressed={conciliationFilter==='nao_conciliado'}
+            onClick={()=>setConciliationFilter(conciliationFilter==='nao_conciliado'?'all':'nao_conciliado')}>
+            {conciliationFilter==='nao_conciliado'?'Mostrar todas as situações':'Ver movimentos não conciliados'}
+          </button>
 
           {/* Active filters */}
-          {(situationFilter !== 'all' || conciliationFilter !== 'all' || categoryFilter !== 'all' || selectedMovements.length > 0) && (
+          {(channelFilter !== 'all' || conciliationFilter !== 'all' || categoryFilter !== 'all' || selectedMovements.length > 0) && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              {situationFilter !== 'all' && (
-                <Badge variant="secondary" className="gap-1">
-                  Situação: {situationFilter === 'registrados' ? 'Registrados' : 'Todos'}
-                  <X className="h-3 w-3 cursor-pointer" onClick={() => setSituationFilter('all')} />
-                </Badge>
-              )}
+              {channelFilter !== 'all' && <Badge variant="secondary">{salesChannelLabel(channelFilter)}</Badge>}
               {conciliationFilter !== 'all' && (
                 <Badge variant="secondary" className="gap-1">
                   Situação da conciliação: {conciliationFilter === 'conciliado' ? 'Conciliados' : 'Não conciliados'}
@@ -880,7 +844,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               )}
               {selectedMovements.length > 0 && (
                 <Badge variant="secondary" className="gap-1">
-                  Selecionados: {selectedMovements.length} cadastros
+                  {summary.selectedCount} selecionado(s) · {formatCurrency(summary.selectedValue)}
                   <X className="h-3 w-3 cursor-pointer" onClick={() => setSelectedMovements([])} />
                 </Badge>
               )}
@@ -892,13 +856,29 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
           {/* Tabs */}
           <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList>
-              <TabsTrigger value="movimentacoes">Movimentações</TabsTrigger>
+            <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto">
+              <TabsTrigger value="movimentacoes">{isMobile ? "Todos" : "Movimentações"}</TabsTrigger>
               <TabsTrigger value="entradas">Entradas</TabsTrigger>
               <TabsTrigger value="saidas">Saídas</TabsTrigger>
             </TabsList>
 
             <TabsContent value={activeTab} className="mt-4 pb-20">
+                {isMobile ? <div className="divide-y rounded-xl border bg-card" role="region" aria-label="Movimentações bancárias">
+                  {loading||movementError||!filteredMovements.length ?
+                    <p className="p-4 text-sm text-muted-foreground">{loading?'Carregando…':movementError?'Extrato indisponível.':'Nenhuma movimentação encontrada'}</p>
+                    : filteredMovements.map(mov=><article key={mov.id} className="flex min-w-0 items-start gap-2 p-3 text-sm">
+                      <Checkbox className="mt-1" checked={selectedMovements.includes(mov.id)} aria-label={'Selecionar '+mov.entry?.description} onCheckedChange={()=>toggleMovementSelect(mov.id)}/>
+                      <button type="button" className="min-w-0 flex-1 text-left [overflow-wrap:anywhere]" onClick={()=>setReviewMovementId(mov.id)}>
+                        <span className="flex flex-wrap justify-between gap-1">
+                          <span className="text-xs text-muted-foreground">{format(parseISO(mov.movement_date),'dd/MM/yyyy')}</span>
+                          <strong className={mov.entry?.type==='pagar'?'text-rose-700':'text-emerald-700'}>{mov.entry?.type==='pagar'?'− ':''}{formatCurrency(mov.value)}</strong>
+                        </span>
+                        <span className="block font-semibold">{mov.entry?.description||'Sem descrição'}</span>
+                        <span className="block text-xs text-muted-foreground">{[mov.account?.name,mov.entry?.contact?.name,mov.entry?.category?.name,mov.entry?.marketplace_account].filter(Boolean).join(' · ')}</span>
+                        <span className="mt-1 block text-xs font-semibold text-blue-700">{mov.entry?.is_conciliated?'Conciliado':'A conferir'} · Revisar movimento</span>
+                      </button>
+                    </article>)}
+                </div> : (
               <div className="min-w-0 overflow-x-auto rounded-lg border" role="region" aria-label="Movimentações bancárias" tabIndex={0}>
                 <Table className="min-w-[920px]">
                   <TableHeader>
@@ -998,23 +978,17 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                   </TableBody>
                 </Table>
               </div>
+                )}
             </TabsContent>
           </Tabs>
         </div>
 
         {/* Sidebar */}
-        {!isMobile && showSupportPanel && (
+        {showSupportPanel && (
           <div className="min-w-0 space-y-4">
             {/* Actions */}
             <Card className="p-4 space-y-3">
-              <Button 
-                variant="outline" 
-                className="w-full justify-start gap-2"
-                onClick={() => setTransferDialogOpen(true)}
-              >
-                <ArrowRightLeft className="h-4 w-4" />
-                Transferência entre contas
-              </Button>
+              <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter('');setTransferAuditOpen(true);}}>Conferir transferências</Button>{transferReference&&<Button size="sm" variant="outline" onClick={()=>{setTransferAuditFilter(transferReference);setTransferAuditOpen(true);}}>Conferir última transferência</Button>}</div>
               <Button 
                 variant="outline" 
                 className="w-full justify-start gap-2"
@@ -1023,89 +997,13 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                 <Settings2 className="h-4 w-4" />
                 Ajustar saldos
               </Button>
-              <Button
-                variant="outline"
-                className="w-full justify-start gap-2"
-                onClick={openPayInvoiceDialog}
-                disabled={!accounts.some(a => a.type === 'cartao' && a.is_active)}
-              >
-                <CreditCard className="h-4 w-4" />
-                Pagar Fatura de Cartão
-              </Button>
-            </Card>
-
-            {/* Summary */}
-            <Card className="p-4 space-y-3">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Quantidade de registros</span>
-                <span className="font-medium text-blue-600">{loading||movementError?'—':summary.count}</span>
-              </div>
-              {summary.selectedCount > 0 && (
-                <>
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">Valor</span>
-                    <span className="font-bold text-lg text-emerald-600">
-                      {formatCurrency(summary.selectedValue)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">Selecionados</span>
-                    <span className="font-medium text-blue-600">{summary.selectedCount}</span>
-                  </div>
-                </>
-              )}
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Saldo atual da conta</span>
-                <span className={cn(
-                  "font-bold",
-                  summary.currentBalance >= 0 ? 'text-emerald-600' : 'text-red-500'
-                )}>
-                  {formatCurrency(summary.currentBalance)}
-                </span>
-              </div>
-            </Card>
-
-            {/* Info panel */}
-            <Card className="p-4">
-              <div className="flex items-center justify-between mb-3">
-                <span className="font-medium text-sm">Informações</span>
-                <Button 
-                  variant="link" 
-                  size="sm" 
-                  className="h-auto p-0 text-xs"
-                  onClick={() => setShowInfo(!showInfo)}
-                >
-                  {showInfo ? 'ocultar' : 'mostrar'}
-                </Button>
-              </div>
-              {showInfo && (
-                <div className="space-y-2 text-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Entradas</span>
-                    <span className="font-medium text-emerald-600">{loading||movementError?'—':formatCurrency(summary.entradas)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Saídas</span>
-                    <span className="font-medium text-red-500">{loading||movementError?'—':formatCurrency(summary.saidas)}</span>
-                  </div>
-                  <div className="border-t pt-2 flex items-center justify-between">
-                    <span className="text-muted-foreground">Saldo do período</span>
-                    <span className={cn(
-                      "font-bold",
-                      summary.saldo >= 0 ? 'text-emerald-600' : 'text-red-500'
-                    )}>
-                      {loading||movementError?'—':formatCurrency(summary.saldo)}
-                    </span>
-                  </div>
-                </div>
-              )}
             </Card>
 
             {/* Accounts list */}
             <Card className="p-4">
               <div className="flex items-center justify-between mb-3">
                 <span className="font-medium text-sm">Contas</span>
-                <Button variant="ghost" size="icon" className="h-6 w-6" onClick={handleNew}>
+                <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Nova conta" onClick={handleNew}>
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
@@ -1160,12 +1058,12 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
                   </div>
                 ))}
                 <div className="border-t pt-2 flex items-center justify-between">
-                  <span className="text-sm font-medium">Total</span>
+                  <span className="text-sm font-medium">Caixas e bancos</span>
                   <span className={cn(
                     "font-bold",
                     totalBalance >= 0 ? 'text-emerald-600' : 'text-red-500'
                   )}>
-                    {formatCurrency(totalBalance)}
+                    {totalBalance===null?'—':formatCurrency(totalBalance)}
                   </span>
                 </div>
               </div>
@@ -1176,7 +1074,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
       {/* Account Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing ? 'Editar Conta' : 'Nova Conta'}</DialogTitle>
           </DialogHeader>
@@ -1247,7 +1145,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               </>
             )}
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
                 Cancelar
               </Button>
@@ -1259,7 +1157,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
       {/* Pay Invoice Dialog */}
       <Dialog open={payInvoiceDialogOpen} onOpenChange={v=>{if(!invoiceBusy.current)setPayInvoiceDialogOpen(v);}}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto p-4 sm:p-6 [&_form]:min-w-0 [&_button]:whitespace-normal">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <CreditCard className="h-5 w-5" /> Pagar Fatura de Cartão
@@ -1274,15 +1172,15 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             {cutBlocked&&<p role="status" className="text-xs text-muted-foreground">{cutMode==='paused'?'Corte pausado; consulte referências anteriores.':'Consultando modo de operação. Nenhuma gravação enquanto indisponível.'} <Button type="button" variant="outline" size="sm" onClick={()=>void consultCut()}>Consultar modo</Button></p>}
             {protectedCut&&<p className="text-xs text-muted-foreground">Modo protegido: solicitação, autorização e execução são etapas distintas. Nenhuma alternativa de gravação legada.</p>}
             {invoiceReview&&<p role="alert" className="text-sm text-destructive">Confira os movimentos e reabra a fatura antes de repetir.</p>}
-            <div className="grid grid-cols-2 gap-4 rounded-lg border p-3">
+            <div className="grid gap-2 rounded-lg border p-3 sm:grid-cols-2">
               <div className="space-y-2"><Label>Vencimentos de</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceStart} onChange={event => {setPayInvoiceStart(event.target.value);setInvoiceLoaded(null);}} /></div>
               <div className="space-y-2"><Label>Vencimentos até</Label><Input type="date" disabled={payInvoiceSubmitting} value={payInvoiceEnd} onChange={event => {setPayInvoiceEnd(event.target.value);setInvoiceLoaded(null);}} /></div>
-              <Button type="button" variant="outline" className="col-span-2" disabled={!payInvoiceCardId||payInvoiceSubmitting||payInvoiceLoading} onClick={() => loadInvoiceEntries(payInvoiceCardId)}>Atualizar período da fatura</Button>
+              <Button type="button" variant="outline" className="sm:col-span-2" disabled={!payInvoiceCardId||payInvoiceSubmitting||payInvoiceLoading} onClick={() => loadInvoiceEntries(payInvoiceCardId)}>Atualizar período da fatura</Button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Cartão de crédito *</Label>
-                <Select value={payInvoiceCardId} disabled={payInvoiceSubmitting} onValueChange={loadInvoiceEntries}>
+                <Select value={payInvoiceCardId} disabled={payInvoiceSubmitting} onValueChange={id => {if(id) void loadInvoiceEntries(id);}}>
                   <SelectTrigger><SelectValue placeholder="Selecionar cartão" /></SelectTrigger>
                   <SelectContent>
                     {accounts.filter(a => a.is_active && a.type === 'cartao').map(a => (
@@ -1359,7 +1257,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               )}
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" disabled={payInvoiceSubmitting} onClick={() => setPayInvoiceDialogOpen(false)}>
                 Cancelar
               </Button>
@@ -1373,7 +1271,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
       {/* Transfer Dialog */}
       <Dialog open={transferDialogOpen} onOpenChange={v=>{if(!transferBusy.current)setTransferDialogOpen(v);}}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Transferência entre contas</DialogTitle>
           </DialogHeader>
@@ -1439,7 +1337,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" disabled={transferSubmitting} onClick={() => setTransferDialogOpen(false)}>
                 Cancelar
               </Button>
@@ -1451,7 +1349,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
 
       {/* Adjust Balance Dialog */}
       <Dialog open={adjustDialogOpen} onOpenChange={v=>{if(!directBusy.current)setAdjustDialogOpen(v);}}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-h-[90dvh] max-w-md overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Ajustar saldo</DialogTitle>
           </DialogHeader>
@@ -1505,7 +1403,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" disabled={directSubmitting} onClick={() => setAdjustDialogOpen(false)}>
                 Cancelar
               </Button>
@@ -1669,7 +1567,7 @@ export function AccountsManager({ accounts, onSave, startDate, endDate, onPeriod
             {/* Separator */}
             <div className="border-t border-dashed pt-4" />
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" disabled={directSubmitting} onClick={() => setEntryDialogOpen(false)}>
                 Cancelar
               </Button>

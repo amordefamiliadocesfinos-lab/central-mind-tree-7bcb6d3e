@@ -27,8 +27,6 @@ interface Props {
   loading: boolean;
   readError?: string | null;
   onChannel: (channel:ChannelSelection)=>void;
-  onFullAnalysis: ()=>void;
-  fullAnalysis: boolean;
   onCollapseNominal: ()=>void;
   onEntries: (type: 'receber' | 'pagar') => void;
   onInspectEntry: (entry: FinancialEntry) => void;
@@ -100,7 +98,7 @@ function CommitmentDetails({ item, onInspectEntry }: { item: Commitment; onInspe
 }
 
 export function FinancialIllustratedOverview({
-  entries, cardInvoiceLinks=[], accounts, summary, filters, loading, readError, onChannel, onFullAnalysis, fullAnalysis, onCollapseNominal, onEntries, onInspectEntry, onBankManagement, onNominalAnalysis, onCardManagement, showNominalCharts,
+  entries, cardInvoiceLinks=[], accounts, summary, filters, loading, readError, onChannel, onCollapseNominal, onEntries, onInspectEntry, onBankManagement, onNominalAnalysis, onCardManagement, showNominalCharts,
 }: Props) {
   const canShow = !loading && !readError;
   const [selectedBucket, setSelectedBucket] = useState<'overdue' | 'today' | 'next' | 'later' | null>(null);
@@ -395,9 +393,7 @@ export function FinancialIllustratedOverview({
 
       </section>
 
-      <button type="button" className="inline-flex items-center gap-2 py-2 text-sm font-medium text-blue-700 hover:underline dark:text-blue-300" onClick={onFullAnalysis} aria-expanded={fullAnalysis}>
-        {fullAnalysis?<ChevronUp size={16}/>:<ChevronDown size={16}/>} Análises detalhadas
-      </button>
+
     </div>
   );
 }

@@ -61,9 +61,15 @@ test('FIN-UX14 dashboard KPI controls have explicit destinations',()=>{
 test('FIN-UX14 bank workspace shares one destination, preserves RPCs and protects comparability',()=>{
  const view=readFileSync('src/components/financial/BankAccountsManagement.tsx','utf8');
  const page=readFileSync('src/pages/Financeiro.tsx','utf8');
- assert.ok(page.includes('<BankAccountsManagement inline startDate={filters.startDate} endDate={filters.endDate}'));
- assert.ok(page.includes('id="finux14-existing-operations"'));
- assert.ok(page.includes('<AccountsManager'));
+ const workspace=readFileSync('src/components/financial/BankingWorkspace.tsx','utf8');
+ for(const entry of [page,readFileSync('src/components/financial/MobileFinancialView.tsx','utf8')]){
+  assert.match(entry,/<BankingWorkspace accounts=|<BankingWorkspace\s+accounts=/);
+  assert.doesNotMatch(entry,/<(BankAccountsManagement|AccountsManager|CreditCardsManagement)\b/);
+ }
+ assert.ok(workspace.includes('<BankAccountsManagement inline startDate={startDate} endDate={endDate}'));
+ assert.ok(workspace.includes('id="finux14-existing-operations"'));
+ assert.ok(workspace.includes('<AccountsManager'));
+ assert.ok(workspace.includes('<CreditCardsManagement'));
  assert.ok(!page.includes('bankManagementRequest'));
  assert.ok(view.includes("'list_fin_bank_account_management'"));
  assert.ok(view.includes("'record_fin_bank_account_observation'"));
