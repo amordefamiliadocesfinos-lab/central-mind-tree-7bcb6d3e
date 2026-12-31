@@ -1,5 +1,6 @@
+import { FinancialDialogContent as DialogContent } from './FinancialDialogContent';
 import { useState, useEffect, useMemo } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { Input } from '@/components/ui/input';
@@ -712,7 +713,7 @@ export function ContactFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) requestDismiss(); else onOpenChange(true); }}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         <DialogHeader className="flex flex-row items-center justify-between">
           <DialogTitle className="flex items-center gap-2">
             {contact ? 'Editar' : 'Novo'} Contato
@@ -801,7 +802,7 @@ export function ContactFormDialog({
                   <Label htmlFor="name">Nome *</Label>
                   <Input id="name" value={form.name || ''} onChange={(e) => updateField('name', e.target.value)} placeholder="Nome do contato" />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label>Tipo de Contato</Label>
                     <Select value={form.contact_type || ''} onValueChange={(v) => updateField('contact_type', v)}>
@@ -991,7 +992,7 @@ export function ContactFormDialog({
               {/* Contato */}
               <section>
                 <h3 className="text-sm font-semibold mb-3 text-muted-foreground uppercase tracking-wider">Contato</h3>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                   <div className="space-y-1.5">
                     <Label>Telefone</Label>
                     <Input value={form.phone || ''} onChange={(e) => updateField('phone', e.target.value)} />
@@ -1009,7 +1010,7 @@ export function ContactFormDialog({
                     <Input value={form.landline || ''} onChange={(e) => updateField('landline', e.target.value)} />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 mt-3">
                   <div className="space-y-1.5">
                     <Label>E-Mail NFe</Label>
                     <Input type="email" value={form.nfe_email || ''} onChange={(e) => updateField('nfe_email', e.target.value)} />
@@ -1138,7 +1139,7 @@ export function ContactFormDialog({
               {/* Dados Adicionais */}
               <section>
                 <h3 className="text-sm font-semibold mb-3 text-muted-foreground uppercase tracking-wider">Dados adicionais</h3>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                   <div className="space-y-1.5">
                     <Label>Estado civil</Label>
                     <Select value={form.marital_status || ''} onValueChange={(v) => updateField('marital_status', v)}>
@@ -1172,7 +1173,7 @@ export function ContactFormDialog({
                     </Popover>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 mt-3">
                   <div className="space-y-1.5">
                     <Label>Naturalidade</Label>
                     <Input value={form.birthplace || ''} onChange={(e) => updateField('birthplace', e.target.value)} />

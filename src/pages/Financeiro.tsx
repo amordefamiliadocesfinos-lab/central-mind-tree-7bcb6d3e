@@ -55,7 +55,12 @@ function BusinessFinanceiro() {
   const [params, setParams] = useSearchParams();
   const { tab, channel } = businessView(params);
   const activeTab = tab==='mais'?'dashboard':tab;
-  const setActiveTab = (tab:BusinessTab, selected?:ChannelSelection) => setParams(businessDestination(params,tab,selected));
+  const [origin, setOrigin] = useState('');
+  const auxiliary = ['notas','categorias','contatos'];
+  const setActiveTab = (tab:BusinessTab, selected?:ChannelSelection) => {
+    if (auxiliary.includes(tab) && !auxiliary.includes(activeTab)) setOrigin(params.toString());
+    setParams(businessDestination(params,tab,selected));
+  };
   const openChannel = (selection:ChannelSelection) => {
     setActiveTab('canais',selection);
     window.scrollTo(0,0);
@@ -222,6 +227,9 @@ function BusinessFinanceiro() {
               </DropdownMenuContent>
             </DropdownMenu>
           </nav>
+          {auxiliary.includes(activeTab) && <Button variant="outline" size="sm" onClick={() => setParams(new URLSearchParams(origin))}>
+            ← Voltar {origin ? 'à área anterior' : 'à visão geral'}
+          </Button>}
           {ledger&&<div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold tracking-tight">{activeTab==='gestao'?'Indicadores do período':activeTab==='dashboard'?'Panorama do período':activeTab==='receber'?'Contas a receber':'Contas a pagar'}</h2>
             <div className="flex flex-wrap items-center gap-2">

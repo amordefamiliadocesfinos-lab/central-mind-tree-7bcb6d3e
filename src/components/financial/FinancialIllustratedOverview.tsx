@@ -269,8 +269,8 @@ export function FinancialIllustratedOverview({
                 {singleMonth ? (
                   <BarChart data={chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }} barGap={4}>
                     <CartesianGrid stroke="#e6edf8" vertical={false}/>
-                    <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
-                    <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                    <XAxis dataKey="label" tick={{fill:'hsl(var(--muted-foreground))',fontSize:11}} tickLine={false} axisLine={false}/>
+                    <YAxis width={60} tickFormatter={compact} tick={{fill:'hsl(var(--muted-foreground))',fontSize:11}} tickLine={false} axisLine={false}/>
                     <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']} labelFormatter={(label) => 'Dias ' + label}/>
                     <Legend formatter={value => value === 'receber' ? 'A receber' : 'A pagar'}/>
                     <Bar dataKey="receber" fill="#087f76" radius={[5,5,0,0]} maxBarSize={35}/>
@@ -283,8 +283,8 @@ export function FinancialIllustratedOverview({
                     <linearGradient id="finux05-out" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#e7873e" stopOpacity={0.18}/><stop offset="100%" stopColor="#e7873e" stopOpacity={0}/></linearGradient>
                   </defs>
                   <CartesianGrid stroke="#e6edf8" vertical={false}/>
-                  <XAxis dataKey="label" tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
-                  <YAxis width={60} tickFormatter={compact} tick={{fill:'#65758d',fontSize:11}} tickLine={false} axisLine={false}/>
+                  <XAxis dataKey="label" tick={{fill:'hsl(var(--muted-foreground))',fontSize:11}} tickLine={false} axisLine={false}/>
+                  <YAxis width={60} tickFormatter={compact} tick={{fill:'hsl(var(--muted-foreground))',fontSize:11}} tickLine={false} axisLine={false}/>
                   <Tooltip formatter={(value, name) => [money(Number(value)), name === 'receber' ? 'A receber (nominal)' : 'A pagar (nominal)']}/>
                   <Legend formatter={value => value === 'receber' ? 'A receber' : 'A pagar'}/>
                   <Area type="monotone" dataKey="receber" stroke="#087f76" strokeWidth={2.8} fill="url(#finux05-in)" dot={{r:3}}/>
@@ -293,7 +293,7 @@ export function FinancialIllustratedOverview({
                 )}
               </ResponsiveContainer>
             </div>
-          ) : <p className="py-6 text-sm text-muted-foreground">{canShow ? 'Não há vencimentos para construir este gráfico.' : 'Gráfico indisponível até confirmar a leitura.'}</p>}
+          ) : <p className="py-6 text-sm text-muted-foreground">{canShow ? 'Não há vencimentos para construir este gráfico.' : loading ? 'Carregando gráfico…' : 'Gráfico indisponível até confirmar a leitura.'}</p>}
         </section>
         {canShow&&<ChannelBreakdown entries={entries} onOpen={onChannel} onUnassigned={()=>onEntries('receber')}/>}
       </div>
@@ -317,7 +317,7 @@ export function FinancialIllustratedOverview({
                 {donut.map((it, i) => <div key={it.name}><span style={{background:colors[i]}}/><p>{it.name}<strong>{money(it.value)} · {Math.round(it.value / chartTotal * 100)}%</strong></p></div>)}
               </div>
             </>
-          ) : <p className="finux05-empty">{canShow ? 'Sem lançamentos no período.' : 'Composição indisponível.'}</p>}
+          ) : <p className="finux05-empty">{canShow ? 'Sem lançamentos no período.' : loading ? 'Carregando composição…' : 'Composição indisponível.'}</p>}
         </div>
       </section>}
       <section className="rounded-2xl border bg-card p-5" aria-label="Prioridades operacionais no período consultado">

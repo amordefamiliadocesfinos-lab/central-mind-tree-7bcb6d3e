@@ -1,3 +1,4 @@
+import { FinancialDialogContent as DialogContent } from './FinancialDialogContent';
 import { LedgerFocusBar } from './LedgerFocusBar';
 import { allContacts, focusEntries } from '@/lib/financial/ledgerFocus';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
@@ -16,7 +17,7 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -637,13 +638,13 @@ export function FinancialEntriesList({
       </div>
 
       <Dialog open={!!viewEntry} onOpenChange={(open) => { if (!open) setViewEntry(null); }}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>Detalhes da conta a {viewEntry?.type === 'pagar' ? 'pagar' : 'receber'}</DialogTitle>
             <p className="text-xs text-muted-foreground">Somente consulta. Nenhum dado será alterado nesta tela.</p>
           </DialogHeader>
           {viewEntry && (
-            <dl className="grid grid-cols-2 gap-3 text-sm">
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div className="col-span-2"><dt className="text-muted-foreground">Histórico</dt><dd className="font-medium break-words">{viewEntry.description || 'Não informado'}</dd></div>
               <div className="col-span-2"><dt className="text-muted-foreground">{viewEntry.type === 'pagar' ? 'Fornecedor' : 'Cliente'}</dt><dd>{viewEntry.contact?.name || 'Não informado'}</dd></div>
               <div><dt className="text-muted-foreground">Valor original</dt><dd className="font-semibold">{formatCurrency(viewEntry.value)}</dd></div>
@@ -675,7 +676,7 @@ export function FinancialEntriesList({
 
       {/* Formulário legado mantido temporariamente fora da renderização. */}
       <Dialog open={false} onOpenChange={() => undefined}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{type === 'pagar' ? 'Conta a pagar' : 'Conta a receber'}</DialogTitle>
             <p className="text-xs text-muted-foreground">Digite parte do nome e pressione ENTER</p>
@@ -879,7 +880,7 @@ export function FinancialEntriesList({
             </Tabs>
 
             {/* Actions */}
-            <div className="flex justify-end gap-2 pt-4 border-t">
+            <div className="flex flex-wrap justify-end gap-2 pt-4 border-t">
               <Button variant="ghost" onClick={() => setFormOpen(false)}>
                 Cancelar
               </Button>

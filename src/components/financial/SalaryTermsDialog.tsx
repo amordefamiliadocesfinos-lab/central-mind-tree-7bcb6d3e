@@ -1,6 +1,7 @@
+import { FinancialDialogContent as DialogContent } from './FinancialDialogContent';
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -64,7 +65,7 @@ export function SalaryTermsDialog({ open, onOpenChange }: { open: boolean; onOpe
     } finally { setSaving(false); }
   }
   return <Dialog open={open} onOpenChange={v => { if (!saving) { setEditing(null); setNotice(''); onOpenChange(v); } }}>
-    <DialogContent className="max-w-xl max-h-[85dvh] overflow-y-auto">
+    <DialogContent className="max-w-xl">
       <DialogHeader><DialogTitle>Remuneração</DialogTitle><DialogDescription>Definições dos contatos salariais existentes, conectados aos operadores de Produção. Não gera folha, despesa ou pagamento.</DialogDescription></DialogHeader>
       {loading ? <p>Carregando definições...</p> : error ? <div role="alert" className="space-y-2"><p>{error}</p><Button variant="outline" onClick={() => void load()}>Consultar novamente</Button></div> :
       <div className="space-y-2">

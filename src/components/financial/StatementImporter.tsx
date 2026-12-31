@@ -1,3 +1,4 @@
+import { FinancialDialogContent as DialogContent } from './FinancialDialogContent';
 import { statementOrigin } from '@/lib/financial/bankingWorkspace';
 import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useState, useMemo, useRef, useEffect } from 'react';
@@ -7,7 +8,7 @@ import {parseMercadoPagoText,parseMercadoPagoCells} from '@/lib/financial/mercad
 import {isMercadoPagoCollection} from '@/lib/financial/mercadoPagoCollection';
 import {MercadoPagoCollectionImport} from './MercadoPagoCollectionImport';
 import {reconcileMercadoPagoCredits} from '@/lib/financial/mercadoPagoExistingCredit';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -1154,7 +1155,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
   return (
     <Dialog open={open} onOpenChange={(v) => (v ? onOpenChange(v) : handleClose())}>
-      <DialogContent className="w-[95vw] max-w-[95vw] xl:max-w-[1400px] max-h-[90dvh] overflow-y-auto overflow-x-hidden">
+      <DialogContent className="w-[95vw] max-w-[95vw] xl:max-w-[1400px]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Upload className="h-5 w-5" /> {collectionMode?'Mercado Pago · vendas e créditos':'Importar extrato ou fatura'}
@@ -1164,6 +1165,11 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
           </DialogDescription>
         </DialogHeader>
 
+        {!collectionMode && <div role="status" className="rounded-lg border bg-muted/40 p-3 text-sm [overflow-wrap:anywhere]">
+          <strong>{reviewRequired ? 'Confira o resultado antes de repetir' : blockedPreview ? 'Importação bloqueada' : reading ? 'Lendo arquivo…' : importing ? 'Processando…' : cardReview || rows.length ? 'Confira os itens antes de confirmar' : 'Escolha a origem e o arquivo'}</strong>
+          {accountId && <p>Origem · {accounts.find(a => a.id === accountId)?.name ?? 'Verifique a conta selecionada'}</p>}
+          {!cardReview && rows.length > 0 && <p>{rows.length} linhas · {rows.filter(r => r.status === 'duplicada').length} duplicadas · {selectedSummary.count} selecionadas</p>}
+        </div>}
         {rows.length===0&&!blockedPreview&&!cardReview&&<div className="flex flex-wrap gap-2"><Button variant={!collectionMode?'default':'outline'} disabled={reading||importing} onClick={()=>setCollectionMode(false)}>Extrato bancário / cartão</Button><Button variant={collectionMode?'default':'outline'} disabled={reading||importing} onClick={()=>setCollectionMode(true)}>Relatório de vendas Mercado Pago</Button></div>}
         {collectionMode&&open?<MercadoPagoCollectionImport onBusyChange={busy=>{submitting.current=busy;setImporting(busy);}} onImported={()=>onImported?.()}/>:<>
         {rows.length === 0 && !blockedPreview && !cardReview && (
@@ -1229,7 +1235,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
               )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
               <Button variant="outline" disabled={reading} onClick={handleClose}>Cancelar</Button>
               <Button onClick={handleRead} disabled={reading}>
                 {reading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
@@ -1316,7 +1322,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 <Button disabled={importing||reviewRequired||!residualConfirmed} onClick={applyReviewedResidual}>Aplicar revisão protegida</Button>
               </div>}
             </section>}
-            <div className="flex justify-end gap-2"><Button variant="outline" disabled={importing} onClick={handleClose}>Fechar</Button><Button disabled={importing} onClick={()=>{setCardReview(null);setCardDraft(null);setCardChoices({});}}>Conferir outro arquivo</Button></div>
+            <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={importing} onClick={handleClose}>Fechar</Button><Button disabled={importing} onClick={()=>{setCardReview(null);setCardDraft(null);setCardChoices({});}}>Conferir outro arquivo</Button></div>
           </section>
         )}
         {rows.length > 0 && !blockedPreview && !cardReview && (
