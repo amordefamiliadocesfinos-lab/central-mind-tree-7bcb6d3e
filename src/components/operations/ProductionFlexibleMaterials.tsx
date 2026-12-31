@@ -2,28 +2,32 @@ import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import {useAuth} from '@/contexts/AuthContext';
 import { loadCanonicalSupplyAlternatives } from '@/lib/operations/canonicalSupplyRepository';
 
 const db = supabase as any;
-export type SelectedMaterial = { bom_component_id: string | null; product_id: string; variant_id: string | null; quantity: number };
+export type SelectedMaterial = { bom_component_id: string | null; product_id: string; variant_id: string | null; quantity: number; persist_as_recipe?: boolean };
 type BomLine = { id: string; component_id: string; variant_id: string | null; qty_per_unit: number; group_id: string | null; unit: string };
 type Option = { product_id: string; variant_id: string | null; name: string; unit: string };
 
 export function ProductionFlexibleMaterials({
   productId, variantId, outputQuantity, onChange,
 }: { productId: string; variantId: string | null; outputQuantity: number; onChange: (value: SelectedMaterial[] | null) => void }) {
+  const {appUser}=useAuth();
+  const canPersist=['ADMINISTRADOR','LIDER PRODUÇÃO','PRODUÇÃO'].includes(appUser?.role?.trim().toLocaleUpperCase('pt-BR')??'');
   const [lines, setLines] = useState<BomLine[]>([]);
   const [options, setOptions] = useState<Record<string, Option[]>>({});
   const [standardNames, setStandardNames] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<SelectedMaterial[]>([]);
   const [error, setError] = useState('');
   const [enabled, setEnabled] = useState(false);
+  const [persistRecipe,setPersistRecipe]=useState(canPersist);
   const [catalog, setCatalog] = useState<Option[]>([]);
   const [newProduct, setNewProduct] = useState('');
   const [materialSearch, setMaterialSearch] = useState('');
   useEffect(() => {
     let active = true;
-    setEnabled(false); setSelected([]); setLines([]); setStandardNames({}); onChange(null);
+    setEnabled(false); setPersistRecipe(canPersist); setSelected([]); setLines([]); setStandardNames({}); onChange(null);
     void (async () => {
       const bomQuery = db.from('product_components').select('id,component_id,variant_id,qty_per_unit').eq('product_id', productId);
       const bom = await (variantId ? bomQuery.eq('product_variant_id', variantId) : bomQuery.is('product_variant_id', null));
@@ -78,14 +82,14 @@ export function ProductionFlexibleMaterials({
     return () => { active = false; };
   // Uma quantidade de produto diferente exige recompor o consumo padrão. Nunca
   // reutilizar silenciosamente as quantidades de uma fabricação anterior.
-  }, [productId, variantId, outputQuantity]);
-  const publish = (value: SelectedMaterial[]) => { setSelected(value); onChange(value); };
+  }, [productId, variantId, outputQuantity,canPersist]);
+  const publish = (value: SelectedMaterial[],persist=persistRecipe) => { setSelected(value); onChange(value.map(x=>({...x,persist_as_recipe:persist&&canPersist}))); };
   const activate = () => {
     const value = lines.map(line => ({
       bom_component_id: line.id, product_id: line.component_id, variant_id: line.variant_id,
       quantity: Number(line.qty_per_unit) * outputQuantity,
     }));
-    setEnabled(true); publish(value);
+    setEnabled(true); setPersistRecipe(canPersist); publish(value,canPersist);
   };
   const update = (index: number, patch: Partial<SelectedMaterial>) =>
     publish(selected.map((x, i) => i === index ? { ...x, ...patch } : x));
@@ -105,7 +109,7 @@ export function ProductionFlexibleMaterials({
     {!enabled ? <><p className="text-xs text-muted-foreground">O consumo padrão usa o saldo disponível dos grupos funcionais vinculados à receita. Se o material físico utilizado for diferente, personalize antes de confirmar.</p><Button type="button" variant="outline" onClick={activate} disabled={!lines.length || !!error}>
       Personalizar consumo desta fabricação
     </Button></> : <>
-      <p className="text-xs text-muted-foreground">Composição excepcional desta fabricação: adicione, retire ou ajuste os insumos reais. A receita padrão não será alterada.</p>
+      <p className="text-xs text-muted-foreground">Adicione, retire ou ajuste os insumos reais. Você pode preservar os ajustes para as próximas fabricações; marcas equivalentes continuam dentro do grupo funcional.</p>
       {selected.map((row, index) => {
         const line = lines.find(x => x.id === row.bom_component_id);
         const choices = catalog;
@@ -126,6 +130,8 @@ export function ProductionFlexibleMaterials({
         </div>;
       })}
       <div className="space-y-2"><Input aria-label="Pesquisar insumo cadastrado" placeholder="Pesquisar insumo pelo nome ou variante" value={materialSearch} onChange={e => setMaterialSearch(e.target.value)} /><div className="flex flex-wrap gap-2 items-center"><select aria-label="Adicionar insumo cadastrado" className="min-w-0 flex-1 rounded border bg-background p-2 text-sm" value={newProduct} onChange={e => setNewProduct(e.target.value)}><option value="">Escolha um insumo para adicionar</option>{catalog.filter(x => !materialSearch.trim() || x.name.toLocaleLowerCase('pt-BR').includes(materialSearch.trim().toLocaleLowerCase('pt-BR')) || x.product_id + ':' + (x.variant_id ?? '') === newProduct).map(x => <option key={x.product_id + ':' + (x.variant_id ?? '')} value={x.product_id + ':' + (x.variant_id ?? '')}>{x.name} ({x.unit})</option>)}</select><Button type="button" variant="outline" disabled={!newProduct} onClick={() => { const item = catalog.find(x => x.product_id + ':' + (x.variant_id ?? '') === newProduct); if (!item) return; publish([...selected, { bom_component_id: null, product_id: item.product_id, variant_id: item.variant_id, quantity: 0 }]); setNewProduct(''); setMaterialSearch(''); }}>Adicionar componente</Button></div></div>
+      {canPersist&&<label className="flex items-center gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={persistRecipe} onChange={e=>{setPersistRecipe(e.target.checked);publish(selected,e.target.checked);}}/> Manter esta composição como receita vigente</label>}
+      <p className="text-xs text-muted-foreground">Desmarque para uma alteração pontual. A seleção automática por disponibilidade não altera a receita.</p>
       <Button type="button" variant="ghost" onClick={() => { setEnabled(false); setSelected([]); onChange(null); }}>Usar consumo automático da receita</Button>
     </>}
   </section>;

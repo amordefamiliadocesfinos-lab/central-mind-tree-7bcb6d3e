@@ -6,7 +6,7 @@ import {readFinancialPages} from '@/lib/financial/readFinancialPages';
 import {batchCostProjection,type BatchCostItem} from '@/lib/economic-engine/batchCostProjection';
 import type {Acquisition,MassVariant} from '@/lib/financial/industrialEvidence';
 
-type Recipe={id:string;code:string;name:string;status:string;batch_output_qty:number|null;batch_output_unit:string;output:{id:string;is_active:boolean;is_manufactured:boolean;is_intermediate:boolean;deleted_at:string|null}|null;variant:{id:string;product_id:string;is_active:boolean}|null;output_product_id:string;output_variant_id:string|null};
+type Recipe={id:string;code:string;name:string;status:string;batch_output_qty:number|null;batch_output_unit:string;reference_yield_basis:string|null;output:{id:string;is_active:boolean;is_manufactured:boolean;is_intermediate:boolean;deleted_at:string|null}|null;variant:{id:string;product_id:string;is_active:boolean}|null;output_product_id:string;output_variant_id:string|null};
 const sources={purchase:'Compra recebida e faturada',mass_purchase:'Compra convertida por conteúdo nominal',variant_estimate:'Estimativa cadastral da variante',product_estimate:'Estimativa cadastral histórica do produto',missing:'Não apurado'};
 const db=supabase as any;
 
@@ -29,7 +29,7 @@ function BatchCostProjectionContent(){
  useEffect(()=>{
   const controller=new AbortController();
   setLoadingRecipes(true);setError('');
-  readFinancialPages<Recipe>(async(from,to)=>db.from('product_batch_recipes').select('id,code,name,status,batch_output_qty,batch_output_unit,output_product_id,output_variant_id,output:products!product_batch_recipes_output_product_id_fkey(id,is_active,is_manufactured,is_intermediate,deleted_at),variant:product_variants!product_batch_recipes_output_variant_id_fkey(id,product_id,is_active)',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal),controller.signal)
+  readFinancialPages<Recipe>(async(from,to)=>db.from('product_batch_recipes').select('id,code,name,status,batch_output_qty,batch_output_unit,reference_yield_basis,output_product_id,output_variant_id,output:products!product_batch_recipes_output_product_id_fkey(id,is_active,is_manufactured,is_intermediate,deleted_at),variant:product_variants!product_batch_recipes_output_variant_id_fkey(id,product_id,is_active)',{count:'exact'}).order('id').range(from,to).abortSignal(controller.signal),controller.signal)
    .then(rows=>{if(!controller.signal.aborted)setRecipes(rows.filter(r=>r.output?.is_active&&r.output.is_manufactured&&r.output.is_intermediate&&!r.output.deleted_at&&r.output.id===r.output_product_id&&(!r.output_variant_id||(r.variant?.is_active&&r.variant.id===r.output_variant_id&&r.variant.product_id===r.output_product_id))).sort((a,b)=>a.name.localeCompare(b.name)));})
    .catch(()=>{if(!controller.signal.aborted)setError('Não foi possível consultar as receitas.');})
    .finally(()=>{if(!controller.signal.aborted)setLoadingRecipes(false);});
@@ -55,7 +55,7 @@ function BatchCostProjectionContent(){
  return <div className="space-y-3 text-sm">
   <p className="text-xs text-muted-foreground">Projeção dos ingredientes da receita padrão por lote, sem registrar fabricação. A seleção automática de marcas na fabricação real pode alterar os custos; estimativas cadastrais não são compras comprovadas.</p>
   {loadingRecipes?<p role="status">Carregando receitas…</p>:<label className="block space-y-1"><span>Receita intermediária</span><select className="block w-full rounded border bg-background p-2" value={recipeId} onChange={e=>{setProjection(null);setRecipeId(e.target.value);}}><option value="">Selecione</option>{recipes.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
-  {recipe&&<><p>Rendimento de referência: {recipe.batch_output_qty==null?'não definido':recipe.batch_output_qty+' '+recipe.batch_output_unit}. O rendimento real será registrado somente na fabricação.</p><Button variant="outline" size="sm" disabled={loading} onClick={()=>setRevision(v=>v+1)}>Atualizar referências</Button></>}
+  {recipe&&<><p>Rendimento de referência: {recipe.batch_output_qty==null?'automático (lote medido elegível ou massa teórica compatível)':recipe.batch_output_qty+' '+recipe.batch_output_unit+' · '+(recipe.reference_yield_basis==='measured'?'medição informada':'estimativa ajustável')}. O rendimento efetivo só é comprovado no lote medido.</p><Button variant="outline" size="sm" disabled={loading} onClick={()=>setRevision(v=>v+1)}>Atualizar referências</Button></>}
   {loading&&<p role="status">Consultando referências…</p>}
   {error&&<p role="alert">{error}</p>}
   {!loading&&!error&&projection&&(!projection.valid?<div className="rounded border p-2"><strong>Projeção pendente de conferência física.</strong>{projection.readiness.issues.map(i=><p key={i.id}>{i.label}: {i.reason}</p>)}</div>:<>
@@ -65,7 +65,7 @@ function BatchCostProjectionContent(){
     <div className="rounded border p-2">Projeção de ingredientes<strong className="block">{projection.projectedTotal===null?'Incompleta':formatCurrency(projection.projectedTotal)}</strong><span className="text-xs">{projection.missingCount} ingredientes sem referência</span></div>
    </div>
    <div className="space-y-1">{projection.lines.map(l=><div key={l.id} className="rounded border p-2"><strong>{l.label} · {l.qty.toLocaleString('pt-BR')} {l.unit}</strong>{l.conversion&&<p className="text-xs text-amber-700">{l.recipeQty} {l.recipeUnit} × {l.conversion.grams_per_litre} g/L · {l.conversion.status==='estimated'?'Conversão estimada':'Conversão medida'} · {l.conversion.source} ({l.conversion.date})</p>}<p>{sources[l.source]} · {l.unitCost===null?'—':'R$ '+l.unitCost.toLocaleString('pt-BR',{maximumFractionDigits:8})+'/'+l.unit} · {l.amount===null?'Não apurado':formatCurrency(l.amount)}</p>{l.sourceIds.length>0&&<details className="text-xs"><summary>Identidade da fonte</summary><p className="break-all">{l.sourceIds.join(', ')}</p></details>}</div>)}</div>
-   <p className="text-xs text-muted-foreground">Não inclui mão de obra, frete, estrutura ou perdas. Converte volume apenas com fator cadastrado no insumo; a quantidade estimada não é uma pesagem. Não estima rendimento, não modifica estoque, compra, preço ou margem. Evidências reais permanecem abaixo.</p>
+   <p className="text-xs text-muted-foreground">Não inclui mão de obra, frete, estrutura ou perdas. Converte volume apenas com fator cadastrado no insumo; a quantidade estimada não é uma pesagem. Nesta projeção não calcula rendimento nem altera estoque, compra, preço ou margem. A fabricação integrada usa seu próprio registro do rendimento de referência e a receita vigente. Evidências reais permanecem abaixo.</p>
   </>)}
  </div>;
 }
