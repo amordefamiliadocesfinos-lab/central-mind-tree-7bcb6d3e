@@ -142,3 +142,17 @@ console.log('PASS: E08 B4, separate economic date and payment, unallocated dates
  eq(allocateHybridPool(71185,[order('prior',3),order('jadlog',19.8),...fullResult.map(([id,liters])=>order(String(id),Number(liters)))],policy).pendingCents,0,'complete reference pool conserves all cents once mode confirmed');
  console.log('PASS: analogues used only for original variants without any dimensions; all remaining reference forms.');
 eq(estimatePhysicalRuleCubage(remainingRows['PED-00513'],withAnalogue,proxyVolume,r7Profiles)?.source,'policy_estimate','web analogue visibly remains managerial estimate');
+
+ // Balde de Glucose de Milho 10 kg confirmado pelo proprietário em 31/12.
+ const glucoseRule = parseDispatchPhysicalRules({rules:[{"parts":[{"productId":"788f7d5a-276c-49c8-8171-cccf7621e2fe","variantIds":["beb66a4e-ce39-4c8b-b85c-22308f8dc6d2"],"unit":"un","quantity":1}],"packages":[{"productId":"788f7d5a-276c-49c8-8171-cccf7621e2fe","variantId":"beb66a4e-ce39-4c8b-b85c-22308f8dc6d2","quantity":1}],"estimatedDimensions":{"widthCm":25.85,"lengthCm":25.85,"heightCm":25.15,"sourceUrl":"https://pcembalagensindustriais.com.br/balde-plastico-10-litros/"}}]});
+ eq(glucoseRule.length,1,'padrão de balde de glucose válido');
+ const glucoseLoad=[{productId:'788f7d5a-276c-49c8-8171-cccf7621e2fe',variantId:'beb66a4e-ce39-4c8b-b85c-22308f8dc6d2',unit:'un',catalogUnit:'un',quantity:1}];
+ const glucoseDims:PackageDimension[]=[{productId:glucoseLoad[0].productId,variantId:glucoseLoad[0].variantId,kind:'box',widthCm:null,lengthCm:null,heightCm:null}];
+ const glucoseReference=estimatePhysicalRuleCubage(glucoseLoad,glucoseRule,r=>cubageForPhysicalRule(r,glucoseDims,policy),[]);
+ eq(glucoseReference,{liters:16.805796,source:'policy_estimate'},'balde original 10 kg permanece estimativa B4');
+ eq(estimatePhysicalRuleCubage(glucoseLoad.map(i=>({...i,variantId:'other'})),glucoseRule,r=>cubageForPhysicalRule(r,glucoseDims,policy),[]),null,'não aplicar a outra apresentação');
+ eq(estimatePhysicalRuleCubage(glucoseLoad.map(i=>({...i,quantity:2})),glucoseRule,r=>cubageForPhysicalRule(r,glucoseDims,policy),[]),null,'não presumir consolidação de dois baldes');
+ eq(cubageForPhysicalRule(glucoseRule[0],glucoseDims.map(d=>({...d,widthCm:30,lengthCm:30,heightCm:20})),policy).liters,18,'medidas cadastradas têm prioridade');
+ eq(cubageForPhysicalRule(glucoseRule[0],glucoseDims.map(d=>({...d,widthCm:30})),policy).liters,null,'medição parcial não mistura estimativas');
+ eq(allocateHybridPool(71185,[order('known',3),{...order('PED-00771',glucoseReference!.liters),cubage:glucoseReference!}],policy).pendingCents,0,'parcela variável desbloqueada apenas com referência elegível');
+ console.log('PASS: balde original de glucose 10 kg restrito à identidade confirmada; nenhuma embalagem B3 criada.');
