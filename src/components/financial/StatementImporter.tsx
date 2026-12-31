@@ -1,3 +1,4 @@
+import { statementOrigin } from '@/lib/financial/bankingWorkspace';
 import { scopeBusinessQuery } from '@/lib/financial/businessContext';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import {proposeEvidenceGroups,buildEvidencePayload,validEvidenceGroup,legacyEvidenceState,type EvidenceGroup,type EvidenceMovement} from '@/lib/financial/statementEvidence';
@@ -57,6 +58,7 @@ export interface ParsedRow {
 }
 
 interface StatementImporterProps {
+  initialAccountId?: string;
   initialMode?: 'statement' | 'collection';
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -450,11 +452,12 @@ function OrderCell({
   );
 }
 
-export function StatementImporter({ open, onOpenChange, accounts, categories, onImported, initialMode }: StatementImporterProps) {
+export function StatementImporter({ open, onOpenChange, accounts, categories, onImported, initialMode, initialAccountId }: StatementImporterProps) {
   const { toast } = useToast();
   const [collectionMode,setCollectionMode]=useState(initialMode==='collection');
-  const [originType, setOriginType] = useState<'banco' | 'cartao'>('banco');
-  const [accountId, setAccountId] = useState<string>('');
+  const initial = statementOrigin(accounts, initialAccountId);
+  const [originType, setOriginType] = useState<'banco' | 'cartao'>(initial.origin);
+  const [accountId, setAccountId] = useState<string>(initial.accountId);
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [evidenceMovements,setEvidenceMovements]=useState<EvidenceMovement[]>([]);
@@ -1171,6 +1174,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
                 value={originType}
                 disabled={reading}
                 onValueChange={(v: 'banco' | 'cartao') => {
+                  if (!v || v === originType) return;
                   setOriginType(v);
                   setAccountId('');
                 }}
@@ -1191,7 +1195,7 @@ export function StatementImporter({ open, onOpenChange, accounts, categories, on
 
             <div className="space-y-2">
               <Label>{isCreditCard ? 'Cartão de Crédito' : 'Conta Financeira'}</Label>
-              <Select value={accountId} onValueChange={setAccountId} disabled={reading}>
+              <Select value={accountId} onValueChange={id=>{if(id)setAccountId(id);}} disabled={reading}>
                 <SelectTrigger>
                   <SelectValue placeholder={isCreditCard ? 'Selecione o cartão' : 'Selecione a conta'} />
                 </SelectTrigger>

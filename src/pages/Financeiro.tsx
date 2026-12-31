@@ -1,8 +1,11 @@
+import { StrategicPositionPanel } from '@/components/financial/StrategicPositionPanel';
+import { FinancialInsightsNav } from '@/components/financial/FinancialInsightsNav';
 import '@/styles/financialNucleoDesktop.css';
 import '@/styles/financialIllustratedOverview.css';
 import { FinancialIllustratedOverview } from '@/components/financial/FinancialIllustratedOverview';
 import { FinancialPeriodPicker } from '@/components/financial/FinancialPeriodPicker';
-import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
+import { BankingWorkspace } from '@/components/financial/BankingWorkspace';
+import { bankingDestination } from '@/lib/financial/bankingWorkspace';
 import {PeriodClosingDialog} from '@/components/financial/PeriodClosingDialog';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -20,14 +23,12 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { 
   FinancialDashboard, 
   FinancialEntriesList, 
-  AccountsManager,
   CategoriesManager,
   ContactsManager,
   InvoicesManager,
   StatementImporter,
 } from '@/components/financial';
 import { GlobalFinancialSearchDialog } from '@/components/financial/GlobalFinancialSearchDialog';
-import { CreditCardsManagement } from '@/components/financial/CreditCardsManagement';
 import { MobileFinancialView } from '@/components/financial/MobileFinancialView';
 import { useFinancial, EntryStatus, type FinancialEntry } from '@/hooks/useFinancial';
 import { startOfMonth, endOfMonth } from 'date-fns';
@@ -64,9 +65,11 @@ function BusinessFinanceiro() {
   const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [inspectionTarget, setInspectionTarget] = useState<FinancialEntry | null>(null);
-  const [cardManagementRequest, setCardManagementRequest] = useState(0);
+  const openCards = () => {
+    setParams(bankingDestination(params, 'cartoes'));
+    window.scrollTo(0, 0);
+  };
   const [showNominalCharts, setShowNominalCharts] = useState(false);
-  const [showPreviousAnalysis, setShowPreviousAnalysis] = useState(false);
   const [quickAction, setQuickAction] = useState<'receber' | 'pagar' | 'contas' | null>(null);
   const openQuickAction = (target: 'receber' | 'pagar' | 'contas') => {
     setActiveTab(target);
@@ -120,13 +123,13 @@ function BusinessFinanceiro() {
 
   const refresh = () => { fetchEntries(); fetchAccounts(); };
   const filtered = filters.salesChannel || filters.marketplaceAccount || (filters.dateBasis && filters.dateBasis !== 'due_date');
-  const ledger = ['dashboard','receber','pagar'].includes(activeTab);
+  const ledger = ['dashboard','receber','pagar','gestao'].includes(activeTab);
   const resetFilters = () => applyGlobalFilter({salesChannel:undefined, marketplaceAccount:undefined, dateBasis:'due_date'});
   const mainTabs = [
     ['dashboard','Visão geral',ChartColumn], ['receber','Receber',TrendingUp], ['pagar','Pagar',TrendingDown],
     ['canais','Canais',Store], ['contas','Caixas e bancos',Landmark],
   ] as const;
-  const secondary = {notas:'Notas fiscais',contatos:'Clientes e fornecedores',categorias:'Categorias'};
+  const secondary = {fluxo:'Fluxo de caixa',gestao:'Visão gerencial',notas:'Notas fiscais',contatos:'Clientes e fornecedores',categorias:'Categorias'};
 
   if (isMobile) {
     return (
@@ -174,12 +177,11 @@ function BusinessFinanceiro() {
                 <DropdownMenuItem onSelect={()=>openQuickAction('pagar')}><TrendingDown/>Conta a pagar</DropdownMenuItem>
                 <DropdownMenuItem onSelect={()=>openQuickAction('contas')}><ArrowRightLeft/>Transferência</DropdownMenuItem>
                 <DropdownMenuSeparator/>
-                <DropdownMenuItem onSelect={()=>setImportMode('statement')}><Upload/>Importar extrato ou fatura</DropdownMenuItem>
+                {activeTab !== 'contas' && <DropdownMenuItem onSelect={()=>setImportMode('statement')}><Upload/>Importar extrato ou fatura</DropdownMenuItem>}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
         </header>
-        <CreditCardsManagement hideTrigger openRequest={cardManagementRequest}/>
         {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
 
         {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
@@ -191,7 +193,7 @@ function BusinessFinanceiro() {
         {ledger&&readError&&<div role="alert" className="rounded border p-3 text-sm text-destructive">{readError} <Button variant="outline" size="sm" onClick={()=>fetchEntries()}>Consultar novamente</Button></div>}
         <Tabs activationMode="manual" value={activeTab} onValueChange={v=>setActiveTab(v as BusinessTab)} className="space-y-4">
           <nav aria-label="Áreas do Financeiro" className="flex items-center justify-between gap-2 border-b">
-            <TabsList aria-label="Financeiro empresarial" className="h-auto min-w-0 justify-start gap-1 rounded-none bg-transparent p-0 sm:justify-start">
+            <TabsList aria-label="Financeiro empresarial" className="h-auto min-w-0 flex-wrap justify-start gap-1 rounded-none bg-transparent p-0 sm:justify-start">
               {mainTabs.map(([key,label,Icon])=><TabsTrigger key={key} value={key}
                 className="gap-1.5 rounded-none border-b-2 border-transparent px-2 py-3 text-sm data-[state=active]:border-blue-600 data-[state=active]:bg-transparent data-[state=active]:text-blue-700 data-[state=active]:shadow-none dark:data-[state=active]:text-blue-300 lg:px-4">
                 <Icon size={16}/> {label}
@@ -202,7 +204,9 @@ function BusinessFinanceiro() {
               <DropdownMenuTrigger asChild><Button variant="ghost"><Ellipsis size={16}/> Mais</Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-64">
                 <DropdownMenuLabel>Gestão</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={()=>setCardManagementRequest(v=>v+1)}><CreditCard/>Cartões e faturas</DropdownMenuItem>
+                <DropdownMenuItem onSelect={()=>setActiveTab('fluxo')}><TrendingUp/>Fluxo de caixa</DropdownMenuItem>
+                <DropdownMenuItem onSelect={()=>setActiveTab('gestao')}><ChartColumn/>Visão gerencial</DropdownMenuItem>
+                <DropdownMenuItem onSelect={openCards}><CreditCard/>Cartões e faturas</DropdownMenuItem>
                 <DropdownMenuItem onSelect={()=>setPeriodCloseOpen(true)}><CalendarDays/>Fechamento financeiro</DropdownMenuItem>
                 <DropdownMenuItem asChild><Link to={COST_MANAGEMENT_PATH}><Calculator/>Gestão de custos B1–B9</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link to={costSimulationPath('manual')}><Tag/>Precificação manual</Link></DropdownMenuItem>
@@ -219,7 +223,7 @@ function BusinessFinanceiro() {
             </DropdownMenu>
           </nav>
           {ledger&&<div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold tracking-tight">{activeTab==='dashboard'?'Panorama do período':activeTab==='receber'?'Contas a receber':'Contas a pagar'}</h2>
+            <h2 className="text-lg font-semibold tracking-tight">{activeTab==='gestao'?'Indicadores do período':activeTab==='dashboard'?'Panorama do período':activeTab==='receber'?'Contas a receber':'Contas a pagar'}</h2>
             <div className="flex flex-wrap items-center gap-2">
               {filtered&&<Button variant="ghost" size="sm" onClick={resetFilters}>
                 {[filters.dateBasis==='payment_date'?'Quitação':filters.dateBasis==='competence_date'?'Competência':'', filters.salesChannel&&salesChannelLabel(filters.salesChannel),filters.marketplaceAccount].filter(Boolean).join(' · ')} × Limpar
@@ -270,20 +274,24 @@ function BusinessFinanceiro() {
               entries={entries} cardInvoiceLinks={cardInvoiceLinks} accounts={accounts} summary={getDashboardSummary()} filters={filters}
               loading={loading} readError={readError}
               onChannel={openChannel}
-              onFullAnalysis={()=>setShowPreviousAnalysis(v=>!v)} fullAnalysis={showPreviousAnalysis}
               onCollapseNominal={()=>setShowNominalCharts(false)}
               onEntries={(type) => setActiveTab(type)}
               onInspectEntry={(entry) => { setInspectionTarget(entry); setActiveTab(entry.type); }}
               onBankManagement={() => setActiveTab('contas')}
               onNominalAnalysis={() => {setShowNominalCharts(true); requestAnimationFrame(()=>requestAnimationFrame(()=>document.getElementById('finux10-charts')?.scrollIntoView({behavior:'smooth',block:'start'})));}}
-              onCardManagement={() => setCardManagementRequest(v => v + 1)}
+              onCardManagement={openCards}
               showNominalCharts={showNominalCharts}
             />
-            {showPreviousAnalysis && <section id="finux10-previous-analysis" className="mt-5 rounded-2xl border bg-card p-3" aria-label="Análises operacionais completas">
-              <FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} entriesUnavailable={loading||!!readError} />
-            </section>}
+            <FinancialInsightsNav />
           </TabsContent>
-
+          <TabsContent value="fluxo" className="space-y-3">
+            <FinancialInsightsNav />
+            <StrategicPositionPanel refreshToken={entries}/>
+          </TabsContent>
+          <TabsContent value="gestao" className="space-y-3">
+            <FinancialInsightsNav />
+            <FinancialDashboard entries={entries} accounts={accounts} summary={getDashboardSummary()} filters={filters} entriesUnavailable={loading||!!readError} />
+          </TabsContent>
 
           <TabsContent value="receber">
             {loading||readError?<p role="status" className="p-3 text-sm text-muted-foreground">{loading?'Consultando lançamentos…':'Lançamentos indisponíveis.'}</p>:<FinancialEntriesList
@@ -345,32 +353,11 @@ function BusinessFinanceiro() {
             />}
           </TabsContent>
 
-          <TabsContent value="contas" className="space-y-4">
-            <div className="rounded-[22px] border border-[#dce6f4] bg-[#f8fbff] p-4 sm:p-5">
-              <BankAccountsManagement inline startDate={filters.startDate} endDate={filters.endDate} onImport={() => setImportMode('statement')} onIntegrity={() => setIntegrityOpen(true)} onMovements={() => document.getElementById('finux14-existing-operations')?.scrollIntoView({behavior:'smooth',block:'start'})}/>
-            </div>
-            <section id="finux14-existing-operations" className="scroll-mt-8 rounded-[22px] border border-[#dce6f4] bg-white p-3 sm:p-4" aria-label="Movimentações e operações financeiras existentes">
-              <h2 className="mb-2 text-base font-semibold text-[#233953]">Movimentações e operações de contas</h2>
-              <p className="mb-4 text-xs text-[#64748b]">Consulte o histórico, transfira valores ou edite uma conta.</p>
-            <AccountsManager 
-              quickTransfer={quickAction === 'contas'}
-              onQuickTransferConsumed={() => setQuickAction(null)}
-              accounts={accounts} 
-              onSave={saveAccount}
-              onChanged={()=>{fetchEntries();fetchAccounts();}} 
-              startDate={filters.startDate}
-              endDate={filters.endDate}
-              onPeriodChange={handleDateRangeChange}
-            />
-            </section>
-          </TabsContent>
-
-          <TabsContent value="contatos">
-            <ContactsManager />
-          </TabsContent>
-
-          <TabsContent value="categorias">
-            <CategoriesManager categories={categories} onSave={saveCategory} />
+          <TabsContent value="contas">
+            <BankingWorkspace accounts={accounts} categories={categories}
+              startDate={filters.startDate} endDate={filters.endDate} onPeriodChange={handleDateRangeChange}
+              onChanged={refresh} onSave={saveAccount} importRevision={importRevision}
+              quickTransfer={quickAction === 'contas'} onQuickTransferConsumed={() => setQuickAction(null)} />
           </TabsContent>
 
           <TabsContent value="notas">

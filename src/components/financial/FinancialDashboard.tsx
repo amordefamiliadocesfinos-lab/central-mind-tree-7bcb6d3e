@@ -1,7 +1,7 @@
+import { cashPosition } from '@/lib/financial/bankingWorkspace';
 import { Link } from 'react-router-dom';
 import { COST_MANAGEMENT_PATH } from '@/lib/financial/costManagementNavigation';
 import {StrategicAnalysisPanel} from './StrategicAnalysisPanel';
-import {StrategicPositionPanel} from './StrategicPositionPanel';
 import { useEffect, useMemo, useState } from 'react';
 import { useRealizedCash } from '@/hooks/useRealizedCash';
 import type { CashMovementRow } from '@/lib/financial/realizedCash';
@@ -474,26 +474,27 @@ function InteractiveBreakdown({ entries }: { entries: (CashMovementRow & { entry
 }
 
 interface FinancialDashboardProps {
-  entries?: FinancialEntry[];
-  entriesUnavailable?:boolean;
-  accounts?: ReturnType<typeof useFinancial>['accounts'];
-  summary?: ReturnType<ReturnType<typeof useFinancial>['getDashboardSummary']>;
-  filters?: ReturnType<typeof useFinancial>['filters'];
+  entries: FinancialEntry[];
+  entriesUnavailable: boolean;
+  accounts: ReturnType<typeof useFinancial>['accounts'];
+  summary: ReturnType<ReturnType<typeof useFinancial>['getDashboardSummary']>;
+  filters: ReturnType<typeof useFinancial>['filters'];
 }
 
-export function FinancialDashboard(props: FinancialDashboardProps = {}) {
-  const hook = useFinancial();
-  const entries = props.entries ?? hook.entries;
-  const accounts = props.accounts ?? hook.accounts;
-  const summary = props.summary ?? hook.getDashboardSummary();
-  const cash = useRealizedCash(props.filters ?? hook.filters, entries);
-  const [settlementTotals, setSettlementTotals] = useState({ gross: 0, fees: 0, net: 0 });
-  const [activeAnalysis, setActiveAnalysis] = useState<string | null>('cash');
-  const entriesUnavailable=props.entriesUnavailable??(hook.loading||!!hook.readError);
+export function FinancialDashboard(props: FinancialDashboardProps) {
+  const { entries, accounts, summary, entriesUnavailable } = props;
+  const cash = useRealizedCash(props.filters, entries);
+  const available = cashPosition(accounts).total;
+  const [settlementTotals, setSettlementTotals] = useState<{ gross: number; fees: number; net: number } | null>(null);
+  const [settlementError, setSettlementError] = useState(false);
+  const [activeAnalysis, setActiveAnalysis] = useState<string | null>(null);
   const sales = entries.filter(e => e.type === 'receber');
   const withoutChannel = sales.filter(e => !e.sales_channel).length;
   const marketplace = sales.filter(e => ['shopee', 'mercado_livre', 'marketplace', 'ecommerce'].includes(e.sales_channel || ''));
   useEffect(() => {
+    setSettlementTotals(null);
+    setSettlementError(false);
+    if (activeAnalysis !== 'marketplace') return;
     if (props.filters?.salesChannel && !['shopee', 'mercado_livre', 'marketplace', 'ecommerce'].includes(props.filters.salesChannel)) {
       setSettlementTotals({ gross: 0, fees: 0, net: 0 }); return;
     }
@@ -503,8 +504,18 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
     if (props.filters?.salesChannel === 'shopee') query = query.ilike('marketplace', '%shopee%');
     if (props.filters?.salesChannel === 'mercado_livre') query = query.ilike('marketplace', '%mercado%');
     if (props.filters?.marketplaceAccount) query = query.eq('marketplace_account', props.filters.marketplaceAccount);
-    query.then(({ data }) => setSettlementTotals((data || []).reduce((acc, row) => ({ gross: acc.gross + Number(row.gross_value), fees: acc.fees + Number(row.fee_value), net: acc.net + Number(row.net_value) }), { gross: 0, fees: 0, net: 0 })));
-  }, [props.filters?.startDate, props.filters?.endDate, props.filters?.salesChannel, props.filters?.marketplaceAccount]);
+    const controller = new AbortController();
+    query.abortSignal(controller.signal).then(({ data, error }) => {
+      if (controller.signal.aborted) return;
+      if (error || !data) { setSettlementError(true); return; }
+      setSettlementTotals(data.reduce((acc, row) => ({
+        gross: acc.gross + Number(row.gross_value),
+        fees: acc.fees + Number(row.fee_value),
+        net: acc.net + Number(row.net_value),
+      }), { gross: 0, fees: 0, net: 0 }));
+    });
+    return () => controller.abort();
+  }, [activeAnalysis, props.filters?.startDate, props.filters?.endDate, props.filters?.salesChannel, props.filters?.marketplaceAccount]);
 
 
   return (
@@ -535,19 +546,18 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
       </div>}
 
       </section>
+      <StrategicAnalysisPanel cash={cash}/>
       <div className="space-y-2" aria-label="Análises gerenciais por finalidade">
-        <details open={activeAnalysis === 'strategic'} className="rounded-lg border bg-card">
-          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'strategic' ? null : 'strategic'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Posição estratégica</summary>
-          <div className="border-t p-3"><StrategicPositionPanel refreshToken={entries}/></div>
-        </details>
         <details open={activeAnalysis === 'marketplace'} className="rounded-lg border bg-card">
           <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'marketplace' ? null : 'marketplace'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Marketplace e classificação</summary>
           <div className="space-y-3 border-t p-3">
-      <div className="grid gap-2 grid-cols-3">
+      {settlementTotals ? <div className="grid gap-2 grid-cols-3">
         <SummaryCard title="Marketplace bruto conciliado" value={settlementTotals.gross} icon={<TrendingUp />} />
         <SummaryCard title="Taxas de marketplace" value={settlementTotals.fees} icon={<TrendingDown />} variant="danger" />
         <SummaryCard title="Marketplace líquido" value={settlementTotals.net} icon={<CheckCircle />} variant="success" />
-      </div>
+      </div> : <p role={settlementError ? 'alert' : 'status'} className="text-sm">
+        {settlementError ? 'Repasses indisponíveis. Reabra a seção para consultar novamente.' : 'Consultando repasses…'}
+      </p>}
       {!entriesUnavailable&&<><div className={`rounded-md border px-3 py-2 text-xs ${withoutChannel ? 'border-amber-400 bg-amber-500/10' : 'text-muted-foreground'}`}>{withoutChannel ? `${withoutChannel} venda(s) sem canal precisam de classificação.` : 'Todas as vendas do período possuem canal informado.'}</div>
 
 
@@ -557,16 +567,15 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
           </div>
         </details>
         <details open={activeAnalysis === 'evidence'} className="rounded-lg border bg-card">
-          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'evidence' ? null : 'evidence'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Análises estratégicas e evidências</summary>
+          <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'evidence' ? null : 'evidence'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Custos e evidências industriais</summary>
           <div className="space-y-3 border-t p-3">
-      <StrategicAnalysisPanel cash={cash}/>
       <Button asChild variant="outline"><Link to={COST_MANAGEMENT_PATH}>Abrir Gestão de Custos B1–B9 · evidências industriais, estrutura e resultado econômico</Link></Button>
           </div>
         </details>
         <details open={activeAnalysis === 'cash'} className="rounded-lg border bg-card">
           <summary onClick={event => { event.preventDefault(); setActiveAnalysis(current => current === 'cash' ? null : 'cash'); }} className="cursor-pointer p-3 text-sm font-semibold text-[#174ea6]">Caixa realizado — detalhamento</summary>
           <div className="border-t p-3">
-      {cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters ?? hook.filters])} entries={cash.report.movements} />}
+      {activeAnalysis === 'cash' && cash.report && <InteractiveBreakdown key={JSON.stringify([props.filters])} entries={cash.report.movements} />}
           </div>
         </details>
         <details open={activeAnalysis === 'balances'} className="rounded-lg border bg-card">
@@ -597,9 +606,9 @@ export function FinancialDashboard(props: FinancialDashboardProps = {}) {
                 ))}
               </div>
               <div className="flex items-center justify-between border-t pt-2">
-                <p className="text-xs font-medium">Total incluindo cartões (não disponibilidade)</p>
-                <p className={`text-base font-bold ${summary.totalAccountsBalance >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
-                  {formatCurrency(summary.totalAccountsBalance)}
+                <p className="text-xs font-medium">Caixas e bancos ativos</p>
+                <p className={`text-base font-bold ${available === null || available >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>
+                  {available === null ? '—' : formatCurrency(available)}
                 </p>
               </div>
             </div>

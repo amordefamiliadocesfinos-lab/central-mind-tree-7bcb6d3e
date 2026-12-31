@@ -1,3 +1,5 @@
+import { LedgerFocusBar } from './LedgerFocusBar';
+import { allContacts, focusEntries } from '@/lib/financial/ledgerFocus';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
 import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
 import {remainingPrincipal,settledPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
@@ -148,10 +150,11 @@ export function FinancialEntriesList({
     notes: '',
   });
 
-  const typeEntries = entries.filter(e => e.type === type);
+  const [focus, setFocus] = useState(allContacts);
+  const typeEntries = useMemo(() => entries.filter(e => e.type === type), [entries, type]);
 
   // Apply filters
-  const filteredEntries = useMemo(() => {
+  const matching = useMemo(() => {
     let filtered = [...typeEntries];
 
     // O periodo ja foi aplicado pela consulta global (conforme a base temporal
@@ -180,6 +183,12 @@ export function FinancialEntriesList({
     return filtered;
   }, [typeEntries, statusFilter, searchQuery, categoryFilter, selectedAccount]);
 
+  const filteredEntries = useMemo(() => focusEntries(matching, focus), [matching, focus]);
+  useEffect(() => {
+    const visible = new Set(filteredEntries.filter(e => !e.card_statement_consolidated).map(e => e.id));
+    setSelectedIds(ids => ids.every(id => visible.has(id)) ? ids : ids.filter(id => visible.has(id)));
+  }, [filteredEntries]);
+
   // Summary
   const summary = useMemo(() => {
     // Card purchases of a linked invoice remain visible as expense history;
@@ -191,7 +200,7 @@ export function FinancialEntriesList({
       ?payableStatementProjection(filteredEntries,cardInvoiceLinks,dates)
       :{entries:filteredEntries,carry:{cents:0,count:0,dueDates:[] as string[]}};
     const canShowCarried=type==='pagar'&&statusFilter==='all'&&!searchQuery&&
-      categoryFilter==='all'&&!channelFiltered;
+      categoryFilter==='all'&&!channelFiltered&&!focus.contact&&!focus.linked;
     const total=projection.entries.reduce((sum,e)=>sum+remainingPrincipal(e),0)+
       (canShowCarried?projection.carry.cents/100:0);
     
@@ -205,7 +214,7 @@ export function FinancialEntriesList({
       selectedCount: selectedIds.length,
       selectedValue,
     };
-  }, [filteredEntries, selectedIds, cardInvoiceLinks, periodStart, periodEnd, dateBasis, type, selectedAccount, statusFilter, searchQuery, categoryFilter, channelFiltered]);
+  }, [filteredEntries, selectedIds, cardInvoiceLinks, periodStart, periodEnd, dateBasis, type, selectedAccount, statusFilter, searchQuery, categoryFilter, channelFiltered, focus]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => 
@@ -312,6 +321,7 @@ export function FinancialEntriesList({
   };
 
   const clearFilters = () => {
+    setFocus(allContacts);
     onStatusFilterChange('all');
     setCategoryFilter('all');
     setSelectedAccount('all');
@@ -329,6 +339,10 @@ export function FinancialEntriesList({
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
+        <LedgerFocusBar type={type} entries={typeEntries} value={focus} onChange={setFocus} />
+        <span role="status" className="text-sm text-muted-foreground">{summary.count} lançamentos · Em aberto <strong className="text-foreground">{formatCurrency(summary.total)}</strong></span>
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
           <Select value={selectedAccount} onValueChange={setSelectedAccount}>
             <SelectTrigger className="w-[235px]">
@@ -346,7 +360,7 @@ export function FinancialEntriesList({
             <Filter className="mr-1 h-3.5 w-3.5"/> {showFilters ? 'Recolher filtros' : 'Filtrar lista'}
           </Button>
           <Button type="button" size="sm" variant={showSupportPanel ? 'secondary' : 'outline'} aria-pressed={showSupportPanel} onClick={() => setShowSupportPanel(v=>!v)}>
-            <FileText className="mr-1 h-3.5 w-3.5"/> {showSupportPanel ? 'Recolher apoio' : 'Ações e totais'}
+            <FileText className="mr-1 h-3.5 w-3.5"/> {showSupportPanel ? 'Recolher apoio' : 'Ações em lote'}
           </Button>
         </div>
       </div>
@@ -506,12 +520,14 @@ export function FinancialEntriesList({
                           )}
                         </TableCell>
                         <TableCell className="font-medium">
-                          {entry.contact?.name || entry.description?.split(' ').slice(0, 2).join(' ') || '-'}
+                          {entry.contact?.name || '—'}
                         </TableCell>
                         <TableCell>
                           <span className="text-sm">{entry.description}</span>
+                          {financialOriginLinks(entry).filter(link => link.to.startsWith('/operacoes?')).map(link =>
+                            <Link key={link.to} to={link.to} className="block w-fit text-xs text-blue-700 hover:underline dark:text-blue-300">{link.label}</Link>)}
                         </TableCell>
-                        <TableCell>-</TableCell>
+                        <TableCell>{entry.payment_method || '—'}</TableCell>
                         <TableCell>
                           {format(parseISO(entry.due_date), "dd/MM/yyyy")}
                         </TableCell>
@@ -562,7 +578,7 @@ export function FinancialEntriesList({
                                   Conciliar
                                 </DropdownMenuItem>
                               )}
-                              {financialOriginLinks(entry).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
+                              {financialOriginLinks(entry).filter(link => !link.to.startsWith('/operacoes?')).map(link=><DropdownMenuItem key={link.to} asChild><Link to={link.to}>{link.label}</Link></DropdownMenuItem>)}
                               <DropdownMenuItem onClick={() => setViewEntry(entry)}>
                                 <FileText className="mr-2 h-4 w-4" />
                                 Visualizar detalhes
@@ -607,41 +623,10 @@ export function FinancialEntriesList({
               </Button>
             </Card>
 
-            {/* Summary */}
-            <Card className="p-4 space-y-3">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Quantidade de registros</span>
-                <span className="font-medium text-blue-600">{summary.count}</span>
-              </div>
-              {summary.selectedCount > 0 && (
-                <>
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">Valor</span>
-                    <span className={cn(
-                      "font-bold text-lg",
-                      type === 'pagar' ? 'text-red-500' : 'text-emerald-600'
-                    )}>
-                      {formatCurrency(summary.selectedValue)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">Selecionados</span>
-                    <span className="font-medium text-blue-600">{summary.selectedCount}</span>
-                  </div>
-                </>
-              )}
-              {summary.selectedCount === 0 && (
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Valor total</span>
-                  <span className={cn(
-                    "font-bold text-lg",
-                    type === 'pagar' ? 'text-red-500' : 'text-emerald-600'
-                  )}>
-                    {formatCurrency(summary.total)}
-                  </span>
-                </div>
-              )}
-            </Card>
+            {summary.selectedCount > 0 && <Card className="space-y-2 p-4 text-sm">
+              <p>{summary.selectedCount} selecionados</p>
+              <p>Valor original <strong className="block text-lg">{formatCurrency(summary.selectedValue)}</strong></p>
+            </Card>}
 
             {/* Tools */}
             <Card className="p-4">
