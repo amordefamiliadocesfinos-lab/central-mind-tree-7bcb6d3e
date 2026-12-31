@@ -14147,6 +14147,7 @@ export type Database = {
           conversion_factor: number
           created_at: string
           id: string
+          expense_only: boolean
           is_active: boolean
           is_approximate: boolean
           name: string
@@ -14162,6 +14163,7 @@ export type Database = {
           conversion_factor: number
           created_at?: string
           id?: string
+          expense_only?: boolean
           is_active?: boolean
           is_approximate?: boolean
           name: string
@@ -14176,6 +14178,7 @@ export type Database = {
           conversion_factor?: number
           created_at?: string
           id?: string
+          expense_only?: boolean
           is_active?: boolean
           is_approximate?: boolean
           name?: string

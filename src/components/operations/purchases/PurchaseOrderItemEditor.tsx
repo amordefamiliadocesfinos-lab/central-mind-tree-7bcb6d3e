@@ -20,6 +20,7 @@ export interface PurchasePresentationOption {
   stock_unit_label: string;
   conversion_factor: number;
   is_approximate: boolean;
+  expense_only?: boolean;
   notes?: string | null;
 }
 export interface PurchasePlanningContext {
@@ -94,8 +95,8 @@ export function PurchaseOrderItemEditor({ line, products, canRemove, onChange, o
 
   const setPresentation = (next: PurchasePresentationOption, overridden = false) => {
     const suggestion = calculateSuggestedPurchaseQty(operationalNeed, Number(next.conversion_factor));
-    const shouldSuggest = line.planning_source === 'mrp' && !line.planning_qty_overridden && suggestion > 0;
-    const priceIdentityChanged = line.presentation?.id !== next.id
+    const shouldSuggest = !next.expense_only && line.planning_source === 'mrp' && !line.planning_qty_overridden && suggestion > 0;
+    const priceIdentityChanged = line.presentation?.expense_only !== next.expense_only || line.presentation?.id !== next.id
       || line.presentation?.purchase_unit_label !== next.purchase_unit_label
       || Number(line.presentation?.conversion_factor ?? 0) !== Number(next.conversion_factor);
     const nextLine: PurchaseDraftLine = {
@@ -150,7 +151,7 @@ export function PurchaseOrderItemEditor({ line, products, canRemove, onChange, o
               <SelectContent>
                 <SelectItem value="__none__" disabled>Selecione a forma de compra</SelectItem>
                 <SelectItem value="direct">Unidade direta (1 = 1)</SelectItem>
-                {line.presentations.map(item => <SelectItem key={item.id} value={item.id!}>{item.name}{item.is_approximate ? ' (aproximada)' : ''}</SelectItem>)}
+                {line.presentations.filter(item => line.planning_source !== 'mrp' || !item.expense_only).map(item => <SelectItem key={item.id} value={item.id!}>{item.name}{item.expense_only ? ' (sem estoque)' : ''}{item.is_approximate ? ' (aproximada)' : ''}</SelectItem>)}
               </SelectContent>
             </Select>
             {identityResolved && <p className="text-xs text-muted-foreground">A forma de compra converte a necessidade física em quantidade comercial. Trocar a apresentação recalcula a sugestão enquanto você não substituir a quantidade manualmente.</p>}
@@ -163,9 +164,10 @@ export function PurchaseOrderItemEditor({ line, products, canRemove, onChange, o
             </div>
             {line.presentationOverridden && <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2"><Label>Unidade de compra</Label><Input value={presentation.purchase_unit_label} onChange={event => setPresentation({ ...presentation, purchase_unit_label: event.target.value }, true)} /></div>
-              <div className="space-y-2"><Label>Unidade física de controle</Label><Input value={canonicalUnit} readOnly className="bg-muted" /><p className="text-xs text-muted-foreground">Definida pelo Produto/Variante e usada por Estoque, BOM, Produção e MRP.</p></div>
+              {line.planning_source !== 'mrp' && <div className="flex items-center justify-between gap-3 rounded-md border p-3 sm:col-span-2"><Label>Despesa sem movimentação de estoque</Label><Switch checked={presentation.expense_only === true} onCheckedChange={checked => setPresentation({ ...presentation, expense_only: checked, conversion_factor: presentation.conversion_factor }, true)} /></div>}
+              {!presentation.expense_only && <><div className="space-y-2"><Label>Unidade física de controle</Label><Input value={canonicalUnit} readOnly className="bg-muted" /><p className="text-xs text-muted-foreground">Definida pelo Produto/Variante e usada por Estoque, BOM, Produção e MRP.</p></div>
               <div className="space-y-2"><Label>Conversão usada nesta compra</Label><Input type="number" min="0" step="any" value={presentation.conversion_factor} onChange={event => setPresentation({ ...presentation, conversion_factor: Number(event.target.value) }, true)} /></div>
-              <div className="flex items-center justify-between gap-3 rounded-md border p-3"><Label>Conversão aproximada</Label><Switch checked={presentation.is_approximate} onCheckedChange={checked => setPresentation({ ...presentation, is_approximate: checked }, true)} /></div>
+              <div className="flex items-center justify-between gap-3 rounded-md border p-3"><Label>Conversão aproximada</Label><Switch checked={presentation.is_approximate} onCheckedChange={checked => setPresentation({ ...presentation, is_approximate: checked }, true)} /></div></>}
               <div className="space-y-2 sm:col-span-2"><Label>Observação da compra</Label><Textarea value={presentation.notes ?? ''} onChange={event => setPresentation({ ...presentation, notes: event.target.value }, true)} /></div>
             </div>}
           </div>}
@@ -215,7 +217,7 @@ export function PurchaseOrderItemEditor({ line, products, canRemove, onChange, o
         </div>
 
         <div className="flex flex-col gap-1 border-t pt-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-          {presentation ? <span className="text-muted-foreground">Referência: {line.qty || 0} × {presentation.conversion_factor}{presentation.is_approximate ? ' ≈' : ''} {canonicalUnit} (não é estoque)</span> : <span />}
+          {presentation?.expense_only ? <span className="text-muted-foreground">Despesa documental: não movimenta estoque.</span> : presentation ? <span className="text-muted-foreground">Referência: {line.qty || 0} × {presentation.conversion_factor}{presentation.is_approximate ? ' ≈' : ''} {canonicalUnit} (não é estoque)</span> : <span />}
           <span className="font-medium">Subtotal: {formatCurrency(subtotal)}</span>
         </div>
       </CardContent>

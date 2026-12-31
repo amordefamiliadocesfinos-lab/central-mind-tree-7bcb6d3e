@@ -51,3 +51,9 @@ rejects(() => assertReceiptPreconditions({ purchaseOrderStatus: 'confirmado', re
   { orderedPurchaseQty: 2, alreadyReceivedPurchaseQty: 0, incomingPurchaseQty: 2, operationalReceivedQty: 2, variationMode: 'sem_variacao', variantId: null },
   { orderedPurchaseQty: 2, alreadyReceivedPurchaseQty: 1, incomingPurchaseQty: 2, operationalReceivedQty: 2, variationMode: 'sem_variacao', variantId: null },
 ] }), 'falha de uma linha deve reprovar o lote inteiro antes da confirmação');
+
+expect(suggestedOperationalReceiptQty(1, 1, true) === 0, 'despesa documental não sugere estoque');
+const expenseLine = { orderedPurchaseQty: 1, alreadyReceivedPurchaseQty: 0, incomingPurchaseQty: 1, operationalReceivedQty: 0, expenseOnly: true, variationMode: 'sem_variacao' as const, variantId: null };
+assertReceiptPreconditions({ purchaseOrderStatus: 'confirmado', receiptStatus: 'draft', lines: [expenseLine] });
+rejects(() => assertReceiptPreconditions({ purchaseOrderStatus: 'confirmado', receiptStatus: 'draft', lines: [{ ...expenseLine, operationalReceivedQty: 1 }] }), 'despesa não permite quantidade física positiva');
+rejects(() => assertReceiptPreconditions({ purchaseOrderStatus: 'confirmado', receiptStatus: 'draft', lines: [{ ...expenseLine, expenseOnly: false }] }), 'item físico não permite quantidade zero');

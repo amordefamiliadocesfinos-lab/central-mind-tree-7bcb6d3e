@@ -5,7 +5,7 @@ export type PurchaseEvidence = Omit<Acquisition, 'order'> & {
   purchase_presentation_id: string | null;
   purchase_unit_label: string;
   ordered_purchase_qty: number;
-  presentation_snapshot: { name?: string; is_approximate?: boolean } | null;
+  presentation_snapshot: { name?: string; is_approximate?: boolean; expense_only?: boolean } | null;
   order: (NonNullable<Acquisition['order']> & {
     id: string;
     internal_purchase_number: string;
@@ -26,6 +26,7 @@ export function openPurchaseEvidence(rows: PurchaseEvidence[], productId: string
   const at = Date.parse(cutoff);
   if (!unit || !Number.isFinite(at)) return [];
   return rows.filter(row => {
+    if (row.presentation_snapshot?.expense_only === true) return false;
     const order = row.order;
     if (!order || !OPEN_STATES.has(order.status) || row.product_id !== productId || row.variant_id !== variantId || row.stock_unit_label !== unit) return false;
     const price = Number(row.unit_price), factor = Number(row.conversion_factor), qty = Number(row.ordered_purchase_qty);

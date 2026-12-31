@@ -18,8 +18,9 @@ export interface PurchaseReceivingLine {
 export function suggestedOperationalReceiptQty(
   receivedPurchaseQty: number,
   conversionFactor: number,
+  expenseOnly = false,
 ) {
-  return receivedPurchaseQty * conversionFactor;
+  return expenseOnly ? 0 : receivedPurchaseQty * conversionFactor;
 }
 
 export function exceedsOrderedPurchaseQty(
@@ -54,6 +55,7 @@ export function assertReceiptPreconditions(input: {
     alreadyReceivedPurchaseQty: number;
     incomingPurchaseQty: number;
     operationalReceivedQty: number;
+    expenseOnly?: boolean;
     variationMode: 'sem_variacao' | 'variacoes_fisicas';
     variantId: string | null;
   }>;
@@ -66,8 +68,8 @@ export function assertReceiptPreconditions(input: {
   if (!input.lines.length) throw new Error('Recebimento precisa ter ao menos um item.');
 
   for (const line of input.lines) {
-    if (line.incomingPurchaseQty <= 0 || line.operationalReceivedQty <= 0) {
-      throw new Error('Quantidades recebidas precisam ser maiores que zero.');
+    if (line.incomingPurchaseQty <= 0 || (line.expenseOnly ? line.operationalReceivedQty !== 0 : line.operationalReceivedQty <= 0)) {
+      throw new Error('Quantidade recebida incompatível com a natureza do item.');
     }
     if (line.variationMode === 'variacoes_fisicas' && !line.variantId) {
       throw new Error('Produto Mestre exige variante física para recebimento.');

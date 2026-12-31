@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import type { PurchaseOrder } from '@/hooks/usePurchases';
 import type { StorageLocation } from '@/hooks/useStorageLocations';
 import { parseDecimalInput } from '@/lib/decimal';
+import { suggestedOperationalReceiptQty } from '@/lib/purchases/receiptContract';
 import { getConfirmedPurchaseQuantity } from './PurchaseOrderCard';
 
 export interface PurchaseReceiptDraftLine {
@@ -60,7 +61,7 @@ export function PurchaseReceiptDialog({ order, locations, busy, onOpenChange, on
       return {
         purchase_order_item_id: item.id,
         received_purchase_qty: String(pending),
-        operational_received_qty: String(pending * Number(item.conversion_factor)),
+        operational_received_qty: String(suggestedOperationalReceiptQty(pending, Number(item.conversion_factor), item.presentation_snapshot?.expense_only === true)),
         operationalEdited: false,
       };
     }));
@@ -89,7 +90,7 @@ export function PurchaseReceiptDialog({ order, locations, busy, onOpenChange, on
       open={Boolean(order)}
       onOpenChange={onOpenChange}
       title={order?.internal_purchase_number ? `Confirmar recebimento · ${order.internal_purchase_number}` : 'Confirmar recebimento'}
-      description="A confirmação cria a entrada física no estoque pela rotina oficial."
+      description="Confirme o recebimento documental. Somente itens físicos criam entrada no estoque."
       scrollable
       className="sm:max-w-2xl"
       footer={(
@@ -120,7 +121,7 @@ export function PurchaseReceiptDialog({ order, locations, busy, onOpenChange, on
             required
           />
           <p className="text-xs text-muted-foreground">
-            Informe o dia em que a mercadoria chegou fisicamente. A data de confirmação no sistema será registrada separadamente.
+            Informe a data real de entrega da mercadoria ou realização da despesa. A data de confirmação no sistema será registrada separadamente.
           </p>
         </div>
 
@@ -134,7 +135,8 @@ export function PurchaseReceiptDialog({ order, locations, busy, onOpenChange, on
             const operationalParsed = parsePurchaseNumber(line.operational_received_qty);
             const receivedNumber = receivedParsed?.number ?? 0;
             const operationalReceivedNumber = operationalParsed?.number ?? 0;
-            const expectedOperationalQty = receivedNumber * Number(item.conversion_factor);
+            const expenseOnly = item.presentation_snapshot?.expense_only === true;
+            const expectedOperationalQty = suggestedOperationalReceiptQty(receivedNumber, Number(item.conversion_factor), expenseOnly);
             const projectedReceived = confirmed + receivedNumber;
             const projectedDivergence = projectedReceived - Number(item.ordered_purchase_qty);
             return (
@@ -157,13 +159,13 @@ export function PurchaseReceiptDialog({ order, locations, busy, onOpenChange, on
                         const receivedNumber = parsePurchaseNumber(received)?.number ?? 0;
                         updateLine(item.id, {
                           received_purchase_qty: received,
-                          ...(line.operationalEdited ? {} : { operational_received_qty: String(receivedNumber * Number(item.conversion_factor)) }),
+                          ...(expenseOnly ? { operational_received_qty: '0' } : line.operationalEdited ? {} : { operational_received_qty: String(suggestedOperationalReceiptQty(receivedNumber, Number(item.conversion_factor), expenseOnly)) }),
                         });
                       }}
                       placeholder="Ex.: 8.742"
                     />
                   </div>
-                  <div className="space-y-2">
+                  {expenseOnly ? <p className="text-sm text-muted-foreground">Despesa sem entrada física no estoque.</p> : <div className="space-y-2">
                     <Label>Quantidade física recebida ({item.stock_unit_label})</Label>
                     {item.presentation_snapshot?.is_approximate && (
                       <p className="text-xs text-muted-foreground">Previsão aproximada: ≈ {formatQuantity(expectedOperationalQty)} {item.stock_unit_label}. Confirme a medida física real.</p>
@@ -176,16 +178,16 @@ export function PurchaseReceiptDialog({ order, locations, busy, onOpenChange, on
                       onValueChange={value => updateLine(item.id, { operational_received_qty: value, operationalEdited: true })}
                       placeholder="Ex.: 8.742 ou 8.742,5"
                     />
-                  </div>
+                  </div>}
                 </div>
 
                 <div className="rounded-md bg-muted/50 p-3 text-sm" aria-label="Resumo do recebimento físico">
                   <p className="font-medium">Conferência antes de confirmar</p>
                   <div className="mt-2 grid gap-1 text-xs sm:grid-cols-2">
                     <p><span className="text-muted-foreground">Comprado:</span> {formatQuantity(Number(item.ordered_purchase_qty))} {item.purchase_unit_label}</p>
-                    <p><span className="text-muted-foreground">Conversão prevista:</span> {item.presentation_snapshot?.is_approximate ? '≈ ' : ''}{formatQuantity(expectedOperationalQty)} {item.stock_unit_label}</p>
+                    {expenseOnly ? <p className="font-semibold">Entrada no estoque: nenhuma (despesa documental)</p> : <><p><span className="text-muted-foreground">Conversão prevista:</span> {item.presentation_snapshot?.is_approximate ? '≈ ' : ''}{formatQuantity(expectedOperationalQty)} {item.stock_unit_label}</p>
                     <p><span className="text-muted-foreground">Recebido fisicamente:</span> {operationalParsed ? `${formatQuantity(operationalReceivedNumber)} ${item.stock_unit_label}` : '—'}</p>
-                    <p className="font-semibold"><span className="text-muted-foreground font-normal">Entrada no estoque:</span> {operationalParsed ? `+${formatQuantity(operationalReceivedNumber)} ${item.stock_unit_label}` : '—'}</p>
+                    <p className="font-semibold"><span className="text-muted-foreground font-normal">Entrada no estoque:</span> {operationalParsed ? `+${formatQuantity(operationalReceivedNumber)} ${item.stock_unit_label}` : '—'}</p></>}
                   </div>
                 </div>
 

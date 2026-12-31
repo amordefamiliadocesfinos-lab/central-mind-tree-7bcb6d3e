@@ -1,0 +1,30 @@
+name: Purchase expense-only flow
+on:
+  pull_request:
+    paths:
+      - 'drizzle/migrations/0141_ope_purchase_expense_only.sql'
+      - 'tests/operations/purchase_expense_only*'
+      - '.github/workflows/purchase-expense-only.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test canonical writer in disposable database
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f tests/operations/purchase_expense_only_fixture.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -1 -f drizzle/migrations/0141_ope_purchase_expense_only.sql
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -f tests/operations/purchase_expense_only.test.sql
