@@ -1,5 +1,6 @@
 // FIN-RC01/E3-R: combine the existing economic readers without reapplying
 // platform fees, spreading cost across instalments or claiming final profit.
+import {MANAGEMENT_TARGET_PCT,marginTargetDistanceCents} from './shopeeEscrowForecast.ts';
 import type {B1Reference} from './readMultichannelB1';
 import type {AdditionalCosts,EconomicLine} from './shopeeExtendedMargin';
 import type {ChannelRow} from './multichannelReceivables';
@@ -32,4 +33,61 @@ export function multichannelMargin(row:ChannelRow,basis:ChannelMarginBasis|null,
  const subtotal=known.length&&valid(total)?total:null;
  const balance=basis&&subtotal!==null&&valid(basis.base)&&Number.isSafeInteger(basis.base-subtotal)?basis.base-subtotal:null;
  return {lines,subtotal,balance,percentage:basis&&basis.base>0&&balance!==null?balance/basis.base*100:null,capital:lines.find(l=>l.block==='B9')?.cents??null,allRequiredComplete:false};
+}
+
+// FIN-RC01-E5: an action queue over existing economic readings, not a price
+// engine. The lower bound uses known B1–B8 only; B9 remains separate.
+
+export type CommercialDecisionInput={
+ row:ChannelRow;
+ basis:ChannelMarginBasis|null;
+ margin:ReturnType<typeof multichannelMargin>;
+ ref:B1Reference|undefined;
+};
+export type CommercialDecisionState='negative'|'below_target'|'zero'|'pending'|'partial';
+const decisionRank:Record<CommercialDecisionState,number>={negative:0,zero:1,below_target:2,pending:3,partial:4};
+const minimumNet=(cost:number,target:number)=>{
+ // Integer ceil(cost/(1-target)); avoid multiplying a large cent value.
+ const denominator=100-target,q=Math.floor(cost/denominator),r=cost%denominator;
+ const net=q*100+Math.ceil(r*100/denominator);
+ return Number.isSafeInteger(net)?net:null;
+};
+export function commercialMarginDecisions(inputs:CommercialDecisionInput[]){
+ const orderCount=new Map<string,number>();
+ for(const x of inputs)orderCount.set(x.row.orderId,(orderCount.get(x.row.orderId)??0)+1);
+ return inputs.filter(x=>orderCount.get(x.row.orderId)===1).map(x=>{
+  const {row,basis,margin,ref}=x;
+  const base=basis&&valid(basis.base)?basis.base:null;
+  const cost=valid(margin.subtotal)?margin.subtotal:null;
+  const balance=base!==null&&cost!==null&&Number.isSafeInteger(base-cost)?base-cost:null;
+  const targetGap=row.channel==='shopee'?marginTargetDistanceCents(base,balance):null;
+  const minimumTargetNet=row.channel==='shopee'&&cost!==null?minimumNet(cost,MANAGEMENT_TARGET_PCT):null;
+  const state:CommercialDecisionState=balance!==null&&balance<0?'negative':base===0?'zero':targetGap!==null&&targetGap>0?'below_target':base===null||cost===null||balance===null?'pending':'partial';
+  const presentation=ref?.b2b3?.offers===1&&ref.b2b3.matched===1?ref.b2b3.singlePresentation??null:null;
+  return {...x,base,cost,balance,targetGap,minimumTargetNet,state,presentation,
+   productName:presentation?ref?.presentationProductName??null:null,
+   knownBlocks:margin.lines.filter(l=>l.cents!==null||l.nature==='embedded').length,
+   excess:balance!==null?Math.max(0,-balance):null};
+ }).sort((a,b)=>decisionRank[a.state]-decisionRank[b.state]||(b.excess??0)-(a.excess??0)||(b.targetGap??0)-(a.targetGap??0)||a.row.orderNumber.localeCompare(b.row.orderNumber));
+}
+export type CommercialDecision=ReturnType<typeof commercialMarginDecisions>[number];
+export function groupCommercialDecisions(rows:CommercialDecision[],mode:'product'|'presentation'|'shop'){
+ const groups=new Map<string,{name:string;rows:CommercialDecision[]}>();
+ for(const x of rows){
+  if(mode!=='shop'&&!x.presentation)continue;
+  const key=JSON.stringify([x.row.channel,x.row.shopId,x.basis?.label??null,mode==='product'?x.presentation!.productId:mode==='presentation'?x.presentation!.id:null]);
+  const name=mode==='shop'?x.row.shopName:mode==='product'?x.productName??'Produto identificado sem nome':x.presentation!.name;
+  const g=groups.get(key)??{name,rows:[]};g.rows.push(x);groups.set(key,g);
+ }
+ const sum=(values:number[])=>{const n=values.reduce((a,b)=>a+b,0);return Number.isSafeInteger(n)?n:null;};
+ return [...groups].map(([key,g])=>{
+  const first=g.rows[0],known=g.rows.filter(r=>r.balance!==null);
+  return {key,name:g.name,shop:first.row.shopName,channel:first.row.channel,basis:first.basis?.label??'Base não evidenciada',
+   orders:g.rows.length,known:known.length,negative:g.rows.filter(r=>r.state==='negative').length,
+   alerts:g.rows.filter(r=>r.state==='negative'||r.state==='below_target'||r.state==='zero').length,
+   pending:g.rows.filter(r=>r.state==='pending').length,
+   excess:sum(known.map(r=>r.excess??0)),targetGap:g.rows.some(r=>r.targetGap!==null)?sum(g.rows.map(r=>r.targetGap??0)):null,
+   base:known.length?sum(known.map(r=>r.base!)):null,cost:known.length?sum(known.map(r=>r.cost!)):null,
+   balance:known.length?sum(known.map(r=>r.balance!)):null};
+ }).sort((a,b)=>(b.excess??-1)-(a.excess??-1)||(b.targetGap??-1)-(a.targetGap??-1)||b.alerts-a.alerts||b.pending-a.pending||a.name.localeCompare(b.name));
 }
