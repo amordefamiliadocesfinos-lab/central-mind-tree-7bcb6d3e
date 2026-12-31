@@ -73,6 +73,15 @@ export function CreditCardsManagement({ accounts, onPay, onImport, refreshRevisi
  const [loading,setLoading]=useState(false);
  const [selected,setSelected]=useState<string|null>(null);
  const [form,setForm]=useState(empty);
+ const drafts=useRef(new Map<string,ReturnType<typeof empty>>());
+ function openPosition(id:string){
+  if(selected===id)return;
+  if(selected)drafts.current.set(selected,form);
+  setForm(drafts.current.get(id)??empty());
+  drafts.current.delete(id);
+  setSaveError('');
+  setSelected(id);
+ }
  const [saving,setSaving]=useState(false);
  const [saveError,setSaveError]=useState('');
  const generation=useRef(0),busy=useRef(false);
@@ -149,15 +158,22 @@ export function CreditCardsManagement({ accounts, onPay, onImport, refreshRevisi
        <div><p className="text-muted-foreground">Vencimento informado</p><strong>{dateLabel(o?.due_date??null)}</strong></div>
       </div>
       <p className="text-xs text-muted-foreground">{o?'Posição de '+dateLabel(o.observed_on)+' · '+o.source+' · não atualizada automaticamente pelos pagamentos.':'Sem posição bancária registrada.'}</p>
-      <Button size="sm" variant="outline" disabled={saving} onClick={()=>{setSelected(card.id);setForm(empty());setSaveError('');}}>Registrar posição</Button>
-      {selected===card.id&&<form className="border rounded-md p-3 space-y-3" onSubmit={e=>{e.preventDefault();void save();}}>
-       <p className="text-sm">Registre somente informações confirmadas desta posição. Campos vazios significam não informado; a observação anterior permanece no histórico.</p>
+      <Button size="sm" variant="outline" aria-expanded={selected===card.id} disabled={saving||selected===card.id} onClick={()=>openPosition(card.id)}>
+       {selected===card.id?'Posição em edição':drafts.current.has(card.id)?'Retomar rascunho':'Registrar posição'}
+      </Button>
+      {selected===card.id&&<form aria-label={`Registrar posição de ${card.name}`} className="min-w-0 border rounded-md p-3 space-y-3" onSubmit={e=>{e.preventDefault();void save();}}>
+       <p className="text-sm">Data da observação e fonte são obrigatórias. Informe também um limite, valor da fatura, fechamento ou vencimento. Campos vazios significam não informado; a observação anterior permanece no histórico.</p>
+       <p className="text-xs text-muted-foreground">Ao trocar de cartão aqui, você pode retomar o rascunho. Sair da tela ou recarregar a página descarta os rascunhos.</p>
        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {([{key:'observed_on',label:'Data da observação',type:'date'},{key:'source',label:'Fonte (ex.: tela do cartão)',type:'text'},{key:'total_limit',label:'Limite total (R$)',type:'text'},{key:'available_limit',label:'Limite disponível (R$)',type:'text'},{key:'observed_invoice_amount',label:'Valor informado da fatura (R$)',type:'text'},{key:'closing_date',label:'Data de fechamento',type:'date'},{key:'due_date',label:'Data de vencimento',type:'date'}] as const).map(f=><div key={f.key}><Label htmlFor={'card-'+f.key}>{f.label}</Label><Input id={'card-'+f.key} type={f.type} value={form[f.key]} disabled={saving} onChange={e=>setForm(v=>({...v,[f.key]:e.target.value}))}/></div>)}
+        {([{key:'observed_on',label:'Data da observação',type:'date'},{key:'source',label:'Fonte (ex.: tela do cartão)',type:'text'},{key:'total_limit',label:'Limite total (R$)',type:'text'},{key:'available_limit',label:'Limite disponível (R$)',type:'text'},{key:'observed_invoice_amount',label:'Valor informado da fatura (R$)',type:'text'},{key:'closing_date',label:'Data de fechamento',type:'date'},{key:'due_date',label:'Data de vencimento',type:'date'}] as const).map(f=><div className="min-w-0" key={f.key}><Label htmlFor={'card-'+f.key}>{f.label}</Label><Input id={'card-'+f.key} type={f.type}
+          className="min-w-0 max-w-full text-base sm:text-sm"
+          aria-required={f.key==='observed_on'||f.key==='source'}
+          inputMode={f.key==='total_limit'||f.key==='observed_invoice_amount'?'decimal':undefined}
+          value={form[f.key]} disabled={saving} onChange={e=>setForm(v=>({...v,[f.key]:e.target.value}))}/></div>)}
         <div><Label htmlFor="card-state">Estado da fatura</Label><select id="card-state" className="w-full h-10 rounded-md border bg-background px-3" value={form.invoice_state} disabled={saving} onChange={e=>setForm(v=>({...v,invoice_state:e.target.value}))}><option value="unknown">Não informado</option><option value="open">Aberta</option><option value="closed">Fechada</option></select></div>
        </div>
        {saveError&&<p role="alert" className="text-sm text-destructive">{saveError}</p>}
-       <div className="flex gap-2"><Button type="submit" disabled={saving}>{saving?'Registrando…':'Salvar posição'}</Button><Button type="button" variant="outline" disabled={saving} onClick={()=>setSelected(null)}>Cancelar</Button></div>
+       <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap"><Button type="submit" disabled={saving}>{saving?'Registrando…':'Salvar posição'}</Button><Button type="button" variant="outline" disabled={saving} onClick={()=>{setSelected(null);setForm(empty());setSaveError('');}}>Cancelar</Button></div>
       </form>}
       <details className="rounded-lg border p-3">
        <summary className="cursor-pointer text-sm font-semibold">Faturas e compras por vencimento · {openCycles.length} em aberto{carriedCycles.length?` · ${carriedCycles.length} com saldo transportado`:''}{reviewCycles.length?` · ${reviewCycles.length} para revisar`:''}</summary>
