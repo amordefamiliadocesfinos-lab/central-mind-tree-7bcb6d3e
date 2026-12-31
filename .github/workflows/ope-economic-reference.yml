@@ -2,6 +2,11 @@ name: OPE economic reference
 on:
   pull_request:
     paths:
+      - 'src/components/financial/BatchCostProjectionPanel.tsx'
+      - 'src/components/financial/CapitalMonthlyPanel.tsx'
+      - 'src/components/financial/IndustrialEvidencePanel.tsx'
+      - 'src/hooks/useCapitalMonthly.ts'
+      - 'drizzle/migrations/0140_ope_integrated_flexible_production.sql'
       - 'src/hooks/useEconomic*.ts'
       - 'src/hooks/usePricingV2.ts'
       - 'src/components/financial/PricingManagerV2.tsx'
