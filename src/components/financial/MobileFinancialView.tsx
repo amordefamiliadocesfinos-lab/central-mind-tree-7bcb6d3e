@@ -5,7 +5,7 @@ import {ChannelReceivablesSection} from './MultichannelReceivables';
 import {ChannelBreakdown} from './ChannelBreakdown';
 import {businessDestination,businessView,type ChannelSelection} from '@/lib/financial/businessWorkspace';
 import { BankingWorkspace } from './BankingWorkspace';
-import { bankingDestination } from '@/lib/financial/bankingWorkspace';
+import { bankingDestination, cashPosition } from '@/lib/financial/bankingWorkspace';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
 import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
 import {remainingPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
@@ -113,12 +113,21 @@ export function MobileFinancialView({
   };
   const openChannel=(selected:ChannelSelection)=>setSection('canais',selected);
   const subSection=tab==='contas'||tab==='notas'||tab==='contatos'||tab==='categorias'?tab:null;
+  const registered = cashPosition(accounts).total;
+  const origin = useRef<string | null>(null);
   const setSubSection=(next:SubSection|null)=>{
-    if(next) setParams(businessDestination(params,next));
+    if(next) {
+      origin.current = params.toString();
+      setParams(businessDestination(params,next));
+    } else if (origin.current !== null) {
+      setParams(new URLSearchParams(origin.current));
+      origin.current = null;
+    }
     else setSection('mais');
     window.scrollTo(0,0);
   };
   const openCards = () => {
+    origin.current = params.toString();
     setParams(bankingDestination(params, 'cartoes'));
     window.scrollTo(0, 0);
   };
@@ -294,7 +303,7 @@ export function MobileFinancialView({
       <div className="min-h-screen bg-background pb-20">
         <div className="sticky top-0 z-10 bg-background/95 backdrop-blur border-b">
           <div className="flex items-center gap-2 p-3">
-            <Button variant="ghost" size="icon" onClick={() => setSubSection(null)}>
+            <Button variant="ghost" size="icon" aria-label="Voltar à área anterior" onClick={() => setSubSection(null)}>
               <ArrowLeft className="h-5 w-5" />
             </Button>
             <h2 className="font-semibold text-base">
@@ -383,7 +392,13 @@ export function MobileFinancialView({
       </main>}
       {section === 'resumo' && (
         <>
-          {!loading&&!readError&&<ResumoView totals={totals} cash={cash}/>}
+          {!loading&&!readError&&<>
+            <button type="button" className="mx-3 mt-3 block w-[calc(100%-1.5rem)] rounded-xl border bg-card p-4 text-left [overflow-wrap:anywhere]" onClick={() => setSubSection('contas')}>
+              <span className="block text-sm text-muted-foreground">Saldo registrado · caixas e bancos</span>
+              <strong className="block text-2xl tabular-nums">{registered == null ? 'Indisponível' : formatCurrency(registered)}</strong>
+            </button>
+            <ResumoView totals={totals} cash={cash}/>
+          </>}
           <section aria-label="Operações rápidas" className="space-y-2 px-3 pt-3">
             <h2 className="text-sm font-semibold">Novo lançamento</h2>
             <div className="grid grid-cols-3 gap-2">
@@ -408,7 +423,7 @@ export function MobileFinancialView({
         <FinancialInsightsNav />
         {section === 'fluxo' ? <StrategicPositionPanel refreshToken={entries}/> : <>
           <h2 className="font-semibold">Indicadores do período</h2>
-          {!loading && !readError && <ResumoView totals={totals} cash={cash}/>}
+          <Button variant="outline" onClick={() => setSection('resumo')}>Ver saldo e vencimentos</Button>
           <StrategicAnalysisPanel cash={cash}/>
         </>}
       </main>}
@@ -745,7 +760,7 @@ function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof use
       )}>
         <div className="text-xs text-muted-foreground uppercase tracking-wide">Diferença nominal do período</div>
         <div className={cn(
-          'text-3xl font-bold tabular-nums mt-1',
+          'text-2xl font-bold tabular-nums mt-1 [overflow-wrap:anywhere]',
           totals.resultado >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',
         )}>
           {formatCurrency(totals.resultado)}

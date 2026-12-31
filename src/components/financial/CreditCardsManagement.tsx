@@ -1,3 +1,4 @@
+import { CardPurchases } from './CardPurchases';
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -175,6 +176,7 @@ export function CreditCardsManagement({ accounts, onPay, onImport, refreshRevisi
        {saveError&&<p role="alert" className="text-sm text-destructive">{saveError}</p>}
        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap"><Button type="submit" disabled={saving}>{saving?'Registrando…':'Salvar posição'}</Button><Button type="button" variant="outline" disabled={saving} onClick={()=>{setSelected(null);setForm(empty());setSaveError('');}}>Cancelar</Button></div>
       </form>}
+      <CardPurchases cardId={card.id} linkedDates={statementLinks.map(link => link.dueDate)}/>
       <details className="rounded-lg border p-3">
        <summary className="cursor-pointer text-sm font-semibold">Faturas e compras por vencimento · {openCycles.length} em aberto{carriedCycles.length?` · ${carriedCycles.length} com saldo transportado`:''}{reviewCycles.length?` · ${reviewCycles.length} para revisar`:''}</summary>
        <div className="mt-3 space-y-3">
