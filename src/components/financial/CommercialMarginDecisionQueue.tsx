@@ -1,0 +1,41 @@
+import {useMemo,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {Button} from '@/components/ui/button';
+import {formatCurrency} from '@/lib/utils';
+import {CHANNEL_LABEL} from '@/lib/financial/multichannelReceivables';
+import {commercialMarginDecisions,groupCommercialDecisions,type CommercialDecisionInput,type CommercialDecisionState} from '@/lib/financial/multichannelMargin';
+
+const money=(c:number|null)=>c===null?'Não apurado':formatCurrency(c/100);
+const labels:Record<CommercialDecisionState,string>={negative:'Custo conhecido acima da base',below_target:'Abaixo da meta Shopee de 30%',zero:'Base zero · revisar',pending:'Evidência insuficiente',partial:'Sem alerta nos custos conhecidos'};
+const PAGE=10;
+export function CommercialMarginDecisionQueue({inputs,simulationPath,onInspect}:{inputs:CommercialDecisionInput[];simulationPath:string;onInspect:(row:CommercialDecisionInput['row'])=>void}){
+ const rows=useMemo(()=>commercialMarginDecisions(inputs),[inputs]);
+ const [mode,setMode]=useState<'shop'|'product'|'presentation'>('presentation');
+ const [basis,setBasis]=useState('all'),[filter,setFilter]=useState<'alerts'|'pending'|'all'>('alerts'),[page,setPage]=useState(0),[groupPage,setGroupPage]=useState(0);
+ const bases=[...new Set(rows.map(x=>x.basis?.label??'Base não evidenciada'))];
+ const activeBasis=bases.includes(basis)?basis:'all';
+ const scope=rows.filter(x=>activeBasis==='all'||(x.basis?.label??'Base não evidenciada')===activeBasis);
+ const alerts=scope.filter(x=>['negative','below_target','zero'].includes(x.state));
+ const pending=scope.filter(x=>x.state==='pending');
+ const visible=scope.filter(x=>filter==='all'||(filter==='alerts'?['negative','below_target','zero'].includes(x.state):x.state==='pending'));
+ const groups=groupCommercialDecisions(scope,mode);
+ const count=Math.max(1,Math.ceil(visible.length/PAGE)),current=Math.min(page,count-1);
+ const groupCount=Math.max(1,Math.ceil(groups.length/PAGE)),currentGroup=Math.min(groupPage,groupCount-1);
+ return <section className="space-y-3 rounded-lg border border-slate-200 bg-background p-3" aria-label="Decisões de preço por canal">
+  <div className="flex flex-wrap items-start justify-between gap-2"><div><h5 className="font-semibold">Decisões de preço por canal</h5><p className="text-xs text-muted-foreground">Priorize os pedidos com custo conhecido acima da receita. Só a Shopee tem meta de 30% parametrizada. Use a simulação vigente antes de alterar preço.</p></div>{rows.some(x=>x.row.channel==='shopee')&&<Button asChild size="sm" variant="outline"><Link to={simulationPath}>Simular preço Shopee</Link></Button>}</div>
+  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+   {[['Pedidos avaliados',scope.length],['Alerta de preço',alerts.length],['Evidência insuficiente',pending.length],['Sem apresentação única',scope.filter(x=>!x.presentation).length]].map(([name,value])=><div key={name} className="rounded border bg-muted/20 p-2"><strong className="block text-lg">{value}</strong>{name}</div>)}
+  </div>
+  <p className="text-xs text-muted-foreground">Valores são por pedido e pela base registrada. As bases previstas, conciliadas e principais cadastrados não são somadas entre si. Custos ausentes não significam zero; B9 fica separado. Limites de receita abaixo são mínimos parciais, não são preço bruto sugerido nem lucro realizado.</p>
+  <label className="block text-xs">Base da receita<select className="block max-w-full h-9 rounded border bg-background px-2" value={activeBasis} onChange={e=>{setBasis(e.target.value);setPage(0);setGroupPage(0);}}><option value="all">Todas, separadas nos grupos</option>{bases.map(b=><option key={b}>{b}</option>)}</select></label>
+  <details className="rounded border p-2 space-y-2"><summary className="cursor-pointer text-sm font-medium">Prioridades por loja, produto ou apresentação</summary>
+   <div className="flex flex-wrap gap-1">{([['shop','Loja/canal'],['product','Produto'],['presentation','Apresentação']] as const).map(([k,l])=><Button key={k} size="sm" variant={mode===k?'default':'outline'} onClick={()=>{setMode(k);setGroupPage(0);}}>{l}</Button>)}</div>
+   <p className="text-xs text-muted-foreground">Agrupamento só usa identidade canônica de oferta única quando produto ou apresentação. Kits sem identificação ou pedidos de várias ofertas permanecem na fila por pedido, sem repartir receita. Excesso é a soma dos déficits individuais, sem compensar por pedidos positivos.</p>
+   {groups.length?<><div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr>{['Grupo / loja / base','Pedidos com custos','Receita / custo conhecido','Saldo parcial','Alertas / excesso','Distância meta Shopee'].map(t=><th key={t} className="p-2">{t}</th>)}</tr></thead><tbody>{groups.slice(currentGroup*PAGE,(currentGroup+1)*PAGE).map(g=><tr key={g.key} className="border-t"><td className="p-2"><strong>{g.name}</strong><p>{CHANNEL_LABEL[g.channel]} · {g.shop}</p><p>{g.basis}</p></td><td className="p-2">{g.known}/{g.orders}<p>{g.pending} sem evidência suficiente</p></td><td className="p-2">{money(g.base)}<p>{money(g.cost)}</p></td><td className="p-2">{money(g.balance)}</td><td className="p-2">{g.alerts} alertas<p>{g.known?money(g.excess):'Não apurado'}</p></td><td className="p-2">{g.channel==='shopee'&&g.known?money(g.targetGap):'—'}</td></tr>)}</tbody></table></div>
+   <div className="flex flex-wrap justify-between items-center text-xs"><span>{groups.length} grupos · {currentGroup+1}/{groupCount}</span><div className="flex gap-1"><Button size="sm" variant="outline" disabled={currentGroup===0} onClick={()=>setGroupPage(currentGroup-1)}>Anterior</Button><Button size="sm" variant="outline" disabled={currentGroup+1>=groupCount} onClick={()=>setGroupPage(currentGroup+1)}>Próxima</Button></div></div></>:<p className="text-xs">Nenhum grupo com identidade suficiente neste recorte.</p>}
+  </details>
+  <div className="flex flex-wrap gap-1">{([['alerts','Revisar preço'],['pending','Completar evidências'],['all','Todos os pedidos']] as const).map(([k,l])=><Button key={k} size="sm" variant={filter===k?'default':'outline'} onClick={()=>{setFilter(k);setPage(0);}}>{l}</Button>)}</div>
+  <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr>{['Pedido / produto / loja','Base da receita','B1–B8 conhecidos','Saldo parcial','Base mínima conhecida','Próxima ação'].map(t=><th key={t} className="p-2">{t}</th>)}</tr></thead><tbody>{visible.slice(current*PAGE,(current+1)*PAGE).map(x=><tr key={x.row.id} className="border-t align-top"><td className="p-2"><strong>{x.row.orderNumber}</strong><p>{CHANNEL_LABEL[x.row.channel]} · {x.row.shopName}</p><p>{x.productName??''}{x.presentation?' · '+x.presentation.name:'Oferta não identificada de forma única'}</p></td><td className="p-2">{money(x.base)}<p>{x.basis?.label??'Base não evidenciada'}</p></td><td className="p-2">{money(x.cost)}<p>{x.knownBlocks}/9 blocos com evidência (inclui B5 no líquido e B9 separado)</p></td><td className={'p-2 '+(x.state==='negative'?'text-red-700':'')}>{money(x.balance)}{x.balance!==null&&x.base!==null&&x.base>0&&<p>{(x.balance/x.base*100).toFixed(1)}% parcial</p>}</td><td className="p-2">{money(x.cost)} para cobrir o conhecido{x.minimumTargetNet!==null&&<p>{money(x.minimumTargetNet)} líquido para meta parcial Shopee</p>}</td><td className="p-2"><strong>{labels[x.state]}</strong><p>{x.state==='pending'?'Completar fonte de receita/custos':x.state==='partial'?'Completar custos antes de confirmar margem':'Revisar preço, custos e tarifas'}</p><Button size="sm" variant="link" className="h-auto p-0 text-xs" onClick={()=>onInspect(x.row)}>Ver composição</Button></td></tr>)}</tbody></table>{!visible.length&&<p className="p-2 text-xs text-muted-foreground">Nenhum pedido nesta seleção. Isso não comprova rentabilidade final.</p>}</div>
+  <div className="flex flex-wrap justify-between items-center text-xs"><span>{visible.length} pedidos · {current+1}/{count}</span><div className="flex gap-1"><Button size="sm" variant="outline" disabled={current===0} onClick={()=>setPage(current-1)}>Anterior</Button><Button size="sm" variant="outline" disabled={current+1>=count} onClick={()=>setPage(current+1)}>Próxima</Button></div></div>
+ </section>;
+}
