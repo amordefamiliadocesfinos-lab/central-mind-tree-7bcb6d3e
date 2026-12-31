@@ -1,8 +1,11 @@
+import { FinancialInsightsNav } from './FinancialInsightsNav';
+import { LedgerFocusBar } from './LedgerFocusBar';
+import { allContacts, focusEntries } from '@/lib/financial/ledgerFocus';
 import {ChannelReceivablesSection} from './MultichannelReceivables';
 import {ChannelBreakdown} from './ChannelBreakdown';
 import {businessDestination,businessView,type ChannelSelection} from '@/lib/financial/businessWorkspace';
-import { BankAccountsManagement } from '@/components/financial/BankAccountsManagement';
-import { CreditCardsManagement } from './CreditCardsManagement';
+import { BankingWorkspace } from './BankingWorkspace';
+import { bankingDestination } from '@/lib/financial/bankingWorkspace';
 import {SupplierCreditDialog} from './SupplierCreditDialog';
 import {HistoricalPurchaseSettlementDialog, canRecognizeHistoricalPurchase} from './HistoricalPurchaseSettlementDialog';
 import {remainingPrincipal,supplierCredit} from '@/lib/financial/supplierCredit';
@@ -49,7 +52,7 @@ import { PaymentDialog } from './PaymentDialog';
 import { AdvancedPaymentDialog } from './AdvancedPaymentDialog';
 import { ContactPicker } from './FinancialEntryForm';
 import {
-  FinancialDashboard, AccountsManager, CategoriesManager, ContactsManager, InvoicesManager,
+  FinancialDashboard, CategoriesManager, ContactsManager, InvoicesManager,
 } from './index';
 import { SALES_CHANNELS, salesChannelLabel } from '@/lib/salesChannels';
 
@@ -72,7 +75,7 @@ interface Props {
   onSaveCategory: (data: any) => Promise<any>;
 }
 
-type Section = 'resumo' | 'receber' | 'pagar' | 'canais' | 'mais';
+type Section = 'resumo' | 'fluxo' | 'gestao' | 'receber' | 'pagar' | 'canais' | 'mais';
 type SubSection = 'notas' | 'contas' | 'contatos' | 'categorias';
 
 const STATUS_COLORS: Record<EntryStatus, string> = {
@@ -97,13 +100,12 @@ export function MobileFinancialView({
   const [periodCloseOpen,setPeriodCloseOpen]=useState(false);
   const [importMode,setImportMode]=useState<'statement'|'collection'|null>(null);
   const [importRevision,setImportRevision]=useState(0);
-  const [showAnalysis,setShowAnalysis]=useState(false);
   const [categoryReviewOpen,setCategoryReviewOpen]=useState(false);
   const [integrityOpen,setIntegrityOpen]=useState(false);
   const [globalSearchOpen,setGlobalSearchOpen]=useState(false);
   const [params,setParams]=useSearchParams();
   const {tab,channel}=businessView(params);
-  const section:Section=tab==='dashboard'?'resumo':tab==='receber'||tab==='pagar'||tab==='canais'?tab:'mais';
+  const section:Section=tab==='dashboard'?'resumo':tab==='receber'||tab==='pagar'||tab==='canais'||tab==='fluxo'||tab==='gestao'?tab:'mais';
   const setSection=(next:Section,selected?:ChannelSelection)=>{
     const target=businessDestination(params,next==='resumo'?'dashboard':next,selected);
     setParams(target);
@@ -115,6 +117,10 @@ export function MobileFinancialView({
     if(next) setParams(businessDestination(params,next));
     else setSection('mais');
     window.scrollTo(0,0);
+  };
+  const openCards = () => {
+    setParams(bankingDestination(params, 'cartoes'));
+    window.scrollTo(0, 0);
   };
   const [quickTransfer, setQuickTransfer] = useState(false);
   const [search, setSearch] = useState('');
@@ -224,7 +230,9 @@ export function MobileFinancialView({
   };
 
   // Filtered entries
-  const visibleEntries = useMemo(() => {
+  const [focusByType, setFocusByType] = useState({ pagar: allContacts, receber: allContacts });
+  const focus = section === 'pagar' || section === 'receber' ? focusByType[section] : allContacts;
+  const matching = useMemo(() => {
     let list = entries;
     if (section === 'receber') list = list.filter(e => e.type === 'receber');
     if (section === 'pagar') list = list.filter(e => e.type === 'pagar');
@@ -241,6 +249,11 @@ export function MobileFinancialView({
     }
     return [...list].sort((a, b) => (a.due_date < b.due_date ? -1 : 1));
   }, [entries, section, statusFilter, channelFilter, channelAccountFilter, search]);
+  const visibleEntries = useMemo(() => focusEntries(matching, focus), [matching, focus]);
+  const scoped = section === 'pagar' || section === 'receber';
+  const totalRows = scoped ? visibleEntries : entries;
+  const localFilter = scoped && Boolean(focus.contact || focus.linked || search.trim() ||
+    statusFilter !== 'all' || channelFilter !== 'all' || channelAccountFilter !== 'all');
   const channelAccounts = Array.from(new Set(entries.map(e => e.marketplace_account).filter(Boolean))) as string[];
   const upcomingEntries = useMemo(() => [...entries].filter(e => !e.card_statement_consolidated && getEntryStatus(e) !== 'pago')
     .sort((a, b) => (a.due_date < b.due_date ? -1 : 1)).slice(0, 8), [entries]);
@@ -250,13 +263,13 @@ export function MobileFinancialView({
   // Totals
   const totals = useMemo(() => {
     let entradas = 0, saidas = 0, recebido = 0, pago = 0, receberAberto=0, pagarAberto=0;
-    const cardProjection=payableStatementProjection(entries.filter(e=>e.type==='pagar'),cardInvoiceLinks,{
+    const cardProjection=payableStatementProjection(totalRows.filter(e=>e.type==='pagar'),cardInvoiceLinks,{
       startDate:filters.startDate?format(filters.startDate,'yyyy-MM-dd'):undefined,
       endDate:filters.endDate?format(filters.endDate,'yyyy-MM-dd'):undefined,
       dateBasis:filters.dateBasis,
-      channelFiltered:Boolean(filters.salesChannel||filters.marketplaceAccount),
+      channelFiltered:Boolean(localFilter||filters.salesChannel||filters.marketplaceAccount),
     });
-    for(const e of entries.filter(e=>e.type==='receber')){
+    for(const e of totalRows.filter(e=>e.type==='receber')){
       entradas+=e.value;recebido+=e.value_paid;receberAberto+=remainingPrincipal(e);
     }
     for(const e of cardProjection.entries){
@@ -269,7 +282,7 @@ export function MobileFinancialView({
       resultado: entradas - saidas,
       saldo: recebido - pago,
     };
-  }, [entries,cardInvoiceLinks,filters.startDate,filters.endDate,filters.dateBasis,filters.salesChannel,filters.marketplaceAccount]);
+  }, [totalRows,localFilter,cardInvoiceLinks,filters.startDate,filters.endDate,filters.dateBasis,filters.salesChannel,filters.marketplaceAccount]);
 
   const periodLabel = filters.startDate && filters.endDate
     ? `${format(filters.startDate, 'dd/MM', { locale: ptBR })} – ${format(filters.endDate, 'dd/MM', { locale: ptBR })}`
@@ -286,7 +299,7 @@ export function MobileFinancialView({
             </Button>
             <h2 className="font-semibold text-base">
               {subSection === 'notas' && 'Notas Fiscais'}
-              {subSection === 'contas' && 'Caixas/Bancos'}
+              {subSection === 'contas' && 'Caixas, bancos e cartões'}
               {subSection === 'contatos' && 'Clientes/Forn.'}
               {subSection === 'categorias' && 'Categorias'}
             </h2>
@@ -295,8 +308,8 @@ export function MobileFinancialView({
         <div className="p-3">
           {subSection === 'notas' && <InvoicesManager />}
           {subSection === 'contas' && (
-            <AccountsManager
-              accounts={accounts}
+            <BankingWorkspace
+              accounts={accounts} categories={categories} importRevision={importRevision}
               quickTransfer={quickTransfer}
               onQuickTransferConsumed={() => setQuickTransfer(false)}
               onSave={onSaveAccount}
@@ -323,7 +336,7 @@ export function MobileFinancialView({
           <div className="min-w-0">
             <Link to={FINANCE_CENTRAL_PATH} className="flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft size={14}/> Central Financeira</Link>
             <h1 className="text-lg font-semibold tracking-tight">Financeiro <span className="text-xs font-normal text-muted-foreground">· Amor de Família</span></h1>
-            {(section==='resumo'||section==='receber'||section==='pagar')&&<Popover>
+            {(section==='resumo'||section==='receber'||section==='pagar'||section==='gestao')&&<Popover>
               <PopoverTrigger asChild>
                 <button className="text-xs text-muted-foreground inline-flex items-center gap-1 active:opacity-60">
                   <CalendarIcon className="h-3 w-3" /> {periodLabel}
@@ -349,12 +362,12 @@ export function MobileFinancialView({
           <Button size="icon" variant="outline" onClick={()=>setGlobalSearchOpen(true)} aria-label="Pesquisar em todos os períodos"><Search className="h-4 w-4"/></Button>
         </div>
       </div>
-      {section!=='canais'&&(filters.salesChannel||filters.marketplaceAccount||(filters.dateBasis&&filters.dateBasis!=='due_date'))&&
+      {section!=='canais'&&section!=='fluxo'&&(filters.salesChannel||filters.marketplaceAccount||(filters.dateBasis&&filters.dateBasis!=='due_date'))&&
         <Button variant="outline" size="sm" className="mx-3 mt-2 h-auto max-w-[92%] whitespace-normal" onClick={onResetFilters}>
           Filtros ativos · {[filters.salesChannel&&salesChannelLabel(filters.salesChannel),filters.marketplaceAccount,filters.dateBasis==='payment_date'?'Quitação':filters.dateBasis==='competence_date'?'Competência':''].filter(Boolean).join(' · ')} × Limpar
         </Button>}
       {globalSearchOpen && <GlobalFinancialSearchDialog open={globalSearchOpen} onOpenChange={setGlobalSearchOpen}/>}
-      {section!=='canais'&&(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
+      {section!=='canais'&&section!=='fluxo'&&(loading||readError)&&<div role={readError?'alert':'status'} className="px-3 pt-3 text-sm text-muted-foreground">{readError||'Consultando lançamentos…'} {readError&&<Button size="sm" variant="outline" onClick={onRefreshEntries}>Consultar novamente</Button>}</div>}
 
       {/* Section content */}
       {periodCloseOpen&&<PeriodClosingDialog open={periodCloseOpen} onOpenChange={setPeriodCloseOpen}/>}
@@ -380,24 +393,31 @@ export function MobileFinancialView({
 
             </div>
           </section>
+          <div className="mt-2 grid grid-cols-2 gap-2 px-3">
+            <Button variant="outline" className="min-h-11 px-1 text-xs" onClick={()=>setSubSection('contas')}><Wallet/>Caixas e bancos</Button>
+            <Button variant="outline" className="min-h-11 px-1 text-xs" onClick={openCards}>Cartões e faturas</Button>
+          </div>
           {!loading&&!readError&&<div className="p-3">
             <ChannelBreakdown entries={entries} onOpen={openChannel} onUnassigned={()=>setSection('receber')}/>
           </div>}
-          <details className="mx-3 mb-4 rounded-lg border bg-card" open={showAnalysis} onToggle={e=>setShowAnalysis(e.currentTarget.open)}>
-            <summary className="cursor-pointer p-3 text-sm font-semibold">Posição financeira e análises</summary>
-            {showAnalysis&&<div className="space-y-3 border-t p-3">
-              <StrategicPositionPanel refreshToken={entries}/>
-              <StrategicAnalysisPanel cash={cash}/>
-            </div>}
-          </details>
+          <div className="mx-3 mb-4"><FinancialInsightsNav /></div>
         </>
       )}
+
+      {(section === 'fluxo' || section === 'gestao') && <main className="min-w-0 space-y-3 p-3">
+        <FinancialInsightsNav />
+        {section === 'fluxo' ? <StrategicPositionPanel refreshToken={entries}/> : <>
+          <h2 className="font-semibold">Indicadores do período</h2>
+          {!loading && !readError && <ResumoView totals={totals} cash={cash}/>}
+          <StrategicAnalysisPanel cash={cash}/>
+        </>}
+      </main>}
 
       {section === 'mais' && (
         <div className="space-y-4 pb-3">
           <section aria-label="Contas, cartões e cadastros" className="space-y-2">
             <h2 className="px-3 pt-3 text-sm font-semibold">Contas, cartões e cadastros</h2>
-            <div className="px-3 grid grid-cols-1 gap-2"><CreditCardsManagement/><BankAccountsManagement/></div>
+
             <div className="grid gap-2 px-3">
               <Button variant="outline" className="min-h-11 justify-start" onClick={()=>setPeriodCloseOpen(true)}>Fechamento financeiro</Button>
               <Button asChild variant="outline" className="min-h-11 justify-start"><Link to={COST_MANAGEMENT_PATH}>Gestão de custos B1–B9</Link></Button>
@@ -443,6 +463,8 @@ export function MobileFinancialView({
           {/* Search + status filter */}
           {(section === 'receber' || section === 'pagar') && (
             <div className="px-3 pt-3 space-y-2">
+              <LedgerFocusBar type={section} entries={entries.filter(e => e.type === section)} value={focus}
+                onChange={next => setFocusByType(current => ({ ...current, [section]: next }))} />
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -760,7 +782,7 @@ function ResumoView({ totals, cash }: { totals: any; cash: ReturnType<typeof use
 function MaisView({ onOpen }: { onOpen: (s: SubSection) => void }) {
   const items: { id: SubSection; icon: React.ReactNode; label: string; hint: string }[] = [
     { id: 'notas', icon: <FileText className="h-5 w-5" />, label: 'Notas Fiscais', hint: 'Emitir, validar e baixar' },
-    { id: 'contas', icon: <Wallet className="h-5 w-5" />, label: 'Caixas e Bancos', hint: 'Saldos por conta' },
+    { id: 'contas', icon: <Wallet className="h-5 w-5" />, label: 'Caixas, bancos e cartões', hint: 'Saldos, extratos e faturas' },
     { id: 'contatos', icon: <Users className="h-5 w-5" />, label: 'Clientes e Fornecedores', hint: 'Cadastro e histórico' },
     { id: 'categorias', icon: <Tag className="h-5 w-5" />, label: 'Categorias', hint: 'Plano de contas' },
   ];

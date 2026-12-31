@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { CreditCard } from 'lucide-react';
@@ -30,11 +29,44 @@ const empty=()=>({observed_on:'',source:'',total_limit:'',available_limit:'',obs
 function CycleTable({cycles,review=false}:{cycles:Cycle[];review?:boolean}){
  const showCarry=cycles.some(c=>Number(c.carried||0)>0);
  const showCredits=cycles.some(c=>Number(c.credit||0)>0);
- return <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-muted-foreground"><th>Vencimento</th><th className="text-right">Total</th><th className="text-right">Pago</th>{showCredits&&<th className="text-right">Créditos</th>}{showCarry&&<th className="text-right">Transportado</th>}<th className="text-right">{review?'Saldo a conferir':'Em aberto'}</th></tr></thead><tbody>{cycles.map(c=><tr key={c.due_date} className="border-t"><td className="py-2">{dateLabel(c.due_date)} <span className="text-xs text-muted-foreground">({c.entries})</span></td><td className="text-right">{money(c.principal)}</td><td className="text-right">{money(c.paid)}</td>{showCredits&&<td className="text-right">{money(c.credit)}</td>}{showCarry&&<td className="text-right">{money(c.carried||'0.00')}</td>}<td className="text-right">{money(c.remaining)}</td></tr>)}</tbody></table></div>;
+ const columns: [string, (cycle: Cycle) => string][] = [
+  ['Total', c => c.principal],
+  ['Pago', c => c.paid],
+ ];
+ if (showCredits) columns.push(['Créditos', c => c.credit]);
+ if (showCarry) columns.push(['Transportado', c => c.carried || '0.00']);
+ columns.push([review ? 'Saldo a conferir' : 'Em aberto', c => c.remaining]);
+ return <>
+  <div className="divide-y sm:hidden">
+   {cycles.map(c => <div key={c.due_date} className="space-y-2 py-2 text-sm">
+    <p className="font-medium">Vence em {dateLabel(c.due_date)} · {c.entries} {c.entries === 1 ? 'item' : 'itens'}</p>
+    <dl className="space-y-1">
+     {columns.map(([title, getValue]) => <div key={title} className="flex flex-wrap justify-between gap-x-2 last:font-semibold">
+      <dt>{title}</dt><dd className="tabular-nums">{money(getValue(c))}</dd>
+     </div>)}
+    </dl>
+   </div>)}
+  </div>
+  <div className="hidden overflow-x-auto sm:block">
+   <table className="w-full whitespace-nowrap text-sm">
+    <thead><tr className="text-left text-muted-foreground"><th>Vencimento</th>
+      {columns.map(([title]) => <th key={title} className="pl-3 text-right">{title}</th>)}
+    </tr></thead>
+    <tbody>{cycles.map(c => <tr key={c.due_date} className="border-t">
+     <td className="py-2">{dateLabel(c.due_date)} <span className="text-xs text-muted-foreground">({c.entries})</span></td>
+     {columns.map(([title, getValue]) => <td key={title} className="pl-3 text-right">{money(getValue(c))}</td>)}
+    </tr>)}</tbody>
+   </table>
+  </div>
+ </>;
 }
 
-export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: { openRequest?: number; hideTrigger?: boolean }){
- const [open,setOpen]=useState(false);
+export function CreditCardsManagement({ accounts, onPay, onImport, refreshRevision }: {
+ accounts: {id:string; type:string; is_active:boolean}[];
+ onPay: (id:string) => void;
+ onImport: (id:string) => void;
+ refreshRevision: number;
+}){
  const [cards,setCards]=useState<CardView[]|null>(null);
  const [cardLinks,setCardLinks]=useState<CardInvoiceLink[]>([]);
  const [error,setError]=useState('');
@@ -44,8 +76,6 @@ export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: 
  const [saving,setSaving]=useState(false);
  const [saveError,setSaveError]=useState('');
  const generation=useRef(0),busy=useRef(false);
- const initialRequest = useRef(openRequest);
- useEffect(() => { if (openRequest !== initialRequest.current) { initialRequest.current = openRequest; setOpen(true); } }, [openRequest]);
  const load=async()=>{
    const request=++generation.current;setLoading(true);setError('');setCards(null);
    try{
@@ -61,7 +91,7 @@ export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: 
    }catch(e){if(request===generation.current)setError(e instanceof Error?e.message:'Não foi possível consultar cartões.');}
    finally{if(request===generation.current)setLoading(false);}
  };
- useEffect(()=>{if(open)void load();else{generation.current++;setSelected(null);setSaveError('');}},[open]);
+ useEffect(()=>{void load();return ()=>{generation.current++;};},[refreshRevision]);
  const save=async()=>{
   if(busy.current||!selected)return;
   setSaveError('');busy.current=true;setSaving(true);
@@ -79,11 +109,12 @@ export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: 
   }catch(e){setSaveError(e instanceof Error?e.message:'Registro não confirmado.');}
   finally{busy.current=false;setSaving(false);}
  };
- return <>
-  {!hideTrigger && <Button variant="outline" className="w-full justify-start gap-2" onClick={()=>setOpen(true)}><CreditCard className="h-4 w-4"/>Gestão dos cartões de crédito</Button>}
-  <Dialog open={open} onOpenChange={v=>{if(!busy.current)setOpen(v);}}>
-   <DialogContent className="max-w-4xl max-h-[90dvh] overflow-y-auto">
-    <DialogHeader><DialogTitle>Cartões de crédito</DialogTitle><DialogDescription>Posição informada pelo banco e compromissos registrados são informações distintas. Limite não é saldo em caixa.</DialogDescription></DialogHeader>
+ return <section className="min-w-0 space-y-3" aria-label="Cartões de crédito">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div><h2 className="text-xl font-semibold">Cartões e faturas</h2>
+      <p className="text-sm text-muted-foreground">Última posição de cada cartão. O período selecionado orienta a consulta de compras para pagamento.</p></div>
+      <Button variant="outline" disabled={loading||saving} onClick={load}>Atualizar</Button>
+    </div>
     {loading&&<p role="status" className="text-sm">Consultando cartões…</p>}
     {error&&<div role="alert" className="text-sm text-destructive">{error} <Button variant="outline" size="sm" onClick={load}>Consultar novamente</Button></div>}
     {cards?.length===0&&<p className="text-sm text-muted-foreground">Nenhum cartão ativo encontrado.</p>}
@@ -94,8 +125,21 @@ export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: 
      const {open:openCycles,paid:paidCycles,review:reviewCycles}=partitionCardCycles(cycles.filter(c=>!Number(c.carried||0)));
      const statementLinks=cardLinks.filter(l=>l.cardId===card.id);
      const used=o?.total_limit!=null&&o?.available_limit!=null?formatCurrency(Number(o.total_limit)-Number(o.available_limit)):'Não informado';
-     return <Card key={card.id}><CardContent className="p-4 space-y-3">
-      <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold">{card.name}</h3><Button size="sm" variant="outline" disabled={saving} onClick={()=>{setSelected(card.id);setForm(empty());setSaveError('');}}>Registrar posição</Button></div>
+     const active=accounts.some(a=>a.id===card.id&&a.is_active&&a.type==='cartao');
+     const pct=o?.total_limit!=null && Number(o.total_limit)>0 && o.available_limit!=null
+       ? (Number(o.total_limit)-Number(o.available_limit))*100/Number(o.total_limit) : null;
+     return <Card className="min-w-0" key={card.id}><CardContent className="min-w-0 space-y-3 p-4 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+       <h3 className="flex items-center gap-2 text-lg font-semibold"><CreditCard className="size-5 shrink-0 text-blue-600"/>{card.name}</h3>
+       <div className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={!active||saving} onClick={()=>onImport(card.id)}>Importar fatura</Button>
+        <Button className="bg-blue-700 text-white hover:bg-blue-800" disabled={!active||saving} onClick={()=>onPay(card.id)}>Conferir e pagar</Button>
+       </div>
+      </div>
+      {pct!=null&&Number.isFinite(pct)&&<div>
+       <div className="mb-1 text-xs text-muted-foreground">{pct.toLocaleString('pt-BR',{maximumFractionDigits:1})}% do limite utilizado</div>
+       <div className="h-2 overflow-hidden rounded-full bg-muted"><div className={pct>100?'h-full bg-amber-600':'h-full bg-blue-600'} style={{width:Math.max(0,Math.min(100,pct))+'%'}}/></div>
+      </div>}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
        <div><p className="text-muted-foreground">Limite total</p><strong>{money(o?.total_limit??null)}</strong></div>
        <div><p className="text-muted-foreground">Disponível informado</p><strong>{money(o?.available_limit??null)}</strong></div>
@@ -105,6 +149,7 @@ export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: 
        <div><p className="text-muted-foreground">Vencimento informado</p><strong>{dateLabel(o?.due_date??null)}</strong></div>
       </div>
       <p className="text-xs text-muted-foreground">{o?'Posição de '+dateLabel(o.observed_on)+' · '+o.source+' · não atualizada automaticamente pelos pagamentos.':'Sem posição bancária registrada.'}</p>
+      <Button size="sm" variant="outline" disabled={saving} onClick={()=>{setSelected(card.id);setForm(empty());setSaveError('');}}>Registrar posição</Button>
       {selected===card.id&&<form className="border rounded-md p-3 space-y-3" onSubmit={e=>{e.preventDefault();void save();}}>
        <p className="text-sm">Registre somente informações confirmadas desta posição. Campos vazios significam não informado; a observação anterior permanece no histórico.</p>
        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -114,6 +159,9 @@ export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: 
        {saveError&&<p role="alert" className="text-sm text-destructive">{saveError}</p>}
        <div className="flex gap-2"><Button type="submit" disabled={saving}>{saving?'Registrando…':'Salvar posição'}</Button><Button type="button" variant="outline" disabled={saving} onClick={()=>setSelected(null)}>Cancelar</Button></div>
       </form>}
+      <details className="rounded-lg border p-3">
+       <summary className="cursor-pointer text-sm font-semibold">Faturas e compras por vencimento · {openCycles.length} em aberto{carriedCycles.length?` · ${carriedCycles.length} com saldo transportado`:''}{reviewCycles.length?` · ${reviewCycles.length} para revisar`:''}</summary>
+       <div className="mt-3 space-y-3">
       {statementLinks.map(l=><section key={l.bankEntryId} className="rounded-md border p-3 space-y-1">
         <h4 className="text-sm font-medium">Fatura {dateLabel(l.dueDate)} — pagamento bancário existente</h4>
         <p className="text-xs text-muted-foreground">Fatura oficial {formatCurrency(l.statementCents/100)} · pago {formatCurrency(l.bankPaidCents/100)} · saldo transferido para {dateLabel(l.nextDueDate)}: {formatCurrency(l.carriedCents/100)}.</p>
@@ -135,9 +183,9 @@ export function CreditCardsManagement({ openRequest = 0, hideTrigger = false }: 
        <div className="pt-2"><CycleTable cycles={paidCycles}/></div>
       </details>}
       <p className="text-xs text-muted-foreground">Inclui obrigações abertas e ciclos quitados dos últimos 90 dias. Valores registrados podem divergir da fatura bancária.</p>
+       </div>
+      </details>
      </CardContent></Card>;
     })}
-   </DialogContent>
-  </Dialog>
- </>;
+ </section>;
 }
